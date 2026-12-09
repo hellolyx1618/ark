@@ -10,13 +10,13 @@ from typing import AsyncIterator, Callable
 from fastapi import FastAPI
 
 from .api.routes import build_routers
-from .config import Role
+from .config import FACE_MODEL_ID, Role
 from .core.exif import read_photo_metadata
 from .core.model_manager import ModelManager
 from .core.model_store import ModelNotDownloaded
 from .core.queues import OfflineQueue, OnlineQueue
-from .schemas import EmbedRequest, ProcessPhotoRequest, ProcessPhotoResult
-from .workers.stations import Captioner, Embedder
+from .schemas import EmbedRequest, Face, ProcessPhotoRequest, ProcessPhotoResult
+from .workers.stations import Captioner, Embedder, FaceDetector
 
 log = logging.getLogger(__name__)
 
@@ -26,24 +26,34 @@ def create_app(
     models_dir: Path | None = None,
     embedding_loader: Callable[[Path], Embedder] | None = None,
     captioner_loader: Callable[[Path, str], Captioner] | None = None,
+    face_detector_loader: Callable[[Path], FaceDetector] | None = None,
 ) -> FastAPI:
     """创建应用实例。
 
     进程启动时只加载 pinned 的 embedding 模型；VLM / ASR / insightface 等到用到才加载。
-    models_dir、embedding_loader 与 captioner_loader 供测试替换：第一个指向临时的模型目录，
-    后两个返回不依赖 MLX 的替身。
+    models_dir 与三个 loader 供测试替换：前者指向临时的模型目录，后者返回不依赖
+    MLX / insightface 的替身。
     """
     online = OnlineQueue()
     offline = OfflineQueue()
-    models = ModelManager(models_dir, embedding_loader, captioner_loader)
+    models = ModelManager(models_dir, embedding_loader, captioner_loader, face_detector_loader)
 
     async def process_photo(req: ProcessPhotoRequest) -> ProcessPhotoResult:
         captioner = await models.acquire_captioner()
         caption, model_id = await asyncio.to_thread(captioner.caption, req.path)
         metadata = await asyncio.to_thread(read_photo_metadata, req.path)
-        # TODO(M1): 人脸识别（insightface）与文字识别（macOS Vision）尚未接入。
+        # 人脸是可选增强：模型没下载或检测失败时仍要完成照片描述与入库。
+        faces: list[Face] = []
+        try:
+            detector = await models.acquire_face_detector()
+            raw_faces = await asyncio.to_thread(detector.detect, req.path)
+            faces = [Face(**face) for face in raw_faces]
+        except ModelNotDownloaded:
+            log.info("%s 尚未下载，本次跳人脸检测", FACE_MODEL_ID)
+        except Exception:
+            log.warning("%s：人脸检测失败，本次跳过", req.path, exc_info=True)
         return ProcessPhotoResult(
-            caption=caption, faces=[], ocr_text="", caption_model=model_id, **metadata
+            caption=caption, faces=faces, ocr_text="", caption_model=model_id, **metadata
         )
 
     async def embed(req: EmbedRequest) -> list[list[float]]:

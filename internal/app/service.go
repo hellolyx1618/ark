@@ -90,6 +90,77 @@ func (s *Service) ListMemories(ctx context.Context) ([]store.Item, error) {
 	return s.store.ListItems(ctx)
 }
 
+// ListPeople 返回人物页可见的人物。
+func (s *Service) ListPeople(ctx context.Context) ([]store.Person, error) {
+	return s.store.ListPeople(ctx)
+}
+
+// AddPerson 手动创建一位人物，返回新人物 ID。
+func (s *Service) AddPerson(ctx context.Context, name string) (int64, error) {
+	return s.store.AddPerson(ctx, name)
+}
+
+// RenamePerson 修改人物名称；改名后所有关联记忆与筛选器都会跟着更新。
+func (s *Service) RenamePerson(ctx context.Context, id int64, name string) error {
+	return s.store.RenamePerson(ctx, id, name)
+}
+
+// IgnorePerson 忽略或恢复一位人物。
+func (s *Service) IgnorePerson(ctx context.Context, id int64, ignored bool) error {
+	return s.store.IgnorePerson(ctx, id, ignored)
+}
+
+// MergePeople 把若干人物合并到目标人物。
+func (s *Service) MergePeople(ctx context.Context, fromIDs []int64, toID int64) error {
+	return s.store.MergePeople(ctx, fromIDs, toID)
+}
+
+// SetItemPeople 替换一条记忆关联的人物。
+func (s *Service) SetItemPeople(ctx context.Context, itemID int64, names []string) error {
+	return s.store.SetItemPeople(ctx, itemID, names)
+}
+
+// ReclusterFaces 对全库人脸向量重新聚类，并回填人物与记忆关联，返回生成的簇数。
+// 没有人脸时直接返回 0；本地服务不可用时返回包装了 ErrSidecarUnavailable 的错误。
+func (s *Service) ReclusterFaces(ctx context.Context) (int, error) {
+	faces, err := s.store.ListFaceEmbeddings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(faces) == 0 {
+		return 0, nil
+	}
+	vectors := make([][]float32, len(faces))
+	for i, face := range faces {
+		vectors[i] = face.Embedding
+	}
+	clusters, err := s.client.ClusterFaces(ctx, vectors)
+	if err != nil {
+		if errors.Is(err, sidecar.ErrUnavailable) {
+			return 0, fmt.Errorf("%w：%v", ErrSidecarUnavailable, err)
+		}
+		return 0, fmt.Errorf("人脸聚类失败：%w", err)
+	}
+	assignments := make([]store.FaceAssignment, len(faces))
+	unique := map[int]bool{}
+	for i, cluster := range clusters {
+		if cluster < 0 {
+			return 0, fmt.Errorf("人脸聚类返回了无效簇编号 %d", cluster)
+		}
+		assignments[i] = store.FaceAssignment{FaceID: faces[i].ID, ClusterID: int64(cluster)}
+		unique[cluster] = true
+	}
+	if err := s.store.ApplyFaceClusters(ctx, assignments); err != nil {
+		return 0, err
+	}
+	return len(unique), nil
+}
+
+// MemoriesForPerson 返回某位人物关联的全部记忆。
+func (s *Service) MemoriesForPerson(ctx context.Context, name string) ([]store.Item, error) {
+	return s.store.QueryPeople(ctx, name)
+}
+
 // Search 用问句检索记忆：按查询优先级向量化，再做 sqlite-vec KNN。
 // 与 agent.SearchMemory 走的是同一条路径（查询带任务说明，文档不带），
 // 这里不复用 agent 包是因为 agent 依赖 app，反向引用会形成循环。
@@ -160,6 +231,10 @@ func (s *Service) ImportPaths(ctx context.Context, paths []string, onProgress fu
 		if onProgress != nil {
 			onProgress(progress)
 		}
+	}
+	// 一批照片只做一次全库聚类：每张都聚类会让导入慢得多，也容易产生中间状态。
+	if _, err := s.ReclusterFaces(ctx); err != nil {
+		return err
 	}
 	return nil
 }

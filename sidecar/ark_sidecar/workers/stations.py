@@ -18,6 +18,10 @@ from ..config import (
     EMBEDDING_DIM,
     EMBEDDING_MAX_TOKENS,
     EMBEDDING_WEIGHT_BITS,
+    FACE_CLUSTER_THRESHOLD,
+    FACE_DET_SIZE,
+    FACE_EMBEDDING_DIM,
+    FACE_MODEL_PACKAGE,
     PHOTO_MAX_EDGE,
     QUERY_INSTRUCTION,
 )
@@ -196,14 +200,96 @@ class Transcriber:
 
 
 class FaceDetector:
-    """人脸检测与聚类。聚类结果写入人物簇，由用户在界面上改名。"""
+    """人脸检测与聚类。每张脸的 512 维向量交给 Go 侧落库，人物簇由 Go 侧回填。"""
 
-    async def detect(self, image_path: str) -> list[dict]:
-        """返回 [{"cluster_id": int, "box": [x, y, w, h]}, ...]。"""
-        raise NotImplementedError
+    def __init__(self, app, det_size: int = FACE_DET_SIZE, max_edge: int = PHOTO_MAX_EDGE) -> None:
+        self._app = app
+        self._det_size = det_size
+        self._max_edge = max_edge
 
-    async def cluster_all(self) -> list[dict]:
-        raise NotImplementedError
+    @classmethod
+    def load(cls, model_path: Path) -> FaceDetector:
+        """从 buffalo_l 模型包加载检测器。insightface / ONNX Runtime 只在此时导入。
+
+        model_path 是 <ARK_MODELS_DIR>/models/buffalo_l，而 FaceAnalysis 的 root
+        是它的上两级，包名即目录名。
+        """
+        from insightface.app import FaceAnalysis
+
+        det = FaceAnalysis(name=FACE_MODEL_PACKAGE, root=model_path.parent.parent)
+        det.prepare(ctx_id=-1, det_size=(FACE_DET_SIZE, FACE_DET_SIZE))
+        return cls(det)
+
+    @staticmethod
+    def _image_bgr(image_path: str, max_edge: int):
+        import numpy as np
+        from PIL import Image, ImageOps
+
+        with Image.open(image_path) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.thumbnail((max_edge, max_edge))
+            # insightface 用 OpenCV 的 BGR 顺序。
+            return np.asarray(image)[:, :, ::-1].copy()
+
+    def detect(self, image_path: str) -> list[dict]:
+        """返回 [{"cluster_id": -1, "box": [x, y, w, h], "embedding": [...]}, ...]。
+
+        cluster_id 此时未知，由 Go 侧聚类后回填；bbox 按 x/y/w/h 返回，便于界面画框。
+        """
+        bgr = self._image_bgr(image_path, self._max_edge)
+        faces = self._app.get(bgr)
+        out = []
+        for face in faces:
+            embedding = getattr(face, "normed_embedding", None)
+            if embedding is None:
+                continue
+            if len(embedding) != FACE_EMBEDDING_DIM:
+                raise ValueError(
+                    f"{image_path}：人脸向量是 {len(embedding)} 维，"
+                    f"与锁定的 {FACE_EMBEDDING_DIM} 维不符"
+                )
+            x1, y1, x2, y2 = (float(v) for v in face.bbox[:4])
+            out.append({
+                "cluster_id": -1,
+                "box": [round(x1), round(y1), max(1, round(x2 - x1)), max(1, round(y2 - y1))],
+                "embedding": [float(v) for v in embedding],
+            })
+        return out
+
+    @staticmethod
+    def cluster_all(
+        embeddings: list[list[float]], threshold: float = FACE_CLUSTER_THRESHOLD
+    ) -> list[int]:
+        """把脸部向量聚成确定性的若干簇，返回每个向量对应的簇编号。
+
+        采用逐个比较簇心的贪心算法：同一人的照片先出现时编号稳定，新增照片只会
+        在必要时追加新簇。阈值是经验值，调整后需要重新聚类全库。
+        """
+        if not 0 <= threshold <= 1:
+            raise ValueError("聚类阈值应在 0 到 1 之间")
+        centers: list[list[float]] = []
+        clusters: list[int] = []
+        for vector in embeddings:
+            if len(vector) != FACE_EMBEDDING_DIM:
+                raise ValueError(f"人脸向量应为 {FACE_EMBEDDING_DIM} 维，实际 {len(vector)} 维")
+            norm = sum(v * v for v in vector) ** 0.5
+            if not norm:
+                raise ValueError("人脸向量不能全为零")
+            unit = [v / norm for v in vector]
+            best, best_score = -1, -1.0
+            for i, center in enumerate(centers):
+                score = sum(a * b for a, b in zip(unit, center))
+                if score > best_score:
+                    best, best_score = i, score
+            if best >= 0 and best_score >= threshold:
+                centers[best] = [a + b for a, b in zip(centers[best], unit)]
+                norm = sum(v * v for v in centers[best]) ** 0.5
+                centers[best] = [v / norm for v in centers[best]]
+                clusters.append(best)
+            else:
+                centers.append(unit)
+                clusters.append(len(centers) - 1)
+        return clusters
 
 
 class OCR:

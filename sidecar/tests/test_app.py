@@ -4,14 +4,18 @@
 """
 from __future__ import annotations
 
+import hashlib
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from ark_sidecar import config
 from ark_sidecar.app import create_app
-from ark_sidecar.config import DEFAULT_VLM, EMBEDDING_MODEL_ID, Role
+from ark_sidecar.config import DEFAULT_VLM, EMBEDDING_MODEL_ID, FACE_EMBEDDING_DIM, Role
+from ark_sidecar.core import model_store
 
 
 class FakeEmbedder:
@@ -215,3 +219,86 @@ def test_process_photo_reports_unreadable_image(fake_vlm_dir: Path, tmp_path: Pa
 
 def _model(client: TestClient, model_id: str) -> dict:
     return next(m for m in client.get("/models").json() if m["id"] == model_id)
+
+
+def _face_vector(first: float) -> list[float]:
+    v = [0.0] * FACE_EMBEDDING_DIM
+    v[0] = first
+    return v
+
+
+def _fake_face_dir(tmp_path: Path) -> Path:
+    d = model_store.model_dir(config.FACE_MODEL_ID, tmp_path)
+    d.mkdir(parents=True, exist_ok=True)
+    for name in config.FACE_MODEL_FILES:
+        (d / name).touch()
+    return tmp_path
+
+
+class FakeFaceDetector:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def detect(self, image_path: str) -> list[dict]:
+        self.calls.append(image_path)
+        return [{"cluster_id": -1, "box": [1, 2, 3, 4], "embedding": _face_vector(1.0)}]
+
+
+def test_process_photo_returns_faces_when_face_model_is_available(
+    fake_vlm_dir: Path, tmp_path: Path
+) -> None:
+    photo = tmp_path / "people.jpg"
+    photo.write_bytes(b"stand-in")
+    detector = FakeFaceDetector()
+    _fake_face_dir(fake_vlm_dir)
+    app = create_app(
+        models_dir=fake_vlm_dir,
+        captioner_loader=lambda path, model_id: FakeCaptioner(),
+        face_detector_loader=lambda path: detector,
+    )
+    with TestClient(app) as client:
+        body = client.post("/process/photo", json={"path": str(photo), "item_id": 1}).json()
+    assert body["faces"] == [{"cluster_id": -1, "box": [1, 2, 3, 4], "embedding": _face_vector(1.0)}]
+    assert detector.calls == [str(photo)]
+    assert _model(client, config.FACE_MODEL_ID)["loaded"] is True
+
+
+def test_process_photo_still_works_without_face_model(fake_vlm_dir: Path, tmp_path: Path) -> None:
+    photo = tmp_path / "plain.jpg"
+    photo.write_bytes(b"stand-in")
+    app = create_app(models_dir=fake_vlm_dir, captioner_loader=lambda path, model_id: FakeCaptioner())
+    with TestClient(app) as client:
+        resp = client.post("/process/photo", json={"path": str(photo), "item_id": 1})
+    assert resp.status_code == 200
+    assert resp.json()["faces"] == []
+
+
+def test_cluster_faces_groups_similar_vectors(tmp_path: Path) -> None:
+    with TestClient(create_app(models_dir=tmp_path)) as client:
+        resp = client.post("/cluster/faces", json={"embeddings": [
+            _face_vector(1.0), _face_vector(0.9), _face_vector(-1.0),
+        ]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"clusters": [0, 0, 1]}
+    with TestClient(create_app(models_dir=tmp_path)) as client:
+        bad = client.post("/cluster/faces", json={"embeddings": [[1.0, 0.0]]})
+    assert bad.status_code == 422
+
+
+def test_download_face_pack_verifies_checksum_and_installs(tmp_path: Path, monkeypatch) -> None:
+    archive = tmp_path / "buffalo_l.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for name in config.FACE_MODEL_FILES:
+            zf.writestr(f"buffalo_l/{name}", name)
+        zf.writestr("buffalo_l/MODEL.LICENSE", "non-commercial research only")
+    monkeypatch.setattr(config, "FACE_MODEL_URL", archive.as_uri())
+    monkeypatch.setattr(config, "FACE_MODEL_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest())
+
+    target = model_store.download(config.FACE_MODEL_ID, tmp_path)
+    assert target == model_store.model_dir(config.FACE_MODEL_ID, tmp_path)
+    assert model_store.is_downloaded(config.FACE_MODEL_ID, tmp_path)
+    assert (target / "MODEL.LICENSE").read_text(encoding="utf-8") == "non-commercial research only"
+
+    monkeypatch.setattr(config, "FACE_MODEL_SHA256", "0" * 64)
+    with pytest.raises(ValueError, match="校验失败"):
+        model_store.download(config.FACE_MODEL_ID, tmp_path / "other")

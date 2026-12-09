@@ -11,8 +11,15 @@ import logging
 from pathlib import Path
 from typing import Any, Callable
 
-from ..config import DEFAULT_VLM, EMBEDDING_MODEL_ID, MODELS, ModelKind, ModelSpec
-from ..workers.stations import Captioner, Embedder
+from ..config import (
+    DEFAULT_VLM,
+    EMBEDDING_MODEL_ID,
+    FACE_MODEL_ID,
+    MODELS,
+    ModelKind,
+    ModelSpec,
+)
+from ..workers.stations import Captioner, Embedder, FaceDetector
 from . import model_store
 
 log = logging.getLogger(__name__)
@@ -26,14 +33,18 @@ class ModelManager:
         models_dir: Path | None = None,
         embedding_loader: Callable[[Path], Embedder] | None = None,
         captioner_loader: Callable[[Path, str], Captioner] | None = None,
+        face_detector_loader: Callable[[Path], FaceDetector] | None = None,
     ) -> None:
         self._root = models_dir
         # 加载嵌入模型的函数；测试会换成一个不依赖 MLX 的替身。
         self._embedding_loader = embedding_loader or Embedder.load
         # 加载视觉模型的函数；测试同样会换成替身。
         self._captioner_loader = captioner_loader or Captioner.load
+        # 加载人脸模型的函数；测试会换成不依赖 insightface 的替身。
+        self._face_detector_loader = face_detector_loader or FaceDetector.load
         self._embedder: Embedder | None = None
         self._captioner: Captioner | None = None
+        self._face_detector: FaceDetector | None = None
         self._gate = asyncio.Lock()
 
     @property
@@ -87,6 +98,8 @@ class ModelManager:
             return self._embedder is not None
         if spec.kind is ModelKind.VLM:
             return self._captioner is not None and self._captioner.model_id == spec.id
+        if spec.kind is ModelKind.FACES:
+            return self._face_detector is not None
         return False
 
     async def acquire_captioner(self, model_id: str = DEFAULT_VLM) -> Captioner:
@@ -112,6 +125,22 @@ class ModelManager:
                 self._captioner_loader, model_store.model_dir(model_id, self._root), model_id
             )
             return self._captioner
+
+    async def acquire_face_detector(self) -> FaceDetector:
+        """获取人脸检测器，尚未加载时先加载。
+
+        人脸模型与 VLM 不互斥，但同样要用到才加载。模型包尚未下载时抛出
+        ModelNotDownloaded；照片导入会跳过人脸检测而不中断。
+        """
+        async with self._gate:
+            if self._face_detector is not None:
+                return self._face_detector
+            if not model_store.is_downloaded(FACE_MODEL_ID, self._root):
+                raise model_store.ModelNotDownloaded(f"{FACE_MODEL_ID} 的人脸模型尚未下载")
+            self._face_detector = await asyncio.to_thread(
+                self._face_detector_loader, model_store.model_dir(FACE_MODEL_ID, self._root)
+            )
+            return self._face_detector
 
     async def switch_vlm(self, model_id: str) -> None:
         """切换 VLM 档位：只允许在 VLM 之间切换，且先卸载旧的再加载新的。"""

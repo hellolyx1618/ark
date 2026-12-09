@@ -12,6 +12,24 @@ DEFAULT_HOST = "127.0.0.1"  # 仅绑定回环地址，外部无法访问
 # 锁定的向量维度（Qwen3-Embedding-0.6B-4bit-DWQ）。嵌入模型一旦建库不可更换。
 EMBEDDING_DIM = 1024
 
+# 人脸模型：insightface 2.1 + buffalo_l。512 维 ArcFace 向量一旦建库不可更换；
+# 0.5 是 WebFace600K 上常用的余弦经验阈值，需按自己的照片集标定。
+FACE_MODEL_ID = "insightface"
+FACE_MODEL_PACKAGE = "buffalo_l"
+FACE_EMBEDDING_DIM = 512
+FACE_CLUSTER_THRESHOLD = 0.5
+FACE_DET_SIZE = 640
+FACE_MODEL_FILES = (
+    "det_10g.onnx",
+    "w600k_r50.onnx",
+    "2d106det.onnx",
+    "1k3d68.onnx",
+    "genderage.onnx",
+)
+# 官方 model-zoo Release；ZIP 的 SHA-256 也来自该 Release（2026-12-10 核对）。
+FACE_MODEL_URL = "https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip"
+FACE_MODEL_SHA256 = "80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f"
+
 # 锁定的权重精度：每个参数 4 位。精度不同，同一段文字得到的向量也不同，
 # 所以它和 EMBEDDING_DIM 一样属于"建库后不可更换"的部分；加载时会据此核对权重文件。
 EMBEDDING_WEIGHT_BITS = 4
@@ -100,7 +118,8 @@ MODELS: dict[str, ModelSpec] = {
         # 备选的高质量档：约 80 亿参数，4 位量化。权重仓库已确认存在，尚未下载和试跑。
         ModelSpec("Qwen3-VL-8B-Instruct-4bit", ModelKind.VLM, repo="mlx-community/Qwen3-VL-8B-Instruct-4bit"),
         ModelSpec("Qwen3-ASR-1.7B-5bit", ModelKind.ASR),
-        ModelSpec("insightface", ModelKind.FACES),
+        # buffalo_l 不是 Hugging Face 仓库：model_store.download 按 model-zoo Release 处理。
+        ModelSpec(FACE_MODEL_ID, ModelKind.FACES),
     )
 }
 

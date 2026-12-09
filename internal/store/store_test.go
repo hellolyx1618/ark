@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -260,6 +261,201 @@ func TestCountAndHasOriginPath(t *testing.T) {
 	}
 	if has, err := st.HasOriginPath(ctx, "/photos/b.jpg"); err != nil || has {
 		t.Errorf("/photos/b.jpg 没有入库，HasOriginPath = %v, %v", has, err)
+	}
+}
+
+func TestOpenMigratesOldPersonsTable(t *testing.T) {
+	path := testutil.DBPath(t)
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`CREATE TABLE persons (
+		id INTEGER PRIMARY KEY,
+		name TEXT,
+		face_count INTEGER DEFAULT 0
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("打开旧库：%v", err)
+	}
+	defer st.Close()
+	if _, err := st.AddPerson(context.Background(), "妈妈"); err != nil {
+		t.Fatalf("迁移后应能新增人物：%v", err)
+	}
+	people, err := st.ListPeople(context.Background())
+	if err != nil || len(people) != 1 || people[0].Name != "妈妈" {
+		t.Fatalf("迁移后人物列表不符：%+v, %v", people, err)
+	}
+}
+
+func TestPeopleManagement(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	axis := func() []float32 {
+		v := make([]float32, EmbeddingDim)
+		v[0] = 1
+		return v
+	}
+	add := func(path string, people ...string) int64 {
+		t.Helper()
+		id, err := st.AddItem(ctx, Item{SourceType: "photo", OriginPath: path, People: people}, axis())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	older := add("/photos/a.jpg", "妈妈")
+	newer := add("/photos/b.jpg", "妈妈", "爸爸")
+	third := add("/photos/c.jpg")
+
+	people, err := st.ListPeople(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(people) != 2 || people[0].Name != "妈妈" || people[0].Count != 2 ||
+		people[0].RepresentativeItemID != newer || people[0].RepresentativePath != "/photos/b.jpg" ||
+		people[1].Name != "爸爸" || people[1].Count != 1 {
+		t.Fatalf("人物列表不符：%+v", people)
+	}
+	mom, dad := people[0].ID, people[1].ID
+
+	got, err := st.QueryPeople(ctx, "妈妈")
+	if err != nil || !slices.Equal(idsOf(got), []int64{newer, older}) {
+		t.Fatalf("按人物查询不符：%v, %v", idsOf(got), err)
+	}
+
+	if err := st.RenamePerson(ctx, mom, "母亲"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = st.QueryPeople(ctx, "母亲")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("改名后查询不符：%v, %v", idsOf(got), err)
+	}
+	got, err = st.QueryPeople(ctx, "妈妈")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("旧名字不应再命中：%v, %v", idsOf(got), err)
+	}
+
+	passerby, err := st.AddPerson(ctx, "路人")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.IgnorePerson(ctx, passerby, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetItemPeople(ctx, third, []string{"路人", "母亲", "母亲"}); err != nil {
+		t.Fatal(err)
+	}
+	people, err = st.ListPeople(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(people) != 2 {
+		t.Fatalf("被忽略的人物不应出现在列表，实际 %+v", people)
+	}
+	items, err := st.itemsByIDs(ctx, []int64{third})
+	if err != nil || len(items) != 1 || len(items[0].People) != 1 || items[0].People[0] != "母亲" {
+		t.Fatalf("忽略的人物不应回填，实际 %+v, %v", items, err)
+	}
+
+	if err := st.MergePeople(ctx, []int64{dad}, mom); err != nil {
+		t.Fatal(err)
+	}
+	people, err = st.ListPeople(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(people) != 1 || people[0].ID != mom || people[0].Count != 3 {
+		t.Fatalf("合并后的人物列表不符：%+v", people)
+	}
+	got, err = st.QueryPeople(ctx, "母亲")
+	if err != nil || len(got) != 3 {
+		t.Fatalf("合并后应按新名字查到 3 条，实际 %v, %v", idsOf(got), err)
+	}
+}
+
+func TestFaceVectorsClusterIntoPeople(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	memoryVector := func() []float32 {
+		v := make([]float32, EmbeddingDim)
+		v[0] = 1
+		return v
+	}
+	faceVector := func(first float32) []float32 {
+		v := make([]float32, FaceEmbeddingDim)
+		v[0], v[1] = first, 1-first
+		return v
+	}
+	add := func(path string, first float32) int64 {
+		t.Helper()
+		id, err := st.AddItemWithFaces(ctx, Item{SourceType: "photo", OriginPath: path},
+			memoryVector(), []Face{{Embedding: faceVector(first), Box: [4]int{1, 2, 3, 4}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first, second, third := add("/photos/a.jpg", 1), add("/photos/b.jpg", 0.95), add("/photos/c.jpg", -1)
+
+	faces, err := st.ListFaceEmbeddings(ctx)
+	if err != nil || len(faces) != 3 {
+		t.Fatalf("应读出 3 张脸，实际 %+v, %v", faces, err)
+	}
+	if len(faces[0].Embedding) != FaceEmbeddingDim || faces[0].ItemID != first {
+		t.Fatalf("人脸向量或条目 ID 不符：%+v", faces[0])
+	}
+	assignments := []FaceAssignment{
+		{FaceID: faces[0].ID, ClusterID: 0},
+		{FaceID: faces[1].ID, ClusterID: 0},
+		{FaceID: faces[2].ID, ClusterID: 1},
+	}
+	if err := st.ApplyFaceClusters(ctx, assignments); err != nil {
+		t.Fatal(err)
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 2 {
+		t.Fatalf("应生成两个人，实际 %+v, %v", people, err)
+	}
+	if people[0].Count != 2 || people[1].Count != 1 {
+		t.Fatalf("人物照片数不符：%+v", people)
+	}
+	items, err := st.itemsByIDs(ctx, []int64{first, second, third})
+	if err != nil || len(items) != 3 || len(items[0].People) != 1 || len(items[2].People) != 1 ||
+		items[0].People[0] != items[1].People[0] || items[0].People[0] == items[2].People[0] {
+		t.Fatalf("人脸关联回填不符：%+v, %v", items, err)
+	}
+
+	// 改名后重新聚类仍复用同一人物，不会出现一个重复的新人物。
+	mom := people[0].ID
+	if err := st.RenamePerson(ctx, mom, "妈妈"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyFaceClusters(ctx, assignments); err != nil {
+		t.Fatal(err)
+	}
+	people, err = st.ListPeople(ctx)
+	if err != nil || len(people) != 2 {
+		t.Fatalf("重新聚类不应重复建人物：%+v, %v", people, err)
+	}
+	got, err := st.QueryPeople(ctx, "妈妈")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("改名后的簇应仍关联两张照片：%+v, %v", got, err)
 	}
 }
 

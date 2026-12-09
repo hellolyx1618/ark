@@ -1,6 +1,7 @@
 """HTTP 路由。接口契约见 docs/design.md §9。"""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from .. import schemas
 from ..core.model_manager import ModelManager
 from ..core.model_store import ModelNotDownloaded
 from ..core.queues import OfflineQueue, OnlineQueue, QueueStopped
+from ..workers.stations import FaceDetector
 
 
 def _not_implemented(what: str) -> HTTPException:
@@ -75,9 +77,16 @@ def build_routers(
         # 离线串行队列：抽帧去重 → 逐帧 VLM → 音轨转写。
         raise _not_implemented("视频加工")
 
-    @process.post("/cluster/faces")
-    async def cluster_faces() -> dict[str, Any]:
-        raise _not_implemented("人脸聚类")
+    @process.post("/cluster/faces", response_model=schemas.ClusterFacesResponse)
+    async def cluster_faces(req: schemas.ClusterFacesRequest) -> schemas.ClusterFacesResponse:
+        """把一组脸部向量聚类；不需要加载 insightface 模型，只做向量运算。"""
+        try:
+            clusters = await asyncio.to_thread(
+                FaceDetector.cluster_all, req.embeddings, req.threshold
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return schemas.ClusterFacesResponse(clusters=clusters)
 
     @model_routes.get("/models", response_model=list[schemas.ModelInfo])
     async def list_models() -> list[schemas.ModelInfo]:

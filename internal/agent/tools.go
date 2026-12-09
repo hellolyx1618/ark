@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"ark/internal/sidecar"
 	"ark/internal/store"
@@ -110,5 +111,9 @@ type QueryPeopleArgs struct {
 
 // QueryPeople 按人物查关联记忆。
 func (t *Tools) QueryPeople(ctx context.Context, raw json.RawMessage) ([]store.Item, error) {
-	return nil, ErrNotImplemented
+	var args QueryPeopleArgs
+	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.Name) == "" {
+		return nil, ErrInvalidArgs
+	}
+	return t.store.QueryPeople(ctx, strings.TrimSpace(args.Name))
 }

@@ -69,32 +69,37 @@ func (sh *Shell) refreshMemories() {
 	}()
 }
 
-// loadMemoryThumbs 在后台读取并解码照片；解码结果通过 c.Post 回主线程缓存。
+// loadMemoryThumbs 在后台读取并解码时间轴里的照片。
 func (sh *Shell) loadMemoryThumbs() {
-	c := ui.Current()
 	for _, item := range sh.MemoryItems.Peek() {
-		path := item.OriginPath
-		if path == "" || sh.photoThumbs[path] != nil || sh.thumbLoading[path] {
-			continue
-		}
-		sh.thumbLoading[path] = true
-		go func(path string) {
-			sh.thumbSem <- struct{}{}
-			data, err := os.ReadFile(path)
-			var bitmap *ui.Bitmap
-			if err == nil {
-				bitmap, err = ui.DecodeBitmap(data)
-			}
-			<-sh.thumbSem
-			c.Post(func() {
-				delete(sh.thumbLoading, path)
-				if err == nil && bitmap != nil {
-					sh.photoThumbs[path] = bitmap
-					sh.ThumbVersion.Update(func(v int) int { return v + 1 })
-				}
-			})
-		}(path)
+		sh.loadThumb(item.OriginPath)
 	}
+}
+
+// loadThumb 在后台读取并解码一张照片；解码结果通过 c.Post 回主线程缓存。
+// 已在缓存、正在加载或没有路径时直接返回。
+func (sh *Shell) loadThumb(path string) {
+	if path == "" || sh.photoThumbs[path] != nil || sh.thumbLoading[path] {
+		return
+	}
+	sh.thumbLoading[path] = true
+	c := ui.Current()
+	go func() {
+		sh.thumbSem <- struct{}{}
+		data, err := os.ReadFile(path)
+		var bitmap *ui.Bitmap
+		if err == nil {
+			bitmap, err = ui.DecodeBitmap(data)
+		}
+		<-sh.thumbSem
+		c.Post(func() {
+			delete(sh.thumbLoading, path)
+			if err == nil && bitmap != nil {
+				sh.photoThumbs[path] = bitmap
+				sh.ThumbVersion.Update(func(v int) int { return v + 1 })
+			}
+		})
+	}()
 }
 
 // memoryThumb 返回已加载的真实缩略图；没有路径、还没加载完或读取失败时用色块占位。

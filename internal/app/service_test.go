@@ -53,6 +53,23 @@ func TestImportPathsStoresEachPhotoOnce(t *testing.T) {
 	}
 }
 
+func TestImportPathsClustersFacesAfterBatch(t *testing.T) {
+	face := sidecar.Face{Box: [4]int{1, 2, 3, 4}, Embedding: sidecartest.FaceVector(1)}
+	fake := &sidecartest.Fake{Caption: "合影", Faces: []sidecar.Face{face}, Clusters: []int{0, 0}}
+	svc, st := newService(t, fake)
+	if err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/b.jpg"}, nil); err != nil {
+		t.Fatalf("ImportPaths: %v", err)
+	}
+	people, err := st.ListPeople(context.Background())
+	if err != nil || len(people) != 1 || people[0].Count != 2 {
+		t.Fatalf("两张照片的人脸应聚成一个人物：%+v, %v", people, err)
+	}
+	calls := fake.ClusterCalls()
+	if len(calls) != 1 || len(calls[0]) != 2 {
+		t.Fatalf("导入一批后应聚类一次，实际 %d 次：%+v", len(calls), calls)
+	}
+}
+
 func TestImportPathsReportsWhyAFileFailed(t *testing.T) {
 	// 一张照片失败不影响后面的照片；失败原因原样交给调用方显示。
 	svc, _ := newService(t, &sidecartest.Fake{PhotoStatus: http.StatusUnprocessableEntity})

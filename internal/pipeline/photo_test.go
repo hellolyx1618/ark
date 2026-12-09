@@ -63,6 +63,24 @@ func TestProcessPhotoStoresOneMemory(t *testing.T) {
 	}
 }
 
+func TestProcessPhotoStoresFaceEmbeddings(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	face := sidecar.Face{Box: [4]int{1, 2, 3, 4}, Embedding: sidecartest.FaceVector(1)}
+	fake := &sidecartest.Fake{Caption: "合影", Faces: []sidecar.Face{face}}
+	added, err := pipeline.ProcessPhoto(ctx, st, fake.Start(t), pipeline.Photo{Path: "/photos/faces.jpg"})
+	if err != nil {
+		t.Fatalf("ProcessPhoto: %v", err)
+	}
+	faces, err := st.ListFaceEmbeddings(ctx)
+	if err != nil || len(faces) != 1 || faces[0].ItemID != added.ID {
+		t.Fatalf("应保存 1 张人脸并关联新记忆：%+v, %v", faces, err)
+	}
+	if len(faces[0].Embedding) != sidecar.FaceEmbeddingDim || faces[0].Embedding[1] != 1 {
+		t.Fatalf("人脸向量不符：%+v", faces[0])
+	}
+}
+
 func TestProcessPhotoKeepsShootingInfo(t *testing.T) {
 	ctx := context.Background()
 	st := newStore(t)

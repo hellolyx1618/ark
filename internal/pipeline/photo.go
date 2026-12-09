@@ -76,7 +76,11 @@ func ProcessPhoto(ctx context.Context, st *store.Store, client *sidecar.Client, 
 		OCRText:      result.OCRText,
 		CaptionModel: result.CaptionModel,
 	}
-	id, err := st.AddItem(ctx, item, vectors[0])
+	faces := make([]store.Face, 0, len(result.Faces))
+	for _, face := range result.Faces {
+		faces = append(faces, store.Face{Embedding: face.Embedding, Box: face.Box})
+	}
+	id, err := st.AddItemWithFaces(ctx, item, vectors[0], faces)
 	if err != nil {
 		return store.Item{}, fmt.Errorf("ark/pipeline: 写入记忆：%w", err)
 	}

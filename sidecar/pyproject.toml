@@ -11,8 +11,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# 重型依赖按工位分组。embedding 与 vlm 两组的版本下限已对照 PyPI 核实（2026-12-10）；
-# faces 组仍是暂定值，接入人脸识别时再核实。
+# 重型依赖按工位分组。版本已对照 PyPI 核实（2026-12-10）。
+# insightface 库代码是 MIT；随库下载的预训练权重仅限非商业研究，商用需单独授权。
 embedding = [
   "mlx>=0.32.5",        # Apple Silicon 上的模型运行时
   "mlx-lm>=0.32.2",     # 加载 Qwen3-Embedding-0.6B-4bit-DWQ 的权重（普通的 Qwen3 结构）
@@ -22,9 +22,8 @@ vlm = [
   "mlx-vlm>=0.8.4",     # 运行 Qwen3-VL-4B-Instruct-4bit，看图说话
 ]
 faces = [
-  "insightface>=0.7",   # 人脸识别 / 聚类
-  "onnxruntime>=1.18",  # insightface 的推理后端
-  # TODO(M1): 核实 Qwen3-ASR-1.7B 的 MLX 运行时包名后再加入，不凭记忆填写。
+  "insightface==2.1",    # 人脸识别 / 聚类；2.x 已改为纯 ONNX Runtime 后端
+  "onnxruntime==1.32.0", # CPU 推理后端；与 insightface 基础包自带的版本锁一致
 ]
 dev = [
   "pytest>=8",

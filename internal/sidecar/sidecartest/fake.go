@@ -1,6 +1,6 @@
 // Package sidecartest 提供本地模型服务的替身，供上层包的测试使用。
 //
-// 替身只实现 /health、/process/photo 与 /embed 三个接口，不依赖 Python、MLX 或模型文件：
+// 替身实现 /health、/process/photo、/embed 与 /cluster/faces，不依赖 Python、MLX 或模型文件：
 // 它为任何照片返回同一段描述，为任何文本返回同一个向量。
 package sidecartest
 
@@ -22,21 +22,25 @@ import (
 //	Started 不为 nil 时，每开始加工一张照片就往里发送它的路径。
 //	Release 不为 nil 时，加工会停下来等它放行，用来观察"正在处理"的中间状态。
 type Fake struct {
-	Caption      string     // 加工成功时返回的画面描述
-	OCRText      string     // 加工成功时返回的照片内文字
-	TakenAt      *time.Time // 加工成功时返回的拍摄时间
-	Latitude     *float64   // 加工成功时返回的 GPS 纬度
-	Longitude    *float64   // 加工成功时返回的 GPS 经度
-	PhotoStatus  int
-	EmbedStatus  int
-	EmbedVector  []float32       // /embed 返回的向量；nil 时使用 Vector(3)
-	HealthStatus int             // 0 表示服务正常；其他状态码表示服务不可用
-	Started      chan<- string   // 每开始加工一张照片时发送它的路径
-	Checked      chan<- struct{} // 每次被探测是否在运行（/health）时发送一个空值
-	Release      <-chan struct{} // 加工会停下来等它放行，用来观察"正在处理"的中间状态
+	Caption       string     // 加工成功时返回的画面描述
+	OCRText       string     // 加工成功时返回的照片内文字
+	TakenAt       *time.Time // 加工成功时返回的拍摄时间
+	Latitude      *float64   // 加工成功时返回的 GPS 纬度
+	Longitude     *float64   // 加工成功时返回的 GPS 经度
+	PhotoStatus   int
+	EmbedStatus   int
+	EmbedVector   []float32       // /embed 返回的向量；nil 时使用 Vector(3)
+	Faces         []sidecar.Face  // /process/photo 返回的人脸；nil 表示没有检测到人
+	ClusterStatus int             // /cluster/faces 的状态码；0 表示成功
+	Clusters      []int           // /cluster/faces 返回的簇编号；nil 时所有脸归到第 0 簇
+	HealthStatus  int             // 0 表示服务正常；其他状态码表示服务不可用
+	Started       chan<- string   // 每开始加工一张照片时发送它的路径
+	Checked       chan<- struct{} // 每次被探测是否在运行（/health）时发送一个空值
+	Release       <-chan struct{} // 加工会停下来等它放行，用来观察"正在处理"的中间状态
 
-	mu       sync.Mutex
-	embedded []Call
+	mu           sync.Mutex
+	embedded     []Call
+	clusterCalls [][][]float32
 }
 
 // Call 是替身收到的一次向量化请求。
@@ -50,6 +54,20 @@ func Vector(i int) []float32 {
 	v := make([]float32, store.EmbeddingDim)
 	v[i] = 1
 	return v
+}
+
+// FaceVector 返回第 i 维为 1、其余为 0 的人脸向量。
+func FaceVector(i int) []float32 {
+	v := make([]float32, sidecar.FaceEmbeddingDim)
+	v[i] = 1
+	return v
+}
+
+// ClusterCalls 返回到目前为止收到的聚类请求。
+func (f *Fake) ClusterCalls() [][][]float32 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][][]float32(nil), f.clusterCalls...)
 }
 
 // Start 启动替身，并返回指向它的客户端。测试结束时替身自动关闭。
@@ -97,8 +115,26 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(sidecar.ProcessPhotoResult{
 			Caption: f.Caption, OCRText: f.OCRText, CaptionModel: "Qwen3-VL-4B-Instruct-4bit",
-			TakenAt: f.TakenAt, Latitude: f.Latitude, Longitude: f.Longitude,
+			TakenAt: f.TakenAt, Latitude: f.Latitude, Longitude: f.Longitude, Faces: f.Faces,
 		})
+	case "/cluster/faces":
+		var req sidecar.ClusterFacesRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, `{"detail":"请求体应为 {embeddings}"}`, http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.clusterCalls = append(f.clusterCalls, req.Embeddings)
+		f.mu.Unlock()
+		if f.ClusterStatus != 0 {
+			http.Error(w, `{"detail":"说明"}`, f.ClusterStatus)
+			return
+		}
+		clusters := f.Clusters
+		if clusters == nil {
+			clusters = make([]int, len(req.Embeddings))
+		}
+		_ = json.NewEncoder(w).Encode(sidecar.ClusterFacesResponse{Clusters: clusters})
 	case "/embed":
 		var call Call
 		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {

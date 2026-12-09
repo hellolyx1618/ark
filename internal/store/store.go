@@ -2,9 +2,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,10 @@ const EmbeddingDim = 1024
 // MaxRelevantDistance 是语义检索可接受的最大 L2 距离，按锁定模型的真实向量标定：
 // 有效问句约 0.97~1.06，问候和无关问句约 1.16~1.25。
 const MaxRelevantDistance = 1.10
+
+// FaceEmbeddingDim 是锁定的 ArcFace 向量维度（insightface buffalo_l）。
+// 人脸模型一旦建库不可更换：维度变化意味着全库重新提取人脸向量。
+const FaceEmbeddingDim = 512
 
 // ErrNotImplemented 表示该方法在当前骨架阶段尚未实现。
 var ErrNotImplemented = errors.New("ark/store: 尚未实现（当前为框架骨架）")
@@ -62,7 +68,42 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("ark/store: 应用 schema：%w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("ark/store: 迁移数据库：%w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate 给旧版本建库补上后来新增的列。CREATE TABLE IF NOT EXISTS 只建新表，
+// 不会修改已经存在的 persons 表，所以人物页的 ignored 等字段必须单独迁移。
+func migrate(db *sql.DB) error {
+	for _, col := range []struct{ name, alter string }{
+		{"ignored", "ALTER TABLE persons ADD COLUMN ignored INTEGER DEFAULT 0"},
+		{"created_at", "ALTER TABLE persons ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"},
+		{"updated_at", "ALTER TABLE persons ADD COLUMN updated_at TIMESTAMP"},
+	} {
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('persons') WHERE name=?", col.name).Scan(&count); err != nil {
+			return fmt.Errorf("检查列 %s：%w", col.name, err)
+		}
+		if count > 0 {
+			continue
+		}
+		if _, err := db.Exec(col.alter); err != nil {
+			return fmt.Errorf("新增列 %s：%w", col.name, err)
+		}
+	}
+	var fromFaces int
+	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('memory_item_people') WHERE name='from_faces'").Scan(&fromFaces); err != nil {
+		return fmt.Errorf("检查列 from_faces：%w", err)
+	}
+	if fromFaces == 0 {
+		if _, err := db.Exec("ALTER TABLE memory_item_people ADD COLUMN from_faces INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("新增列 from_faces：%w", err)
+		}
+	}
+	return nil
 }
 
 // Close 关闭连接。
@@ -70,12 +111,23 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // AddItem 写入一条记忆及其向量，返回新条目的 ID。向量维度必须等于 EmbeddingDim。
 func (s *Store) AddItem(ctx context.Context, item Item, vector []float32) (int64, error) {
+	return s.AddItemWithFaces(ctx, item, vector, nil)
+}
+
+// AddItemWithFaces 与 AddItem 相同，同时保存这张照片里检测到的人脸向量。
+// 人脸也要么和记忆一起写成功，要么一起失败，不留下半条记录。
+func (s *Store) AddItemWithFaces(ctx context.Context, item Item, vector []float32, faces []Face) (int64, error) {
 	if len(vector) != EmbeddingDim {
 		return 0, ErrBadVector
 	}
 	for _, v := range vector {
 		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
 			return 0, errors.New("ark/store: 向量含有无效数值")
+		}
+	}
+	for _, face := range faces {
+		if _, err := faceBlob(face.Embedding); err != nil {
+			return 0, err
 		}
 	}
 	tags, err := json.Marshal(item.Tags)
@@ -104,6 +156,12 @@ func (s *Store) AddItem(ctx context.Context, item Item, vector []float32) (int64
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO memory_vec(item_id, embedding) VALUES (?, ?)", id, vecText(vector)); err != nil {
 		return 0, fmt.Errorf("ark/store: 写入向量：%w", err)
+	}
+	if err := setItemPeopleTx(ctx, tx, id, item.People); err != nil {
+		return 0, err
+	}
+	if err := insertFacesTx(ctx, tx, id, faces); err != nil {
+		return 0, err
 	}
 	return id, tx.Commit()
 }
@@ -183,6 +241,35 @@ type Item struct {
 	CaptionModel string     `json:"captionModel,omitempty"`
 }
 
+// Person 是人物页展示的一位人物。
+type Person struct {
+	ID                   int64  `json:"id"`
+	Name                 string `json:"name"`
+	Count                int64  `json:"count"`
+	RepresentativeItemID int64  `json:"representativeItemId"`
+	RepresentativePath   string `json:"representativePath"`
+	Ignored              bool   `json:"ignored,omitempty"`
+}
+
+// Face 是一张照片里检测到的人脸，保存向量与原始检测框。
+type Face struct {
+	Embedding []float32
+	Box       [4]int // x, y, w, h
+}
+
+// FaceEmbedding 是聚类时从库里读出的人脸向量及其 ID。
+type FaceEmbedding struct {
+	ID        int64
+	ItemID    int64
+	Embedding []float32
+}
+
+// FaceAssignment 是聚类结果：第 ID 张脸属于第 ClusterID 个簇。
+type FaceAssignment struct {
+	FaceID    int64
+	ClusterID int64
+}
+
 // Place 是一个去重后的地点及其记忆数量。
 type Place struct {
 	PlaceName string  `json:"placeName"`
@@ -201,9 +288,41 @@ func (s *Store) QueryPlaces(ctx context.Context, minLat, minLng, maxLat, maxLng 
 	return nil, ErrNotImplemented
 }
 
-// QueryPeople 返回与指定人物关联的记忆条目。
+// QueryPeople 返回与指定人物关联的记忆条目，按时间倒序。
 func (s *Store) QueryPeople(ctx context.Context, person string) ([]Item, error) {
-	return nil, ErrNotImplemented
+	rows, err := s.db.QueryContext(ctx, `SELECT mi.id FROM memory_items mi
+		JOIN memory_item_people mp ON mp.item_id = mi.id
+		JOIN persons p ON p.id = mp.person_id
+		WHERE p.name = ? AND p.ignored = 0
+		ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC`, person)
+	if err != nil {
+		return nil, fmt.Errorf("ark/store: 按人物查询：%w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	items, err := s.itemsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(items, func(a, b Item) int {
+		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
+	})
+	return items, nil
 }
 
 // Count 返回记忆条目总数。
@@ -327,7 +446,7 @@ func (s *Store) peopleFor(ctx context.Context, ids []int64) (map[int64][]string,
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT mp.item_id, p.name FROM memory_item_people mp
 		JOIN persons p ON p.id = mp.person_id
-		WHERE mp.item_id IN (`+ph+`) ORDER BY mp.item_id, p.id`, args...)
+		WHERE mp.item_id IN (`+ph+`) AND p.ignored = 0 ORDER BY mp.item_id, p.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 读取人物：%w", err)
 	}
@@ -344,6 +463,399 @@ func (s *Store) peopleFor(ctx context.Context, ids []int64) (map[int64][]string,
 		}
 	}
 	return out, rows.Err()
+}
+
+// ListPeople 返回人物页可见的人物，按关联记忆数倒序。被忽略的人物不返回。
+func (s *Store) ListPeople(ctx context.Context) ([]Person, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.name, COUNT(mp.item_id),
+		COALESCE((SELECT mi.id FROM memory_item_people m2
+			JOIN memory_items mi ON mi.id = m2.item_id
+			WHERE m2.person_id = p.id
+			ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC LIMIT 1), 0),
+		COALESCE((SELECT mi.origin_path FROM memory_item_people m2
+			JOIN memory_items mi ON mi.id = m2.item_id
+			WHERE m2.person_id = p.id
+			ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC LIMIT 1), '')
+		FROM persons p
+		LEFT JOIN memory_item_people mp ON mp.person_id = p.id
+		WHERE p.ignored = 0
+		GROUP BY p.id
+		ORDER BY COUNT(mp.item_id) DESC, p.id`)
+	if err != nil {
+		return nil, fmt.Errorf("ark/store: 列出人物：%w", err)
+	}
+	defer rows.Close()
+	var out []Person
+	for rows.Next() {
+		var p Person
+		var repID sql.NullInt64
+		var repPath sql.NullString
+		if err := rows.Scan(&p.ID, &p.Name, &p.Count, &repID, &repPath); err != nil {
+			return nil, err
+		}
+		p.RepresentativeItemID, p.RepresentativePath = repID.Int64, repPath.String
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// AddPerson 手动创建一位人物。
+func (s *Store) AddPerson(ctx context.Context, name string) (int64, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0, errors.New("ark/store: 人物名称不能为空")
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO persons(name, face_count, ignored, created_at, updated_at)
+		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
+	if err != nil {
+		return 0, fmt.Errorf("ark/store: 新增人物：%w", err)
+	}
+	return res.LastInsertId()
+}
+
+// RenamePerson 修改人物名称。
+func (s *Store) RenamePerson(ctx context.Context, id int64, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("ark/store: 人物名称不能为空")
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE persons SET name=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND ignored=0", name, id)
+	if err != nil {
+		return fmt.Errorf("ark/store: 改名人物：%w", err)
+	}
+	return requireRows(res, "人物不存在或已被忽略")
+}
+
+// IgnorePerson 忽略或恢复一位人物。忽略后不再出现在人物页与记忆的人物字段里。
+func (s *Store) IgnorePerson(ctx context.Context, id int64, ignored bool) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE persons SET ignored=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", boolArg(ignored), id)
+	if err != nil {
+		return fmt.Errorf("ark/store: 忽略人物：%w", err)
+	}
+	return requireRows(res, "人物不存在")
+}
+
+// MergePeople 把若干人物合并到目标人物，去重后删除源人物。
+func (s *Store) MergePeople(ctx context.Context, fromIDs []int64, toID int64) error {
+	if toID <= 0 {
+		return errors.New("ark/store: 合并目标人物无效")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, from := range fromIDs {
+		if from == toID || from <= 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO memory_item_people(item_id, person_id, from_faces)
+			SELECT item_id, ?, from_faces FROM memory_item_people WHERE person_id=?`, toID, from); err != nil {
+			return fmt.Errorf("ark/store: 合并人物关联：%w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE faces SET person_id=? WHERE person_id=?", toID, from); err != nil {
+			return fmt.Errorf("ark/store: 合并人脸：%w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE person_clusters SET person_id=? WHERE person_id=?", toID, from); err != nil {
+			return fmt.Errorf("ark/store: 合并人物簇：%w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM memory_item_people WHERE person_id=?", from); err != nil {
+			return fmt.Errorf("ark/store: 删除源人物关联：%w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM persons WHERE id=?", from); err != nil {
+			return fmt.Errorf("ark/store: 删除源人物：%w", err)
+		}
+	}
+	if err := rebuildFacePeopleTx(ctx, tx, nil); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE persons SET face_count=(SELECT COUNT(*) FROM faces WHERE person_id=persons.id),
+		updated_at=CURRENT_TIMESTAMP`); err != nil {
+		return fmt.Errorf("ark/store: 更新人物计数：%w", err)
+	}
+	return tx.Commit()
+}
+
+// SetItemPeople 替换一条记忆关联的人物；名字不存在时自动创建，空名字忽略。
+func (s *Store) SetItemPeople(ctx context.Context, itemID int64, names []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := setItemPeopleTx(ctx, tx, itemID, names); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// setItemPeopleTx 在事务内替换记忆的人物关联。
+func setItemPeopleTx(ctx context.Context, tx *sql.Tx, itemID int64, names []string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM memory_item_people WHERE item_id=?", itemID); err != nil {
+		return fmt.Errorf("ark/store: 清除人物关联：%w", err)
+	}
+	seen := map[string]bool{}
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		personID, err := ensurePersonTx(ctx, tx, name)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO memory_item_people(item_id, person_id, from_faces) VALUES (?, ?, 0)", itemID, personID); err != nil {
+			return fmt.Errorf("ark/store: 关联人物：%w", err)
+		}
+	}
+	return nil
+}
+
+// insertFacesTx 在事务里保存一张照片的人脸向量与检测框。
+func insertFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []Face) error {
+	for _, face := range faces {
+		blob, err := faceBlob(face.Embedding)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO faces(item_id, embedding, box_x, box_y, box_w, box_h)
+			VALUES (?, ?, ?, ?, ?, ?)`, itemID, blob, face.Box[0], face.Box[1], face.Box[2], face.Box[3]); err != nil {
+			return fmt.Errorf("ark/store: 写入人脸：%w", err)
+		}
+	}
+	return nil
+}
+
+// ListFaceEmbeddings 返回全库人脸向量，顺序稳定（按 ID 升序），供聚类使用。
+func (s *Store) ListFaceEmbeddings(ctx context.Context) ([]FaceEmbedding, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, item_id, embedding FROM faces ORDER BY id")
+	if err != nil {
+		return nil, fmt.Errorf("ark/store: 读取人脸向量：%w", err)
+	}
+	defer rows.Close()
+	var out []FaceEmbedding
+	for rows.Next() {
+		var face FaceEmbedding
+		var blob []byte
+		if err := rows.Scan(&face.ID, &face.ItemID, &blob); err != nil {
+			return nil, err
+		}
+		vector, err := decodeFaceBlob(blob)
+		if err != nil {
+			return nil, err
+		}
+		face.Embedding = vector
+		out = append(out, face)
+	}
+	return out, rows.Err()
+}
+
+// ApplyFaceClusters 用聚类结果回填人物：每个簇复用已有的人物，新簇自动生成"人物 X"。
+// 人名、忽略状态与合并后的簇映射都会被保留。
+func (s *Store) ApplyFaceClusters(ctx context.Context, assignments []FaceAssignment) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	people := map[string]int64{}
+	for _, assignment := range assignments {
+		key := strconv.FormatInt(assignment.ClusterID, 10)
+		personID, ok := people[key]
+		if !ok {
+			personID, err = ensureClusterPersonTx(ctx, tx, key)
+			if err != nil {
+				return err
+			}
+			people[key] = personID
+		}
+		res, err := tx.ExecContext(ctx, "UPDATE faces SET person_id=? WHERE id=?", personID, assignment.FaceID)
+		if err != nil {
+			return fmt.Errorf("ark/store: 回填人脸人物：%w", err)
+		}
+		if err := requireRows(res, "人脸不存在"); err != nil {
+			return err
+		}
+	}
+	if err := rebuildFacePeopleTx(ctx, tx, nil); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE persons SET face_count=(SELECT COUNT(*) FROM faces WHERE person_id=persons.id),
+		updated_at=CURRENT_TIMESTAMP`); err != nil {
+		return fmt.Errorf("ark/store: 更新人物计数：%w", err)
+	}
+	return tx.Commit()
+}
+
+// ensureClusterPersonTx 返回簇对应的人物 ID；映射不存在时创建默认名字的新人物。
+func ensureClusterPersonTx(ctx context.Context, tx *sql.Tx, key string) (int64, error) {
+	var personID int64
+	err := tx.QueryRowContext(ctx, "SELECT person_id FROM person_clusters WHERE cluster_key=?", key).Scan(&personID)
+	if err == nil {
+		return personID, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("ark/store: 查找人物簇：%w", err)
+	}
+	name, err := nextAutoPersonNameTx(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO persons(name, face_count, ignored, created_at, updated_at)
+		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
+	if err != nil {
+		return 0, fmt.Errorf("ark/store: 创建自动人物：%w", err)
+	}
+	personID, err = res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO person_clusters(cluster_key, person_id) VALUES (?, ?)", key, personID); err != nil {
+		return 0, fmt.Errorf("ark/store: 保存人物簇：%w", err)
+	}
+	return personID, nil
+}
+
+// nextAutoPersonNameTx 取一个还没有被占用的"人物 X"名字。
+func nextAutoPersonNameTx(ctx context.Context, tx *sql.Tx) (string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM persons WHERE name LIKE '人物 %'")
+	if err != nil {
+		return "", fmt.Errorf("ark/store: 查询人物名字：%w", err)
+	}
+	used := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return "", err
+		}
+		used[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	for _, c := range "ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
+		name := "人物 " + string(c)
+		if !used[name] {
+			return name, nil
+		}
+	}
+	for i := 1; ; i++ {
+		name := "人物 " + strconv.Itoa(i)
+		if !used[name] {
+			return name, nil
+		}
+	}
+}
+
+// rebuildFacePeopleTx 从人脸的 person_id 重建自动关联；人工关联不被动。
+// itemIDs 为空时重建全库。
+func rebuildFacePeopleTx(ctx context.Context, tx *sql.Tx, itemIDs []int64) error {
+	query := "SELECT DISTINCT f.item_id, f.person_id FROM faces f WHERE f.person_id IS NOT NULL"
+	args := make([]any, 0, len(itemIDs))
+	if len(itemIDs) > 0 {
+		query += " AND f.item_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + ")"
+		for _, id := range itemIDs {
+			args = append(args, id)
+		}
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("ark/store: 查询人脸关联：%w", err)
+	}
+	type pair struct{ itemID, personID int64 }
+	var pairs []pair
+	for rows.Next() {
+		var p pair
+		if err := rows.Scan(&p.itemID, &p.personID); err != nil {
+			rows.Close()
+			return err
+		}
+		pairs = append(pairs, p)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	del := "DELETE FROM memory_item_people WHERE from_faces=1"
+	if len(itemIDs) > 0 {
+		del += " AND item_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + ")"
+	}
+	if _, err := tx.ExecContext(ctx, del, args...); err != nil {
+		return fmt.Errorf("ark/store: 清除自动人物关联：%w", err)
+	}
+	for _, p := range pairs {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO memory_item_people(item_id, person_id, from_faces)
+			VALUES (?, ?, 1)`, p.itemID, p.personID); err != nil {
+			return fmt.Errorf("ark/store: 关联人脸人物：%w", err)
+		}
+	}
+	return nil
+}
+
+// faceBlob 把人脸向量编码成小端 float32 序列。
+func faceBlob(vector []float32) ([]byte, error) {
+	if len(vector) != FaceEmbeddingDim {
+		return nil, fmt.Errorf("ark/store: 人脸向量应为 %d 维，实际 %d 维", FaceEmbeddingDim, len(vector))
+	}
+	for _, v := range vector {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return nil, errors.New("ark/store: 人脸向量含有无效数值")
+		}
+	}
+	var buf bytes.Buffer
+	if err := binary.Write(&buf, binary.LittleEndian, vector); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// decodeFaceBlob 读取小端 float32 序列；维度不对的库不被静默接受。
+func decodeFaceBlob(blob []byte) ([]float32, error) {
+	if len(blob) != FaceEmbeddingDim*4 {
+		return nil, fmt.Errorf("ark/store: 人脸向量长度应为 %d 字节，实际 %d", FaceEmbeddingDim*4, len(blob))
+	}
+	vector := make([]float32, FaceEmbeddingDim)
+	if err := binary.Read(bytes.NewReader(blob), binary.LittleEndian, &vector); err != nil {
+		return nil, err
+	}
+	return vector, nil
+}
+
+// ensurePersonTx 返回名字对应的人物 ID，必要时创建。
+func ensurePersonTx(ctx context.Context, tx *sql.Tx, name string) (int64, error) {
+	var id int64
+	err := tx.QueryRowContext(ctx, "SELECT id FROM persons WHERE name=? LIMIT 1", name).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("ark/store: 查找人物：%w", err)
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO persons(name, face_count, ignored, created_at, updated_at)
+		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
+	if err != nil {
+		return 0, fmt.Errorf("ark/store: 创建人物：%w", err)
+	}
+	return res.LastInsertId()
+}
+
+func requireRows(res sql.Result, msg string) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New("ark/store: " + msg)
+	}
+	return nil
+}
+
+func boolArg(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // vecText 把向量编码成 sqlite-vec 接受的 JSON 数组文本。

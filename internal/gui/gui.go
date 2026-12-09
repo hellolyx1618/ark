@@ -127,6 +127,16 @@ type Shell struct {
 	MemoryQuery  *ui.Signal[string]
 	ThumbVersion *ui.Signal[int] // 照片缩略图加载完成后递增，触发时间轴重画
 
+	// 人物页状态。人物列表来自后台读取；编辑/合并等临时状态写信号，由视图分支显示。
+	People           *ui.Signal[[]personItem]
+	PeopleQuery      *ui.Signal[string]
+	PeopleEditing    *ui.Signal[int64] // 正在改名的人物 ID，0 表示没有
+	PeopleDraft      *ui.Signal[string]
+	PeopleMerging    *ui.Signal[bool]
+	PeopleSelected   *ui.Signal[[]int64]
+	PeopleClustering *ui.Signal[bool]
+	PeopleError      *ui.Signal[string]
+
 	// 导入页与侧栏状态。Sidecar 表示本地模型服务在运行；服务由用户在终端启动，应用不会自动拉起。
 	Sidecar     *ui.Signal[bool]
 	Memories    *ui.Signal[int64]        // 记忆库里的条目数
@@ -160,27 +170,35 @@ func New(svc *app.Service) *Shell {
 		memories = svc.MemoryCount()
 	}
 	sh := &Shell{
-		Page:         ui.NewSignal("chat"),
-		Conv:         ui.NewSignal(1),
-		Draft:        ui.NewSignal(""),
-		Streaming:    ui.NewSignal(false),
-		md:           markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
-		nextConv:     100,
-		Svc:          svc,
-		MemoryItems:  ui.NewSignalFunc([]memoryItem(nil), sameMemoryItems),
-		MemoryView:   ui.NewSignal("timeline"),
-		MemoryYear:   ui.NewSignal("全部"),
-		MemoryPlace:  ui.NewSignal("全部"),
-		MemoryPerson: ui.NewSignal("全部"),
-		MemoryType:   ui.NewSignal("全部"),
-		MemoryQuery:  ui.NewSignal(""),
-		ThumbVersion: ui.NewSignal(0),
-		Sidecar:      ui.NewSignal(false),
-		Memories:     ui.NewSignal(memories),
-		Imports:      ui.NewSignalFunc([]ImportItem(nil), nil),
-		Importing:    ui.NewSignal(false),
-		ImportError:  ui.NewSignal(""),
-		PickPhotos:   pickPhotos,
+		Page:             ui.NewSignal("chat"),
+		Conv:             ui.NewSignal(1),
+		Draft:            ui.NewSignal(""),
+		Streaming:        ui.NewSignal(false),
+		md:               markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
+		nextConv:         100,
+		Svc:              svc,
+		MemoryItems:      ui.NewSignalFunc([]memoryItem(nil), sameMemoryItems),
+		MemoryView:       ui.NewSignal("timeline"),
+		MemoryYear:       ui.NewSignal("全部"),
+		MemoryPlace:      ui.NewSignal("全部"),
+		MemoryPerson:     ui.NewSignal("全部"),
+		MemoryType:       ui.NewSignal("全部"),
+		MemoryQuery:      ui.NewSignal(""),
+		ThumbVersion:     ui.NewSignal(0),
+		People:           ui.NewSignalFunc([]personItem(nil), samePeople),
+		PeopleQuery:      ui.NewSignal(""),
+		PeopleEditing:    ui.NewSignal(int64(0)),
+		PeopleDraft:      ui.NewSignal(""),
+		PeopleMerging:    ui.NewSignal(false),
+		PeopleSelected:   ui.NewSignalFunc([]int64(nil), sameIDs),
+		PeopleClustering: ui.NewSignal(false),
+		PeopleError:      ui.NewSignal(""),
+		Sidecar:          ui.NewSignal(false),
+		Memories:         ui.NewSignal(memories),
+		Imports:          ui.NewSignalFunc([]ImportItem(nil), nil),
+		Importing:        ui.NewSignal(false),
+		ImportError:      ui.NewSignal(""),
+		PickPhotos:       pickPhotos,
 	}
 	sh.photoThumbs = map[string]*ui.Bitmap{}
 	sh.thumbLoading = map[string]bool{}
@@ -254,6 +272,8 @@ func root(sh *Shell) {
 					importPage(sh)
 				case "memories":
 					memoryPage(sh)
+				case "people":
+					peoplePage(sh)
 				default:
 					placeholder(sh)
 				}
@@ -291,6 +311,9 @@ func sidebar(sh *Shell) {
 				case "memories":
 					// 每次进入记忆页都重新读库，导入后回到这里也能看到最新内容。
 					sh.refreshMemories()
+				case "people":
+					// 人物可能被改名、合并或忽略，进入时重新读库。
+					sh.refreshPeople()
 				}
 			}).Children(func() {
 				// 圆点始终占位，未选中时透明，这样各项文字左对齐。

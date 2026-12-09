@@ -5,8 +5,9 @@
 当前状态：**M1 进行中**。最小链路已跑通：在应用的“导入”页选择照片，本地的看图模型写出画面描述，
 Go 侧把描述变成向量、与照片一起写入 SQLite，之后用问句就能检索到这条记忆。
 对话页已经能按问句检索已导入的照片，但还没有接入云端对话模型，回复就是检索到的原始记忆。
-记忆页的时间轴已经按拍摄时间分组显示真实记忆；地图、人物、设置三页仍是占位。
-视频转写、人脸与文字识别、对话模型接入和进程守护尚未实现，相关方法仍返回"尚未实现"。
+记忆页的时间轴已经按拍摄时间分组显示真实记忆；人物页支持手动添加、改名、合并、忽略，点击人物可进入该人物的记忆时间轴。
+导入照片时会用 insightface 检测人脸并保存 512 维向量，一批照片导入完成后自动聚类生成人物；人物页也可手动点“重新聚类”。人脸模型未下载时照片照常导入，只是跳过人脸检测。
+地图、设置两页仍是占位；视频转写、文字识别、对话模型接入和进程守护尚未实现，相关方法仍返回"尚未实现"。
 
 设计与选型见 [docs/design.md](docs/design.md)，模型说明见 [docs/models.md](docs/models.md)，
 界面设计见 [docs/ui-design.md](docs/ui-design.md)。
@@ -80,14 +81,14 @@ Python 服务在 `sidecar/` 下用 uv 管理，需要 Python 3.11+。包来源�
 
 ```bash
 cd sidecar
-uv sync --extra dev --extra embedding --extra vlm   # 创建 .venv 并按 uv.lock 安装依赖（含 MLX 运行时与看图模型）
+uv sync --extra dev --extra embedding --extra vlm --extra faces  # 含 MLX 运行时、看图模型与 insightface
 uv run pytest                           # 服务的测试；已下载模型时会一并检验真实的向量化与照片描述
 uv run ark-sidecar                      # 启动服务，监听 127.0.0.1:8970
 ```
 
 ### 下载模型
 
-服务启动时只加载已下载的模型，不会自己联网下载。首次使用先下载两个模型，共约 3.5 GB：
+服务启动时只加载已下载的模型，不会自己联网下载。首次使用先下载两个模型，共约 3.5 GB；需要人脸识别时再下载约 275 MB 的 buffalo_l 模型包：
 
 ```bash
 cd sidecar
@@ -95,6 +96,8 @@ ARK_MODELS_DIR=../models HF_ENDPOINT=https://hf-mirror.com uv run python -c \
   "from ark_sidecar.core import model_store; print(model_store.download('Qwen3-Embedding-0.6B-4bit-DWQ'))"
 ARK_MODELS_DIR=../models HF_ENDPOINT=https://hf-mirror.com uv run python -c \
   "from ark_sidecar.core import model_store; print(model_store.download('Qwen3-VL-4B-Instruct-4bit'))"
+ARK_MODELS_DIR=../models uv run python -c \
+  "from ark_sidecar.core import model_store; print(model_store.download('insightface'))"
 ```
 
 - 模型默认放在 `~/Library/Application Support/ark/models/`；上面的 `ARK_MODELS_DIR` 把它放到仓库根目录的 `models/` 下，便于开发。
@@ -102,6 +105,8 @@ ARK_MODELS_DIR=../models HF_ENDPOINT=https://hf-mirror.com uv run python -c \
 - 之后启动服务时要带上同一个 `ARK_MODELS_DIR`。模型未下载时服务照常启动，但 `/embed` 与 `/process/photo` 返回 503。
 - 嵌入模型锁定为 `Qwen3-Embedding-0.6B-4bit-DWQ`：6 亿参数，4 位 DWQ 量化，1024 维，权重约 335 MB。加载时会核对权重精度，目录里放了其他精度的权重时模型不会加载，`/embed` 返回 503。
 - 看图模型默认用 `Qwen3-VL-4B-Instruct-4bit`：约 40 亿参数，4 位量化，权重约 3.1 GB。服务启动时不加载它，第一次提交照片时才加载（几秒）；之后单张照片约 3 到 5 秒。
+- 人脸模型锁定为 `insightface==2.1` + `buffalo_l`，输出 512 维向量；下载时会校验官方 Release 的 SHA-256。insightface 库代码是 MIT，但预训练权重仅限非商业研究，商用前需单独取得授权。
+- 人脸检测按需加载；模型没下载时 `/process/photo` 仍返回描述，`faces` 为空。导入一批照片后会自动聚类，也可以在人物页点“重新聚类”。
 - iPhone 默认拍摄的 HEIC 照片目前无法读取（`/process/photo` 返回 422），需要先转成 JPEG。
 
 ### 验证 Go 侧到服务的完整链路
@@ -127,4 +132,4 @@ ARK_E2E_SIDECAR=1 ARK_E2E_PHOTO=/path/to/photo.jpg ARK_E2E_QUERY=" 问句 " \
   go test ./internal/pipeline -run TestImportPhotoWithRealSidecar
 ```
 
-`faces` 组（人脸识别）的依赖版本尚未核实，接入人脸识别时再处理。
+`faces` 组已锁定 `insightface==2.1` 与 `onnxruntime==1.32.0`；模型包来源和许可证见上文。

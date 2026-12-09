@@ -137,3 +137,28 @@ func TestQueryEmbedderUsesQueryPriority(t *testing.T) {
 		t.Errorf("Embed = %v", vectors)
 	}
 }
+
+func TestQueryPeopleFindsNamedMemories(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	for _, item := range []store.Item{
+		{SourceType: "photo", Caption: "和妈妈的合影", People: []string{"妈妈"}},
+		{SourceType: "photo", Caption: "和爸爸的合影", People: []string{"爸爸"}},
+	} {
+		if _, err := st.AddItem(ctx, item, axis(0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tools := NewTools(st, keywordEmbedder{})
+	got, err := tools.QueryPeople(ctx, json.RawMessage(`{"name":"妈妈"}`))
+	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
+		t.Fatalf("query_people 结果不符：%+v, %v", got, err)
+	}
+	if _, err := tools.QueryPeople(ctx, json.RawMessage(`{"name":""}`)); !errors.Is(err, ErrInvalidArgs) {
+		t.Errorf("空名字应报 ErrInvalidArgs，实际 %v", err)
+	}
+}

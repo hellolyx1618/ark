@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .config import FACE_CLUSTER_THRESHOLD, FACE_EMBEDDING_DIM
+
 # 一次 /embed 请求最多包含的文本条数。
 MAX_TEXTS_PER_REQUEST = 64
 
@@ -31,8 +33,11 @@ class ProcessPhotoRequest(BaseModel):
 
 
 class Face(BaseModel):
-    cluster_id: int
+    cluster_id: int = -1  # 检测时未知，由 Go 侧聚类后回填
     box: list[int] = Field(min_length=4, max_length=4)  # x, y, w, h
+    embedding: list[float] = Field(
+        min_length=FACE_EMBEDDING_DIM, max_length=FACE_EMBEDDING_DIM
+    )
 
 
 class ProcessPhotoResult(BaseModel):
@@ -64,6 +69,15 @@ class TranscriptSegment(BaseModel):
 class ProcessVideoResult(BaseModel):
     frames: list[FrameDesc]
     transcript: list[TranscriptSegment]
+
+
+class ClusterFacesRequest(BaseModel):
+    embeddings: list[list[float]]
+    threshold: float = Field(default=FACE_CLUSTER_THRESHOLD, ge=0, le=1)
+
+
+class ClusterFacesResponse(BaseModel):
+    clusters: list[int]
 
 
 class ModelIDRequest(BaseModel):

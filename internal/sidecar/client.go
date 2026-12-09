@@ -20,6 +20,9 @@ var ErrNotImplemented = errors.New("ark/sidecar: 尚未实现（当前为框架�
 // 调用方应向用户给出明确的等待提示，而不是静默超时。
 var ErrUnavailable = errors.New("ark/sidecar: 本地服务暂不可用")
 
+// FaceEmbeddingDim 是 insightface buffalo_l 的脸部向量维度。
+const FaceEmbeddingDim = 512
+
 // ErrRejected 表示本地服务拒绝了请求本身（如照片不存在、无法读取）。
 // 这类错误重试也不会变好，调用方应把任务标记为失败，而不是排队重试。
 var ErrRejected = errors.New("ark/sidecar: 本地服务拒绝了请求")
@@ -157,8 +160,9 @@ type ProcessPhotoRequest struct {
 
 // Face 是照片中识别出的一个人脸及其归属的人物簇。
 type Face struct {
-	ClusterID int64  `json:"cluster_id"`
-	Box       [4]int `json:"box"` // x, y, w, h
+	ClusterID int64     `json:"cluster_id"`
+	Box       [4]int    `json:"box"` // x, y, w, h
+	Embedding []float32 `json:"embedding"`
 }
 
 // ProcessPhotoResult 是 POST /process/photo 的响应体。
@@ -207,6 +211,38 @@ func (c *Client) ProcessPhoto(ctx context.Context, req ProcessPhotoRequest) (Pro
 	var result ProcessPhotoResult
 	err := c.call(ctx, http.MethodPost, "/process/photo", req, &result)
 	return result, err
+}
+
+// ClusterFacesRequest 是 POST /cluster/faces 的请求体。
+type ClusterFacesRequest struct {
+	Embeddings [][]float32 `json:"embeddings"`
+}
+
+// ClusterFacesResponse 是 POST /cluster/faces 的响应体。
+type ClusterFacesResponse struct {
+	Clusters []int `json:"clusters"`
+}
+
+// ClusterFaces 把一组脸部向量交给本地服务聚类，返回每个向量对应的簇编号。
+// 簇编号从 0 开始；空输入返回空结果，不会调用服务。
+func (c *Client) ClusterFaces(ctx context.Context, embeddings [][]float32) ([]int, error) {
+	if len(embeddings) == 0 {
+		return nil, nil
+	}
+	for i, vector := range embeddings {
+		if len(vector) != FaceEmbeddingDim {
+			return nil, fmt.Errorf("ark/sidecar: 第 %d 个人脸向量应为 %d 维，实际 %d 维", i, FaceEmbeddingDim, len(vector))
+		}
+	}
+	var resp ClusterFacesResponse
+	if err := c.call(ctx, http.MethodPost, "/cluster/faces",
+		ClusterFacesRequest{Embeddings: embeddings}, &resp); err != nil {
+		return nil, err
+	}
+	if len(resp.Clusters) != len(embeddings) {
+		return nil, fmt.Errorf("ark/sidecar: %d 张脸只返回 %d 个簇编号", len(embeddings), len(resp.Clusters))
+	}
+	return resp.Clusters, nil
 }
 
 // ProcessVideo 提交一段视频做全流程加工（离线队列）。

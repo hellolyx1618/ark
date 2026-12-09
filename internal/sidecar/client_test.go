@@ -114,6 +114,34 @@ func TestEmbedErrors(t *testing.T) {
 	})
 }
 
+func TestClusterFaces(t *testing.T) {
+	vector := func() []float32 {
+		v := make([]float32, FaceEmbeddingDim)
+		v[0] = 1
+		return v
+	}
+	var got ClusterFacesRequest
+	client, paths := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		writeJSON(t, w, http.StatusOK, ClusterFacesResponse{Clusters: []int{0, 1}})
+	})
+	clusters, err := client.ClusterFaces(context.Background(), [][]float32{vector(), vector()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(clusters, []int{0, 1}) || len(got.Embeddings) != 2 {
+		t.Errorf("ClusterFaces = %v, 请求 = %+v", clusters, got)
+	}
+	if !slices.Equal(*paths, []string{"POST /cluster/faces"}) {
+		t.Errorf("请求路径 = %v", *paths)
+	}
+	if _, err := client.ClusterFaces(context.Background(), [][]float32{{1, 2}}); err == nil {
+		t.Error("向量维度不符时应出错")
+	}
+}
+
 func TestListModelsAndDownload(t *testing.T) {
 	client, paths := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
