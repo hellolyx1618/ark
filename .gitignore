@@ -19,3 +19,8 @@ __pycache__/
 *.db
 *.db-wal
 *.db-shm
+
+# 测试环境的固定数据库（上面规则已覆盖，这里明确列出）
+ark.db
+ark.db-wal
+ark.db-shm

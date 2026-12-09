@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"ark/internal/sidecar"
 	"ark/internal/store"
+	"ark/internal/testutil"
 )
 
 // TestSearchMemoryWithRealSidecar 把 Go 侧与真实的 Python 服务连起来：

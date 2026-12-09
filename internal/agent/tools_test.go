@@ -6,13 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"ark/internal/sidecar"
 	"ark/internal/store"
+	"ark/internal/testutil"
 )
 
 // keywordEmbedder 是不依赖模型的替身：问句里出现哪个关键词，就返回哪个方向的单位向量。

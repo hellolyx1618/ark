@@ -4,11 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"math"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"ark/internal/testutil"
 )
 
 // TestSchemaAppliesWithVec0 实证锁定的基础设施选择（docs/design.md §4）：
@@ -75,7 +76,7 @@ func TestSchemaAppliesWithVec0(t *testing.T) {
 
 // TestAddItemAndSearchMemory 覆盖 M1 需要的存储链路：写入记忆与向量，再按查询向量检索。
 func TestAddItemAndSearchMemory(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "ark.db"))
+	st, err := Open(testutil.DBPath(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

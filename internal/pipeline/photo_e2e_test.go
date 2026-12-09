@@ -17,6 +17,7 @@ import (
 	"ark/internal/sidecar"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
+	"ark/internal/testutil"
 )
 
 // TestImportPhotoWithRealSidecar 走通 M1 的最小链路：导入一张照片 → 生成一条记忆
@@ -54,7 +55,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 		t.Fatal("本地服务已启动，但嵌入模型没有加载（是否已下载？）")
 	}
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "ark.db"))
+	st, err := store.Open(testutil.DBPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
