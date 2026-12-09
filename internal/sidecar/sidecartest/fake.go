@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"ark/internal/sidecar"
 	"ark/internal/store"
@@ -21,8 +22,11 @@ import (
 //	Started 不为 nil 时，每开始加工一张照片就往里发送它的路径。
 //	Release 不为 nil 时，加工会停下来等它放行，用来观察"正在处理"的中间状态。
 type Fake struct {
-	Caption      string // 加工成功时返回的画面描述
-	OCRText      string // 加工成功时返回的照片内文字
+	Caption      string     // 加工成功时返回的画面描述
+	OCRText      string     // 加工成功时返回的照片内文字
+	TakenAt      *time.Time // 加工成功时返回的拍摄时间
+	Latitude     *float64   // 加工成功时返回的 GPS 纬度
+	Longitude    *float64   // 加工成功时返回的 GPS 经度
 	PhotoStatus  int
 	EmbedStatus  int
 	HealthStatus int             // 0 表示服务正常；其他状态码表示服务不可用
@@ -92,6 +96,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(sidecar.ProcessPhotoResult{
 			Caption: f.Caption, OCRText: f.OCRText, CaptionModel: "Qwen3-VL-4B-Instruct-4bit",
+			TakenAt: f.TakenAt, Latitude: f.Latitude, Longitude: f.Longitude,
 		})
 	case "/embed":
 		var call Call

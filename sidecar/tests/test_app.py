@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -174,12 +175,14 @@ def test_process_photo_captions_with_lazily_loaded_model(fake_vlm_dir: Path, tmp
         for _ in range(2):
             resp = client.post("/process/photo", json={"path": str(photo), "item_id": 7})
             assert resp.status_code == 200, resp.text
-            assert resp.json() == {
-                "caption": f"一张照片：{photo}",
-                "faces": [],
-                "ocr_text": "",
-                "caption_model": DEFAULT_VLM,
-            }
+            expected_time = datetime.fromtimestamp(photo.stat().st_mtime, tz=timezone.utc)
+            body = resp.json()
+            assert body["caption"] == f"一张照片：{photo}"
+            assert body["faces"] == []
+            assert body["ocr_text"] == ""
+            assert body["caption_model"] == DEFAULT_VLM
+            assert datetime.fromisoformat(body["taken_at"].replace("Z", "+00:00")) == expected_time
+            assert body["latitude"] is None and body["longitude"] is None
         assert _model(client, DEFAULT_VLM)["loaded"] is True
     assert loads == [DEFAULT_VLM]  # 只加载一次，之后的请求复用
 

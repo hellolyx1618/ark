@@ -88,6 +88,30 @@ func TestProcessPhotoKeepsShootingInfo(t *testing.T) {
 	}
 }
 
+func TestProcessPhotoUsesSidecarShootingInfo(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	takenAt := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
+	lat, lng := 36.1, 120.32
+	fake := &sidecartest.Fake{
+		Caption: "青岛栈桥上和妈妈的合影", TakenAt: &takenAt, Latitude: &lat, Longitude: &lng,
+	}
+	added, err := pipeline.ProcessPhoto(ctx, st, fake.Start(t), pipeline.Photo{Path: "/photos/exif.jpg"})
+	if err != nil {
+		t.Fatalf("ProcessPhoto: %v", err)
+	}
+	got, err := st.SearchMemory(ctx, sidecartest.Vector(3), 5)
+	if err != nil || len(got) != 1 || got[0].ID != added.ID {
+		t.Fatalf("检索应返回条目 %d，实际 %+v, %v", added.ID, got, err)
+	}
+	switch item := got[0]; {
+	case item.TsStart == nil || !item.TsStart.Equal(takenAt):
+		t.Errorf("EXIF 拍摄时间未回填：%v", item.TsStart)
+	case item.Latitude == nil || *item.Latitude != lat || item.Longitude == nil || *item.Longitude != lng:
+		t.Errorf("EXIF GPS 未回填：%v %v", item.Latitude, item.Longitude)
+	}
+}
+
 func TestProcessPhotoWithoutShootingInfo(t *testing.T) {
 	// 拍摄时间与位置可以为空：记忆照常入库，只是没有时间和地点。
 	st := newStore(t)

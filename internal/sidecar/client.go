@@ -163,10 +163,13 @@ type Face struct {
 
 // ProcessPhotoResult 是 POST /process/photo 的响应体。
 type ProcessPhotoResult struct {
-	Caption      string `json:"caption"`
-	Faces        []Face `json:"faces"`
-	OCRText      string `json:"ocr_text"`
-	CaptionModel string `json:"caption_model"`
+	Caption      string     `json:"caption"`
+	Faces        []Face     `json:"faces"`
+	OCRText      string     `json:"ocr_text"`
+	CaptionModel string     `json:"caption_model"`
+	TakenAt      *time.Time `json:"taken_at,omitempty"`
+	Latitude     *float64   `json:"latitude,omitempty"`
+	Longitude    *float64   `json:"longitude,omitempty"`
 }
 
 // ProcessVideoRequest 是 POST /process/video 的请求体。

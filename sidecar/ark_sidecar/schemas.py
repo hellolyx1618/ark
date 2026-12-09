@@ -1,6 +1,7 @@
 """API 的请求与响应模型。字段名与 Go 侧 internal/sidecar/client.go 保持一致。"""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -39,6 +40,9 @@ class ProcessPhotoResult(BaseModel):
     faces: list[Face]
     ocr_text: str = ""
     caption_model: str
+    taken_at: datetime | None = None
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 class ProcessVideoRequest(BaseModel):

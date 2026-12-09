@@ -11,6 +11,7 @@ from fastapi import FastAPI
 
 from .api.routes import build_routers
 from .config import Role
+from .core.exif import read_photo_metadata
 from .core.model_manager import ModelManager
 from .core.model_store import ModelNotDownloaded
 from .core.queues import OfflineQueue, OnlineQueue
@@ -39,8 +40,11 @@ def create_app(
     async def process_photo(req: ProcessPhotoRequest) -> ProcessPhotoResult:
         captioner = await models.acquire_captioner()
         caption, model_id = await asyncio.to_thread(captioner.caption, req.path)
+        metadata = await asyncio.to_thread(read_photo_metadata, req.path)
         # TODO(M1): 人脸识别（insightface）与文字识别（macOS Vision）尚未接入。
-        return ProcessPhotoResult(caption=caption, faces=[], ocr_text="", caption_model=model_id)
+        return ProcessPhotoResult(
+            caption=caption, faces=[], ocr_text="", caption_model=model_id, **metadata
+        )
 
     async def embed(req: EmbedRequest) -> list[list[float]]:
         assert models.embedder is not None  # 路由已确认模型就绪

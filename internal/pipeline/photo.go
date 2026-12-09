@@ -15,8 +15,8 @@ const SourcePhoto = "photo"
 
 // Photo 是一张待入库的照片，以及调用方已经知道的拍摄信息。
 //
-// 拍摄时间与位置目前需要由调用方提供（暂时为空也可以入库）；
-// 从照片文件里解析 EXIF 与 QuickTime 元数据的步骤尚未实现。
+// 拍摄时间与位置可由调用方显式提供；为空时由 sidecar 从 EXIF 解析并回填。
+// QuickTime 视频元数据仍属于视频管线，不在照片解析范围内。
 type Photo struct {
 	Path      string     // 照片文件路径
 	TakenAt   *time.Time // 拍摄时间
@@ -54,12 +54,23 @@ func ProcessPhoto(ctx context.Context, st *store.Store, client *sidecar.Client, 
 		return store.Item{}, fmt.Errorf("ark/pipeline: 嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个",
 			store.EmbeddingDim, len(vectors))
 	}
+	// 调用方显式传入的信息优先；为空时用 sidecar 从 EXIF 解析出的结果补齐。
+	takenAt, latitude, longitude := photo.TakenAt, photo.Latitude, photo.Longitude
+	if takenAt == nil {
+		takenAt = result.TakenAt
+	}
+	if latitude == nil {
+		latitude = result.Latitude
+	}
+	if longitude == nil {
+		longitude = result.Longitude
+	}
 	item := store.Item{
 		SourceType:   SourcePhoto,
 		OriginPath:   photo.Path,
-		TsStart:      photo.TakenAt,
-		Latitude:     photo.Latitude,
-		Longitude:    photo.Longitude,
+		TsStart:      takenAt,
+		Latitude:     latitude,
+		Longitude:    longitude,
 		PlaceName:    photo.PlaceName,
 		Caption:      result.Caption,
 		OCRText:      result.OCRText,

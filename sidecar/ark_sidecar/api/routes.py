@@ -53,7 +53,7 @@ def build_routers(
 
     @process.post("/process/photo", response_model=schemas.ProcessPhotoResult)
     async def process_photo(req: schemas.ProcessPhotoRequest) -> schemas.ProcessPhotoResult:
-        """描述一张照片。目前只生成画面描述；拍摄信息、人脸和文字识别尚未接入。"""
+        """描述一张照片，并解析 EXIF 拍摄时间与 GPS 位置。人脸和文字识别尚未接入。"""
         if not Path(req.path).is_file():
             raise HTTPException(status_code=404, detail=f"找不到照片：{req.path}")
         try:

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 )
 
 // newTestClient 起一个假的本地服务，并返回指向它的客户端和收到的请求路径。
@@ -146,8 +147,11 @@ func TestProcessPhoto(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 			t.Fatal(err)
 		}
+		takenAt := time.Date(2023, 7, 14, 18, 30, 0, 0, time.FixedZone("CST", 8*3600))
+		latitude, longitude := 36.1, 120.32
 		writeJSON(t, w, http.StatusOK, ProcessPhotoResult{
 			Caption: "海边日落", OCRText: "栈桥", CaptionModel: "Qwen3-VL-4B-Instruct-4bit",
+			TakenAt: &takenAt, Latitude: &latitude, Longitude: &longitude,
 		})
 	})
 	result, err := client.ProcessPhoto(context.Background(), ProcessPhotoRequest{Path: "/photos/a.jpg", ItemID: 7})
@@ -159,7 +163,10 @@ func TestProcessPhoto(t *testing.T) {
 	}
 	// Faces 是切片，不能直接比较；这里逐项核对。
 	if result.Caption != "海边日落" || result.OCRText != "栈桥" ||
-		result.CaptionModel != "Qwen3-VL-4B-Instruct-4bit" || len(result.Faces) != 0 {
+		result.CaptionModel != "Qwen3-VL-4B-Instruct-4bit" || len(result.Faces) != 0 ||
+		result.TakenAt == nil || !result.TakenAt.Equal(time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)) ||
+		result.Latitude == nil || *result.Latitude != 36.1 ||
+		result.Longitude == nil || *result.Longitude != 120.32 {
 		t.Errorf("ProcessPhoto = %+v", result)
 	}
 	if !slices.Equal(*paths, []string{"POST /process/photo"}) {
