@@ -215,6 +215,41 @@ func (s *Store) Count(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
+// ListItems 按拍摄时间倒序列出全部记忆；没有时间的排在后面，同时间的按 ID 倒序。
+// 时间轴等浏览视图在这里取原始数据，再按界面需要的维度分组和筛选。
+func (s *Store) ListItems(ctx context.Context) ([]Item, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT id FROM memory_items ORDER BY ts_start IS NULL, ts_start DESC, id DESC")
+	if err != nil {
+		return nil, fmt.Errorf("ark/store: 列出记忆：%w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	items, err := s.itemsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(items, func(a, b Item) int {
+		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
+	})
+	return items, nil
+}
+
 // HasOriginPath 报告某个源文件是否已经入库。导入前用它跳过处理过的文件，
 // 同一张照片导入两次时不会产生两条记忆。
 func (s *Store) HasOriginPath(ctx context.Context, originPath string) (bool, error) {

@@ -197,6 +197,38 @@ func TestSearchMemoryRelevantFiltersWeakMatches(t *testing.T) {
 	}
 }
 
+func TestListItemsOrdersByShootingTime(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	vector := func() []float32 {
+		v := make([]float32, EmbeddingDim)
+		v[0] = 1
+		return v
+	}
+	newer := time.Date(2024, 1, 2, 9, 0, 0, 0, time.UTC)
+	older := time.Date(2023, 7, 14, 18, 30, 0, 0, time.UTC)
+	for _, item := range []Item{
+		{SourceType: "photo", Caption: "没有时间", OriginPath: "/photos/none.jpg"},
+		{SourceType: "photo", Caption: "较早", TsStart: &older},
+		{SourceType: "photo", Caption: "较新", TsStart: &newer},
+	} {
+		if _, err := st.AddItem(ctx, item, vector()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.ListItems(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Caption != "较新" || got[1].Caption != "较早" || got[2].Caption != "没有时间" {
+		t.Fatalf("列表应按时间倒序、无时间排最后，实际 %+v", got)
+	}
+}
+
 func TestCountAndHasOriginPath(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {

@@ -247,6 +247,7 @@ func (sh *Shell) startImport(paths []string) {
 			}
 			sh.Importing.Set(false)
 			sh.Memories.Set(sh.Svc.MemoryCount())
+			sh.refreshMemories()
 			sh.checkSidecar()
 		})
 	}()

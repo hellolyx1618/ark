@@ -117,6 +117,16 @@ type Shell struct {
 
 	Svc *app.Service // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
 
+	// 记忆页状态。MemoryItems 由后台读取记忆库后填入；筛选条件写信号，视图按信号重画。
+	MemoryItems  *ui.Signal[[]memoryItem]
+	MemoryView   *ui.Signal[string] // timeline | map
+	MemoryYear   *ui.Signal[string]
+	MemoryPlace  *ui.Signal[string]
+	MemoryPerson *ui.Signal[string]
+	MemoryType   *ui.Signal[string]
+	MemoryQuery  *ui.Signal[string]
+	ThumbVersion *ui.Signal[int] // 照片缩略图加载完成后递增，触发时间轴重画
+
 	// 导入页与侧栏状态。Sidecar 表示本地模型服务在运行；服务由用户在终端启动，应用不会自动拉起。
 	Sidecar     *ui.Signal[bool]
 	Memories    *ui.Signal[int64]        // 记忆库里的条目数
@@ -126,11 +136,14 @@ type Shell struct {
 	PickPhotos  func() ([]string, error) // 弹出文件选择框；测试里替换成直接返回路径的函数
 	nextImport  int
 
-	// 以下三项只在主线程读写，不需要信号。
-	batch        map[int]bool       // 当前（或最近一批）导入里的照片，按 ImportItem.ID 记录
-	checking     bool               // 正在后台探测本地服务
-	picking      bool               // 文件选择框已经打开，还没有返回
-	searchCancel context.CancelFunc // 正在进行的问句检索，取消它时不再更新那条回复
+	// 以下字段只在主线程读写，不需要信号。
+	batch        map[int]bool          // 当前（或最近一批）导入里的照片，按 ImportItem.ID 记录
+	checking     bool                  // 正在后台探测本地服务
+	picking      bool                  // 文件选择框已经打开，还没有返回
+	searchCancel context.CancelFunc    // 正在进行的问句检索，取消它时不再更新那条回复
+	photoThumbs  map[string]*ui.Bitmap // 按源文件路径缓存的照片缩略图
+	thumbLoading map[string]bool       // 正在加载的路径，避免重复启动
+	thumbSem     chan struct{}         // 限制同时解码的照片数
 }
 
 var nav = []struct{ ID, Label string }{
@@ -147,20 +160,31 @@ func New(svc *app.Service) *Shell {
 		memories = svc.MemoryCount()
 	}
 	sh := &Shell{
-		Page:        ui.NewSignal("chat"),
-		Conv:        ui.NewSignal(1),
-		Draft:       ui.NewSignal(""),
-		Streaming:   ui.NewSignal(false),
-		md:          markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
-		nextConv:    100,
-		Svc:         svc,
-		Sidecar:     ui.NewSignal(false),
-		Memories:    ui.NewSignal(memories),
-		Imports:     ui.NewSignalFunc([]ImportItem(nil), nil),
-		Importing:   ui.NewSignal(false),
-		ImportError: ui.NewSignal(""),
-		PickPhotos:  pickPhotos,
+		Page:         ui.NewSignal("chat"),
+		Conv:         ui.NewSignal(1),
+		Draft:        ui.NewSignal(""),
+		Streaming:    ui.NewSignal(false),
+		md:           markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
+		nextConv:     100,
+		Svc:          svc,
+		MemoryItems:  ui.NewSignalFunc([]memoryItem(nil), sameMemoryItems),
+		MemoryView:   ui.NewSignal("timeline"),
+		MemoryYear:   ui.NewSignal("全部"),
+		MemoryPlace:  ui.NewSignal("全部"),
+		MemoryPerson: ui.NewSignal("全部"),
+		MemoryType:   ui.NewSignal("全部"),
+		MemoryQuery:  ui.NewSignal(""),
+		ThumbVersion: ui.NewSignal(0),
+		Sidecar:      ui.NewSignal(false),
+		Memories:     ui.NewSignal(memories),
+		Imports:      ui.NewSignalFunc([]ImportItem(nil), nil),
+		Importing:    ui.NewSignal(false),
+		ImportError:  ui.NewSignal(""),
+		PickPhotos:   pickPhotos,
 	}
+	sh.photoThumbs = map[string]*ui.Bitmap{}
+	sh.thumbLoading = map[string]bool{}
+	sh.thumbSem = make(chan struct{}, 4)
 	sh.Convs = ui.NewSignalFunc([]Conv{
 		sh.sample(1, "青岛之行", "最近", []string{"我都去过哪些地方？", "那当时吃了什么？"}),
 		sh.sample(2, "妈妈的合照", "最近", []string{"找找和妈妈的合照"}),
@@ -228,6 +252,8 @@ func root(sh *Shell) {
 					chat(sh)
 				case "import":
 					importPage(sh)
+				case "memories":
+					memoryPage(sh)
 				default:
 					placeholder(sh)
 				}
@@ -258,9 +284,13 @@ func sidebar(sh *Shell) {
 				return s.Regular
 			})).Key("nav-" + n.ID).OnClick(func() {
 				sh.Page.Set(n.ID)
-				if n.ID == "import" {
+				switch n.ID {
+				case "import":
 					// 进入导入页时重新探测一次本地服务：它可能刚被用户启动或停止。
 					sh.checkSidecar()
+				case "memories":
+					// 每次进入记忆页都重新读库，导入后回到这里也能看到最新内容。
+					sh.refreshMemories()
 				}
 			}).Children(func() {
 				// 圆点始终占位，未选中时透明，这样各项文字左对齐。

@@ -85,6 +85,11 @@ func (s *Service) MemoryCount() int64 {
 	return n
 }
 
+// ListMemories 返回全部记忆，供记忆页的时间轴等浏览视图使用。
+func (s *Service) ListMemories(ctx context.Context) ([]store.Item, error) {
+	return s.store.ListItems(ctx)
+}
+
 // Search 用问句检索记忆：按查询优先级向量化，再做 sqlite-vec KNN。
 // 与 agent.SearchMemory 走的是同一条路径（查询带任务说明，文档不带），
 // 这里不复用 agent 包是因为 agent 依赖 app，反向引用会形成循环。
