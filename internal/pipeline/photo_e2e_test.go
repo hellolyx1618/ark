@@ -93,8 +93,8 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("检索 %q：%v", query, err)
 	}
-	if len(got) != 5 {
-		t.Fatalf("应检索到全部 5 条记忆，实际 %d 条", len(got))
+	if len(got) == 0 {
+		t.Fatal("应检索到至少一条足够相关的记忆")
 	}
 	if got[0].ID != photo.ID {
 		t.Errorf("检索 %q：最相近的是 %q，期望导入的照片（描述：%q）",

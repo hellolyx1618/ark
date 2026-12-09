@@ -23,7 +23,7 @@ func searchShell(t *testing.T, fake *sidecartest.Fake, captions ...string) (*She
 	t.Cleanup(func() { st.Close() })
 	for i, caption := range captions {
 		vector := sidecartest.Vector(3)
-		vector[i] = 1 // 让每条记忆的向量不同，避免检索结果顺序依赖实现细节
+		vector[10+i] = 0.1 // 轻微区分，仍在相关性阈值内，避免结果顺序依赖实现细节
 		if _, err := st.AddItem(context.Background(), store.Item{
 			SourceType: "photo", OriginPath: "/photos/photo" + string(rune('a'+i)) + ".jpg", Caption: caption,
 		}, vector); err != nil {
@@ -94,8 +94,22 @@ func TestChatSaysWhenMemoryIsEmpty(t *testing.T) {
 	sh, tt := searchShell(t, &sidecartest.Fake{Caption: "unused"})
 	tt.Frame()
 	reply := ask(t, sh, tt, "找找照片")
-	if !strings.Contains(reply.Text.Peek(), "记忆库里还没有相关的内容") {
-		t.Errorf("空库时应提示还没有内容，实际 %q", reply.Text.Peek())
+	if !strings.Contains(reply.Text.Peek(), "没有找到足够相关的记忆") {
+		t.Errorf("空库时应提示没有相关内容，实际 %q", reply.Text.Peek())
+	}
+	checkClean(t, tt)
+}
+
+func TestChatIgnoresWeakMatches(t *testing.T) {
+	sh, tt := searchShell(t, &sidecartest.Fake{EmbedVector: sidecartest.Vector(9)},
+		"一对男女站在中式宫殿前，这是一张婚纱照")
+	tt.Frame()
+	reply := ask(t, sh, tt, "hi")
+	if reply.EvidenceSig.Peek() != 0 || !strings.Contains(reply.Text.Peek(), "没有找到足够相关的记忆") {
+		t.Errorf("弱相关问句应提示没有足够相关的记忆，实际 %q", reply.Text.Peek())
+	}
+	if tt.HasText("这是一张婚纱照") {
+		t.Error("弱相关问句不应把唯一记忆显示成命中")
 	}
 	checkClean(t, tt)
 }

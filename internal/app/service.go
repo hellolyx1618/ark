@@ -101,7 +101,7 @@ func (s *Service) Search(ctx context.Context, query string, limit int) ([]store.
 	if len(vectors) != 1 || len(vectors[0]) != store.EmbeddingDim {
 		return nil, fmt.Errorf("嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个", store.EmbeddingDim, len(vectors))
 	}
-	return s.store.SearchMemory(ctx, vectors[0], limit)
+	return s.store.SearchMemoryRelevant(ctx, vectors[0], limit)
 }
 
 // SidecarReady 探测本地模型服务是否在运行。

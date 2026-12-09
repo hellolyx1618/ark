@@ -29,6 +29,7 @@ type Fake struct {
 	Longitude    *float64   // 加工成功时返回的 GPS 经度
 	PhotoStatus  int
 	EmbedStatus  int
+	EmbedVector  []float32       // /embed 返回的向量；nil 时使用 Vector(3)
 	HealthStatus int             // 0 表示服务正常；其他状态码表示服务不可用
 	Started      chan<- string   // 每开始加工一张照片时发送它的路径
 	Checked      chan<- struct{} // 每次被探测是否在运行（/health）时发送一个空值
@@ -111,7 +112,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"detail":"说明"}`, f.EmbedStatus)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"vectors": [][]float32{Vector(3)}})
+		vector := f.EmbedVector
+		if vector == nil {
+			vector = Vector(3)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"vectors": [][]float32{vector}})
 	default:
 		http.NotFound(w, r)
 	}

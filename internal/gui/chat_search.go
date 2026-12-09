@@ -58,7 +58,7 @@ func formatSearchAnswer(items []store.Item, err error) string {
 		return "检索失败：" + strings.TrimSpace(strings.ReplaceAll(err.Error(), "ark: ", ""))
 	}
 	if len(items) == 0 {
-		return "记忆库里还没有相关的内容。先在“导入”页添加照片，或者换一种说法试试。"
+		return "没有找到足够相关的记忆。可以换一种更具体的说法，或先在“导入”页添加照片。"
 	}
 
 	var b strings.Builder

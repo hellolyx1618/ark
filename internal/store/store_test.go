@@ -169,6 +169,34 @@ func TestAddItemAndSearchMemory(t *testing.T) {
 	}
 }
 
+func TestSearchMemoryRelevantFiltersWeakMatches(t *testing.T) {
+	st, err := Open(testutil.DBPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	axis := func(i int) []float32 {
+		v := make([]float32, EmbeddingDim)
+		v[i] = 1
+		return v
+	}
+	if _, err := st.AddItem(ctx, Item{SourceType: "photo", Caption: "相关内容"}, axis(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddItem(ctx, Item{SourceType: "photo", Caption: "无关内容"}, axis(10)); err != nil {
+		t.Fatal(err)
+	}
+	all, err := st.SearchMemory(ctx, axis(0), 10)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("基础查询应返回两条，实际 %+v %v", all, err)
+	}
+	relevant, err := st.SearchMemoryRelevant(ctx, axis(0), 10)
+	if err != nil || len(relevant) != 1 || relevant[0].Caption != "相关内容" {
+		t.Fatalf("相关查询应只返回近邻，实际 %+v %v", relevant, err)
+	}
+}
+
 func TestCountAndHasOriginPath(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {

@@ -25,6 +25,10 @@ var schemaFS embed.FS
 // 嵌入模型一旦建库不可更换：维度或向量空间变化意味着全库重建。
 const EmbeddingDim = 1024
 
+// MaxRelevantDistance 是语义检索可接受的最大 L2 距离，按锁定模型的真实向量标定：
+// 有效问句约 0.97~1.06，问候和无关问句约 1.16~1.25。
+const MaxRelevantDistance = 1.10
+
 // ErrNotImplemented 表示该方法在当前骨架阶段尚未实现。
 var ErrNotImplemented = errors.New("ark/store: 尚未实现（当前为框架骨架）")
 
@@ -105,24 +109,39 @@ func (s *Store) AddItem(ctx context.Context, item Item, vector []float32) (int64
 }
 
 // SearchMemory 按查询向量做 KNN 语义检索，并回填对应的记忆条目。
-// 结果按相似度从高到低排列，最多 limit 条；limit 小于 1 时按 1 处理。
+// 这是不带相关性阈值的基础查询，供端到端测试核对排序使用；limit 小于 1 时按 1 处理。
 func (s *Store) SearchMemory(ctx context.Context, queryVec []float32, limit int) ([]Item, error) {
+	return s.searchMemory(ctx, queryVec, limit, math.Inf(1))
+}
+
+// SearchMemoryRelevant 与 SearchMemory 相同，但会丢弃距离超过 MaxRelevantDistance 的结果。
+// 面向用户的检索应使用这个方法，避免问候之类无关问句也命中最近的一条记忆。
+func (s *Store) SearchMemoryRelevant(ctx context.Context, queryVec []float32, limit int) ([]Item, error) {
+	return s.searchMemory(ctx, queryVec, limit, MaxRelevantDistance)
+}
+
+// searchMemory 是先取最近邻再按 ID 回填条目的两阶段查询。
+func (s *Store) searchMemory(ctx context.Context, queryVec []float32, limit int, maxDistance float64) ([]Item, error) {
 	if len(queryVec) != EmbeddingDim {
 		return nil, ErrBadVector
 	}
 	limit = max(limit, 1)
 	// 分两步查：先在向量表里找最近邻，再按 ID 取条目。vec0 的 KNN 查询只支持最简单的形式。
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT item_id FROM memory_vec WHERE embedding MATCH ? ORDER BY distance LIMIT ?", vecText(queryVec), limit)
+		"SELECT item_id, distance FROM memory_vec WHERE embedding MATCH ? ORDER BY distance LIMIT ?", vecText(queryVec), limit)
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 向量检索：%w", err)
 	}
 	var ids []int64
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var distance float64
+		if err := rows.Scan(&id, &distance); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if math.IsNaN(distance) || distance > maxDistance {
+			continue
 		}
 		ids = append(ids, id)
 	}

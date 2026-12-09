@@ -32,7 +32,7 @@ func TestSearchMemoryWithRealSidecar(t *testing.T) {
 		t.Fatal("本地服务已启动，但嵌入模型没有加载（是否已下载？）")
 	}
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "ark.db"))
+	st, err := store.Open(testutil.DBPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,5 +73,17 @@ func TestSearchMemoryWithRealSidecar(t *testing.T) {
 		if got[0].Caption != want {
 			t.Errorf("检索 %q：最相近的是 %q，期望 %q", query, got[0].Caption, want)
 		}
+	}
+
+	raw, err := json.Marshal(SearchMemoryArgs{Query: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := tools.SearchMemory(ctx, raw)
+	if err != nil {
+		t.Fatalf("检索弱相关问句：%v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("问候语不应命中任何记忆，实际 %+v", got)
 	}
 }

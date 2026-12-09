@@ -76,7 +76,7 @@ func (t *Tools) SearchMemory(ctx context.Context, raw json.RawMessage) ([]store.
 	if len(vectors) != 1 || len(vectors[0]) != store.EmbeddingDim {
 		return nil, fmt.Errorf("ark/agent: 嵌入服务返回的向量应为 1 个 %d 维向量，实际得到 %d 个", store.EmbeddingDim, len(vectors))
 	}
-	return t.store.SearchMemory(ctx, vectors[0], limit)
+	return t.store.SearchMemoryRelevant(ctx, vectors[0], limit)
 }
 
 // QueryTimelineArgs 是 query_timeline 的入参（RFC 3339 时间）。

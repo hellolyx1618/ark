@@ -159,6 +159,22 @@ func TestSearchUsesQueryPriorityAndReturnsMemories(t *testing.T) {
 	}
 }
 
+func TestSearchFiltersWeakMatches(t *testing.T) {
+	fake := &sidecartest.Fake{EmbedVector: sidecartest.Vector(9)}
+	svc, st := newService(t, fake)
+	ctx := context.Background()
+	if _, err := st.AddItem(ctx, store.Item{SourceType: "photo", Caption: "婚纱照"}, sidecartest.Vector(3)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Search(ctx, "hi", 5)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("无关问句应被过滤，实际 %+v", got)
+	}
+}
+
 func TestSearchNeedsRunningSidecar(t *testing.T) {
 	svc, _ := newService(t, &sidecartest.Fake{HealthStatus: http.StatusServiceUnavailable})
 	if _, err := svc.Search(context.Background(), "找找照片", 5); !errors.Is(err, app.ErrSidecarUnavailable) {

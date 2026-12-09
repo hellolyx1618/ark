@@ -45,7 +45,7 @@ func axis(i int) []float32 {
 // newTestTools 建一个临时的记忆库，写入 items（描述 → 向量），并返回检索工具。
 func newTestTools(t *testing.T, emb Embedder, items map[string][]float32) *Tools {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ark.db"))
+	st, err := store.Open(testutil.DBPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +72,8 @@ func TestSearchMemoryFindsClosestMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 3 || got[0].Caption != "青岛栈桥上和妈妈的合影" {
-		t.Fatalf("检索结果不符：%+v", got)
+	if len(got) != 1 || got[0].Caption != "青岛栈桥上和妈妈的合影" {
+		t.Fatalf("弱相关结果应被阈值过滤，实际 %+v", got)
 	}
 
 	limited, err := tools.SearchMemory(context.Background(), json.RawMessage(`{"query": "合照", "limit": 1}`))
