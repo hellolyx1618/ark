@@ -1,0 +1,119 @@
+# Ark
+
+本地优先的桌面端个人记忆 Agent：把照片、视频、日记等个人资料加工成结构化记忆库，通过对话检索与回忆。
+
+当前状态：**M1 进行中**。最小链路已跑通：在应用的“导入”页选择照片，本地的看图模型写出画面描述，
+Go 侧把描述变成向量、与照片一起写入 SQLite，之后用问句就能检索到这条记忆。
+对话页仍是示例数据（回答是模拟的），记忆、人物、设置三页还是占位。
+视频转写、人脸与文字识别、对话模型接入和进程守护尚未实现，相关方法仍返回"尚未实现"。
+
+设计与选型见 [docs/design.md](docs/design.md)，模型说明见 [docs/models.md](docs/models.md)，
+界面设计见 [docs/ui-design.md](docs/ui-design.md)。
+
+## 目录结构
+
+```
+ark/
+├── main.go                 应用入口（MyGo 主进程）
+├── mygo.json               MyGo 配置（应用名、标识符、版本）
+├── internal/               Go 侧
+│   ├── gui/                原生界面：MyGo 原生 UI，纯 Go 绘制，不使用网页
+│   ├── app/                服务层与跨进程事件
+│   ├── agent/              检索工具与对话运行器（adk-go 事件桥接）
+│   ├── llm/                对话模型供应商注册表
+│   ├── pipeline/           把一张照片加工成记忆（看图描述 → 向量化 → 入库）
+│   ├── sidecar/            本地 Python 服务的守护与客户端（含测试用的替身 sidecartest）
+│   └── store/              SQLite schema 与存储层
+├── models/                 本地模型权重（不入库；位置可用环境变量 ARK_MODELS_DIR 修改）
+├── sidecar/                Python 本地模型服务（FastAPI，127.0.0.1:8970）
+└── docs/                   设计文档
+```
+
+## 开发
+
+前置：Go 1.27+、Python 3.11+（仅 Python 服务需要）。界面是原生 UI，不需要 npm、Node 或 Bun。
+
+```bash
+go tool mygo dev      # 启动开发版应用，修改 Go 代码后自动重新构建并重启
+go tool mygo vet      # Go vet，并检查原生 UI 的常见错误
+go tool mygo build    # 打包应用到 build/
+```
+
+```bash
+go build ./...        # 编译 Go 侧（零 cgo，可用 CGO_ENABLED=0 验证）
+go test ./...         # Go 测试
+```
+
+## 在应用里导入照片
+
+应用不会自己启动本地模型服务，需要先在终端把它启动起来（见下一节），再启动应用：
+
+```bash
+cd sidecar && ARK_MODELS_DIR=../models uv run ark-sidecar   # 第一个终端
+go tool mygo dev                                             # 第二个终端
+```
+
+在侧栏进入“导入”页，点击右上角的“添加照片…”并选择照片。照片逐张处理，每张约 3 到 5 秒，
+页面上会显示它的画面描述；处理失败的会写明原因，可以点“重试没有完成的”再来一次。
+已经导入过的照片再次选择时会跳过，不会产生重复的记忆。
+
+- 记忆库是数据目录下的 `ark.db`。数据目录在 macOS 上是 `~/Library/Application Support/ark/`，
+  Windows 上是 `%LOCALAPPDATA%\ark\`，与模型权重（其中的 `models/`）在同一个目录。
+- 开发或测试时不想动真实的记忆库，可以用环境变量 `ARK_DATA_DIR` 把数据目录指到别处。
+- 本地模型服务没有运行时，导入页和侧栏底部会提示“本地模型服务没有运行”。
+- iPhone 默认拍摄的 HEIC 照片目前无法读取，会显示为导入失败，需要先转成 JPEG。
+
+## Python 服务
+
+Python 服务在 `sidecar/` 下用 uv 管理，需要 Python 3.11+。包来源固定为清华镜像。
+
+```bash
+cd sidecar
+uv sync --extra dev --extra embedding --extra vlm   # 创建 .venv 并按 uv.lock 安装依赖（含 MLX 运行时与看图模型）
+uv run pytest                           # 服务的测试；已下载模型时会一并检验真实的向量化与照片描述
+uv run ark-sidecar                      # 启动服务，监听 127.0.0.1:8970
+```
+
+### 下载模型
+
+服务启动时只加载已下载的模型，不会自己联网下载。首次使用先下载两个模型，共约 3.5 GB：
+
+```bash
+cd sidecar
+ARK_MODELS_DIR=../models HF_ENDPOINT=https://hf-mirror.com uv run python -c \
+  "from ark_sidecar.core import model_store; print(model_store.download('Qwen3-Embedding-0.6B-4bit-DWQ'))"
+ARK_MODELS_DIR=../models HF_ENDPOINT=https://hf-mirror.com uv run python -c \
+  "from ark_sidecar.core import model_store; print(model_store.download('Qwen3-VL-4B-Instruct-4bit'))"
+```
+
+- 模型默认放在 `~/Library/Application Support/ark/models/`；上面的 `ARK_MODELS_DIR` 把它放到仓库根目录的 `models/` 下，便于开发。
+- `HF_ENDPOINT` 指向国内镜像；能直接访问 Hugging Face 时可以去掉。
+- 之后启动服务时要带上同一个 `ARK_MODELS_DIR`。模型未下载时服务照常启动，但 `/embed` 与 `/process/photo` 返回 503。
+- 嵌入模型锁定为 `Qwen3-Embedding-0.6B-4bit-DWQ`：6 亿参数，4 位 DWQ 量化，1024 维，权重约 335 MB。加载时会核对权重精度，目录里放了其他精度的权重时模型不会加载，`/embed` 返回 503。
+- 看图模型默认用 `Qwen3-VL-4B-Instruct-4bit`：约 40 亿参数，4 位量化，权重约 3.1 GB。服务启动时不加载它，第一次提交照片时才加载（几秒）；之后单张照片约 3 到 5 秒。
+- iPhone 默认拍摄的 HEIC 照片目前无法读取（`/process/photo` 返回 422），需要先转成 JPEG。
+
+### 验证 Go 侧到服务的完整链路
+
+服务运行期间，下面的测试会通过真实的模型向量化记忆并检索：
+
+```bash
+ARK_E2E_SIDECAR=1 go test ./internal/agent -run TestSearchMemoryWithRealSidecar
+```
+
+### 验证从导入照片到检索的完整链路
+
+同样需要服务运行，并且已下载看图模型。下面的测试导入一张程序生成的画，把它变成一条记忆，再确认它能从几条无关的记忆中被检索出来：
+
+```bash
+ARK_E2E_SIDECAR=1 go test ./internal/pipeline -run TestImportPhotoWithRealSidecar
+```
+
+要换成自己的照片，同时指定照片路径和用来找它的问句：
+
+```bash
+ARK_E2E_SIDECAR=1 ARK_E2E_PHOTO=/path/to/photo.jpg ARK_E2E_QUERY=" 问句 " \
+  go test ./internal/pipeline -run TestImportPhotoWithRealSidecar
+```
+
+`faces` 组（人脸识别）的依赖版本尚未核实，接入人脸识别时再处理。

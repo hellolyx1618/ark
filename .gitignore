@@ -1,0 +1,21 @@
+/build/
+/.mygo/
+
+# IDE 的本地配置（工作区状态、窗口位置等），与项目代码无关
+/.idea/
+
+mygo_windows_*.syso
+
+# Python sidecar
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# 本地数据与模型缓存（永不入库）
+/data/
+/models/
+*.db
+*.db-wal
+*.db-shm

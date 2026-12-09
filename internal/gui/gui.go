@@ -1,0 +1,547 @@
+// Package gui 是 Ark 的原生界面：用 MyGo 的原生 UI 以纯 Go 绘制，没有网页和前端工具链。
+//
+// 导入页已经接入 internal/app 的真实服务：选择的照片由本地模型服务加工成记忆并写入记忆库。
+// 对话页仍是示例数据，回答由模拟的流式过程产生；接入真实的检索与对话是后续步骤。
+package gui
+
+import (
+	"image"
+	"image/color"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"ark/internal/app"
+)
+
+// ---------- 主题 ----------
+// 颜色取自 docs/ui-design.md §5.2。
+
+// Theme 返回 Ark 的主题；dark 为 true 时是深色外观。
+func Theme(dark bool) *ui.Theme {
+	t := ui.LightTheme()
+	if dark {
+		t = ui.DarkTheme()
+	}
+	set := func(dst *s.Color, hex string) { *dst = s.Hex(hex) }
+	if dark {
+		set(&t.Background, "#0f1115")
+		set(&t.Surface, "#1a1d23")
+		set(&t.SurfaceHover, "#22262e")
+		set(&t.SurfacePressed, "#2b3038")
+		set(&t.Border, "#2b3038")
+		set(&t.Text, "#e8eaed")
+		set(&t.TextMuted, "#9aa0a6")
+		set(&t.Accent, "#f59e0b")
+		set(&t.AccentHover, "#fbbf24")
+		set(&t.AccentPressed, "#d97706")
+		set(&t.AccentText, "#1a1d23")
+		set(&t.Success, "#4ade80")
+	} else {
+		set(&t.Background, "#eceef2") // 窗口底色即侧栏底色
+		set(&t.Surface, "#ffffff")
+		set(&t.SurfaceHover, "#f3f4f6")
+		set(&t.SurfacePressed, "#e5e7eb")
+		set(&t.Border, "#dfe2e7")
+		set(&t.Text, "#16181d")
+		set(&t.TextMuted, "#6b7280")
+		set(&t.Accent, "#b45309")
+		set(&t.AccentHover, "#c2610f")
+		set(&t.AccentPressed, "#9a4707")
+		set(&t.AccentText, "#ffffff")
+		set(&t.Success, "#16a34a")
+	}
+	t.Radius = 10
+	t.FontSize = 13
+	return t
+}
+
+// 主题调色板之外、随明暗变化的颜色。
+var (
+	pageBG   = s.LightDark(s.Hex("#f6f7f9"), s.Hex("#0f1115"))
+	navOn    = s.LightDark(s.Hex("#ffffff"), s.Hex("#22262e"))
+	userText = s.LightDark(s.Hex("#ffffff"), s.Hex("#1a1d23"))
+)
+
+// ---------- 状态 ----------
+
+// Msg 是对话中的一条消息。AI 的回复由 Text 逐步追加而成。
+type Msg struct {
+	ID       int
+	User     bool
+	Text     *ui.Signal[string]
+	Found    *ui.Signal[bool] // 检索完成，可以显示检索过程
+	Done     *ui.Signal[bool] // 回复不再变化：完整生成，或被用户停止
+	Complete *ui.Signal[bool] // 完整生成，可以显示检索过程与依据
+	Open     *ui.Signal[bool] // 检索过程是否展开
+	Tools    []string
+	Evidence int
+}
+
+// Conv 是一次会话。
+type Conv struct {
+	ID    int
+	Title string
+	Group string // "最近" 或 "旧一些"
+	Msgs  *ui.Signal[[]Msg]
+}
+
+// ImportItem 是导入页里的一行：一张等待处理、正在处理或已经处理完的照片。
+type ImportItem struct {
+	ID     int
+	Path   string
+	State  string // importQueued，或 app.ImportDone / ImportFailed / ImportSkipped
+	Detail string // 入库的画面描述，或失败的原因
+}
+
+// 导入尚未结束时的状态；处理完后的状态用 app 包的 ImportDone 等常量。
+const importQueued = "queued"
+
+// Shell 是应用外壳的状态。
+type Shell struct {
+	Page      *ui.Signal[string] // chat | memories | people | import | settings
+	Conv      *ui.Signal[int]    // 当前会话 ID，0 表示新对话
+	Convs     *ui.Signal[[]Conv]
+	Draft     *ui.Signal[string]
+	Streaming *ui.Signal[bool]
+	md        markdown.Options
+	nextID    int
+	nextConv  int // 新建会话时使用的 ID，从 100 起，与示例会话的 1–5 区分
+
+	Svc *app.Service // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
+
+	// 导入页与侧栏状态。Sidecar 表示本地模型服务在运行；服务由用户在终端启动，应用不会自动拉起。
+	Sidecar     *ui.Signal[bool]
+	Memories    *ui.Signal[int64]        // 记忆库里的条目数
+	Imports     *ui.Signal[[]ImportItem] // 本次导入的照片，按添加的顺序
+	Importing   *ui.Signal[bool]         // 是否有一批照片正在处理
+	ImportError *ui.Signal[string]       // 最近一次导入没能完成的原因，为空表示没有
+	PickPhotos  func() ([]string, error) // 弹出文件选择框；测试里替换成直接返回路径的函数
+	nextImport  int
+
+	// 以下三项只在主线程读写，不需要信号。
+	batch    map[int]bool // 当前（或最近一批）导入里的照片，按 ImportItem.ID 记录
+	checking bool         // 正在后台探测本地服务
+	picking  bool         // 文件选择框已经打开，还没有返回
+}
+
+var nav = []struct{ ID, Label string }{
+	{"chat", "对话"}, {"memories", "记忆"}, {"people", "人物"}, {"import", "导入"}, {"settings", "设置"},
+}
+
+// New 创建外壳的状态，并装入示例会话。svc 是应用服务，可以为 nil。
+//
+// 信号应当在创建时就带着初值，不要在视图构建的过程中再写入：MyGo 会在运行时报告这种写法。
+func New(svc *app.Service) *Shell {
+	// 记忆条数在创建信号时就带上初值；之后再在导入结束时更新。
+	var memories int64
+	if svc != nil {
+		memories = svc.MemoryCount()
+	}
+	sh := &Shell{
+		Page:        ui.NewSignal("chat"),
+		Conv:        ui.NewSignal(1),
+		Draft:       ui.NewSignal(""),
+		Streaming:   ui.NewSignal(false),
+		md:          markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
+		nextConv:    100,
+		Svc:         svc,
+		Sidecar:     ui.NewSignal(false),
+		Memories:    ui.NewSignal(memories),
+		Imports:     ui.NewSignalFunc([]ImportItem(nil), nil),
+		Importing:   ui.NewSignal(false),
+		ImportError: ui.NewSignal(""),
+		PickPhotos:  pickPhotos,
+	}
+	sh.Convs = ui.NewSignalFunc([]Conv{
+		sh.sample(1, "青岛之行", "最近", []string{"我都去过哪些地方？", "那当时吃了什么？"}),
+		sh.sample(2, "妈妈的合照", "最近", []string{"找找和妈妈的合照"}),
+		sh.sample(3, "今年的计划", "最近", []string{"今年的计划完成得怎么样？"}),
+		sh.sample(4, "五一去哪儿", "旧一些", []string{"五一去哪儿玩了？"}),
+		sh.sample(5, "旧电脑里的照片", "旧一些", []string{"旧电脑里的照片是什么时候的？"}),
+	}, nil)
+	return sh
+}
+
+func (sh *Shell) sample(id int, title, group string, questions []string) Conv {
+	var msgs []Msg
+	for _, q := range questions {
+		a := answerFor(q)
+		msgs = append(msgs, Msg{ID: sh.nextID, User: true, Text: ui.NewSignal(q)})
+		sh.nextID++
+		msgs = append(msgs, Msg{ID: sh.nextID, Text: ui.NewSignal(a.Text), Found: ui.NewSignal(true), Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Open: ui.NewSignal(false), Tools: a.Tools, Evidence: a.Evidence})
+		sh.nextID++
+	}
+	return Conv{ID: id, Title: title, Group: group, Msgs: ui.NewSignalFunc(msgs, nil)}
+}
+
+type answer struct {
+	Text     string
+	Tools    []string
+	Evidence int
+}
+
+var answers = []struct {
+	test string
+	answer
+}{
+	{"去过", answer{"你一共去过 8 个城市。最难忘的应该是 **2023 年 7 月的青岛**，你和妈妈在海边看了日落，第二天还一起去了栈桥。", []string{"地点", "时间线", "人物"}, 12}},
+	{"妈妈", answer{"你和妈妈的合照共有 347 张。最近的一组是 2023 年 7 月 14 日在青岛栈桥拍的，一共 24 张。", []string{"人物", "类型"}, 6}},
+	{"吃了什么", answer{"那天你们在栈桥附近的一家小馆吃了海鲜饺子和辣炒蛤蜊，日记里写着这是这次旅行最好吃的一顿。", []string{"语义检索", "时间线"}, 3}},
+}
+var fallback = answer{"我在你的记忆里找到了一些相关的内容，整理在下方。点开任意一张缩略图可以查看这条记忆的详情。", []string{"语义检索", "时间线"}, 4}
+
+func answerFor(q string) answer {
+	for _, a := range answers {
+		if strings.Contains(q, a.test) {
+			return a.answer
+		}
+	}
+	return fallback
+}
+
+// View 是主窗口的视图。svc 是应用服务，可以为 nil。
+func View(svc *app.Service) {
+	sh := New(svc)
+	c := ui.Current()
+	c.SetThemes(Theme(false), Theme(true))
+	root(sh)
+	sh.checkSidecar()
+}
+
+func root(sh *Shell) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		sidebar(sh)
+		// 高度必须显式撑满：只写 Grow 的话，这一列的高度按内容计算，会被最外层的行垂直居中。
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(pageBG)).Children(func() {
+			ui.Dynamic(func() {
+				switch sh.Page.Get() {
+				case "chat":
+					chat(sh)
+				case "import":
+					importPage(sh)
+				default:
+					placeholder(sh)
+				}
+			})
+		})
+	})
+}
+
+// ---------- 侧栏 ----------
+
+func sidebar(sh *Shell) {
+	ui.Column().Style(s.Width(220), s.NoShrink(true), s.Height(s.Fill), s.Padding(s.Pad(14, 10, 10)), s.Gap(2)).Children(func() {
+		ui.Text("Ark").Style(s.FontSize(17), s.FontWeight(s.Bold), s.Padding(s.Pad(0, 10)), s.Margin(s.Pad(0, 0, 12)))
+		ui.Button("＋ 新对话").Key("new-chat").Style(sideBtn).OnClick(func() { sh.Conv.Set(0); sh.Page.Set("chat") })
+		ui.Spacer().Style(s.Height(10))
+		for _, n := range nav {
+			n := n
+			selected := func() bool { return sh.Page.Get() == n.ID }
+			ui.ButtonBase().Label(n.Label).Key("nav-"+n.ID).Style(navItem, s.Background(func() s.Color {
+				if selected() {
+					return navOn
+				}
+				return s.Transparent
+			}), s.FontWeight(func() s.Weight {
+				if selected() {
+					return s.Semibold
+				}
+				return s.Regular
+			})).Key("nav-" + n.ID).OnClick(func() {
+				sh.Page.Set(n.ID)
+				if n.ID == "import" {
+					// 进入导入页时重新探测一次本地服务：它可能刚被用户启动或停止。
+					sh.checkSidecar()
+				}
+			}).Children(func() {
+				// 圆点始终占位，未选中时透明，这样各项文字左对齐。
+				ui.Box().Style(s.Width(6), s.Height(6), s.NoShrink(true), s.Radius(999), s.Background(func() s.Color {
+					if selected() {
+						return s.Palette.Accent
+					}
+					return s.Transparent
+				}))
+				ui.Text(n.Label).Style(s.SingleLine(true), s.MinWidth(0))
+			})
+		}
+		ui.Spacer().Style(s.Height(12))
+		for _, g := range []string{"最近", "旧一些"} {
+			ui.Text(g).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
+			ui.For(sh.Convs, func(c Conv) int { return c.ID }, func(c Conv) {
+				if c.Group != g {
+					return
+				}
+				ui.ButtonBase().Label(c.Title).Key("conv-"+itoa(c.ID)).Style(convItem, s.Background(func() s.Color {
+					if sh.Page.Get() == "chat" && sh.Conv.Get() == c.ID {
+						return navOn
+					}
+					return s.Transparent
+				})).OnClick(func() { sh.Conv.Set(c.ID); sh.Page.Set("chat") }).Children(func() {
+					ui.Text(c.Title).Style(s.SingleLine(true), s.MinWidth(0))
+				})
+			})
+		}
+		ui.Spacer().Style(s.Grow(1))
+		// 状态点与文字反映本地服务与导入进度：处理中显示进度，服务没运行时提示出来。
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10, 2)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Gap(7)).Children(func() {
+			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(func() s.Color {
+				switch {
+				case sh.Importing.Get():
+					return s.Palette.Accent
+				case sh.Sidecar.Get():
+					return s.Palette.Success
+				}
+				return s.Palette.Danger
+			}))
+			ui.Text(sh.statusText).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
+		})
+	})
+}
+
+var (
+	sideBtn  = s.Of(s.Width(s.Fill), s.Justify(s.Start), s.Padding(s.Pad(7, 10)), s.Radius(8))
+	navItem  = s.Of(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Gap(8), s.Padding(s.Pad(6, 10)), s.Radius(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.LightDark(s.Hex("#e2e5ea"), s.Hex("#1c2028")))))
+	convItem = s.Of(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Padding(s.Pad(5, 10)), s.Radius(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.LightDark(s.Hex("#e2e5ea"), s.Hex("#1c2028")))))
+)
+
+// ---------- 页面 ----------
+
+func placeholder(sh *Shell) {
+	label := ""
+	for _, n := range nav {
+		if n.ID == sh.Page.Get() {
+			label = n.Label
+		}
+	}
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			ui.Text(label).Style(s.FontSize(20), s.FontWeight(s.Medium))
+		})
+		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(label).Style(s.FontSize(20), s.FontWeight(s.Medium))
+			ui.Text("界面待实现").Style(s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+
+func chat(sh *Shell) {
+	var feed ui.Element
+	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			ui.Text(func() string {
+				if c := current(sh); c != nil {
+					return c.Title
+				}
+				return "新对话"
+			}).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+		})
+		ui.ScrollView().Style(s.Padding(s.Pad(20, 24))).Ref(&feed).Children(func() {
+			ui.Dynamic(func() { thread(sh, &feed) })
+		})
+		composer(sh, &feed)
+	})
+}
+
+func current(sh *Shell) *Conv {
+	id := sh.Conv.Get()
+	if id == 0 {
+		return nil
+	}
+	for _, c := range sh.Convs.Get() {
+		if c.ID == id {
+			cc := c
+			return &cc
+		}
+	}
+	return nil
+}
+
+// thread 画消息流；没有消息时画空状态。
+func thread(sh *Shell, feed *ui.Element) {
+	c := current(sh)
+	if c == nil || len(c.Msgs.Get()) == 0 {
+		ui.Column().Style(s.Width(s.Fill), s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
+			ui.Text("Ark").Style(s.FontSize(26), s.FontWeight(s.Bold))
+			ui.Text("你的个人记忆助手").Style(s.TextColor(s.Palette.TextMuted))
+			ui.Spacer().Style(s.Height(18))
+			for i, q := range []string{"我都去过哪些地方？", "2023 年我做了什么？", "找找和妈妈的合照"} {
+				ui.Button(q).Key("suggest-"+strconv.Itoa(i)).Style(s.Width(300), s.Margin(s.Pad(0, 0, 8))).OnClick(func() { sh.Draft.Set(q); sh.Send(feed) })
+			}
+		})
+		return
+	}
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Gap(20)).Children(func() {
+		ui.For(c.Msgs, func(m Msg) int { return m.ID }, func(m Msg) {
+			if m.User {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+					ui.Text(m.Text).Style(s.FontSize(16), s.LineHeight(1.5), s.MaxWidth(s.Percent(78)), s.Padding(s.Pad(8, 12)),
+						s.Radius(14, 14, 4, 14), s.Background(s.Palette.Accent), s.TextColor(userText), s.SelectionColor(s.LightDark(s.Hex("#ffffff66"), s.Hex("#00000055"))))
+				})
+				return
+			}
+			aiMessage(sh, m)
+		})
+	})
+}
+
+func aiMessage(sh *Shell, m Msg) {
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text("A").Style(s.Width(18), s.Height(18), s.TextAlign(s.Center), s.LineHeight(18.0/11.0), s.FontSize(11), s.FontWeight(s.Bold),
+				s.Radius(5), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+			ui.Text("Ark").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.Show(func() bool { return m.Found.Get() }, func() {
+			markdown.Stream(m.Text, m.Done, &sh.md).Style(s.FontSize(16))
+		}, func() {
+			ui.Text("正在查找相关记忆……").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.Show(m.Complete, func() {
+			ui.Collapsible("查了 "+itoa(len(m.Tools))+" 次："+strings.Join(m.Tools, "、"), m.Open, func() {
+				for range m.Tools {
+					ui.Text("按相关度检索记忆，返回 6 条").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(2, 0, 2, 18)))
+				}
+			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Margin(s.Pad(4, 0, 0))).Children(func() {
+				ui.Text("依据 · "+itoa(m.Evidence)+" 条记忆").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Link("查看全部", "").OnClick(func() { sh.Page.Set("memories") }).Style(s.FontSize(12))
+			})
+			ui.Row().Style(s.Gap(6)).Children(func() {
+				for i := 0; i < min(m.Evidence, 8); i++ {
+					ui.Image(thumbs[i%len(thumbs)]).Style(s.Width(56), s.Height(56), s.Radius(6), s.Cursor(s.CursorPointer))
+				}
+			})
+		})
+	})
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// ---------- 输入区 ----------
+
+func composer(sh *Shell, feed *ui.Element) {
+	ui.Row().Style(s.Width(s.Fill), s.MaxWidth(640), s.Margin(12, s.AutoMargin, 16, s.AutoMargin), s.Gap(8), s.Align(s.End),
+		s.Padding(s.Pad(10, 10, 10, 14)), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+		ui.TextArea(sh.Draft).Placeholder("问点什么……").Lines(1, 6).Label("问点什么").Key("draft").
+			OnKey(func(e ui.KeyEvent) bool {
+				// Enter 发送，Shift+Enter 换行。输入法组字时的按键先交给输入法，不会走到这里。
+				if e.Key == ui.KeyEnter && e.Mods&ui.Shift == 0 {
+					sh.Send(feed)
+					return true
+				}
+				return false
+			}).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(2, 0)), s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(15))
+		ui.Show(sh.Streaming, func() {
+			ui.Button("■").Key("stop").Label("停止生成").Style(sendBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)).OnClick(func() { sh.Stop() })
+		}, func() {
+			ui.Button("↵").Key("send").Label("发送").Style(sendBtn).OnClick(func() { sh.Send(feed) })
+		})
+	})
+}
+
+var sendBtn = s.Of(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(8), s.Padding(s.Pad(0)), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.FontWeight(s.Bold))
+
+// Send 发送输入框里的文字，并开始模拟一段流式回答。
+func (sh *Shell) Send(feed *ui.Element) {
+	q := strings.TrimSpace(sh.Draft.Peek())
+	if q == "" || sh.Streaming.Peek() {
+		return
+	}
+	c := ui.Current()
+	a := answerFor(q)
+	sh.Draft.Set("")
+	if current(sh) == nil {
+		nv := Conv{ID: sh.nextConv, Title: q, Group: "最近", Msgs: ui.NewSignalFunc([]Msg{}, nil)}
+		sh.nextConv++
+		// Set 一份新的切片，不在原切片上原地修改。
+		sh.Convs.Set(append([]Conv{nv}, sh.Convs.Peek()...))
+		sh.Conv.Set(nv.ID)
+	}
+	conv := current(sh)
+	ask := Msg{ID: sh.nextID, User: true, Text: ui.NewSignal(q)}
+	sh.nextID++
+	// 检索次数与依据条数在创建时就是已知的，只是等回答完成（Done）后才显示。
+	reply := Msg{ID: sh.nextID, Text: ui.NewSignal(""), Found: ui.NewSignal(false), Done: ui.NewSignal(false), Complete: ui.NewSignal(false), Open: ui.NewSignal(false), Tools: a.Tools, Evidence: a.Evidence}
+	sh.nextID++
+	conv.Msgs.Update(func(ms []Msg) []Msg { return append(slices.Clone(ms), ask, reply) })
+	sh.Streaming.Set(true)
+	sh.answer(c, reply, a, feed)
+}
+
+// Stop 结束正在生成的回答。
+func (sh *Shell) Stop() {
+	for _, cv := range sh.Convs.Peek() {
+		for _, m := range cv.Msgs.Peek() {
+			if !m.User && !m.Done.Peek() {
+				m.Found.Set(true)
+				m.Done.Set(true)
+			}
+		}
+	}
+	sh.Streaming.Set(false)
+}
+
+// answer 模拟 Agent 的回答：先检索，再逐字输出。真实实现里这些更新来自 Agent 的流式事件。
+//
+// 用窗口的定时器（Context.After）推进，而不是 goroutine 加 time.Sleep：回调在主线程运行，
+// 可以直接写信号；窗口关闭后定时器随之取消；测试里可以用 Tester.Advance 推进时间。
+func (sh *Shell) answer(c *ui.Context, m Msg, a answer, feed *ui.Element) {
+	step := func(d time.Duration, fn func()) {
+		c.After(d, func() {
+			fn()
+			feed.ScrollTo(0, 1e6) // 滚到底部，显示最新的内容
+		})
+	}
+	runes := []rune(a.Text)
+	var next func(i int)
+	next = func(i int) {
+		if m.Done.Peek() {
+			return
+		}
+		if i == len(runes) {
+			m.Done.Set(true)
+			m.Complete.Set(true)
+			sh.Streaming.Set(false)
+			return
+		}
+		r := runes[i]
+		m.Text.Update(func(t string) string { return t + string(r) })
+		step(24*time.Millisecond, func() { next(i + 1) })
+	}
+	step(900*time.Millisecond, func() { m.Found.Set(true) })
+	step(924*time.Millisecond, func() { next(0) })
+}
+
+// ---------- 示例缩略图 ----------
+// 真实实现里是记忆的照片；这里用渐变色块代替。
+
+var thumbs []*ui.Bitmap
+
+func init() {
+	pairs := [][2]string{{"#f6c177", "#e8734a"}, {"#9fd3e6", "#3f8fbf"}, {"#c8e6a0", "#5f9e52"}, {"#e9e2d0", "#a99b7f"}, {"#d9c2f0", "#7f63b8"}, {"#f7d6d0", "#c96f6a"}, {"#f3e6b8", "#b89a3c"}, {"#cfe8e3", "#4f9a8c"}}
+	for _, p := range pairs {
+		img := image.NewRGBA(image.Rect(0, 0, 112, 112))
+		for y := 0; y < 112; y++ {
+			for x := 0; x < 112; x++ {
+				t := float64(x+y) / 223
+				img.Set(x, y, mix(s.Hex(p[0]), s.Hex(p[1]), t))
+			}
+		}
+		thumbs = append(thumbs, ui.NewBitmap(img))
+	}
+}
+
+func mix(a, b s.Color, t float64) color.RGBA {
+	return color.RGBA{
+		uint8(float64(a.R)*(1-t) + float64(b.R)*t),
+		uint8(float64(a.G)*(1-t) + float64(b.G)*t),
+		uint8(float64(a.B)*(1-t) + float64(b.B)*t),
+		255,
+	}
+}

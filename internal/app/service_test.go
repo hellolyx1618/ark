@@ -1,0 +1,140 @@
+package app_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ark/internal/app"
+	"ark/internal/sidecar"
+	"ark/internal/sidecar/sidecartest"
+	"ark/internal/store"
+)
+
+func newService(t *testing.T, fake *sidecartest.Fake) (*app.Service, *store.Store) {
+	t.Helper()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return app.NewService(st, fake.Start(t)), st
+}
+
+func TestImportPathsStoresEachPhotoOnce(t *testing.T) {
+	svc, _ := newService(t, &sidecartest.Fake{Caption: "海边日落"})
+	var got []app.ImportProgressPayload
+	report := func(p app.ImportProgressPayload) { got = append(got, p) }
+
+	if err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/b.jpg"}, report); err != nil {
+		t.Fatalf("ImportPaths: %v", err)
+	}
+	if len(got) != 2 || got[0].State != app.ImportDone || got[1].State != app.ImportDone ||
+		got[0].ItemID == 0 || got[1].ItemID == got[0].ItemID || got[0].Caption != "海边日落" {
+		t.Fatalf("两张照片都应导入成功并各有 ID 与描述，实际 %+v", got)
+	}
+	if n := svc.MemoryCount(); n != 2 {
+		t.Errorf("导入后应有 2 条记忆，实际 %d", n)
+	}
+
+	// 再导入一次同样的文件：跳过，记忆库不会出现重复的条目。
+	got = nil
+	if err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/c.jpg"}, report); err != nil {
+		t.Fatalf("ImportPaths: %v", err)
+	}
+	if len(got) != 2 || got[0].State != app.ImportSkipped || got[1].State != app.ImportDone {
+		t.Errorf("已导入的应跳过、新的应导入，实际 %+v", got)
+	}
+	if n := svc.MemoryCount(); n != 3 {
+		t.Errorf("再次导入后应有 3 条记忆，实际 %d", n)
+	}
+}
+
+func TestImportPathsReportsWhyAFileFailed(t *testing.T) {
+	// 一张照片失败不影响后面的照片；失败原因原样交给调用方显示。
+	svc, _ := newService(t, &sidecartest.Fake{PhotoStatus: http.StatusUnprocessableEntity})
+	var got []app.ImportProgressPayload
+	err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/b.jpg"},
+		func(p app.ImportProgressPayload) { got = append(got, p) })
+	if err != nil {
+		t.Fatalf("单个文件失败不应中断导入：%v", err)
+	}
+	for _, p := range got {
+		if p.State != app.ImportFailed || !strings.Contains(p.Error, "说明") || p.ItemID != 0 {
+			t.Errorf("应报告失败及原因，实际 %+v", p)
+		}
+	}
+	if n := svc.MemoryCount(); n != 0 {
+		t.Errorf("失败的文件不应入库，实际有 %d 条记忆", n)
+	}
+}
+
+func TestImportPathsNeedsRunningSidecar(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// 指向一个已经关闭的地址，模拟本地服务没有启动。
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	svc := app.NewService(st, sidecar.NewClientWithURL(url, srv.Client()))
+
+	if err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg"}, nil); !errors.Is(err, app.ErrSidecarUnavailable) {
+		t.Errorf("本地服务没有运行时应为 ErrSidecarUnavailable，实际 %v", err)
+	}
+	if svc.SidecarReady() {
+		t.Error("本地服务没有运行时 SidecarReady 应为 false")
+	}
+}
+
+func TestImportPathsStopsWhenSidecarQuitsMidway(t *testing.T) {
+	// 第一张照片加工到一半时本地服务不可用：这一批立即停止，不再报告任何文件。
+	svc, _ := newService(t, &sidecartest.Fake{Caption: "海边日落", EmbedStatus: http.StatusServiceUnavailable})
+	var got []app.ImportProgressPayload
+	err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/b.jpg"},
+		func(p app.ImportProgressPayload) { got = append(got, p) })
+	if !errors.Is(err, app.ErrSidecarUnavailable) {
+		t.Errorf("中途失联时应为 ErrSidecarUnavailable，实际 %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("中途失联时不应再报告文件，实际 %+v", got)
+	}
+}
+
+func TestImportPathsRejectsASecondBatchWhileRunning(t *testing.T) {
+	started := make(chan string, 1)
+	release := make(chan struct{})
+	svc, _ := newService(t, &sidecartest.Fake{Caption: "海边日落", Started: started, Release: release})
+
+	done := make(chan error, 1)
+	go func() { done <- svc.ImportPaths(context.Background(), []string{"/photos/a.jpg"}, nil) }()
+	<-started // 第一批正在加工
+	err := svc.ImportPaths(context.Background(), []string{"/photos/b.jpg"}, nil)
+	close(release)
+	if !errors.Is(err, app.ErrImportRunning) {
+		t.Errorf("导入进行中再次导入应为 ErrImportRunning，实际 %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("第一批导入：%v", err)
+	}
+	// 第一批结束后可以再次导入。
+	if err := svc.ImportPaths(context.Background(), []string{"/photos/b.jpg"}, nil); err != nil {
+		t.Errorf("第一批结束后应能再次导入：%v", err)
+	}
+}
+
+func TestStatusCountsMemories(t *testing.T) {
+	svc, _ := newService(t, &sidecartest.Fake{Caption: "海边日落"})
+	status := svc.Status()
+	if status.MemoryCount != 0 || status.VLMModel != "Qwen3-VL-4B-Instruct-4bit" || status.Sidecar.Address != "127.0.0.1:8970" {
+		t.Errorf("空库时的状态不符：%+v", status)
+	}
+	if !svc.SidecarReady() {
+		t.Error("本地服务在运行时 SidecarReady 应为 true")
+	}
+}

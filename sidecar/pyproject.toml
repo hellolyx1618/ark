@@ -1,0 +1,52 @@
+[project]
+name = "ark-sidecar"
+version = "0.1.0"
+description = "Ark 本地模型服务：单进程单端口，在线（/embed）与离线（加工）双队列"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+# 重型依赖按工位分组。embedding 与 vlm 两组的版本下限已对照 PyPI 核实（2026-12-10）；
+# faces 组仍是暂定值，接入人脸识别时再核实。
+embedding = [
+  "mlx>=0.32.5",        # Apple Silicon 上的模型运行时
+  "mlx-lm>=0.32.2",     # 加载 Qwen3-Embedding-0.6B-4bit-DWQ 的权重（普通的 Qwen3 结构）
+  "huggingface-hub>=2.4",  # 下载模型
+]
+vlm = [
+  "mlx-vlm>=0.8.4",     # 运行 Qwen3-VL-4B-Instruct-4bit，看图说话
+]
+faces = [
+  "insightface>=0.7",   # 人脸识别 / 聚类
+  "onnxruntime>=1.18",  # insightface 的推理后端
+  # TODO(M1): 核实 Qwen3-ASR-1.7B 的 MLX 运行时包名后再加入，不凭记忆填写。
+]
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=1.0", # 运行异步测试
+  "httpx>=0.27",        # FastAPI TestClient 依赖
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+# 包来源固定为清华镜像：uv.lock 里的下载地址与之对应。
+# 在网络可以直接访问 PyPI 的环境下，删掉这一段后重新执行 uv lock 即可换回官方源。
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
+
+[project.scripts]
+ark-sidecar = "ark_sidecar.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ark_sidecar"]

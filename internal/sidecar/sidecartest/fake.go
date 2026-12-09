@@ -1,0 +1,113 @@
+// Package sidecartest 提供本地模型服务的替身，供上层包的测试使用。
+//
+// 替身只实现 /health、/process/photo 与 /embed 三个接口，不依赖 Python、MLX 或模型文件：
+// 它为任何照片返回同一段描述，为任何文本返回同一个向量。
+package sidecartest
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"ark/internal/sidecar"
+	"ark/internal/store"
+)
+
+// Fake 是替身的配置与记录。
+//
+//	PhotoStatus / EmbedStatus 为 0 表示成功；设为其他状态码时，对应的接口返回该状态码。
+//	Started 不为 nil 时，每开始加工一张照片就往里发送它的路径。
+//	Release 不为 nil 时，加工会停下来等它放行，用来观察"正在处理"的中间状态。
+type Fake struct {
+	Caption      string // 加工成功时返回的画面描述
+	OCRText      string // 加工成功时返回的照片内文字
+	PhotoStatus  int
+	EmbedStatus  int
+	HealthStatus int             // 0 表示服务正常；其他状态码表示服务不可用
+	Started      chan<- string   // 每开始加工一张照片时发送它的路径
+	Checked      chan<- struct{} // 每次被探测是否在运行（/health）时发送一个空值
+	Release      <-chan struct{} // 加工会停下来等它放行，用来观察"正在处理"的中间状态
+
+	mu       sync.Mutex
+	embedded []Call
+}
+
+// Call 是替身收到的一次向量化请求。
+type Call struct {
+	Texts    []string              `json:"texts"`
+	Priority sidecar.EmbedPriority `json:"priority"`
+}
+
+// Vector 返回第 i 维为 1、其余为 0 的向量；替身为所有文本返回 Vector(3)。
+func Vector(i int) []float32 {
+	v := make([]float32, store.EmbeddingDim)
+	v[i] = 1
+	return v
+}
+
+// Start 启动替身，并返回指向它的客户端。测试结束时替身自动关闭。
+func (f *Fake) Start(t *testing.T) *sidecar.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	return sidecar.NewClientWithURL(srv.URL, srv.Client())
+}
+
+// Calls 返回到目前为止收到的向量化请求。
+func (f *Fake) Calls() []Call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Call(nil), f.embedded...)
+}
+
+func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.URL.Path {
+	case "/health":
+		if f.Checked != nil {
+			f.Checked <- struct{}{}
+		}
+		if f.HealthStatus != 0 {
+			http.Error(w, `{"detail":"说明"}`, f.HealthStatus)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(sidecar.Health{Status: "ok", Role: "all", EmbeddingLoaded: true})
+	case "/process/photo":
+		var req sidecar.ProcessPhotoRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+			http.Error(w, `{"detail":"请求体应为 {path, item_id}"}`, http.StatusBadRequest)
+			return
+		}
+		if f.PhotoStatus != 0 {
+			http.Error(w, `{"detail":"说明"}`, f.PhotoStatus)
+			return
+		}
+		if f.Started != nil {
+			f.Started <- req.Path
+		}
+		if f.Release != nil {
+			<-f.Release
+		}
+		_ = json.NewEncoder(w).Encode(sidecar.ProcessPhotoResult{
+			Caption: f.Caption, OCRText: f.OCRText, CaptionModel: "Qwen3-VL-4B-Instruct-4bit",
+		})
+	case "/embed":
+		var call Call
+		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+			http.Error(w, `{"detail":"请求体应为 {texts, priority}"}`, http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.embedded = append(f.embedded, call)
+		f.mu.Unlock()
+		if f.EmbedStatus != 0 {
+			http.Error(w, `{"detail":"说明"}`, f.EmbedStatus)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"vectors": [][]float32{Vector(3)}})
+	default:
+		http.NotFound(w, r)
+	}
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Ark",
+  "identifier": "com.example.ark",
+  "version": "0.1.0",
+  "out": "build"
+}
