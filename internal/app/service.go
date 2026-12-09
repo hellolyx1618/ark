@@ -85,6 +85,25 @@ func (s *Service) MemoryCount() int64 {
 	return n
 }
 
+// Search 用问句检索记忆：按查询优先级向量化，再做 sqlite-vec KNN。
+// 与 agent.SearchMemory 走的是同一条路径（查询带任务说明，文档不带），
+// 这里不复用 agent 包是因为 agent 依赖 app，反向引用会形成循环。
+//
+// 本地服务没有运行时返回包装了 ErrSidecarUnavailable 的错误。
+func (s *Service) Search(ctx context.Context, query string, limit int) ([]store.Item, error) {
+	if _, err := s.client.Health(ctx); err != nil {
+		return nil, fmt.Errorf("%w：%v", ErrSidecarUnavailable, err)
+	}
+	vectors, err := s.client.Embed(ctx, []string{query}, sidecar.PriorityQuery)
+	if err != nil {
+		return nil, fmt.Errorf("问句向量化失败：%w", err)
+	}
+	if len(vectors) != 1 || len(vectors[0]) != store.EmbeddingDim {
+		return nil, fmt.Errorf("嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个", store.EmbeddingDim, len(vectors))
+	}
+	return s.store.SearchMemory(ctx, vectors[0], limit)
+}
+
 // SidecarReady 探测本地模型服务是否在运行。
 func (s *Service) SidecarReady() bool {
 	_, err := s.client.Health(context.Background())

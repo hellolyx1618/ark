@@ -128,6 +128,44 @@ func TestImportPathsRejectsASecondBatchWhileRunning(t *testing.T) {
 	}
 }
 
+func TestSearchUsesQueryPriorityAndReturnsMemories(t *testing.T) {
+	fake := &sidecartest.Fake{Caption: "unused"}
+	svc, st := newService(t, fake)
+	ctx := context.Background()
+	for _, caption := range []string{"海边日落，两人并肩坐在礁石上", "深夜在办公室加班"} {
+		if _, err := st.AddItem(ctx, store.Item{SourceType: "photo", Caption: caption}, sidecartest.Vector(3)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := svc.Search(ctx, "找找海边的照片", 5)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("应检索到两条记忆，实际 %+v", got)
+	}
+	captions := map[string]bool{}
+	for _, item := range got {
+		captions[item.Caption] = true
+	}
+	if !captions["海边日落，两人并肩坐在礁石上"] || !captions["深夜在办公室加班"] {
+		t.Errorf("返回的记忆不符：%+v", got)
+	}
+	// 替身对所有文本返回同一个向量，所以这里只核对问句确实按查询优先级处理；
+	// 真正的语义排序由 pipeline 的端到端测试（真实模型）验证。
+	calls := fake.Calls()
+	if len(calls) != 1 || calls[0].Priority != sidecar.PriorityQuery || len(calls[0].Texts) != 1 || calls[0].Texts[0] != "找找海边的照片" {
+		t.Errorf("问句应按查询优先级向量化，实际 %+v", calls)
+	}
+}
+
+func TestSearchNeedsRunningSidecar(t *testing.T) {
+	svc, _ := newService(t, &sidecartest.Fake{HealthStatus: http.StatusServiceUnavailable})
+	if _, err := svc.Search(context.Background(), "找找照片", 5); !errors.Is(err, app.ErrSidecarUnavailable) {
+		t.Errorf("本地服务不可用时 Search 应报 ErrSidecarUnavailable，实际 %v", err)
+	}
+}
+
 func TestStatusCountsMemories(t *testing.T) {
 	svc, _ := newService(t, &sidecartest.Fake{Caption: "海边日落"})
 	status := svc.Status()

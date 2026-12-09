@@ -1,0 +1,83 @@
+package gui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"ark/internal/app"
+	"ark/internal/store"
+)
+
+// searchLimit 是一次问句检索最多返回的记忆条数，与 agent 的 search_memory 工具一致。
+const searchLimit = 10
+
+// realAnswer 用应用服务检索记忆，并在结果回来后更新这条回复。
+// 检索在协程里进行；信号属于主线程，所以结果通过 c.Post 送回去。
+func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element) {
+	if sh.searchCancel != nil {
+		// 应用一次只处理一条消息：上一条若还在检索，先取消它。
+		sh.searchCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	sh.searchCancel = cancel
+	go func() {
+		defer cancel()
+		items, err := sh.Svc.Search(ctx, query, searchLimit)
+		c.Post(func() {
+			sh.searchCancel = nil
+			if m.Done.Peek() {
+				// 用户已经点了停止，不要再写这条回复。
+				return
+			}
+			m.Found.Set(true)
+			m.Text.Set(formatSearchAnswer(items, err))
+			m.EvidenceSig.Set(len(items))
+			m.Done.Set(true)
+			m.Complete.Set(true)
+			sh.Streaming.Set(false)
+			if feed != nil {
+				feed.ScrollTo(0, 1e6)
+			}
+		})
+	}()
+}
+
+// formatSearchAnswer 把检索结果写成可以直接显示的文本。
+// 这一步只展示原始记忆：云端对话模型还没有接入，不会生成新的回答。
+func formatSearchAnswer(items []store.Item, err error) string {
+	if err != nil {
+		if errors.Is(err, app.ErrSidecarUnavailable) {
+			return "本地模型服务没有运行，暂时不能检索记忆。请先在终端启动它。"
+		}
+		return "检索失败：" + strings.TrimSpace(strings.ReplaceAll(err.Error(), "ark: ", ""))
+	}
+	if len(items) == 0 {
+		return "记忆库里还没有相关的内容。先在“导入”页添加照片，或者换一种说法试试。"
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "我在记忆里找到 %s 条相关记录：\n\n", strconv.Itoa(len(items)))
+	for i, item := range items {
+		fmt.Fprintf(&b, "%d. **%s**\n", i+1, item.Caption)
+		if item.OriginPath != "" {
+			fmt.Fprintf(&b, "   - 来源：%s\n", filepath.Base(item.OriginPath))
+		}
+		if item.TsStart != nil {
+			fmt.Fprintf(&b, "   - 时间：%s\n", item.TsStart.Local().Format("2006-01-02 15:04"))
+		}
+		if item.PlaceName != "" {
+			fmt.Fprintf(&b, "   - 地点：%s\n", item.PlaceName)
+		}
+		if item.OCRText != "" {
+			fmt.Fprintf(&b, "   - 照片里的文字：%s\n", item.OCRText)
+		}
+	}
+	b.WriteString("\n对话模型还没有接入，以上是按语义检索到的原始记忆。")
+	return b.String()
+}

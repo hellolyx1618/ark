@@ -5,6 +5,7 @@
 package gui
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"slices"
@@ -72,15 +73,16 @@ var (
 
 // Msg 是对话中的一条消息。AI 的回复由 Text 逐步追加而成。
 type Msg struct {
-	ID       int
-	User     bool
-	Text     *ui.Signal[string]
-	Found    *ui.Signal[bool] // 检索完成，可以显示检索过程
-	Done     *ui.Signal[bool] // 回复不再变化：完整生成，或被用户停止
-	Complete *ui.Signal[bool] // 完整生成，可以显示检索过程与依据
-	Open     *ui.Signal[bool] // 检索过程是否展开
-	Tools    []string
-	Evidence int
+	ID          int
+	User        bool
+	Text        *ui.Signal[string]
+	Found       *ui.Signal[bool] // 检索完成，可以显示检索过程
+	Done        *ui.Signal[bool] // 回复不再变化：完整生成，或被用户停止
+	Complete    *ui.Signal[bool] // 完整生成，可以显示检索过程与依据
+	Open        *ui.Signal[bool] // 检索过程是否展开
+	Tools       []string
+	EvidenceSig *ui.Signal[int] // 依据的条数；检索完成后才写入
+	Real        bool            // true 表示真实检索的结果，不是模拟回答
 }
 
 // Conv 是一次会话。
@@ -125,9 +127,10 @@ type Shell struct {
 	nextImport  int
 
 	// 以下三项只在主线程读写，不需要信号。
-	batch    map[int]bool // 当前（或最近一批）导入里的照片，按 ImportItem.ID 记录
-	checking bool         // 正在后台探测本地服务
-	picking  bool         // 文件选择框已经打开，还没有返回
+	batch        map[int]bool       // 当前（或最近一批）导入里的照片，按 ImportItem.ID 记录
+	checking     bool               // 正在后台探测本地服务
+	picking      bool               // 文件选择框已经打开，还没有返回
+	searchCancel context.CancelFunc // 正在进行的问句检索，取消它时不再更新那条回复
 }
 
 var nav = []struct{ ID, Label string }{
@@ -174,7 +177,7 @@ func (sh *Shell) sample(id int, title, group string, questions []string) Conv {
 		a := answerFor(q)
 		msgs = append(msgs, Msg{ID: sh.nextID, User: true, Text: ui.NewSignal(q)})
 		sh.nextID++
-		msgs = append(msgs, Msg{ID: sh.nextID, Text: ui.NewSignal(a.Text), Found: ui.NewSignal(true), Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Open: ui.NewSignal(false), Tools: a.Tools, Evidence: a.Evidence})
+		msgs = append(msgs, Msg{ID: sh.nextID, Text: ui.NewSignal(a.Text), Found: ui.NewSignal(true), Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Open: ui.NewSignal(false), Tools: a.Tools, EvidenceSig: ui.NewSignal(a.Evidence)})
 		sh.nextID++
 	}
 	return Conv{ID: id, Title: title, Group: group, Msgs: ui.NewSignalFunc(msgs, nil)}
@@ -405,17 +408,28 @@ func aiMessage(sh *Shell, m Msg) {
 		ui.Show(m.Complete, func() {
 			ui.Collapsible("查了 "+itoa(len(m.Tools))+" 次："+strings.Join(m.Tools, "、"), m.Open, func() {
 				for range m.Tools {
-					ui.Text("按相关度检索记忆，返回 6 条").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(2, 0, 2, 18)))
+					ui.Text(func() string { return "按相关度检索记忆，返回 " + itoa(m.EvidenceSig.Get()) + " 条" }).
+						Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(2, 0, 2, 18)))
 				}
 			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Margin(s.Pad(4, 0, 0))).Children(func() {
-				ui.Text("依据 · "+itoa(m.Evidence)+" 条记忆").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				ui.Link("查看全部", "").OnClick(func() { sh.Page.Set("memories") }).Style(s.FontSize(12))
+				ui.Text(func() string { return "依据 · " + itoa(m.EvidenceSig.Get()) + " 条记忆" }).
+					Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Show(func() bool { return !m.Real }, func() {
+					// 记忆列表页还是占位，示例回答里的“查看全部”暂时只适用于演示数据。
+					ui.Link("查看全部", "").OnClick(func() { sh.Page.Set("memories") }).Style(s.FontSize(12))
+				})
 			})
-			ui.Row().Style(s.Gap(6)).Children(func() {
-				for i := 0; i < min(m.Evidence, 8); i++ {
-					ui.Image(thumbs[i%len(thumbs)]).Style(s.Width(56), s.Height(56), s.Radius(6), s.Cursor(s.CursorPointer))
-				}
+			ui.Show(func() bool { return !m.Real }, func() {
+				ui.Row().Style(s.Gap(6)).Children(func() {
+					// 最多 8 个位置；每个位置自己跟着依据条数显示或隐藏。
+					for i := 0; i < 8; i++ {
+						i := i
+						ui.Show(func() bool { return i < m.EvidenceSig.Get() }, func() {
+							ui.Image(thumbs[i%len(thumbs)]).Style(s.Width(56), s.Height(56), s.Radius(6), s.Cursor(s.CursorPointer))
+						})
+					}
+				})
 			})
 		})
 	})
@@ -447,14 +461,18 @@ func composer(sh *Shell, feed *ui.Element) {
 
 var sendBtn = s.Of(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(8), s.Padding(s.Pad(0)), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.FontWeight(s.Bold))
 
-// Send 发送输入框里的文字，并开始模拟一段流式回答。
+// Send 发送输入框里的文字。接入了服务时用真实检索；否则保留示例的模拟回答。
 func (sh *Shell) Send(feed *ui.Element) {
 	q := strings.TrimSpace(sh.Draft.Peek())
 	if q == "" || sh.Streaming.Peek() {
 		return
 	}
 	c := ui.Current()
-	a := answerFor(q)
+	real := sh.Svc != nil
+	a := answer{}
+	if !real {
+		a = answerFor(q)
+	}
 	sh.Draft.Set("")
 	if current(sh) == nil {
 		nv := Conv{ID: sh.nextConv, Title: q, Group: "最近", Msgs: ui.NewSignalFunc([]Msg{}, nil)}
@@ -467,15 +485,33 @@ func (sh *Shell) Send(feed *ui.Element) {
 	ask := Msg{ID: sh.nextID, User: true, Text: ui.NewSignal(q)}
 	sh.nextID++
 	// 检索次数与依据条数在创建时就是已知的，只是等回答完成（Done）后才显示。
-	reply := Msg{ID: sh.nextID, Text: ui.NewSignal(""), Found: ui.NewSignal(false), Done: ui.NewSignal(false), Complete: ui.NewSignal(false), Open: ui.NewSignal(false), Tools: a.Tools, Evidence: a.Evidence}
+	reply := Msg{
+		ID: sh.nextID, Text: ui.NewSignal(""), Found: ui.NewSignal(false), Done: ui.NewSignal(false),
+		Complete: ui.NewSignal(false), Open: ui.NewSignal(false), Real: real,
+	}
+	evidence := 0
+	if real {
+		reply.Tools = []string{"语义检索"}
+	} else {
+		reply.Tools, evidence = a.Tools, a.Evidence
+	}
+	reply.EvidenceSig = ui.NewSignal(evidence)
 	sh.nextID++
 	conv.Msgs.Update(func(ms []Msg) []Msg { return append(slices.Clone(ms), ask, reply) })
 	sh.Streaming.Set(true)
-	sh.answer(c, reply, a, feed)
+	if real {
+		sh.realAnswer(c, reply, q, feed)
+	} else {
+		sh.answer(c, reply, a, feed)
+	}
 }
 
 // Stop 结束正在生成的回答。
 func (sh *Shell) Stop() {
+	if sh.searchCancel != nil {
+		sh.searchCancel()
+		sh.searchCancel = nil
+	}
 	for _, cv := range sh.Convs.Peek() {
 		for _, m := range cv.Msgs.Peek() {
 			if !m.User && !m.Done.Peek() {
