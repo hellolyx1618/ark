@@ -117,6 +117,22 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("新增列 from_faces：%w", err)
 		}
 	}
+	// 旧库没有任务来源字段；补空列即可，已有记忆保持无来源。
+	for _, col := range []struct{ name, alter string }{
+		{"import_task_id", "ALTER TABLE memory_items ADD COLUMN import_task_id TEXT"},
+		{"import_item_id", "ALTER TABLE memory_items ADD COLUMN import_item_id INTEGER"},
+	} {
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('memory_items') WHERE name=?", col.name).Scan(&count); err != nil {
+			return fmt.Errorf("检查列 %s：%w", col.name, err)
+		}
+		if count > 0 {
+			continue
+		}
+		if _, err := db.Exec(col.alter); err != nil {
+			return fmt.Errorf("新增列 %s：%w", col.name, err)
+		}
+	}
 	return nil
 }
 
@@ -148,6 +164,10 @@ func (s *Store) AddItemWithFaces(ctx context.Context, item Item, vector []float3
 	if err != nil {
 		return 0, err
 	}
+	var importItemID any
+	if item.ImportItemID > 0 {
+		importItemID = item.ImportItemID
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -155,12 +175,14 @@ func (s *Store) AddItemWithFaces(ctx context.Context, item Item, vector []float3
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `INSERT INTO memory_items
 		(source_type, origin_path, ts_start, ts_end, latitude, longitude, place_name,
-		 caption, transcript, text_content, ocr_text, tags, caption_model, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+		 caption, transcript, text_content, ocr_text, tags, caption_model,
+		 import_task_id, import_item_id, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
 		item.SourceType, nullable(item.OriginPath), timeArg(item.TsStart), timeArg(item.TsEnd),
 		floatArg(item.Latitude), floatArg(item.Longitude), nullable(item.PlaceName),
 		nullable(item.Caption), nullable(item.Transcript), nullable(item.TextContent),
-		nullable(item.OCRText), string(tags), nullable(item.CaptionModel))
+		nullable(item.OCRText), string(tags), nullable(item.CaptionModel),
+		nullable(item.ImportTaskID), importItemID)
 	if err != nil {
 		return 0, fmt.Errorf("ark/store: 写入记忆：%w", err)
 	}
@@ -253,6 +275,8 @@ type Item struct {
 	Tags         []string   `json:"tags,omitempty"`
 	People       []string   `json:"people,omitempty"`
 	CaptionModel string     `json:"captionModel,omitempty"`
+	ImportTaskID string     `json:"importTaskId,omitempty"`
+	ImportItemID int64      `json:"importItemId,omitempty"`
 }
 
 // Person 是人物页展示的一位人物。
@@ -402,7 +426,8 @@ func (s *Store) itemsByIDs(ctx context.Context, ids []int64) ([]Item, error) {
 		args[i] = id
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, source_type, origin_path, ts_start, ts_end, latitude, longitude,
-		place_name, caption, transcript, text_content, ocr_text, tags, caption_model
+		place_name, caption, transcript, text_content, ocr_text, tags, caption_model,
+		import_task_id, import_item_id
 		FROM memory_items WHERE id IN (`+ph+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 读取记忆：%w", err)
@@ -413,10 +438,13 @@ func (s *Store) itemsByIDs(ctx context.Context, ids []int64) ([]Item, error) {
 		var it Item
 		var sourceType string
 		var originPath, placeName, caption, transcript, textContent, ocrText, tags, captionModel sql.NullString
+		var importTaskID sql.NullString
+		var importItemID sql.NullInt64
 		var tsStart, tsEnd sql.NullTime
 		var lat, lng sql.NullFloat64
 		dest := []any{&it.ID, &sourceType, &originPath, &tsStart, &tsEnd, &lat, &lng, &placeName,
-			&caption, &transcript, &textContent, &ocrText, &tags, &captionModel}
+			&caption, &transcript, &textContent, &ocrText, &tags, &captionModel,
+			&importTaskID, &importItemID}
 		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
@@ -424,6 +452,7 @@ func (s *Store) itemsByIDs(ctx context.Context, ids []int64) ([]Item, error) {
 		it.SourceType, it.OriginPath, it.PlaceName = sourceType, originPath.String, placeName.String
 		it.Caption, it.Transcript, it.TextContent, it.OCRText = caption.String, transcript.String, textContent.String, ocrText.String
 		it.CaptionModel = captionModel.String
+		it.ImportTaskID, it.ImportItemID = importTaskID.String, importItemID.Int64
 		it.TsStart, it.TsEnd = nullTime(tsStart), nullTime(tsEnd)
 		it.Latitude, it.Longitude = floatPtr(lat), floatPtr(lng)
 		if err := json.Unmarshal([]byte(tags.String), &it.Tags); err != nil {

@@ -176,6 +176,12 @@ type ProcessPhotoResult struct {
 	Longitude    *float64   `json:"longitude,omitempty"`
 }
 
+// ThumbRequest 是 POST /process/thumb 的请求体。
+type ThumbRequest struct {
+	Path    string `json:"path"`
+	MaxSide int    `json:"max_side"`
+}
+
 // ProcessVideoRequest 是 POST /process/video 的请求体。
 type ProcessVideoRequest struct {
 	Path   string `json:"path"`
@@ -199,6 +205,29 @@ type TranscriptSegment struct {
 type ProcessVideoResult struct {
 	Frames     []FrameDesc         `json:"frames"`
 	Transcript []TranscriptSegment `json:"transcript"`
+}
+
+// Thumb 让 sidecar 把本地照片解成 JPEG 缩略图。
+// MyGo 的 ui.DecodeBitmap 只认 PNG/JPEG/GIF，HEIC 等格式要先经过这里转码。
+func (c *Client) Thumb(ctx context.Context, req ThumbRequest) ([]byte, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/process/thumb", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, c.statusError(resp)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 }
 
 // ProcessPhoto 提交一张照片做全流程加工（离线队列），在加工完成后返回：

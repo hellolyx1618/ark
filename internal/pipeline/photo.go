@@ -23,6 +23,8 @@ type Photo struct {
 	Latitude  *float64   // 拍摄地点（WGS84）
 	Longitude *float64
 	PlaceName string // 地点名称（逆地理编码的结果）
+	TaskID    string // 任务化导入时写入 memory_items.import_task_id
+	ItemID    int64  // 任务化导入时写入 memory_items.import_item_id
 }
 
 // ProcessPhoto 把一张照片加工成一条记忆并写入记忆库，返回入库的条目（带 ID 与画面描述）。
@@ -75,6 +77,8 @@ func ProcessPhoto(ctx context.Context, st *store.Store, client *sidecar.Client, 
 		Caption:      result.Caption,
 		OCRText:      result.OCRText,
 		CaptionModel: result.CaptionModel,
+		ImportTaskID: photo.TaskID,
+		ImportItemID: photo.ItemID,
 	}
 	faces := make([]store.Face, 0, len(result.Faces))
 	for _, face := range result.Faces {

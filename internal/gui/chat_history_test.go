@@ -191,6 +191,9 @@ func TestRecentConversationListCollapses(t *testing.T) {
 	if !tt.HasText("查看更多 (2)") {
 		t.Error("折叠时应显示“查看更多 (2)”")
 	}
+	if !tt.HasText("⌄") {
+		t.Error("折叠时应显示向下展开提示")
+	}
 	if tt.HasText("旧一些") {
 		t.Error("不应再显示“旧一些”入口")
 	}
@@ -203,6 +206,20 @@ func TestRecentConversationListCollapses(t *testing.T) {
 	}
 	if !tt.HasText("收起") {
 		t.Error("展开时应显示“收起”")
+	}
+	if !tt.HasText("⌃") {
+		t.Error("展开时应显示向上收起提示")
+	}
+	toggleText, ok := tt.Find("收起")
+	if !ok {
+		t.Fatal("找不到“收起”文字")
+	}
+	rowText, ok := tt.Find("会话 1")
+	if !ok {
+		t.Fatal("找不到会话标题文字")
+	}
+	if diff := toggleText.X - rowText.X; diff > 0.5 || diff < -0.5 {
+		t.Fatalf("折叠入口应与会话标题左对齐，X 差为 %.2f", diff)
 	}
 
 	if err := tt.Click("切换会话列表"); err != nil {

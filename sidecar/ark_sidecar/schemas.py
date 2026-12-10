@@ -32,6 +32,11 @@ class ProcessPhotoRequest(BaseModel):
     item_id: int
 
 
+class ThumbRequest(BaseModel):
+    path: str
+    max_side: int = Field(default=320, ge=16, le=2048)
+
+
 class Face(BaseModel):
     cluster_id: int = -1  # 检测时未知，由 Go 侧聚类后回填
     box: list[int] = Field(min_length=4, max_length=4)  # x, y, w, h

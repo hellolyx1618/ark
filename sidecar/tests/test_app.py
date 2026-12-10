@@ -7,15 +7,19 @@ from __future__ import annotations
 import hashlib
 import zipfile
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from ark_sidecar import config
 from ark_sidecar.app import create_app
 from ark_sidecar.config import DEFAULT_VLM, EMBEDDING_MODEL_ID, FACE_EMBEDDING_DIM, Role
 from ark_sidecar.core import model_store
+
+HEIC_FIXTURE = Path(__file__).parent / "fixtures" / "sample.heic"
 
 
 class FakeEmbedder:
@@ -160,6 +164,22 @@ def fake_vlm_dir(tmp_path: Path) -> Path:
     (d / "config.json").write_text("{}", encoding="utf-8")
     (d / "model.safetensors").touch()
     return tmp_path
+
+
+def test_process_heic_photo_and_thumbnail(fake_vlm_dir: Path) -> None:
+    """真实 HEIC：导入链路能读元数据，缩略图接口返回 JPEG 字节。"""
+    assert HEIC_FIXTURE.is_file()
+    with TestClient(create_app(models_dir=fake_vlm_dir, captioner_loader=lambda path, model_id: FakeCaptioner())) as client:
+        resp = client.post("/process/photo", json={"path": str(HEIC_FIXTURE), "item_id": 7})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["caption"] == f"一张照片：{HEIC_FIXTURE}"
+
+        resp = client.post("/process/thumb", json={"path": str(HEIC_FIXTURE), "max_side": 32})
+        assert resp.status_code == 200, resp.text
+        assert resp.headers["content-type"].startswith("image/jpeg")
+        with Image.open(BytesIO(resp.content)) as thumb:
+            assert thumb.format == "JPEG"
+            assert max(thumb.size) <= 32
 
 
 def test_process_photo_captions_with_lazily_loaded_model(fake_vlm_dir: Path, tmp_path: Path) -> None:

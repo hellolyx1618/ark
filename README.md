@@ -69,7 +69,7 @@ go tool mygo dev                                             # 第二个终端
   Windows 上是 `%LOCALAPPDATA%\ark\`，与模型权重（其中的 `models/`）在同一个目录。
 - 开发或测试时不想动真实的记忆库，可以用环境变量 `ARK_DATA_DIR` 把数据目录指到别处。
 - 本地模型服务没有运行时，导入页和侧栏底部会提示“本地模型服务没有运行”。
-- iPhone 默认拍摄的 HEIC 照片目前无法读取，会显示为导入失败，需要先转成 JPEG。
+- iPhone 默认拍摄的 HEIC/HEIF 照片可原生导入；sidecar 用 `pillow-heif` 解码，时间轴缩略图由 sidecar 转成 JPEG 后显示。
 
 导入后回到“对话”页输入问句（如“我的结婚照”），Agent 会通过 `search_memory` / `query_people` 查本机记忆，并把回答逐字显示出来。
 对话会话与消息保存在本机 SQLite；关闭应用再打开，侧栏会话列表和消息流都会恢复，Agent 也会读取最近消息作为多轮上下文。
@@ -108,7 +108,7 @@ ARK_MODELS_DIR=../models uv run python -c \
 - 看图模型默认用 `Qwen3-VL-4B-Instruct-4bit`：约 40 亿参数，4 位量化，权重约 3.1 GB。服务启动时不加载它，第一次提交照片时才加载（几秒）；之后单张照片约 3 到 5 秒。
 - 人脸模型锁定为 `insightface==2.1` + `buffalo_l`，输出 512 维向量；模型包解压到 `<ARK_MODELS_DIR>/buffalo_l`，由 insightface 直接加载该目录。下载时会校验官方 Release 的 SHA-256。insightface 库代码是 MIT，但预训练权重仅限非商业研究，商用前需单独取得授权。
 - 人脸检测按需加载；模型没下载时 `/process/photo` 仍返回描述，`faces` 为空。导入一批照片后会自动聚类，也可以在人物页点“重新聚类”。
-- iPhone 默认拍摄的 HEIC 照片目前无法读取（`/process/photo` 返回 422），需要先转成 JPEG。
+- iPhone 默认拍摄的 HEIC/HEIF 照片由 sidecar 的 `pillow-heif` 插件解码；`/process/thumb` 会把它们转成 JPEG 缩略图给 GUI 显示。
 
 ### 验证 Go 侧到服务的完整链路
 

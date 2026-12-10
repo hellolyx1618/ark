@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from .api.routes import build_routers
 from .config import FACE_MODEL_ID, Role
 from .core.exif import read_photo_metadata
+from .core.images import register_image_codecs
 from .core.model_manager import ModelManager
 from .core.model_store import ModelNotDownloaded
 from .core.queues import OfflineQueue, OnlineQueue
@@ -34,6 +35,7 @@ def create_app(
     models_dir 与三个 loader 供测试替换：前者指向临时的模型目录，后者返回不依赖
     MLX / insightface 的替身。
     """
+    register_image_codecs()
     online = OnlineQueue()
     offline = OfflineQueue()
     models = ModelManager(models_dir, embedding_loader, captioner_loader, face_detector_loader)

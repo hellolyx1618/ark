@@ -1,0 +1,155 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"ark/internal/app"
+	"ark/internal/sidecar/sidecartest"
+	"ark/internal/store"
+)
+
+func importToolFixture(t *testing.T, fake *sidecartest.Fake) (*Tools, *app.Service) {
+	t.Helper()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	svc := app.NewService(st, fake.Start(t))
+	t.Cleanup(svc.Close)
+	return NewToolsWithService(st, keywordEmbedder{}, svc), svc
+}
+
+func importToolDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for i := 0; i < 2; i++ {
+		path := filepath.Join(dir, "photo-"+string(rune('a'+i))+".jpg")
+		if err := os.WriteFile(path, []byte("fake jpeg"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func waitServiceTask(t *testing.T, svc *app.Service, id, status string) app.ImportTask {
+	t.Helper()
+	ctx := context.Background()
+	for i := 0; i < 1000; i++ {
+		task, _, err := svc.GetImportTask(ctx, id)
+		if err == nil && task.Status == status {
+			return task
+		}
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("等待任务 %s 进入 %s 超时", id, status)
+	return app.ImportTask{}
+}
+
+func TestImportTaskToolsCreateGetList(t *testing.T) {
+	tools, svc := importToolFixture(t, &sidecartest.Fake{Caption: "海边日落"})
+	ctx := context.Background()
+	dir := importToolDir(t)
+	raw, _ := json.Marshal(createImportTaskArgs{Paths: []string{dir}, Title: "相册"})
+
+	created, err := tools.CreateImportTask(ctx, "session-1", "call-1", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.TaskID == "" || created.Message == "" {
+		t.Fatalf("创建任务应返回 task_id 和说明：%+v", created)
+	}
+	done := waitServiceTask(t, svc, created.TaskID, store.ImportTaskSucceeded)
+
+	getRaw, _ := json.Marshal(getImportTaskArgs{TaskID: created.TaskID})
+	detail, err := tools.GetImportTask(ctx, getRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.SourceKind != "agent" || detail.SourceRef != "session-1:call-1" || detail.Success != 2 {
+		t.Fatalf("查询应带 Agent 来源和统计：%+v", detail)
+	}
+	if detail.Status != store.ImportTaskSucceeded || done.ID != created.TaskID {
+		t.Fatalf("查询状态与等待结果不一致：%+v / %+v", detail, done)
+	}
+
+	listRaw, _ := json.Marshal(listImportTasksArgs{Limit: 10})
+	listed, err := tools.ListImportTasks(ctx, listRaw)
+	if err != nil || len(listed) != 1 || listed[0].TaskID != created.TaskID {
+		t.Fatalf("列表应返回刚创建的任务：%+v, %v", listed, err)
+	}
+}
+
+func TestImportTaskToolsCancelAndRetry(t *testing.T) {
+	started, release := make(chan string, 4), make(chan struct{})
+	tools, svc := importToolFixture(t, &sidecartest.Fake{
+		Caption: "海边日落", Started: started, Release: release,
+	})
+	ctx := context.Background()
+	dir := importToolDir(t)
+	raw, _ := json.Marshal(createImportTaskArgs{Paths: []string{dir}})
+
+	first, err := tools.CreateImportTask(ctx, "session-2", "call-2", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := tools.CreateImportTask(ctx, "session-2", "call-3", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started // 第一个任务占用 worker，第二个任务在排队
+
+	cancelRaw, _ := json.Marshal(cancelImportTaskArgs{TaskID: second.TaskID})
+	canceled, err := tools.CancelImportTask(ctx, cancelRaw)
+	if err != nil || !canceled.OK || canceled.Status != store.ImportTaskCanceled {
+		t.Fatalf("取消排队任务应成功：%+v, %v", canceled, err)
+	}
+	close(release)
+	waitServiceTask(t, svc, first.TaskID, store.ImportTaskSucceeded)
+
+	// 另一个 Service 用失败替身，验证 retry 工具只重跑失败项。
+	failingTools, failingSvc := importToolFixture(t, &sidecartest.Fake{PhotoStatus: 422})
+	failRaw, _ := json.Marshal(createImportTaskArgs{Paths: []string{dir}})
+	failedTask, err := failingTools.CreateImportTask(ctx, "session-3", "call-4", failRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := waitServiceTask(t, failingSvc, failedTask.TaskID, store.ImportTaskFailed)
+	if failed.Failed != 2 {
+		t.Fatalf("应有两项失败：%+v", failed)
+	}
+	retryRaw, _ := json.Marshal(retryImportTaskArgs{TaskID: failedTask.TaskID})
+	if _, err := failingTools.RetryImportTask(ctx, retryRaw); err != nil {
+		t.Fatal(err)
+	}
+	_, items, err := failingSvc.GetImportTask(ctx, failedTask.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.RetryCount != 1 || item.State != store.ImportItemFailed && item.State != store.ImportItemPending && item.State != store.ImportItemRunning {
+			t.Fatalf("重试应更新同一条失败明细：%+v", items)
+		}
+	}
+}
+
+func TestImportTaskToolsRejectBadArgs(t *testing.T) {
+	tools, _ := importToolFixture(t, &sidecartest.Fake{Caption: "海边日落"})
+	ctx := context.Background()
+	if _, err := tools.CreateImportTask(ctx, "", "", json.RawMessage(`{"paths":[]}`)); err == nil {
+		t.Error("空路径应返回 ErrInvalidArgs")
+	}
+	if _, err := tools.GetImportTask(ctx, json.RawMessage(`{}`)); err == nil {
+		t.Error("缺少 task_id 应返回 ErrInvalidArgs")
+	}
+	if _, err := tools.RetryImportTask(ctx, json.RawMessage(`{"task_id":""}`)); err == nil {
+		t.Error("重试缺少 task_id 应返回 ErrInvalidArgs")
+	}
+}

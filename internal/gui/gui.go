@@ -60,7 +60,7 @@ func Theme(dark bool) *ui.Theme {
 		set(&t.Success, "#16a34a")
 	}
 	t.Radius = 10
-	t.FontSize = 13
+	t.FontSize = 14
 	return t
 }
 
@@ -94,17 +94,6 @@ type Conv struct {
 	Group string // "最近" 或 "旧一些"
 	Msgs  *ui.Signal[[]Msg]
 }
-
-// ImportItem 是导入页里的一行：一张等待处理、正在处理或已经处理完的照片。
-type ImportItem struct {
-	ID     int
-	Path   string
-	State  string // importQueued，或 app.ImportDone / ImportFailed / ImportSkipped
-	Detail string // 入库的画面描述，或失败的原因
-}
-
-// 导入尚未结束时的状态；处理完后的状态用 app 包的 ImportDone 等常量。
-const importQueued = "queued"
 
 // Shell 是应用外壳的状态。
 type Shell struct {
@@ -150,40 +139,55 @@ type Shell struct {
 	PeopleClustering *ui.Signal[bool]
 	PeopleError      *ui.Signal[string]
 
-	// 导入页与侧栏状态。Sidecar 表示本地模型服务在运行；服务由用户在终端启动，应用不会自动拉起。
-	Sidecar     *ui.Signal[bool]
-	Memories    *ui.Signal[int64]        // 记忆库里的条目数
-	Imports     *ui.Signal[[]ImportItem] // 本次导入的照片，按添加的顺序
-	Importing   *ui.Signal[bool]         // 是否有一批照片正在处理
-	ImportError *ui.Signal[string]       // 最近一次导入没能完成的原因，为空表示没有
-	PickPhotos  func() ([]string, error) // 弹出文件选择框；测试里替换成直接返回路径的函数
-	nextImport  int
+	// 导入页与侧栏状态。GUI 只持有任务快照，真实状态在 Service/Store。
+	Sidecar            *ui.Signal[bool]
+	Memories           *ui.Signal[int64]
+	ImportTasks        *ui.Signal[[]app.ImportTask]
+	VisibleImportTasks *ui.Memo[[]app.ImportTask]
+	ImportItems        *ui.Signal[[]app.ImportTaskItem]
+	VisibleImportItems *ui.Memo[[]app.ImportTaskItem]
+	ActiveTaskID       *ui.Signal[string]
+	ImportTab          *ui.Signal[string] // active | done
+	ImportShowAll      *ui.Signal[bool]
+	SelectedPaths      *ui.Signal[[]string]
+	ImportError        *ui.Signal[string]
+	PickPhotos         func() ([]string, error) // 弹出文件夹选择框；测试里替换成直接返回路径的函数
 
 	// 以下字段只在主线程读写，不需要信号。
-	batch        map[int]bool          // 当前（或最近一批）导入里的照片，按 ImportItem.ID 记录
-	checking     bool                  // 正在后台探测本地服务
-	picking      bool                  // 文件选择框已经打开，还没有返回
-	searchCancel context.CancelFunc    // 正在进行的问句检索，取消它时不再更新那条回复
-	photoThumbs  map[string]*ui.Bitmap // 按源文件路径缓存的照片缩略图
-	thumbLoading map[string]bool       // 正在加载的路径，避免重复启动
-	thumbSem     chan struct{}         // 限制同时解码的照片数
+	importSubscribed bool                  // 已经订阅 Service 的任务事件
+	checking         bool                  // 正在后台探测本地服务
+	picking          bool                  // 文件选择框已经打开，还没有返回
+	searchCancel     context.CancelFunc    // 正在进行的问句检索，取消它时不再更新那条回复
+	photoThumbs      map[string]*ui.Bitmap // 按源文件路径缓存的照片缩略图
+	thumbLoading     map[string]bool       // 正在加载的路径，避免重复启动
+	thumbSem         chan struct{}         // 限制同时解码的照片数
 }
 
 var nav = []struct{ ID, Label string }{
 	{"chat", "对话"}, {"memories", "记忆"}, {"people", "人物"}, {"import", "导入"}, {"settings", "设置"},
 }
 
+var navIcons = map[string]*ui.SVG{
+	"chat":     ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6L4 13v-2.5H2.5z" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/></svg>`)),
+	"memories": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2.5 2.5h5v5h-5zM8.5 2.5h5v5h-5zM2.5 8.5h5v5h-5zM8.5 8.5h5v5h-5z" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/></svg>`)),
+	"people":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2.2a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6ZM3 13.5c0-2.4 2.2-3.8 5-3.8s5 1.4 5 3.8" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
+	"import":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2v8M4.8 6.8 8 10l3.2-3.2M3 12.5h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
+	"settings": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10M6 2.5v3M10 6.5v3M5.5 10.5v3" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
+}
+
 // New 创建外壳的状态，并装入示例会话。svc 是应用服务，可以为 nil。
 //
 // 信号应当在创建时就带着初值，不要在视图构建的过程中再写入：MyGo 会在运行时报告这种写法。
 func New(svc *app.Service) *Shell {
-	// 记忆条数在创建信号时就带上初值；之后再在导入结束时更新。
+	// 记忆条数与任务列表在创建信号时就带上初值；之后再按 Service 事件更新。
+	ctx := context.Background()
 	var memories int64
+	var tasks []app.ImportTask
 	defaults := llm.NewRegistry().Default()
 	provider, apiKey, baseURL, model := string(defaults.ID), "", defaults.DefaultBaseURL, defaults.DefaultModel
 	if svc != nil {
 		memories = svc.MemoryCount()
-		ctx := context.Background()
+		tasks, _ = svc.ListImportTasks(ctx, 0)
 		for key, dst := range map[string]*string{
 			llm.SettingProvider: &provider,
 			llm.SettingAPIKey:   &apiKey,
@@ -199,6 +203,10 @@ func New(svc *app.Service) *Shell {
 	convState := conversationState{convs: convConvs, active: convConvs[0].ID, nextID: convNextID}
 	if svc != nil {
 		convState = loadConversationState(svc)
+	}
+	activeTaskID := ""
+	if len(tasks) > 0 {
+		activeTaskID = tasks[0].ID
 	}
 	sh := &Shell{
 		Page:             ui.NewSignal("chat"),
@@ -235,11 +243,32 @@ func New(svc *app.Service) *Shell {
 		PeopleError:      ui.NewSignal(""),
 		Sidecar:          ui.NewSignal(false),
 		Memories:         ui.NewSignal(memories),
-		Imports:          ui.NewSignalFunc([]ImportItem(nil), nil),
-		Importing:        ui.NewSignal(false),
+		ImportTasks:      ui.NewSignalFunc(tasks, sameImportTasks),
+		ImportItems:      ui.NewSignalFunc([]app.ImportTaskItem(nil), sameImportItems),
+		ActiveTaskID:     ui.NewSignal(activeTaskID),
+		ImportTab:        ui.NewSignal("active"),
+		ImportShowAll:    ui.NewSignal(false),
+		SelectedPaths:    ui.NewSignalFunc([]string(nil), nil),
 		ImportError:      ui.NewSignal(""),
-		PickPhotos:       pickPhotos,
+		PickPhotos:       pickFolders,
 	}
+	sh.VisibleImportTasks = ui.NewMemoFunc(func() []app.ImportTask {
+		tab := sh.ImportTab.Get()
+		out := make([]app.ImportTask, 0)
+		for _, task := range sh.ImportTasks.Get() {
+			if (tab == "active") == task.IsActive() {
+				out = append(out, task)
+			}
+		}
+		return out
+	}, sameImportTasks)
+	sh.VisibleImportItems = ui.NewMemoFunc(func() []app.ImportTaskItem {
+		items := sh.ImportItems.Get()
+		if sh.ImportShowAll.Get() || len(items) <= 4 {
+			return items
+		}
+		return slices.Clone(items[:4])
+	}, sameImportItems)
 	sh.VisibleConvs = ui.NewMemoFunc(func() []Conv {
 		convs := sh.Convs.Get()
 		if sh.ShowAllConvs.Get() || len(convs) <= collapsedConversationLimit {
@@ -311,6 +340,7 @@ func View(svc *app.Service, runner *agent.Runner) {
 }
 
 func root(sh *Shell) {
+	sh.startImportEvents()
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		sidebar(sh)
 		// 高度必须显式撑满：只写 Grow 的话，这一列的高度按内容计算，会被最外层的行垂直居中。
@@ -355,11 +385,12 @@ func sidebar(sh *Shell) {
 					return s.Semibold
 				}
 				return s.Regular
-			})).Key("nav-" + n.ID).OnClick(func() {
+			})).OnClick(func() {
 				sh.Page.Set(n.ID)
 				switch n.ID {
 				case "import":
-					// 进入导入页时重新探测一次本地服务：它可能刚被用户启动或停止。
+					// 进入导入页时重新读任务与本地服务状态。
+					sh.refreshImportTasks()
 					sh.checkSidecar()
 				case "memories":
 					// 每次进入记忆页都重新读库，导入后回到这里也能看到最新内容。
@@ -369,13 +400,7 @@ func sidebar(sh *Shell) {
 					sh.refreshPeople()
 				}
 			}).Children(func() {
-				// 圆点始终占位，未选中时透明，这样各项文字左对齐。
-				ui.Box().Style(s.Width(6), s.Height(6), s.NoShrink(true), s.Radius(999), s.Background(func() s.Color {
-					if selected() {
-						return s.Palette.Accent
-					}
-					return s.Transparent
-				}))
+				ui.Icon(navIcons[n.ID]).Style(s.Width(16), s.Height(16))
 				ui.Text(n.Label).Style(s.SingleLine(true), s.MinWidth(0))
 			})
 		}
@@ -440,8 +465,11 @@ func sidebar(sh *Shell) {
 		})
 		ui.Show(func() bool { return len(sh.Convs.Get()) > collapsedConversationLimit }, func() {
 			ui.ButtonBase().Label("切换会话列表").Key("toggle-conv-list").
-				Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(s.Pad(5, 10)), s.Radius(8), s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(s.LightDark(s.Hex("#e2e5ea"), s.Hex("#1c2028"))))).
+				Style(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Gap(6),
+					s.Padding(s.Pad(7, 10)), s.Margin(s.Pad(4, 0, 2)), s.Radius(6),
+					s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
 				OnClick(func() { sh.ShowAllConvs.Set(!sh.ShowAllConvs.Peek()) }).Children(func() {
 				ui.Text(func() string {
 					if sh.ShowAllConvs.Get() {
@@ -449,15 +477,23 @@ func sidebar(sh *Shell) {
 					}
 					return "查看更多 (" + strconv.Itoa(len(sh.Convs.Get())-collapsedConversationLimit) + ")"
 				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string {
+					if sh.ShowAllConvs.Get() {
+						return "⌃"
+					}
+					return "⌄"
+				}).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 			})
 		})
 		ui.Spacer().Style(s.Grow(1))
-		// 状态点与文字反映本地服务与导入进度：处理中显示进度，服务没运行时提示出来。
+		// 状态点与文字从运行中的导入任务派生；没有任务时才显示本地服务状态。
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10, 2)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Gap(7)).Children(func() {
 			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(func() s.Color {
 				switch {
-				case sh.Importing.Get():
+				case sh.runningImportTask() != nil:
 					return s.Palette.Accent
+				case sh.hasQueuedImport():
+					return s.Palette.Warning
 				case sh.Sidecar.Get():
 					return s.Palette.Success
 				}
@@ -553,10 +589,22 @@ func chat(sh *Shell) {
 				return "新对话"
 			}).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		})
-		ui.ScrollView().Style(s.Padding(s.Pad(20, 24))).Ref(&feed).Children(func() {
-			ui.Dynamic(func() { thread(sh, &feed) })
+		ui.Show(func() bool {
+			c := current(sh)
+			return c != nil && len(c.Msgs.Get()) > 0
+		}, func() {
+			// 有消息时消息流占满剩余空间，输入框固定在底部。
+			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(s.Pad(20, 24))).Ref(&feed).Children(func() {
+				ui.Dynamic(func() { thread(sh) })
+			})
+			composer(sh, &feed)
+		}, func() {
+			// 空的新会话里，欢迎语、建议问题和输入框一起居中。
+			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Padding(s.Pad(20, 24))).Children(func() {
+				emptyChatWelcome(sh, &feed)
+				composer(sh, &feed)
+			})
 		})
-		composer(sh, &feed)
 	})
 }
 
@@ -571,18 +619,22 @@ func current(sh *Shell) *Conv {
 	return nil
 }
 
-// thread 画消息流；没有消息时画空状态。
-func thread(sh *Shell, feed *ui.Element) {
+// emptyChatWelcome 画空的新会话欢迎语和建议问题。
+func emptyChatWelcome(sh *Shell, feed *ui.Element) {
+	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+		ui.Text("Ark").Style(s.FontSize(26), s.FontWeight(s.Bold))
+		ui.Text("你的个人记忆助手").Style(s.TextColor(s.Palette.TextMuted))
+		ui.Spacer().Style(s.Height(18))
+		for i, q := range []string{"我都去过哪些地方？", "2023 年我做了什么？", "找找和妈妈的合照"} {
+			ui.Button(q).Key("suggest-"+strconv.Itoa(i)).Style(s.Width(300), s.Margin(s.Pad(0, 0, 8))).OnClick(func() { sh.Draft.Set(q); sh.Send(feed) })
+		}
+	})
+}
+
+// thread 画已有消息的消息流。
+func thread(sh *Shell) {
 	c := current(sh)
 	if c == nil || len(c.Msgs.Get()) == 0 {
-		ui.Column().Style(s.Width(s.Fill), s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
-			ui.Text("Ark").Style(s.FontSize(26), s.FontWeight(s.Bold))
-			ui.Text("你的个人记忆助手").Style(s.TextColor(s.Palette.TextMuted))
-			ui.Spacer().Style(s.Height(18))
-			for i, q := range []string{"我都去过哪些地方？", "2023 年我做了什么？", "找找和妈妈的合照"} {
-				ui.Button(q).Key("suggest-"+strconv.Itoa(i)).Style(s.Width(300), s.Margin(s.Pad(0, 0, 8))).OnClick(func() { sh.Draft.Set(q); sh.Send(feed) })
-			}
-		})
 		return
 	}
 	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Gap(20)).Children(func() {
@@ -646,8 +698,8 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // ---------- 输入区 ----------
 
 func composer(sh *Shell, feed *ui.Element) {
-	ui.Row().Style(s.Width(s.Fill), s.MaxWidth(640), s.Margin(12, s.AutoMargin, 16, s.AutoMargin), s.Gap(8), s.Align(s.End),
-		s.Padding(s.Pad(10, 10, 10, 14)), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+	ui.Row().Label("聊天输入框").Style(s.Width(s.Fill), s.MaxWidth(720), s.Margin(16, s.AutoMargin, 40, s.AutoMargin), s.Gap(10), s.Align(s.Center),
+		s.Padding(s.Pad(14, 16, 14, 18)), s.MinHeight(56), s.Radius(14), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 		ui.TextArea(sh.Draft).Placeholder("问点什么……").Lines(1, 6).Label("问点什么").Key("draft").
 			OnKey(func(e ui.KeyEvent) bool {
 				// Enter 发送，Shift+Enter 换行。输入法组字时的按键先交给输入法，不会走到这里。
@@ -656,16 +708,23 @@ func composer(sh *Shell, feed *ui.Element) {
 					return true
 				}
 				return false
-			}).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(2, 0)), s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(15))
+			}).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, 0)), s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17))
 		ui.Show(sh.Streaming, func() {
-			ui.Button("■").Key("stop").Label("停止生成").Style(sendBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)).OnClick(func() { sh.Stop() })
+			ui.Button("■").Key("stop").Label("停止生成").Style(composerBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text),
+				s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() { sh.Stop() })
 		}, func() {
-			ui.Button("↵").Key("send").Label("发送").Style(sendBtn).OnClick(func() { sh.Send(feed) })
+			ui.PrimaryButton("↵").Key("send").Label("发送").Style(composerBtn).
+				OnClick(func() { sh.Send(feed) })
 		})
 	})
 }
 
-var sendBtn = s.Of(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(8), s.Padding(s.Pad(0)), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.FontWeight(s.Bold))
+var (
+	sendBtn = s.Of(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(8), s.Padding(s.Pad(0)), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.FontWeight(s.Bold))
+	// composerBtn 只用于对话输入区；设置页的“保存”沿用较小的 sendBtn。
+	// 背景与交互色由 ui.PrimaryButton / 停止按钮自己提供，避免悬停时被基础按钮样式改成灰色。
+	composerBtn = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+)
 
 // Send 发送输入框里的文字。接入了服务时用真实检索；否则保留示例的模拟回答。
 func (sh *Shell) Send(feed *ui.Element) {

@@ -38,12 +38,15 @@ const (
 type Service struct {
 	store     *store.Store
 	client    *sidecar.Client
-	importing atomic.Bool // 是否有一批文件正在导入
+	importing atomic.Bool // 兼容旧的 ImportPaths 调用
+	tasks     *importTaskManager
 }
 
 // NewService 创建服务实例。st 是记忆库，client 指向运行中的本地模型服务。
 func NewService(st *store.Store, client *sidecar.Client) *Service {
-	return &Service{store: st, client: client}
+	svc := &Service{store: st, client: client}
+	svc.tasks = newImportTaskManager(st, client, svc.ReclusterFaces)
+	return svc
 }
 
 // GetSetting 读取本机设置。
@@ -88,6 +91,14 @@ func (s *Service) RenameConversation(ctx context.Context, convID, title string) 
 		return nil
 	}
 	return s.store.SetConversationTitle(ctx, convID, title)
+}
+
+// PhotoThumb 让 sidecar 把本地照片解成 JPEG 缩略图，用于显示 HEIC 等格式。
+func (s *Service) PhotoThumb(ctx context.Context, path string, maxSide int) ([]byte, error) {
+	if s == nil || s.client == nil {
+		return nil, ErrSidecarUnavailable
+	}
+	return s.client.Thumb(ctx, sidecar.ThumbRequest{Path: path, MaxSide: maxSide})
 }
 
 // SidecarState 是本地 Python 服务的状态。

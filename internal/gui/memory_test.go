@@ -116,3 +116,38 @@ func TestMemoryTimelineLoadsRealThumbnail(t *testing.T) {
 	}
 	checkClean(t, tt)
 }
+
+func TestMemoryTimelineLoadsHEICThumbnail(t *testing.T) {
+	photoPath := filepath.Join("..", "..", "sidecar", "tests", "fixtures", "sample.heic")
+	if _, err := os.Stat(photoPath); err != nil {
+		t.Fatalf("缺少 HEIC 测试素材：%v", err)
+	}
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
+	if _, err := st.AddItem(context.Background(), store.Item{
+		SourceType: "photo", OriginPath: photoPath, Caption: "HEIC 照片", TsStart: &moment,
+	}, sidecartest.Vector(3)); err != nil {
+		t.Fatal(err)
+	}
+	thumbDone := make(chan struct{}, 1)
+	fake := &sidecartest.Fake{ThumbChecked: thumbDone}
+	sh := New(app.NewService(st, fake.Start(t)))
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openMemoryPage(t, sh, tt)
+	select {
+	case <-thumbDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待 sidecar 生成 HEIC 缩略图超时")
+	}
+	waitUntil(t, tt, func() bool { return sh.ThumbVersion.Peek() > 0 })
+	if sh.photoThumbs[photoPath] == nil {
+		t.Error("HEIC 照片应通过 sidecar 转码后缓存为缩略图")
+	}
+	checkClean(t, tt)
+}

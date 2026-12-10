@@ -5,9 +5,10 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 
 from .. import schemas
+from ..core.images import decode_thumbnail
 from ..core.model_manager import ModelManager
 from ..core.model_store import ModelNotDownloaded
 from ..core.queues import OfflineQueue, OnlineQueue, QueueStopped
@@ -71,6 +72,19 @@ def build_routers(
             raise HTTPException(status_code=422, detail=f"无法读取照片 {req.path}：{exc}") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @process.post("/process/thumb")
+    async def process_thumb(req: schemas.ThumbRequest) -> Response:
+        """把本地照片解成 JPEG 缩略图，供 GUI 显示 HEIC 等格式。"""
+        if not Path(req.path).is_file():
+            raise HTTPException(status_code=404, detail=f"找不到照片：{req.path}")
+        try:
+            data = await asyncio.to_thread(decode_thumbnail, req.path, req.max_side)
+        except OSError as exc:
+            raise HTTPException(status_code=422, detail=f"无法读取照片 {req.path}：{exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return Response(content=data, media_type="image/jpeg")
 
     @process.post("/process/video", response_model=schemas.ProcessVideoResult)
     async def process_video(req: schemas.ProcessVideoRequest) -> schemas.ProcessVideoResult:

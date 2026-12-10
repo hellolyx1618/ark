@@ -27,6 +27,7 @@ const systemInstruction = `你是 Ark，一个基于本机记忆库的私人助�
 用中文回答，语气自然、克制，像在帮主人回忆往事，不要套话。
 回答必须尽量依据检索到的记忆；没有相关记忆时直说没有找到，不要编造。
 需要查记忆时调用工具：search_memory 做语义检索，query_people 按人物查。
+用户明确要求导入文件夹时调用 create_import_task；它只创建任务并立即返回 task_id，不等待导入完成，回答里告诉用户可在导入页查看进度。查询导入进度用 get_import_task 或 list_import_tasks。
 只输出最终回答本身，不要展示工具调用过程，也不要输出推理过程。`
 
 // EmitFunc 把一轮对话的增量事件交给调用方（原生界面用 c.Post 写 Signal）。
@@ -51,6 +52,13 @@ func NewRunner(st *store.Store, emb Embedder, registry *llm.Registry, emit EmitF
 		registry: registry,
 		emit:     emit,
 	}
+}
+
+// NewRunnerWithService 创建带导入任务工具的对话运行器。
+func NewRunnerWithService(st *store.Store, emb Embedder, svc *app.Service, registry *llm.Registry, emit EmitFunc) *Runner {
+	r := NewRunner(st, emb, registry, emit)
+	r.tools = NewToolsWithService(st, emb, svc)
+	return r
 }
 
 // NewRunnerWithModel 注入一个模型实例，供测试绕过网络。
@@ -167,7 +175,84 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []tool.Tool{search, people}, nil
+	create, err := functiontool.New(functiontool.Config{
+		Name:        "create_import_task",
+		Description: "用户明确要求导入本地文件夹时调用。只创建导入任务并立即返回 task_id，不等待导入完成。paths 必须是用户确认的文件夹或明确说出的路径。",
+	}, func(ctx agent.Context, args createImportTaskArgs) (importTaskSummary, error) {
+		if len(args.Paths) == 0 {
+			return importTaskSummary{}, ErrInvalidArgs
+		}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return importTaskSummary{}, err
+		}
+		sessionID := ""
+		if s := ctx.Session(); s != nil {
+			sessionID = s.ID()
+		}
+		return r.tools.CreateImportTask(ctx, sessionID, ctx.FunctionCallID(), raw)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	getTask, err := functiontool.New(functiontool.Config{
+		Name:        "get_import_task",
+		Description: "按 task_id 查询导入任务的状态、进度、统计和最近失败项。",
+	}, func(ctx agent.Context, args getImportTaskArgs) (importTaskDetail, error) {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return importTaskDetail{}, err
+		}
+		return r.tools.GetImportTask(ctx, raw)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	listTasks, err := functiontool.New(functiontool.Config{
+		Name:        "list_import_tasks",
+		Description: "列出最近的导入任务。用户问“我之前的导入怎么样了”时调用。",
+	}, func(ctx agent.Context, args listImportTasksArgs) ([]importTaskSummary, error) {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+		return r.tools.ListImportTasks(ctx, raw)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	cancelTask, err := functiontool.New(functiontool.Config{
+		Name:        "cancel_import_task",
+		Description: "取消排队、运行或暂停中的导入任务；已入库的记忆不会被删除。只在用户明确要求取消时调用。",
+	}, func(ctx agent.Context, args cancelImportTaskArgs) (importTaskOp, error) {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return importTaskOp{}, err
+		}
+		return r.tools.CancelImportTask(ctx, raw)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	retryTask, err := functiontool.New(functiontool.Config{
+		Name:        "retry_import_task",
+		Description: "重试导入任务的失败项；item_ids 为空表示重试全部失败项。",
+	}, func(ctx agent.Context, args retryImportTaskArgs) (importTaskSummary, error) {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return importTaskSummary{}, err
+		}
+		return r.tools.RetryImportTask(ctx, raw)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return []tool.Tool{search, people, create, getTask, listTasks, cancelTask, retryTask}, nil
 }
 
 // SendWithEmit 用一次性的回调发送消息，适合界面把增量投递给当前消息。

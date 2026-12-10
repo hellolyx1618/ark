@@ -1,11 +1,15 @@
 // Package sidecartest 提供本地模型服务的替身，供上层包的测试使用。
 //
-// 替身实现 /health、/process/photo、/embed 与 /cluster/faces，不依赖 Python、MLX 或模型文件：
+// 替身实现 /health、/process/photo、/process/thumb、/embed 与 /cluster/faces，不依赖 Python、MLX 或模型文件：
 // 它为任何照片返回同一段描述，为任何文本返回同一个向量。
 package sidecartest
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -36,6 +40,7 @@ type Fake struct {
 	HealthStatus  int             // 0 表示服务正常；其他状态码表示服务不可用
 	Started       chan<- string   // 每开始加工一张照片时发送它的路径
 	Checked       chan<- struct{} // 每次被探测是否在运行（/health）时发送一个空值
+	ThumbChecked  chan<- struct{} // 每次生成缩略图（/process/thumb）成功时发送一个空值
 	Release       <-chan struct{} // 加工会停下来等它放行，用来观察"正在处理"的中间状态
 
 	mu           sync.Mutex
@@ -117,6 +122,36 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			Caption: f.Caption, OCRText: f.OCRText, CaptionModel: "Qwen3-VL-4B-Instruct-4bit",
 			TakenAt: f.TakenAt, Latitude: f.Latitude, Longitude: f.Longitude, Faces: f.Faces,
 		})
+	case "/process/thumb":
+		var req sidecar.ThumbRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+			http.Error(w, `{"detail":"请求体应为 {path, max_side}"}`, http.StatusBadRequest)
+			return
+		}
+		if f.PhotoStatus != 0 {
+			http.Error(w, `{"detail":"说明"}`, f.PhotoStatus)
+			return
+		}
+		side := req.MaxSide
+		if side <= 0 || side > 2048 {
+			side = 320
+		}
+		img := image.NewRGBA(image.Rect(0, 0, side, side))
+		for y := 0; y < side; y++ {
+			for x := 0; x < side; x++ {
+				img.Set(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 128, A: 255})
+			}
+		}
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, nil); err != nil {
+			http.Error(w, `{"detail":"生成缩略图失败"}`, http.StatusInternalServerError)
+			return
+		}
+		if f.ThumbChecked != nil {
+			f.ThumbChecked <- struct{}{}
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(buf.Bytes())
 	case "/cluster/faces":
 		var req sidecar.ClusterFacesRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

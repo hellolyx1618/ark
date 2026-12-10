@@ -202,6 +202,36 @@ func TestProcessPhoto(t *testing.T) {
 	}
 }
 
+func TestThumb(t *testing.T) {
+	var got ThumbRequest
+	want := []byte{0xff, 0xd8, 0xff, 0xd9}
+	client, paths := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(want)
+	})
+	data, err := client.Thumb(context.Background(), ThumbRequest{Path: "/photos/a.heic", MaxSide: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != (ThumbRequest{Path: "/photos/a.heic", MaxSide: 64}) {
+		t.Errorf("请求体 = %+v", got)
+	}
+	if len(data) != len(want) {
+		t.Fatalf("缩略图字节数 = %d，应为 %d", len(data), len(want))
+	}
+	for i := range want {
+		if data[i] != want[i] {
+			t.Fatalf("缩略图第 %d 字节 = %x，应为 %x", i, data[i], want[i])
+		}
+	}
+	if !slices.Equal(*paths, []string{"POST /process/thumb"}) {
+		t.Errorf("请求路径 = %v", *paths)
+	}
+}
+
 func TestProcessPhotoErrors(t *testing.T) {
 	cases := []struct {
 		name   string

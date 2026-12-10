@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS memory_items (
   ocr_text      TEXT,                 -- 照片内文字（票据、路牌）
   tags          TEXT,                 -- JSON 数组：场景标签
   caption_model TEXT,                 -- 记录生成描述的模型（换模型后可选重跑）
+  import_task_id  TEXT,               -- 来源导入任务（任务化导入后填写）
+  import_item_id  INTEGER,            -- 来源导入任务明细（任务化导入后填写）
   created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at    TIMESTAMP
 );
@@ -23,6 +25,47 @@ CREATE TABLE IF NOT EXISTS memory_items (
 CREATE INDEX IF NOT EXISTS idx_memory_items_ts ON memory_items(ts_start);
 CREATE INDEX IF NOT EXISTS idx_memory_items_source ON memory_items(source_type);
 CREATE INDEX IF NOT EXISTS idx_memory_items_geo ON memory_items(latitude, longitude);
+
+-- 导入任务：一次手动或 Agent 创建的可追踪导入。
+CREATE TABLE IF NOT EXISTS import_tasks (
+  id            TEXT PRIMARY KEY,
+  title         TEXT NOT NULL,
+  source_kind   TEXT NOT NULL,        -- manual | agent
+  source_ref    TEXT,                 -- agent 场景下的 session_id / tool_call_id
+  paths_json    TEXT NOT NULL,        -- JSON 数组：规范化后的绝对路径
+  status        TEXT NOT NULL,        -- queued|running|paused|succeeded|partial|failed|canceled
+  total         INTEGER NOT NULL DEFAULT 0,
+  done          INTEGER NOT NULL DEFAULT 0,
+  success       INTEGER NOT NULL DEFAULT 0,
+  failed        INTEGER NOT NULL DEFAULT 0,
+  skipped       INTEGER NOT NULL DEFAULT 0,
+  current_path  TEXT,
+  options_json  TEXT NOT NULL DEFAULT '{}',
+  error         TEXT,
+  hidden        INTEGER NOT NULL DEFAULT 0,
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  started_at    TIMESTAMP,
+  finished_at   TIMESTAMP,
+  updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_import_tasks_status ON import_tasks(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_import_tasks_source ON import_tasks(source_kind, created_at);
+
+-- 导入任务明细：一个文件在同一任务里只占一行，重试只改状态。
+CREATE TABLE IF NOT EXISTS import_task_items (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id        TEXT NOT NULL REFERENCES import_tasks(id) ON DELETE CASCADE,
+  path           TEXT NOT NULL,
+  state          TEXT NOT NULL,       -- pending|running|succeeded|failed|skipped|canceled
+  stage          TEXT,
+  error          TEXT,
+  retry_count    INTEGER NOT NULL DEFAULT 0,
+  memory_item_id INTEGER REFERENCES memory_items(id),
+  created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (task_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_import_task_items_task ON import_task_items(task_id, state);
 
 -- 人物（insightface 聚类自动生成，用户改名）
 CREATE TABLE IF NOT EXISTS persons (

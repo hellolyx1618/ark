@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -90,6 +91,15 @@ func (sh *Shell) loadThumb(path string) {
 		var bitmap *ui.Bitmap
 		if err == nil {
 			bitmap, err = ui.DecodeBitmap(data)
+			if err != nil && sh.Svc != nil {
+				ext := strings.ToLower(filepath.Ext(path))
+				if ext == ".heic" || ext == ".heif" {
+					converted, thumbErr := sh.Svc.PhotoThumb(context.Background(), path, 512)
+					if thumbErr == nil {
+						bitmap, err = ui.DecodeBitmap(converted)
+					}
+				}
+			}
 		}
 		<-sh.thumbSem
 		c.Post(func() {
