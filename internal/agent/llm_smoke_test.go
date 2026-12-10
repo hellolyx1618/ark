@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"ark/internal/app"
 	"ark/internal/llm"
@@ -58,7 +57,12 @@ func TestRealLLMSmoke(t *testing.T) {
 	var reply strings.Builder
 	done := 0
 	r := NewRunner(tmp, fakeEmbedder{}, llm.NewRegistry(), nil)
-	_, err = r.SendWithEmit(ctx, time.Now().Unix(), "请只回复 OK 两个字母，不要其他内容。", func(p app.AgentTokenPayload) {
+	sessionID, err := r.CreateSession(ctx, "模型连通性测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Session ID: %s", sessionID)
+	_, err = r.SendWithEmit(ctx, sessionID, "请只回复 OK 两个字母，不要其他内容。", func(p app.AgentTokenPayload) {
 		if p.Error != "" {
 			t.Errorf("模型返回错误：%s", p.Error)
 		}

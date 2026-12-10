@@ -87,9 +87,9 @@ type Msg struct {
 	Real        bool            // true 表示真实检索的结果，不是模拟回答
 }
 
-// Conv 是一次会话。
+// Conv 是一次会话。ID 是 ADK session.Service 生成的 UUID 字符串，草稿会话为空串。
 type Conv struct {
-	ID    int
+	ID    string
 	Title string
 	Group string // "最近" 或 "旧一些"
 	Msgs  *ui.Signal[[]Msg]
@@ -109,13 +109,12 @@ const importQueued = "queued"
 // Shell 是应用外壳的状态。
 type Shell struct {
 	Page      *ui.Signal[string] // chat | memories | people | import | settings
-	Conv      *ui.Signal[int]    // 当前会话 ID，0 表示新对话
+	Conv      *ui.Signal[string] // 当前会话 UUID；空串表示尚未落库的新对话
 	Convs     *ui.Signal[[]Conv]
 	Draft     *ui.Signal[string]
 	Streaming *ui.Signal[bool]
 	md        markdown.Options
 	nextID    int
-	nextConv  int // 新建会话时使用的 ID，从 100 起，与示例会话的 1–5 区分
 
 	Svc    *app.Service  // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
 	Runner *agent.Runner // 对话运行器；为 nil 时对话页走示例模拟
@@ -193,7 +192,7 @@ func New(svc *app.Service) *Shell {
 		}
 	}
 	convConvs, convNextID := sampleConversations()
-	convState := conversationState{convs: convConvs, active: 1, nextConv: 100, nextID: convNextID}
+	convState := conversationState{convs: convConvs, active: convConvs[0].ID, nextID: convNextID}
 	if svc != nil {
 		convState = loadConversationState(svc)
 	}
@@ -204,7 +203,6 @@ func New(svc *app.Service) *Shell {
 		Draft:            ui.NewSignal(""),
 		Streaming:        ui.NewSignal(false),
 		md:               markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
-		nextConv:         convState.nextConv,
 		nextID:           convState.nextID,
 		Svc:              svc,
 		LLMProvider:      ui.NewSignal(provider),
@@ -243,7 +241,7 @@ func New(svc *app.Service) *Shell {
 
 func sampleConversations() ([]Conv, int) {
 	nextID := 0
-	conv := func(id int, title, group string, questions []string) Conv {
+	conv := func(id, title, group string, questions []string) Conv {
 		var msgs []Msg
 		for _, q := range questions {
 			a := answerFor(q)
@@ -255,11 +253,11 @@ func sampleConversations() ([]Conv, int) {
 		return Conv{ID: id, Title: title, Group: group, Msgs: ui.NewSignalFunc(msgs, nil)}
 	}
 	return []Conv{
-		conv(1, "青岛之行", "最近", []string{"我都去过哪些地方？", "那当时吃了什么？"}),
-		conv(2, "妈妈的合照", "最近", []string{"找找和妈妈的合照"}),
-		conv(3, "今年的计划", "最近", []string{"今年的计划完成得怎么样？"}),
-		conv(4, "五一去哪儿", "旧一些", []string{"五一去哪儿玩了？"}),
-		conv(5, "旧电脑里的照片", "旧一些", []string{"旧电脑里的照片是什么时候的？"}),
+		conv("demo-1", "青岛之行", "最近", []string{"我都去过哪些地方？", "那当时吃了什么？"}),
+		conv("demo-2", "妈妈的合照", "最近", []string{"找找和妈妈的合照"}),
+		conv("demo-3", "今年的计划", "最近", []string{"今年的计划完成得怎么样？"}),
+		conv("demo-4", "五一去哪儿", "旧一些", []string{"五一去哪儿玩了？"}),
+		conv("demo-5", "旧电脑里的照片", "旧一些", []string{"旧电脑里的照片是什么时候的？"}),
 	}, nextID
 }
 
@@ -328,7 +326,7 @@ func root(sh *Shell) {
 func sidebar(sh *Shell) {
 	ui.Column().Style(s.Width(220), s.NoShrink(true), s.Height(s.Fill), s.Padding(s.Pad(14, 10, 10)), s.Gap(2)).Children(func() {
 		ui.Text("Ark").Style(s.FontSize(17), s.FontWeight(s.Bold), s.Padding(s.Pad(0, 10)), s.Margin(s.Pad(0, 0, 12)))
-		ui.Button("＋ 新对话").Key("new-chat").Style(sideBtn).OnClick(func() { sh.Conv.Set(0); sh.Page.Set("chat") })
+		ui.Button("＋ 新对话").Key("new-chat").Style(sideBtn).OnClick(func() { sh.startNewChat(); sh.Page.Set("chat") })
 		ui.Spacer().Style(s.Height(10))
 		for _, n := range nav {
 			n := n
@@ -370,11 +368,11 @@ func sidebar(sh *Shell) {
 		ui.Spacer().Style(s.Height(12))
 		for _, g := range []string{"最近", "旧一些"} {
 			ui.Text(g).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
-			ui.For(sh.Convs, func(c Conv) int { return c.ID }, func(c Conv) {
+			ui.For(sh.Convs, func(c Conv) string { return c.ID }, func(c Conv) {
 				if c.Group != g {
 					return
 				}
-				ui.ButtonBase().Label(c.Title).Key("conv-"+itoa(c.ID)).Style(convItem, s.Background(func() s.Color {
+				ui.ButtonBase().Label(c.Title).Key("conv-"+c.ID).Style(convItem, s.Background(func() s.Color {
 					if sh.Page.Get() == "chat" && sh.Conv.Get() == c.ID {
 						return navOn
 					}
@@ -495,9 +493,6 @@ func chat(sh *Shell) {
 
 func current(sh *Shell) *Conv {
 	id := sh.Conv.Get()
-	if id == 0 {
-		return nil
-	}
 	for _, c := range sh.Convs.Get() {
 		if c.ID == id {
 			cc := c
@@ -526,7 +521,7 @@ func thread(sh *Shell, feed *ui.Element) {
 			if m.User {
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
 					ui.Text(m.Text).Style(s.FontSize(16), s.LineHeight(1.5), s.MaxWidth(s.Percent(78)), s.Padding(s.Pad(8, 12)),
-						s.Radius(14, 14, 4, 14), s.Background(s.Palette.Accent), s.TextColor(userText), s.SelectionColor(s.LightDark(s.Hex("#ffffff66"), s.Hex("#00000055"))))
+						s.Radius(14, 14, 4, 14), s.Background(s.Palette.Accent), s.TextColor(userText), s.SelectionColor(s.LightDark(s.Hex("#ffffff66"), s.Hex("#00000055")))).Selectable()
 				})
 				return
 			}
@@ -623,7 +618,10 @@ func (sh *Shell) Send(feed *ui.Element) {
 		sh.Conv.Set(nv.ID)
 	}
 	conv := current(sh)
-	if conv.Title == "新对话" {
+	// 接入 Runner 的新会话要等摘要/兜底标题定稿后由 adoptConversation 一次性写入，
+	// 中间不闪现原始问句；降级路径没有这一步，仍立刻用原句作标题。
+	deferTitle := real && sh.Runner != nil && conv.ID == draftConvID
+	if conv.Title == "新对话" && !deferTitle {
 		sh.renameConversation(conv.ID, q)
 	}
 	ask := Msg{ID: sh.nextID, User: true, Text: ui.NewSignal(q)}
@@ -644,7 +642,7 @@ func (sh *Shell) Send(feed *ui.Element) {
 	conv.Msgs.Update(func(ms []Msg) []Msg { return append(slices.Clone(ms), ask, reply) })
 	sh.Streaming.Set(true)
 	if real {
-		sh.realAnswer(c, reply, q, feed, int64(conv.ID))
+		sh.realAnswer(c, reply, q, feed, conv.ID)
 	} else {
 		sh.answer(c, reply, a, feed)
 	}

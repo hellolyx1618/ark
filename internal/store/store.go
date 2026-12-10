@@ -16,6 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/platform"
+	"google.golang.org/adk/v2/session"
+	"google.golang.org/genai"
+
 	_ "modernc.org/sqlite"     // 驱动锁定：纯 Go、无 cgo（见 docs/design.md §4）
 	_ "modernc.org/sqlite/vec" // sqlite-vec：空导入自动注册 vec0；代价是不可用 RegisterPageCache
 )
@@ -78,6 +83,15 @@ func Open(path string) (*Store, error) {
 // migrate 给旧版本建库补上后来新增的列。CREATE TABLE IF NOT EXISTS 只建新表，
 // 不会修改已经存在的 persons 表，所以人物页的 ignored 等字段必须单独迁移。
 func migrate(db *sql.DB) error {
+	// 旧的对话表已被 agent_* 表取代；先删外键子表，再删父表。
+	for _, stmt := range []string{
+		"DROP TABLE IF EXISTS messages",
+		"DROP TABLE IF EXISTS conversations",
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			return fmt.Errorf("删除旧表失败：%w", err)
+		}
+	}
 	for _, col := range []struct{ name, alter string }{
 		{"ignored", "ALTER TABLE persons ADD COLUMN ignored INTEGER DEFAULT 0"},
 		{"created_at", "ALTER TABLE persons ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"},
@@ -909,9 +923,9 @@ func floatPtr(f sql.NullFloat64) *float64 {
 	return &f.Float64
 }
 
-// Conversation 是一条对话会话。对话页当前仍以内存会话为主，这里只保存必要的元数据。
+// Conversation 是一条对话会话。ID 是 ADK session.Service 生成的 UUID 字符串。
 type Conversation struct {
-	ID        int64
+	ID        string
 	Title     string
 	CreatedAt time.Time
 }
@@ -919,17 +933,36 @@ type Conversation struct {
 // Message 是对话里的一条消息。ToolCalls 用 JSON 保存工具调用与结果。
 type Message struct {
 	ID        int64
-	ConvID    int64
+	ConvID    string
 	Role      string // user | assistant | tool
 	Content   string
 	ToolCalls string
 	CreatedAt time.Time
 }
 
+// SetConversationTitle 写入或更新会话标题。
+// 不更新 update_time：标题变化不应影响会话列表的最近活动排序。
+func (s *Store) SetConversationTitle(ctx context.Context, id, title string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errors.New("ark/store: 会话 ID 不能为空")
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "新对话"
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE agent_sessions SET title=? WHERE app_name=? AND user_id=? AND id=?`,
+		title, AgentAppName, AgentUserID, id)
+	return err
+}
+
 // ListConversations 按最近活动顺序返回会话。
 func (s *Store) ListConversations(ctx context.Context) ([]Conversation, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, title, created_at FROM conversations ORDER BY id DESC`)
+		`SELECT id, title, create_time FROM agent_sessions
+		 WHERE app_name=? AND user_id=? ORDER BY update_time DESC, id DESC`,
+		AgentAppName, AgentUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -945,38 +978,73 @@ func (s *Store) ListConversations(ctx context.Context) ([]Conversation, error) {
 	return out, rows.Err()
 }
 
-// EnsureConversation 确保给定 ID 的会话已落库，供一次对话写入消息时复用。
-func (s *Store) EnsureConversation(ctx context.Context, id int64, title string) error {
+// EnsureConversation 确保给定 ID 的会话已落库，并把空标题替换为首问。
+// 新会话由 Runner.CreateSession 显式创建；这里只作为兼容旧调用方的兜底。
+func (s *Store) EnsureConversation(ctx context.Context, id, title string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errors.New("ark/store: 会话 ID 不能为空")
+	}
+	now := time.Now()
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO conversations(id, title, created_at) VALUES(?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET title = CASE
-		   WHEN conversations.title = '' OR conversations.title = '新对话' THEN excluded.title
-		   ELSE conversations.title END`, id, title, time.Now())
+		`INSERT INTO agent_sessions(app_name,user_id,id,title,state,create_time,update_time)
+		 VALUES(?,?,?,?,?,?,?)
+		 ON CONFLICT(app_name,user_id,id) DO UPDATE SET
+		   title = CASE
+		     WHEN agent_sessions.title = '' OR agent_sessions.title = '新对话' THEN excluded.title
+		     ELSE agent_sessions.title END,
+		   update_time = excluded.update_time`,
+		AgentAppName, AgentUserID, id, title, `{}`, now, now)
 	return err
 }
 
-// AppendMessage 向会话追加一条消息，返回消息 ID。
-func (s *Store) AppendMessage(ctx context.Context, convID int64, role, content, toolCalls string) (int64, error) {
-	if convID == 0 {
-		return 0, errors.New("ark/store: 会话 ID 不能为 0")
+// AppendMessage 向会话追加一条消息，返回 ADK 事件的行号。
+func (s *Store) AppendMessage(ctx context.Context, convID, role, content, toolCalls string) (int64, error) {
+	convID = strings.TrimSpace(convID)
+	if convID == "" {
+		return 0, errors.New("ark/store: 会话 ID 不能为空")
+	}
+	var genRole genai.Role = genai.RoleUser
+	if role != "user" {
+		genRole = genai.RoleModel
+	}
+	now := time.Now()
+	event := &session.Event{
+		ID:           platform.NewUUID(ctx),
+		Timestamp:    now,
+		InvocationID: "store",
+		Author:       role,
+		LLMResponse: model.LLMResponse{
+			Content: genai.NewContentFromText(content, genRole),
+		},
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return 0, err
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO messages(conv_id, role, content, tool_calls, created_at) VALUES(?, ?, ?, ?, ?)`,
-		convID, role, content, toolCalls, time.Now())
+		`INSERT INTO agent_events(app_name,user_id,session_id,event_id,role,content,tool_calls,timestamp,payload)
+		 VALUES(?,?,?,?,?,?,?,?,?)`,
+		AgentAppName, AgentUserID, convID, event.ID,
+		role, content, toolCalls, now, string(payload),
+	)
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
 }
 
-// RecentMessages 返回会话最近 limit 条消息，按时间从早到晚排列。
-func (s *Store) RecentMessages(ctx context.Context, convID int64, limit int) ([]Message, error) {
-	if limit <= 0 {
+// RecentMessages 返回会话最近 limit 条有正文的消息，按时间从早到晚排列。
+func (s *Store) RecentMessages(ctx context.Context, convID string, limit int) ([]Message, error) {
+	convID = strings.TrimSpace(convID)
+	if convID == "" || limit <= 0 {
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, conv_id, role, content, tool_calls, created_at
-		 FROM messages WHERE conv_id = ? ORDER BY id DESC LIMIT ?`, convID, limit)
+		`SELECT seq, role, content, tool_calls, timestamp FROM agent_events
+		 WHERE app_name=? AND user_id=? AND session_id=? AND content <> ''
+		 ORDER BY seq DESC LIMIT ?`,
+		AgentAppName, AgentUserID, convID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -985,9 +1053,10 @@ func (s *Store) RecentMessages(ctx context.Context, convID int64, limit int) ([]
 	for rows.Next() {
 		var m Message
 		var tools sql.NullString
-		if err := rows.Scan(&m.ID, &m.ConvID, &m.Role, &m.Content, &tools, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &tools, &m.CreatedAt); err != nil {
 			return nil, err
 		}
+		m.ConvID = convID
 		m.ToolCalls = tools.String
 		out = append(out, m)
 	}

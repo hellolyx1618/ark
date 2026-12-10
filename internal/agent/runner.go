@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
-	"time"
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
@@ -31,15 +29,13 @@ const systemInstruction = `你是 Ark，一个基于本机记忆库的私人助�
 需要查记忆时调用工具：search_memory 做语义检索，query_people 按人物查。
 只输出最终回答本身，不要展示工具调用过程，也不要输出推理过程。`
 
-// historyLimit 是每次请求注入的最近消息条数。对话页也按同样口径恢复历史。
-const historyLimit = 20
-
 // EmitFunc 把一轮对话的增量事件交给调用方（原生界面用 c.Post 写 Signal）。
 type EmitFunc func(app.AgentTokenPayload)
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
 type Runner struct {
 	store    *store.Store
+	sessions session.Service
 	tools    *Tools
 	registry *llm.Registry
 	model    model.LLM // 非空时覆盖注册表配置，主要给测试注入替身
@@ -50,6 +46,7 @@ type Runner struct {
 func NewRunner(st *store.Store, emb Embedder, registry *llm.Registry, emit EmitFunc) *Runner {
 	return &Runner{
 		store:    st,
+		sessions: st.SessionService(),
 		tools:    NewTools(st, emb),
 		registry: registry,
 		emit:     emit,
@@ -173,53 +170,108 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	return []tool.Tool{search, people}, nil
 }
 
-// buildInstruction 把最近的历史消息拼进系统提示。用 InstructionProvider 注入，
-// 避免 ADK 把历史里的花括号当成模板占位符。
-func (r *Runner) buildInstruction(ctx context.Context, convID int64) (string, error) {
-	history, err := r.store.RecentMessages(ctx, convID, historyLimit)
-	if err != nil {
-		return "", fmt.Errorf("读取对话历史失败：%w", err)
-	}
-	if len(history) == 0 {
-		return systemInstruction, nil
-	}
-	var b strings.Builder
-	b.WriteString(systemInstruction)
-	b.WriteString("\n\n以下是同一会话最近的消息，按时间从早到晚；当前问题在用户消息中给出：\n")
-	for _, m := range history {
-		role := "用户"
-		if m.Role != "user" {
-			role = "助手"
-		}
-		fmt.Fprintf(&b, "%s：%s\n", role, m.Content)
-	}
-	return b.String(), nil
-}
-
 // SendWithEmit 用一次性的回调发送消息，适合界面把增量投递给当前消息。
-func (r *Runner) SendWithEmit(ctx context.Context, convID int64, text string, emit EmitFunc) (int64, error) {
+func (r *Runner) SendWithEmit(ctx context.Context, convID string, text string, emit EmitFunc) (int64, error) {
 	old := r.emit
 	r.emit = emit
 	defer func() { r.emit = old }()
 	return r.Send(ctx, convID, text)
 }
 
-// Send 处理一条用户消息，并把回复以增量形式推送给界面。返回落库后的回复消息 ID。
-func (r *Runner) Send(ctx context.Context, convID int64, text string) (int64, error) {
-	text = strings.TrimSpace(text)
-	if text == "" || convID == 0 {
-		return 0, errors.New("ark/agent: 会话 ID 与消息不能为空")
+// CreateSession 在 run 之前显式创建 ADK session，返回真实 session ID。
+// 对齐 adk-web：客户端先建 session，再带着 sessionID 去 run。
+func (r *Runner) CreateSession(ctx context.Context, title string) (string, error) {
+	title = strings.TrimSpace(title)
+	state := map[string]any{}
+	if title != "" {
+		state["__session_metadata__"] = map[string]any{"displayName": title}
 	}
-	instruction, err := r.buildInstruction(ctx, convID)
+	resp, err := r.sessions.Create(ctx, &session.CreateRequest{
+		AppName: store.AgentAppName,
+		UserID:  store.AgentUserID,
+		State:   state,
+	})
 	if err != nil {
-		return 0, err
+		return "", fmt.Errorf("ark/agent: 创建会话失败：%w", err)
 	}
-	if err := r.store.EnsureConversation(ctx, convID, text); err != nil {
-		return 0, fmt.Errorf("保存会话失败：%w", err)
+	id := resp.Session.ID()
+	if title != "" {
+		if err := r.store.SetConversationTitle(ctx, id, title); err != nil {
+			_ = r.sessions.Delete(ctx, &session.DeleteRequest{
+				AppName:   store.AgentAppName,
+				UserID:    store.AgentUserID,
+				SessionID: id,
+			})
+			return "", fmt.Errorf("ark/agent: 保存会话标题失败：%w", err)
+		}
 	}
-	if _, err := r.store.AppendMessage(ctx, convID, "user", text, ""); err != nil {
-		return 0, fmt.Errorf("保存用户消息失败：%w", err)
+	return id, nil
+}
+
+// GenerateSessionTitle 用当前配置的 LLM 为首问生成短标题。
+// 失败、超时或输出为空时返回空串，由调用方回退到截断标题。
+func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return ""
 	}
+	mdl, err := r.buildModel(ctx)
+	if err != nil {
+		return ""
+	}
+	temperature := float32(0.2)
+	prompt := "请给下面这段用户问题起一个会话标题。\n" +
+		"要求：只输出标题本身；不超过 20 个汉字；保留关键主题；\n" +
+		"不要引号、句号、Markdown、解释或前后缀。\n" +
+		"用户问题：\n" + query
+	req := &model.LLMRequest{
+		Contents: []*genai.Content{genai.NewContentFromText(prompt, genai.RoleUser)},
+		Config: &genai.GenerateContentConfig{
+			MaxOutputTokens: 32,
+			Temperature:     &temperature,
+		},
+	}
+	var title string
+	for resp, err := range mdl.GenerateContent(ctx, req, false) {
+		if err != nil {
+			return ""
+		}
+		if resp == nil || resp.Partial || resp.ErrorMessage != "" {
+			continue
+		}
+		title = textParts(resp.Content)
+	}
+	return cleanSessionTitle(title)
+}
+
+// UpdateSessionTitle 更新已创建会话的标题；首问流程在 CreateSession 前定稿，不再依赖它异步回填。
+func (r *Runner) UpdateSessionTitle(ctx context.Context, sessionID, title string) error {
+	return r.store.SetConversationTitle(ctx, sessionID, title)
+}
+
+func cleanSessionTitle(raw string) string {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, "\n", " "))
+	s = strings.Trim(s, `"'“”‘’`)
+	s = strings.TrimSpace(strings.TrimRight(s, "。！？.!?；;"))
+	runes := []rune(s)
+	if len(runes) > 20 {
+		return string(runes[:17]) + "..."
+	}
+	return s
+}
+
+// Send 处理一条用户消息，并把回复以增量形式推送给界面。返回落库后的回复消息 ID。
+// convID 必须是已经由 CreateSession 创建的真实 session ID。
+func (r *Runner) Send(ctx context.Context, convID string, text string) (int64, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, errors.New("ark/agent: 消息不能为空")
+	}
+	sessionID := strings.TrimSpace(convID)
+	if sessionID == "" {
+		return 0, errors.New("ark/agent: 会话 ID 不能为空，请先调用 CreateSession")
+	}
+
 	mdl, err := r.buildModel(ctx)
 	if err != nil {
 		return 0, err
@@ -232,24 +284,21 @@ func (r *Runner) Send(ctx context.Context, convID int64, text string) (int64, er
 		Name:        "ark_memory_agent",
 		Description: "基于本机记忆库回答私人问题的助理。",
 		Model:       mdl,
-		InstructionProvider: func(agent.ReadonlyContext) (string, error) {
-			return instruction, nil
-		},
-		Tools: tools,
+		Instruction: systemInstruction,
+		Tools:       tools,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("构造 Agent 失败：%w", err)
 	}
-	// 每轮都新建会话，历史只从 SQLite 注入，避免重启后“库历史”和“进程内 session”重复。
+	// 会话历史由基于 SQLite 的 ADK session.Service 持久化；每轮复用同一个会话 ID。
 	loggingPlugin, err := loggingplugin.New("ark")
 	if err != nil {
 		return 0, fmt.Errorf("构造日志插件失败：%w", err)
 	}
 	runner, err := adkrunner.New(adkrunner.Config{
-		AppName:           "ark",
-		Agent:             a,
-		SessionService:    session.InMemoryService(),
-		AutoCreateSession: true,
+		AppName:        store.AgentAppName,
+		Agent:          a,
+		SessionService: r.sessions,
 		PluginConfig: adkrunner.PluginConfig{
 			Plugins: []*plugin.Plugin{loggingPlugin},
 		},
@@ -261,7 +310,7 @@ func (r *Runner) Send(ctx context.Context, convID int64, text string) (int64, er
 	var answer strings.Builder
 	var runErr error
 	for event, err := range runner.Run(
-		ctx, "local", strconv.FormatInt(convID, 10)+"-"+strconv.FormatInt(time.Now().UnixNano(), 10),
+		ctx, store.AgentUserID, sessionID,
 		genai.NewContentFromText(text, genai.RoleUser),
 		agent.RunConfig{StreamingMode: agent.StreamingModeSSE},
 	) {
@@ -282,28 +331,38 @@ func (r *Runner) Send(ctx context.Context, convID int64, text string) (int64, er
 		}
 		if event.Partial {
 			answer.WriteString(delta)
-			r.emitDelta(convID, delta)
+			r.emitDelta(sessionID, delta)
 			continue
 		}
 		// 非流式模型只有这条完整文本；流式模型这里通常与已推送的增量重复。
 		if answer.Len() == 0 {
 			answer.WriteString(delta)
-			r.emitDelta(convID, delta)
+			r.emitDelta(sessionID, delta)
 		}
 	}
 	if runErr != nil {
-		r.emitError(convID, runErr)
+		r.emitError(sessionID, runErr)
 		return 0, runErr
 	}
 	if answer.Len() == 0 {
-		answer.WriteString("（模型没有返回文本）")
-		r.emitDelta(convID, "（模型没有返回文本）")
+		fallback := "（模型没有返回文本）"
+		answer.WriteString(fallback)
+		r.emitDelta(sessionID, fallback)
+		if _, err := r.store.AppendMessage(ctx, sessionID, "assistant", fallback, ""); err != nil {
+			return 0, fmt.Errorf("保存回复失败：%w", err)
+		}
 	}
-	msgID, err := r.store.AppendMessage(ctx, convID, "assistant", answer.String(), "")
+	msgs, err := r.store.RecentMessages(ctx, sessionID, 1)
 	if err != nil {
-		return 0, fmt.Errorf("保存回复失败：%w", err)
+		return 0, fmt.Errorf("读取回复失败：%w", err)
 	}
-	r.emit(app.AgentTokenPayload{ConvID: convID, Done: true})
+	var msgID int64
+	if len(msgs) > 0 {
+		msgID = msgs[len(msgs)-1].ID
+	}
+	if r.emit != nil {
+		r.emit(app.AgentTokenPayload{ConvID: sessionID, Done: true})
+	}
 	return msgID, nil
 }
 
@@ -320,21 +379,21 @@ func textParts(content *genai.Content) string {
 	return b.String()
 }
 
-func (r *Runner) emitDelta(convID int64, delta string) {
+func (r *Runner) emitDelta(convID string, delta string) {
 	if delta == "" || r.emit == nil {
 		return
 	}
 	r.emit(app.AgentTokenPayload{ConvID: convID, Delta: delta})
 }
 
-func (r *Runner) emitError(convID int64, err error) {
+func (r *Runner) emitError(convID string, err error) {
 	if r.emit == nil || err == nil {
 		return
 	}
 	r.emit(app.AgentTokenPayload{ConvID: convID, Error: err.Error(), Done: true})
 }
 
-// RecentMessages 暴露最近几轮对话，供界面或测试检查历史；普通一轮对话由 ADK 会话持有。
-func (r *Runner) RecentMessages(ctx context.Context, convID int64, limit int) ([]store.Message, error) {
+// RecentMessages 暴露最近几轮对话，供界面或测试检查历史；历史由 ADK session.Service 持久化。
+func (r *Runner) RecentMessages(ctx context.Context, convID string, limit int) ([]store.Message, error) {
 	return r.store.RecentMessages(ctx, convID, limit)
 }

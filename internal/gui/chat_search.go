@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,7 +20,7 @@ const searchLimit = 10
 
 // realAnswer 用 Agent Runner 生成回复；没有注入 Runner 时退回原始的语义检索展示。
 // 模型调用在协程里进行；信号属于主线程，所有增量都通过 c.Post 送回去。
-func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element, convID int64) {
+func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element, convID string) {
 	if sh.searchCancel != nil {
 		// 应用一次只处理一条消息：上一条若还在生成，先取消它。
 		sh.searchCancel()
@@ -72,7 +73,45 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 				}
 			})
 		}
-		_, err := sh.Runner.SendWithEmit(ctx, convID, query, emit)
+		sessionID := convID
+		if sessionID == "" {
+			// 严格按顺序：先定标题，再建 session，等侧栏刷新完成，最后发起对话。
+			title := displayNameFromQuery(query)
+			if len([]rune(strings.TrimSpace(query))) > 20 {
+				titleCtx, cancelTitle := context.WithTimeout(ctx, 5*time.Second)
+				if generated := sh.Runner.GenerateSessionTitle(titleCtx, query); generated != "" {
+					title = generated
+				}
+				cancelTitle()
+			}
+			created, err := sh.Runner.CreateSession(ctx, title)
+			if err != nil {
+				c.Post(func() {
+					m.Text.Set("创建会话失败：" + err.Error())
+					m.Found.Set(true)
+					m.Done.Set(true)
+					m.Complete.Set(true)
+					sh.searchCancel = nil
+					sh.Streaming.Set(false)
+				})
+				return
+			}
+			sessionID = created
+			refreshed := make(chan struct{})
+			c.Post(func() {
+				sh.adoptConversation(sessionID, title)
+				close(refreshed)
+			})
+			// c.Post 只是入队；等主线程真正执行完刷新，再同步调用 Agent。
+			select {
+			case <-refreshed:
+			case <-ctx.Done():
+				return
+			}
+		}
+
+		_, err := sh.Runner.SendWithEmit(ctx, sessionID, query, emit)
+
 		c.Post(func() {
 			sh.searchCancel = nil
 			if m.Done.Peek() {

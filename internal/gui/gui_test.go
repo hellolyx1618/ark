@@ -88,8 +88,8 @@ func TestNewChatAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if sh.Conv.Peek() != 0 || current(sh) != nil {
-		t.Fatalf("点击“新对话”后应进入空的新对话，当前会话 ID 为 %d", sh.Conv.Peek())
+	if c := current(sh); sh.Conv.Peek() != draftConvID || c == nil || len(c.Msgs.Peek()) != 0 {
+		t.Fatalf("点击“新对话”后应进入空的新对话，当前会话 ID 为 %q", sh.Conv.Peek())
 	}
 	if err := tt.Click("找找和妈妈的合照"); err != nil {
 		t.Fatal(err)

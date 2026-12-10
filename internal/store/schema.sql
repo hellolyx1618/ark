@@ -71,23 +71,47 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(
   embedding FLOAT[1024]
 );
 
--- 对话历史
-CREATE TABLE IF NOT EXISTS conversations (
-  id         INTEGER PRIMARY KEY,
-  title      TEXT,
-  created_at TIMESTAMP
+-- 对话历史：ADK session.Service 的持久化表，payload 存完整的 session.Event JSON。
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  app_name    TEXT NOT NULL,
+  user_id     TEXT NOT NULL,
+  id          TEXT NOT NULL,
+  title       TEXT NOT NULL DEFAULT '',
+  state       TEXT NOT NULL DEFAULT '{}',
+  create_time TIMESTAMP NOT NULL,
+  update_time TIMESTAMP NOT NULL,
+  PRIMARY KEY (app_name, user_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_update ON agent_sessions(app_name, user_id, update_time);
+
+CREATE TABLE IF NOT EXISTS agent_events (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  app_name   TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  event_id   TEXT NOT NULL,
+  role       TEXT NOT NULL,
+  content    TEXT NOT NULL DEFAULT '',
+  tool_calls TEXT NOT NULL DEFAULT '',
+  timestamp  TIMESTAMP NOT NULL,
+  payload    TEXT NOT NULL,
+  UNIQUE (app_name, user_id, session_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_events_lookup ON agent_events(app_name, user_id, session_id, timestamp, seq);
+
+CREATE TABLE IF NOT EXISTS agent_app_states (
+  app_name    TEXT PRIMARY KEY,
+  state       TEXT NOT NULL DEFAULT '{}',
+  update_time TIMESTAMP NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS messages (
-  id          INTEGER PRIMARY KEY,
-  conv_id     INTEGER REFERENCES conversations(id),
-  role        TEXT,                 -- user | assistant | tool
-  content     TEXT,
-  tool_calls  TEXT,                 -- JSON：本轮的工具调用与结果
-  created_at  TIMESTAMP
+CREATE TABLE IF NOT EXISTS agent_user_states (
+  app_name    TEXT NOT NULL,
+  user_id     TEXT NOT NULL,
+  state       TEXT NOT NULL DEFAULT '{}',
+  update_time TIMESTAMP NOT NULL,
+  PRIMARY KEY (app_name, user_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conv_id);
 
 -- 设置与密钥（仅存本机）
 CREATE TABLE IF NOT EXISTS settings (

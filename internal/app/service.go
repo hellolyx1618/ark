@@ -59,7 +59,7 @@ func (s *Service) ListConversations(ctx context.Context) ([]store.Conversation, 
 }
 
 // RecentMessages 返回某个会话最近的消息。
-func (s *Service) RecentMessages(ctx context.Context, convID int64, limit int) ([]store.Message, error) {
+func (s *Service) RecentMessages(ctx context.Context, convID string, limit int) ([]store.Message, error) {
 	return s.store.RecentMessages(ctx, convID, limit)
 }
 
@@ -260,14 +260,14 @@ func (s *Service) ImportPaths(ctx context.Context, paths []string, onProgress fu
 }
 
 // SendMessage 在指定会话中发送一条消息；回复经 "agent:token" 事件流式推送。
-// convID 为 0 表示新建会话，返回新会话 ID。
-func (s *Service) SendMessage(convID int64, text string) (int64, error) {
-	return 0, ErrNotImplemented
+// 新会话必须先由 Runner.CreateSession 创建，convID 不能为空。
+func (s *Service) SendMessage(convID, text string) (string, error) {
+	return "", ErrNotImplemented
 }
 
 // Conversation 是一次对话的概要。
 type Conversation struct {
-	ID        int64  `json:"id"`
+	ID        string `json:"id"` // ADK session.Service 生成的 UUID
 	Title     string `json:"title"`
 	CreatedAt string `json:"createdAt"`
 }
