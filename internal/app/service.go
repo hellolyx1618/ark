@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync/atomic"
+
+	"google.golang.org/adk/v2/session"
 
 	"ark/internal/pipeline"
 	"ark/internal/sidecar"
@@ -61,6 +64,30 @@ func (s *Service) ListConversations(ctx context.Context) ([]store.Conversation, 
 // RecentMessages 返回某个会话最近的消息。
 func (s *Service) RecentMessages(ctx context.Context, convID string, limit int) ([]store.Message, error) {
 	return s.store.RecentMessages(ctx, convID, limit)
+}
+
+// DeleteConversation 删除会话及其事件；草稿会话没有落库，无需删除。
+func (s *Service) DeleteConversation(ctx context.Context, convID string) error {
+	if convID == "" {
+		return nil
+	}
+	return s.store.SessionService().Delete(ctx, &session.DeleteRequest{
+		AppName:   store.AgentAppName,
+		UserID:    store.AgentUserID,
+		SessionID: convID,
+	})
+}
+
+// RenameConversation 更新会话标题；草稿会话只改内存，不落库。
+func (s *Service) RenameConversation(ctx context.Context, convID, title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return errors.New("ark: 会话标题不能为空")
+	}
+	if convID == "" {
+		return nil
+	}
+	return s.store.SetConversationTitle(ctx, convID, title)
 }
 
 // SidecarState 是本地 Python 服务的状态。

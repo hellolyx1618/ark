@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -10,6 +12,13 @@ import (
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 )
+
+func openConversationMenu(t *testing.T, tt *ui.Tester, title string) {
+	t.Helper()
+	if err := tt.Click("会话操作：" + title); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestChatHistorySurvivesRestart(t *testing.T) {
 	st, err := store.Open(":memory:")
@@ -72,4 +81,290 @@ func TestDisplayNameFromQuery(t *testing.T) {
 	if got := displayNameFromQuery(titleQuery); got != want {
 		t.Fatalf("长问句兜底标题应为 %q，实际 %q", want, got)
 	}
+}
+
+func TestDeleteConversationRemovesStoredSession(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &sidecartest.Fake{}
+	svc := app.NewService(st, fake.Start(t))
+	sh := New(svc)
+	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{}, nil)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	ask(t, sh, tt, titleQuery)
+	waitUntil(t, tt, func() bool {
+		return sh.Convs.Peek()[0].Title == "LLM 摘要标题"
+	})
+	ctx := context.Background()
+	stored, err := st.ListConversations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 1 {
+		t.Fatalf("删除前应有 1 个会话，实际 %d", len(stored))
+	}
+	id := stored[0].ID
+
+	openConversationMenu(t, tt, "LLM 摘要标题")
+	if err := tt.Click("删除"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		convs := sh.Convs.Peek()
+		return len(convs) == 1 && convs[0].ID == draftConvID && convs[0].Title == "新对话"
+	})
+	stored, err = st.ListConversations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 0 {
+		t.Fatalf("删除后数据库不应还有会话：%+v", stored)
+	}
+	msgs, err := st.RecentMessages(ctx, id, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 0 {
+		t.Fatalf("删除后不应还有消息：%+v", msgs)
+	}
+	checkClean(t, tt)
+}
+
+func TestDeleteNonActiveConversationKeepsSelection(t *testing.T) {
+	sh := New(nil)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	before := sh.Convs.Peek()
+	if len(before) < 2 {
+		t.Fatalf("示例会话应至少有两个，实际 %d", len(before))
+	}
+	active := sh.Conv.Peek()
+	target := before[1]
+	openConversationMenu(t, tt, target.Title)
+	if err := tt.Click("删除"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return len(sh.Convs.Peek()) == len(before)-1 })
+	for _, conv := range sh.Convs.Peek() {
+		if conv.ID == target.ID {
+			t.Fatalf("被删除的会话仍在侧栏：%+v", conv)
+		}
+	}
+	if got := sh.Conv.Peek(); got != active {
+		t.Fatalf("删除非当前会话不应改变选中项：得到 %q，应为 %q", got, active)
+	}
+	checkClean(t, tt)
+}
+
+func TestRecentConversationListCollapses(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &sidecartest.Fake{}
+	svc := app.NewService(st, fake.Start(t))
+	ctx := context.Background()
+	total := collapsedConversationLimit + 2
+	for i := 0; i < total; i++ {
+		if err := st.EnsureConversation(ctx, fmt.Sprintf("conv-%d", i), fmt.Sprintf("会话 %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sh := New(svc)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if got := len(sh.VisibleConvs.Get()); got != collapsedConversationLimit {
+		t.Fatalf("折叠时应显示 %d 条，实际 %d", collapsedConversationLimit, got)
+	}
+	if !tt.HasText("查看更多 (2)") {
+		t.Error("折叠时应显示“查看更多 (2)”")
+	}
+	if tt.HasText("旧一些") {
+		t.Error("不应再显示“旧一些”入口")
+	}
+
+	if err := tt.Click("切换会话列表"); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(sh.VisibleConvs.Get()); got != total {
+		t.Fatalf("展开后应显示 %d 条，实际 %d", total, got)
+	}
+	if !tt.HasText("收起") {
+		t.Error("展开时应显示“收起”")
+	}
+
+	if err := tt.Click("切换会话列表"); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(sh.VisibleConvs.Get()); got != collapsedConversationLimit {
+		t.Fatalf("收起后应显示 %d 条，实际 %d", collapsedConversationLimit, got)
+	}
+	checkClean(t, tt)
+}
+
+func TestConversationRenameFromMenuPersists(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &sidecartest.Fake{}
+	svc := app.NewService(st, fake.Start(t))
+	ctx := context.Background()
+	if err := st.EnsureConversation(ctx, "conv-rename", "旧标题"); err != nil {
+		t.Fatal(err)
+	}
+
+	sh := New(svc)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	openConversationMenu(t, tt, "旧标题")
+	if !tt.HasText("重命名") || !tt.HasText("删除") {
+		t.Fatal("会话菜单应同时显示“重命名”和“删除”")
+	}
+	if tt.HasText("删除会话：旧标题") {
+		t.Fatal("会话行不应再显示常驻的删除按钮")
+	}
+	if err := tt.Click("重命名"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh.RenamingConvID.Peek(); got != "conv-rename" {
+		t.Fatalf("点击重命名后应进入内联编辑，得到 %q", got)
+	}
+	if err := tt.Focus("重命名会话"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("新标题")
+	tt.Key(0, ui.KeyEnter)
+	waitUntil(t, tt, func() bool {
+		convs := sh.Convs.Peek()
+		return len(convs) == 1 && convs[0].Title == "新标题" && sh.RenamingConvID.Peek() == ""
+	})
+	if !tt.HasText("新标题") {
+		t.Error("重命名后侧栏应显示新标题")
+	}
+	stored, err := st.ListConversations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 1 || stored[0].Title != "新标题" {
+		t.Fatalf("重命名应写入数据库：%+v", stored)
+	}
+	checkClean(t, tt)
+}
+
+func TestConversationRenameCancelKeepsTitle(t *testing.T) {
+	sh := New(nil)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	target := sh.Convs.Peek()[1]
+	cases := []struct {
+		name   string
+		cancel func(t *testing.T)
+	}{
+		{
+			name: "Escape",
+			cancel: func(t *testing.T) {
+				t.Helper()
+				tt.Key(0, ui.KeyEscape)
+			},
+		},
+		{
+			name: "按钮",
+			cancel: func(t *testing.T) {
+				t.Helper()
+				if err := tt.Click("取消重命名"); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			openConversationMenu(t, tt, target.Title)
+			if err := tt.Click("重命名"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.Focus("重命名会话"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type("不要保存")
+			tc.cancel(t)
+			if got := sh.RenamingConvID.Peek(); got != "" {
+				t.Fatalf("取消后不应仍处于重命名状态，得到 %q", got)
+			}
+			if got := sh.Convs.Peek()[1].Title; got != target.Title {
+				t.Fatalf("取消后标题应保持不变：得到 %q，应为 %q", got, target.Title)
+			}
+			if !tt.HasText(target.Title) {
+				t.Error("取消后侧栏应继续显示原标题")
+			}
+		})
+	}
+	checkClean(t, tt)
+}
+
+func TestDraftConversationHasNoRename(t *testing.T) {
+	sh := New(nil)
+	sh.startNewChat()
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if got := sh.Convs.Peek()[0].ID; got != draftConvID {
+		t.Fatalf("首行应是草稿会话，得到 %q", got)
+	}
+	openConversationMenu(t, tt, "新对话")
+	if tt.HasText("重命名") {
+		t.Error("草稿会话的菜单不应提供重命名")
+	}
+	if !tt.HasText("删除") {
+		t.Error("草稿会话的菜单仍应提供删除")
+	}
+	sh.beginConversationRename(draftConvID, "新对话")
+	if got := sh.RenamingConvID.Peek(); got != "" {
+		t.Fatalf("草稿会话不应进入重命名状态，得到 %q", got)
+	}
+	if tt.HasText("重命名会话") {
+		t.Error("草稿会话不应显示重命名输入框")
+	}
+	checkClean(t, tt)
+}
+
+func TestConversationTitlesLeftAligned(t *testing.T) {
+	sh := New(nil)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	shortTitle, ok := tt.Find("妈妈的合照")
+	if !ok {
+		t.Fatal("找不到短标题")
+	}
+	longTitle, ok := tt.Find("旧电脑里的照片")
+	if !ok {
+		t.Fatal("找不到长标题")
+	}
+	if diff := longTitle.X - shortTitle.X; diff > 0.5 || diff < -0.5 {
+		t.Fatalf("会话标题应左对齐，X 差为 %.2f：短标题 %.2f，长标题 %.2f", diff, shortTitle.X, longTitle.X)
+	}
+	checkClean(t, tt)
 }

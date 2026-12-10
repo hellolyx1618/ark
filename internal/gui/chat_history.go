@@ -15,6 +15,9 @@ import (
 // 首问发送时才创建 ADK session 并换成真实 UUID。
 const draftConvID = ""
 
+// collapsedConversationLimit 是“最近”列表折叠时显示的会话数量。
+const collapsedConversationLimit = 6
+
 // conversationState 是 Shell 创建时需要的会话初值。
 // 这些值用于创建信号，不在视图构建过程中写信号。
 type conversationState struct {
@@ -96,6 +99,90 @@ func (sh *Shell) startNewChat() {
 	blank := sh.newLocalConv("新对话")
 	sh.Convs.Set(append([]Conv{blank}, convs...))
 	sh.Conv.Set(blank.ID)
+}
+
+// deleteConversation 从侧栏和本机库删除会话；只能在主线程的事件处理中调用。
+func (sh *Shell) deleteConversation(id string) {
+	c := ui.Current()
+	go func() {
+		var err error
+		if id != draftConvID && sh.Svc != nil {
+			err = sh.Svc.DeleteConversation(context.Background(), id)
+		}
+		c.Post(func() {
+			if err != nil {
+				c.Toast("删除失败：" + err.Error())
+				return
+			}
+			if sh.Conv.Peek() == id {
+				sh.Stop()
+			}
+			sh.removeConversation(id)
+			c.Toast("已删除会话")
+		})
+	}()
+}
+
+// beginConversationRename 进入某个会话的内联重命名状态；草稿会话的标题由首问自动定稿，不提供手动输入。
+func (sh *Shell) beginConversationRename(id, title string) {
+	if id == draftConvID {
+		return
+	}
+	sh.RenamingConvID.Set(id)
+	sh.RenameDraft.Set(title)
+}
+
+// cancelConversationRename 退出内联重命名，不改动标题。
+func (sh *Shell) cancelConversationRename() {
+	sh.RenamingConvID.Set("")
+	sh.RenameDraft.Set("")
+}
+
+// commitConversationRename 把内联输入的标题写入服务和侧栏；只能在主线程的事件处理中调用。
+func (sh *Shell) commitConversationRename(id string) {
+	if id == draftConvID {
+		return
+	}
+	title := strings.TrimSpace(sh.RenameDraft.Peek())
+	if title == "" {
+		sh.cancelConversationRename()
+		return
+	}
+	c := ui.Current()
+	go func() {
+		var err error
+		if id != draftConvID && sh.Svc != nil {
+			err = sh.Svc.RenameConversation(context.Background(), id, title)
+		}
+		c.Post(func() {
+			if err != nil {
+				c.Toast("重命名失败：" + err.Error())
+				return
+			}
+			sh.renameConversation(id, title)
+			sh.cancelConversationRename()
+			c.Toast("已重命名")
+		})
+	}()
+}
+
+// removeConversation 只更新内存里的侧栏状态；删除失败时不会被调用。
+func (sh *Shell) removeConversation(id string) {
+	convs := slices.Clone(sh.Convs.Peek())
+	kept := make([]Conv, 0, len(convs))
+	for _, conv := range convs {
+		if conv.ID != id {
+			kept = append(kept, conv)
+		}
+	}
+	if len(kept) == 0 {
+		kept = append(kept, sh.newLocalConv("新对话"))
+	}
+	sh.Convs.Set(kept)
+	if sh.Conv.Peek() == id {
+		sh.Conv.Set(kept[0].ID)
+		sh.Page.Set("chat")
+	}
 }
 
 // adoptConversation 把占位会话替换成显式创建的会话 ID，并保留已经显示的消息。

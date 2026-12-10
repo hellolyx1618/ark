@@ -108,13 +108,17 @@ const importQueued = "queued"
 
 // Shell 是应用外壳的状态。
 type Shell struct {
-	Page      *ui.Signal[string] // chat | memories | people | import | settings
-	Conv      *ui.Signal[string] // 当前会话 UUID；空串表示尚未落库的新对话
-	Convs     *ui.Signal[[]Conv]
-	Draft     *ui.Signal[string]
-	Streaming *ui.Signal[bool]
-	md        markdown.Options
-	nextID    int
+	Page           *ui.Signal[string] // chat | memories | people | import | settings
+	Conv           *ui.Signal[string] // 当前会话 UUID；空串表示尚未落库的新对话
+	Convs          *ui.Signal[[]Conv]
+	ShowAllConvs   *ui.Signal[bool]
+	VisibleConvs   *ui.Memo[[]Conv]
+	RenamingConvID *ui.Signal[string]
+	RenameDraft    *ui.Signal[string]
+	Draft          *ui.Signal[string]
+	Streaming      *ui.Signal[bool]
+	md             markdown.Options
+	nextID         int
 
 	Svc    *app.Service  // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
 	Runner *agent.Runner // 对话运行器；为 nil 时对话页走示例模拟
@@ -200,6 +204,9 @@ func New(svc *app.Service) *Shell {
 		Page:             ui.NewSignal("chat"),
 		Conv:             ui.NewSignal(convState.active),
 		Convs:            ui.NewSignalFunc(convState.convs, nil),
+		ShowAllConvs:     ui.NewSignal(false),
+		RenamingConvID:   ui.NewSignal(""),
+		RenameDraft:      ui.NewSignal(""),
 		Draft:            ui.NewSignal(""),
 		Streaming:        ui.NewSignal(false),
 		md:               markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
@@ -233,6 +240,13 @@ func New(svc *app.Service) *Shell {
 		ImportError:      ui.NewSignal(""),
 		PickPhotos:       pickPhotos,
 	}
+	sh.VisibleConvs = ui.NewMemoFunc(func() []Conv {
+		convs := sh.Convs.Get()
+		if sh.ShowAllConvs.Get() || len(convs) <= collapsedConversationLimit {
+			return convs
+		}
+		return slices.Clone(convs[:collapsedConversationLimit])
+	}, nil)
 	sh.photoThumbs = map[string]*ui.Bitmap{}
 	sh.thumbLoading = map[string]bool{}
 	sh.thumbSem = make(chan struct{}, 4)
@@ -366,22 +380,77 @@ func sidebar(sh *Shell) {
 			})
 		}
 		ui.Spacer().Style(s.Height(12))
-		for _, g := range []string{"最近", "旧一些"} {
-			ui.Text(g).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
-			ui.For(sh.Convs, func(c Conv) string { return c.ID }, func(c Conv) {
-				if c.Group != g {
-					return
+		ui.Text("最近").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
+		ui.For(sh.VisibleConvs, func(c Conv) string { return c.ID }, func(c Conv) {
+			ui.Row().Style(convItem, s.Background(func() s.Color {
+				if sh.Page.Get() == "chat" && sh.Conv.Get() == c.ID {
+					return navOn
 				}
-				ui.ButtonBase().Label(c.Title).Key("conv-"+c.ID).Style(convItem, s.Background(func() s.Color {
-					if sh.Page.Get() == "chat" && sh.Conv.Get() == c.ID {
-						return navOn
+				return s.Transparent
+			})).Children(func() {
+				ui.Show(func() bool { return c.ID == draftConvID || sh.RenamingConvID.Get() != c.ID }, func() {
+					ui.ButtonBase().Label(c.Title).Key("conv-"+c.ID).Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Background(s.Transparent), s.BorderWidth(0)).OnClick(func() {
+						sh.Conv.Set(c.ID)
+						sh.Page.Set("chat")
+					}).Children(func() {
+						ui.Text(c.Title).Style(s.SingleLine(true), s.MinWidth(0), s.TextAlign(s.Start))
+					})
+				})
+				ui.Show(func() bool { return c.ID != draftConvID && sh.RenamingConvID.Get() == c.ID }, func() {
+					input := ui.TextInput(sh.RenameDraft)
+					input.Label("重命名会话").Key("rename-" + c.ID)
+					input.OnSubmit(func() { sh.commitConversationRename(c.ID) }).
+						OnTextKey(func(k ui.TextKey) bool {
+							if k.Key == ui.KeyEscape {
+								sh.cancelConversationRename()
+								return true
+							}
+							return false
+						}).
+						Style(s.Grow(1), s.MinWidth(0), s.Padding(s.Pad(4, 6)), s.Radius(6), s.Background(s.Palette.Surface), s.FontSize(14)).
+						AutoFocus()
+					ui.Button("✓").Key("rename-save-"+c.ID).Label("保存重命名").
+						Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.Success)).
+						OnClick(func() { sh.commitConversationRename(c.ID) })
+					ui.Button("×").Key("rename-cancel-"+c.ID).Label("取消重命名").
+						Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted)).
+						OnClick(func() { sh.cancelConversationRename() })
+				})
+				menuOpen := ui.NewSignal(false)
+				menu := ui.MenuBase(menuOpen)
+				menu.Trigger.Label("会话操作："+c.Title).Key("conv-menu-"+c.ID).
+					Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Padding(0), s.FontSize(14),
+						s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted),
+						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
+					Children(func() { ui.Text("⋯") })
+				menu.Popup(func(panel ui.Element) {
+					panel.Style(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+						s.Radius(10), s.Padding(s.Pad(4)), s.Width(160), s.Gap(2))
+					if c.ID != draftConvID {
+						menu.Item().Label("重命名").OnClick(func() { sh.beginConversationRename(c.ID, c.Title) }).
+							Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
+							Children(func() { ui.Text("重命名") })
+						menu.Separator().Style(s.Height(1), s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0)))
 					}
-					return s.Transparent
-				})).OnClick(func() { sh.Conv.Set(c.ID); sh.Page.Set("chat") }).Children(func() {
-					ui.Text(c.Title).Style(s.SingleLine(true), s.MinWidth(0))
+					menu.Item().Label("删除").OnClick(func() { sh.deleteConversation(c.ID) }).
+						Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
+						Children(func() { ui.Text("删除").Style(s.TextColor(s.Palette.Danger)) })
 				})
 			})
-		}
+		})
+		ui.Show(func() bool { return len(sh.Convs.Get()) > collapsedConversationLimit }, func() {
+			ui.ButtonBase().Label("切换会话列表").Key("toggle-conv-list").
+				Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(s.Pad(5, 10)), s.Radius(8), s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(s.LightDark(s.Hex("#e2e5ea"), s.Hex("#1c2028"))))).
+				OnClick(func() { sh.ShowAllConvs.Set(!sh.ShowAllConvs.Peek()) }).Children(func() {
+				ui.Text(func() string {
+					if sh.ShowAllConvs.Get() {
+						return "收起"
+					}
+					return "查看更多 (" + strconv.Itoa(len(sh.Convs.Get())-collapsedConversationLimit) + ")"
+				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			})
+		})
 		ui.Spacer().Style(s.Grow(1))
 		// 状态点与文字反映本地服务与导入进度：处理中显示进度，服务没运行时提示出来。
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10, 2)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Gap(7)).Children(func() {
