@@ -15,7 +15,7 @@ EMBEDDING_DIM = 1024
 # 人脸模型：insightface 2.1 + buffalo_l。512 维 ArcFace 向量一旦建库不可更换；
 # 0.5 是 WebFace600K 上常用的余弦经验阈值，需按自己的照片集标定。
 FACE_MODEL_ID = "insightface"
-FACE_MODEL_PACKAGE = "buffalo_l"
+FACE_MODEL_PACKAGE = "buffalo_l"  # 本地目录名：<ARK_MODELS_DIR>/buffalo_l
 FACE_EMBEDDING_DIM = 512
 FACE_CLUSTER_THRESHOLD = 0.5
 FACE_DET_SIZE = 640

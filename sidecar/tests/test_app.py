@@ -227,6 +227,10 @@ def _face_vector(first: float) -> list[float]:
     return v
 
 
+def test_face_model_dir_is_directly_under_models_root(tmp_path: Path) -> None:
+    assert model_store.model_dir(config.FACE_MODEL_ID, tmp_path) == tmp_path / config.FACE_MODEL_PACKAGE
+
+
 def _fake_face_dir(tmp_path: Path) -> Path:
     d = model_store.model_dir(config.FACE_MODEL_ID, tmp_path)
     d.mkdir(parents=True, exist_ok=True)

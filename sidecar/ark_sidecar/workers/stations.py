@@ -21,7 +21,6 @@ from ..config import (
     FACE_CLUSTER_THRESHOLD,
     FACE_DET_SIZE,
     FACE_EMBEDDING_DIM,
-    FACE_MODEL_PACKAGE,
     PHOTO_MAX_EDGE,
     QUERY_INSTRUCTION,
 )
@@ -211,12 +210,12 @@ class FaceDetector:
     def load(cls, model_path: Path) -> FaceDetector:
         """从 buffalo_l 模型包加载检测器。insightface / ONNX Runtime 只在此时导入。
 
-        model_path 是 <ARK_MODELS_DIR>/models/buffalo_l，而 FaceAnalysis 的 root
-        是它的上两级，包名即目录名。
+        model_path 是 <ARK_MODELS_DIR>/buffalo_l。直接传完整目录给 FaceAnalysis，
+        避开 insightface 默认的 <root>/models/<包名> 目录约定。
         """
         from insightface.app import FaceAnalysis
 
-        det = FaceAnalysis(name=FACE_MODEL_PACKAGE, root=model_path.parent.parent)
+        det = FaceAnalysis(name=str(model_path))
         det.prepare(ctx_id=-1, det_size=(FACE_DET_SIZE, FACE_DET_SIZE))
         return cls(det)
 

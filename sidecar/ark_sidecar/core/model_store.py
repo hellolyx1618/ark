@@ -22,8 +22,8 @@ def model_dir(model_id: str, root: Path | None = None) -> Path:
     base = default_models_dir() if root is None else root
     spec: ModelSpec = MODELS[model_id]
     if spec.kind is ModelKind.FACES:
-        # insightface 按 <root>/models/<包名> 查找模型；root 就是 ARK_MODELS_DIR。
-        return base / "models" / config.FACE_MODEL_PACKAGE
+        # insightface 直接接收完整模型目录；Ark 约定放在 <root>/buffalo_l。
+        return base / config.FACE_MODEL_PACKAGE
     return base / spec.id
 
 

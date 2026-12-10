@@ -105,7 +105,7 @@ ARK_MODELS_DIR=../models uv run python -c \
 - 之后启动服务时要带上同一个 `ARK_MODELS_DIR`。模型未下载时服务照常启动，但 `/embed` 与 `/process/photo` 返回 503。
 - 嵌入模型锁定为 `Qwen3-Embedding-0.6B-4bit-DWQ`：6 亿参数，4 位 DWQ 量化，1024 维，权重约 335 MB。加载时会核对权重精度，目录里放了其他精度的权重时模型不会加载，`/embed` 返回 503。
 - 看图模型默认用 `Qwen3-VL-4B-Instruct-4bit`：约 40 亿参数，4 位量化，权重约 3.1 GB。服务启动时不加载它，第一次提交照片时才加载（几秒）；之后单张照片约 3 到 5 秒。
-- 人脸模型锁定为 `insightface==2.1` + `buffalo_l`，输出 512 维向量；下载时会校验官方 Release 的 SHA-256。insightface 库代码是 MIT，但预训练权重仅限非商业研究，商用前需单独取得授权。
+- 人脸模型锁定为 `insightface==2.1` + `buffalo_l`，输出 512 维向量；模型包解压到 `<ARK_MODELS_DIR>/buffalo_l`，由 insightface 直接加载该目录。下载时会校验官方 Release 的 SHA-256。insightface 库代码是 MIT，但预训练权重仅限非商业研究，商用前需单独取得授权。
 - 人脸检测按需加载；模型没下载时 `/process/photo` 仍返回描述，`faces` 为空。导入一批照片后会自动聚类，也可以在人物页点“重新聚类”。
 - iPhone 默认拍摄的 HEIC 照片目前无法读取（`/process/photo` 返回 422），需要先转成 JPEG。
 
