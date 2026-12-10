@@ -908,3 +908,110 @@ func floatPtr(f sql.NullFloat64) *float64 {
 	}
 	return &f.Float64
 }
+
+// Conversation 是一条对话会话。对话页当前仍以内存会话为主，这里只保存必要的元数据。
+type Conversation struct {
+	ID        int64
+	Title     string
+	CreatedAt time.Time
+}
+
+// Message 是对话里的一条消息。ToolCalls 用 JSON 保存工具调用与结果。
+type Message struct {
+	ID        int64
+	ConvID    int64
+	Role      string // user | assistant | tool
+	Content   string
+	ToolCalls string
+	CreatedAt time.Time
+}
+
+// ListConversations 按最近活动顺序返回会话。
+func (s *Store) ListConversations(ctx context.Context) ([]Conversation, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, title, created_at FROM conversations ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Conversation
+	for rows.Next() {
+		var c Conversation
+		if err := rows.Scan(&c.ID, &c.Title, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// EnsureConversation 确保给定 ID 的会话已落库，供一次对话写入消息时复用。
+func (s *Store) EnsureConversation(ctx context.Context, id int64, title string) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO conversations(id, title, created_at) VALUES(?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET title = CASE
+		   WHEN conversations.title = '' OR conversations.title = '新对话' THEN excluded.title
+		   ELSE conversations.title END`, id, title, time.Now())
+	return err
+}
+
+// AppendMessage 向会话追加一条消息，返回消息 ID。
+func (s *Store) AppendMessage(ctx context.Context, convID int64, role, content, toolCalls string) (int64, error) {
+	if convID == 0 {
+		return 0, errors.New("ark/store: 会话 ID 不能为 0")
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO messages(conv_id, role, content, tool_calls, created_at) VALUES(?, ?, ?, ?, ?)`,
+		convID, role, content, toolCalls, time.Now())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// RecentMessages 返回会话最近 limit 条消息，按时间从早到晚排列。
+func (s *Store) RecentMessages(ctx context.Context, convID int64, limit int) ([]Message, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, conv_id, role, content, tool_calls, created_at
+		 FROM messages WHERE conv_id = ? ORDER BY id DESC LIMIT ?`, convID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Message, 0, limit)
+	for rows.Next() {
+		var m Message
+		var tools sql.NullString
+		if err := rows.Scan(&m.ID, &m.ConvID, &m.Role, &m.Content, &tools, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		m.ToolCalls = tools.String
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Reverse(out)
+	return out, nil
+}
+
+// GetSetting 读取本机设置；没有保存过返回空串，不报错。
+func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
+	var value sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return value.String, err
+}
+
+// SetSetting 写入本机设置。
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO settings(key, value) VALUES(?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}

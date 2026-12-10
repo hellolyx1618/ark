@@ -1,7 +1,7 @@
 // Package gui 是 Ark 的原生界面：用 MyGo 的原生 UI 以纯 Go 绘制，没有网页和前端工具链。
 //
 // 导入页已经接入 internal/app 的真实服务：选择的照片由本地模型服务加工成记忆并写入记忆库。
-// 对话页仍是示例数据，回答由模拟的流式过程产生；接入真实的检索与对话是后续步骤。
+// 对话页在接入服务时调用 Agent Runner，通过进程内回调流式更新回复；无服务时保留示例数据。
 package gui
 
 import (
@@ -17,7 +17,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"ark/internal/agent"
 	"ark/internal/app"
+	"ark/internal/llm"
 )
 
 // ---------- 主题 ----------
@@ -115,7 +117,15 @@ type Shell struct {
 	nextID    int
 	nextConv  int // 新建会话时使用的 ID，从 100 起，与示例会话的 1–5 区分
 
-	Svc *app.Service // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
+	Svc    *app.Service  // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
+	Runner *agent.Runner // 对话运行器；为 nil 时对话页走示例模拟
+
+	// 设置页状态。密钥只写本机 SQLite，默认供应商为 DeepSeek。
+	LLMProvider    *ui.Signal[string]
+	LLMAPIKey      *ui.Signal[string]
+	LLMBaseURL     *ui.Signal[string]
+	LLMModel       *ui.Signal[string]
+	SettingsStatus *ui.Signal[string]
 
 	// 记忆页状态。MemoryItems 由后台读取记忆库后填入；筛选条件写信号，视图按信号重画。
 	MemoryItems  *ui.Signal[[]memoryItem]
@@ -166,17 +176,42 @@ var nav = []struct{ ID, Label string }{
 func New(svc *app.Service) *Shell {
 	// 记忆条数在创建信号时就带上初值；之后再在导入结束时更新。
 	var memories int64
+	defaults := llm.NewRegistry().Default()
+	provider, apiKey, baseURL, model := string(defaults.ID), "", defaults.DefaultBaseURL, defaults.DefaultModel
 	if svc != nil {
 		memories = svc.MemoryCount()
+		ctx := context.Background()
+		for key, dst := range map[string]*string{
+			llm.SettingProvider: &provider,
+			llm.SettingAPIKey:   &apiKey,
+			llm.SettingBaseURL:  &baseURL,
+			llm.SettingModel:    &model,
+		} {
+			if v, err := svc.GetSetting(ctx, key); err == nil && v != "" {
+				*dst = v
+			}
+		}
+	}
+	convConvs, convNextID := sampleConversations()
+	convState := conversationState{convs: convConvs, active: 1, nextConv: 100, nextID: convNextID}
+	if svc != nil {
+		convState = loadConversationState(svc)
 	}
 	sh := &Shell{
 		Page:             ui.NewSignal("chat"),
-		Conv:             ui.NewSignal(1),
+		Conv:             ui.NewSignal(convState.active),
+		Convs:            ui.NewSignalFunc(convState.convs, nil),
 		Draft:            ui.NewSignal(""),
 		Streaming:        ui.NewSignal(false),
 		md:               markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
-		nextConv:         100,
+		nextConv:         convState.nextConv,
+		nextID:           convState.nextID,
 		Svc:              svc,
+		LLMProvider:      ui.NewSignal(provider),
+		LLMAPIKey:        ui.NewSignal(apiKey),
+		LLMBaseURL:       ui.NewSignal(baseURL),
+		LLMModel:         ui.NewSignal(model),
+		SettingsStatus:   ui.NewSignal(""),
 		MemoryItems:      ui.NewSignalFunc([]memoryItem(nil), sameMemoryItems),
 		MemoryView:       ui.NewSignal("timeline"),
 		MemoryYear:       ui.NewSignal("全部"),
@@ -203,26 +238,29 @@ func New(svc *app.Service) *Shell {
 	sh.photoThumbs = map[string]*ui.Bitmap{}
 	sh.thumbLoading = map[string]bool{}
 	sh.thumbSem = make(chan struct{}, 4)
-	sh.Convs = ui.NewSignalFunc([]Conv{
-		sh.sample(1, "青岛之行", "最近", []string{"我都去过哪些地方？", "那当时吃了什么？"}),
-		sh.sample(2, "妈妈的合照", "最近", []string{"找找和妈妈的合照"}),
-		sh.sample(3, "今年的计划", "最近", []string{"今年的计划完成得怎么样？"}),
-		sh.sample(4, "五一去哪儿", "旧一些", []string{"五一去哪儿玩了？"}),
-		sh.sample(5, "旧电脑里的照片", "旧一些", []string{"旧电脑里的照片是什么时候的？"}),
-	}, nil)
 	return sh
 }
 
-func (sh *Shell) sample(id int, title, group string, questions []string) Conv {
-	var msgs []Msg
-	for _, q := range questions {
-		a := answerFor(q)
-		msgs = append(msgs, Msg{ID: sh.nextID, User: true, Text: ui.NewSignal(q)})
-		sh.nextID++
-		msgs = append(msgs, Msg{ID: sh.nextID, Text: ui.NewSignal(a.Text), Found: ui.NewSignal(true), Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Open: ui.NewSignal(false), Tools: a.Tools, EvidenceSig: ui.NewSignal(a.Evidence)})
-		sh.nextID++
+func sampleConversations() ([]Conv, int) {
+	nextID := 0
+	conv := func(id int, title, group string, questions []string) Conv {
+		var msgs []Msg
+		for _, q := range questions {
+			a := answerFor(q)
+			msgs = append(msgs, Msg{ID: nextID, User: true, Text: ui.NewSignal(q)})
+			nextID++
+			msgs = append(msgs, Msg{ID: nextID, Text: ui.NewSignal(a.Text), Found: ui.NewSignal(true), Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Open: ui.NewSignal(false), Tools: a.Tools, EvidenceSig: ui.NewSignal(a.Evidence)})
+			nextID++
+		}
+		return Conv{ID: id, Title: title, Group: group, Msgs: ui.NewSignalFunc(msgs, nil)}
 	}
-	return Conv{ID: id, Title: title, Group: group, Msgs: ui.NewSignalFunc(msgs, nil)}
+	return []Conv{
+		conv(1, "青岛之行", "最近", []string{"我都去过哪些地方？", "那当时吃了什么？"}),
+		conv(2, "妈妈的合照", "最近", []string{"找找和妈妈的合照"}),
+		conv(3, "今年的计划", "最近", []string{"今年的计划完成得怎么样？"}),
+		conv(4, "五一去哪儿", "旧一些", []string{"五一去哪儿玩了？"}),
+		conv(5, "旧电脑里的照片", "旧一些", []string{"旧电脑里的照片是什么时候的？"}),
+	}, nextID
 }
 
 type answer struct {
@@ -250,9 +288,10 @@ func answerFor(q string) answer {
 	return fallback
 }
 
-// View 是主窗口的视图。svc 是应用服务，可以为 nil。
-func View(svc *app.Service) {
+// View 是主窗口的视图。svc 与 runner 可以为 nil；为 nil 时保留示例数据与模拟回复。
+func View(svc *app.Service, runner *agent.Runner) {
 	sh := New(svc)
+	sh.Runner = runner
 	c := ui.Current()
 	c.SetThemes(Theme(false), Theme(true))
 	root(sh)
@@ -274,6 +313,8 @@ func root(sh *Shell) {
 					memoryPage(sh)
 				case "people":
 					peoplePage(sh)
+				case "settings":
+					settingsPage(sh)
 				default:
 					placeholder(sh)
 				}
@@ -382,6 +423,54 @@ func placeholder(sh *Shell) {
 		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
 			ui.Text(label).Style(s.FontSize(20), s.FontWeight(s.Medium))
 			ui.Text("界面待实现").Style(s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+
+func settingsPage(sh *Shell) {
+	field := func(label string, value *ui.Signal[string], placeholder string) {
+		ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium))
+			ui.TextInput(value).Placeholder(placeholder).Key("settings-"+label).Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8))
+		})
+	}
+	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			ui.Text("设置").Style(s.FontSize(20), s.FontWeight(s.Medium))
+		})
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(560), s.Padding(s.Pad(20)), s.Gap(14)).Children(func() {
+			ui.Text("对话模型").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+			ui.Text("默认使用 DeepSeek；密钥只保存在本机数据库，不会随代码提交。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			field("供应商", sh.LLMProvider, "deepseek")
+			field("模型", sh.LLMModel, "deepseek-v4-flash")
+			field("接口地址", sh.LLMBaseURL, "https://api.deepseek.com")
+			field("API Key", sh.LLMAPIKey, "sk-...")
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Button("保存").Key("settings-save").Style(sendBtn).OnClick(func() {
+					c := ui.Current()
+					values := []struct{ key, value string }{
+						{llm.SettingProvider, sh.LLMProvider.Peek()},
+						{llm.SettingModel, sh.LLMModel.Peek()},
+						{llm.SettingBaseURL, sh.LLMBaseURL.Peek()},
+						{llm.SettingAPIKey, sh.LLMAPIKey.Peek()},
+					}
+					if sh.Svc == nil {
+						sh.SettingsStatus.Set("未接入服务，设置未保存")
+						return
+					}
+					go func() {
+						status := "已保存到本机设置"
+						for _, kv := range values {
+							if err := sh.Svc.SetSetting(context.Background(), kv.key, kv.value); err != nil {
+								status = "保存失败：" + err.Error()
+								break
+							}
+						}
+						c.Post(func() { sh.SettingsStatus.Set(status) })
+					}()
+				})
+				ui.Text(sh.SettingsStatus).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			})
 		})
 	})
 }
@@ -528,13 +617,15 @@ func (sh *Shell) Send(feed *ui.Element) {
 	}
 	sh.Draft.Set("")
 	if current(sh) == nil {
-		nv := Conv{ID: sh.nextConv, Title: q, Group: "最近", Msgs: ui.NewSignalFunc([]Msg{}, nil)}
-		sh.nextConv++
+		nv := sh.newLocalConv(q)
 		// Set 一份新的切片，不在原切片上原地修改。
 		sh.Convs.Set(append([]Conv{nv}, sh.Convs.Peek()...))
 		sh.Conv.Set(nv.ID)
 	}
 	conv := current(sh)
+	if conv.Title == "新对话" {
+		sh.renameConversation(conv.ID, q)
+	}
 	ask := Msg{ID: sh.nextID, User: true, Text: ui.NewSignal(q)}
 	sh.nextID++
 	// 检索次数与依据条数在创建时就是已知的，只是等回答完成（Done）后才显示。
@@ -553,7 +644,7 @@ func (sh *Shell) Send(feed *ui.Element) {
 	conv.Msgs.Update(func(ms []Msg) []Msg { return append(slices.Clone(ms), ask, reply) })
 	sh.Streaming.Set(true)
 	if real {
-		sh.realAnswer(c, reply, q, feed)
+		sh.realAnswer(c, reply, q, feed, int64(conv.ID))
 	} else {
 		sh.answer(c, reply, a, feed)
 	}

@@ -17,27 +17,71 @@ import (
 // searchLimit 是一次问句检索最多返回的记忆条数，与 agent 的 search_memory 工具一致。
 const searchLimit = 10
 
-// realAnswer 用应用服务检索记忆，并在结果回来后更新这条回复。
-// 检索在协程里进行；信号属于主线程，所以结果通过 c.Post 送回去。
-func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element) {
+// realAnswer 用 Agent Runner 生成回复；没有注入 Runner 时退回原始的语义检索展示。
+// 模型调用在协程里进行；信号属于主线程，所有增量都通过 c.Post 送回去。
+func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element, convID int64) {
 	if sh.searchCancel != nil {
-		// 应用一次只处理一条消息：上一条若还在检索，先取消它。
+		// 应用一次只处理一条消息：上一条若还在生成，先取消它。
 		sh.searchCancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	sh.searchCancel = cancel
 	go func() {
 		defer cancel()
-		items, err := sh.Svc.Search(ctx, query, searchLimit)
+		if sh.Runner == nil {
+			items, err := sh.Svc.Search(ctx, query, searchLimit)
+			c.Post(func() {
+				sh.searchCancel = nil
+				if m.Done.Peek() {
+					return
+				}
+				m.Found.Set(true)
+				m.Text.Set(formatSearchAnswer(items, err))
+				m.EvidenceSig.Set(len(items))
+				m.Done.Set(true)
+				m.Complete.Set(true)
+				sh.Streaming.Set(false)
+				if feed != nil {
+					feed.ScrollTo(0, 1e6)
+				}
+			})
+			return
+		}
+		emit := func(p app.AgentTokenPayload) {
+			c.Post(func() {
+				if m.Done.Peek() && p.Delta != "" {
+					// 用户点了停止，忽略迟到的增量。
+					return
+				}
+				switch {
+				case p.Error != "":
+					m.Text.Set("对话失败：" + p.Error)
+					m.Found.Set(true)
+				case p.Done:
+					m.Found.Set(true)
+					m.Done.Set(true)
+					m.Complete.Set(true)
+					sh.searchCancel = nil
+					sh.Streaming.Set(false)
+				case p.Delta != "":
+					m.Found.Set(true)
+					m.Text.Update(func(s string) string { return s + p.Delta })
+				}
+				if feed != nil {
+					feed.ScrollTo(0, 1e6)
+				}
+			})
+		}
+		_, err := sh.Runner.SendWithEmit(ctx, convID, query, emit)
 		c.Post(func() {
 			sh.searchCancel = nil
 			if m.Done.Peek() {
-				// 用户已经点了停止，不要再写这条回复。
 				return
 			}
+			if err != nil && !strings.Contains(m.Text.Peek(), "对话失败：") {
+				m.Text.Set("对话失败：" + strings.TrimSpace(strings.ReplaceAll(err.Error(), "ark: ", "")))
+			}
 			m.Found.Set(true)
-			m.Text.Set(formatSearchAnswer(items, err))
-			m.EvidenceSig.Set(len(items))
 			m.Done.Set(true)
 			m.Complete.Set(true)
 			sh.Streaming.Set(false)

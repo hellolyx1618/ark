@@ -43,6 +43,26 @@ func NewService(st *store.Store, client *sidecar.Client) *Service {
 	return &Service{store: st, client: client}
 }
 
+// GetSetting 读取本机设置。
+func (s *Service) GetSetting(ctx context.Context, key string) (string, error) {
+	return s.store.GetSetting(ctx, key)
+}
+
+// SetSetting 写入本机设置。
+func (s *Service) SetSetting(ctx context.Context, key, value string) error {
+	return s.store.SetSetting(ctx, key, value)
+}
+
+// ListConversations 返回本机保存的对话列表。
+func (s *Service) ListConversations(ctx context.Context) ([]store.Conversation, error) {
+	return s.store.ListConversations(ctx)
+}
+
+// RecentMessages 返回某个会话最近的消息。
+func (s *Service) RecentMessages(ctx context.Context, convID int64, limit int) ([]store.Message, error) {
+	return s.store.RecentMessages(ctx, convID, limit)
+}
+
 // SidecarState 是本地 Python 服务的状态。
 type SidecarState string
 
@@ -244,9 +264,6 @@ func (s *Service) ImportPaths(ctx context.Context, paths []string, onProgress fu
 func (s *Service) SendMessage(convID int64, text string) (int64, error) {
 	return 0, ErrNotImplemented
 }
-
-// ListConversations 返回会话列表。
-func (s *Service) ListConversations() ([]Conversation, error) { return nil, ErrNotImplemented }
 
 // Conversation 是一次对话的概要。
 type Conversation struct {

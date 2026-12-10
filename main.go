@@ -13,8 +13,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/agent"
 	"ark/internal/app"
 	"ark/internal/gui"
+	"ark/internal/llm"
 	"ark/internal/sidecar"
 	"ark/internal/store"
 )
@@ -23,7 +25,7 @@ func main() {
 	mygo.App.WhenReady(func() {
 		// 有副作用的初始化（打开数据库、拉起 sidecar）放在 WhenReady 里：
 		// 应用就绪之前，窗口还没有创建。
-		svc, err := openService()
+		svc, runner, err := openService()
 		if err != nil {
 			log.Printf("初始化失败：%v", err)
 			mygo.Dialog.Error("Ark 无法启动", err.Error())
@@ -38,7 +40,7 @@ func main() {
 			MinHeight:       360,
 			BackgroundColor: "light-dark(#f6f7f9, #0f1115)", // 需与 gui.Theme 的页面底色保持一致
 			StateKey:        "main",                         // 在上次关闭的位置打开
-			Content:         ui.View(func() { gui.View(svc) }),
+			Content:         ui.View(func() { gui.View(svc, runner) }),
 		})
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -48,17 +50,20 @@ func main() {
 
 // openService 打开记忆库，并创建指向本地模型服务（127.0.0.1:8970）的应用服务。
 // 记忆库是数据目录下的 ark.db，与本地模型服务的权重（同一目录下的 models/）放在一起。
-func openService() (*app.Service, error) {
+func openService() (*app.Service, *agent.Runner, error) {
 	dir, err := sidecar.DataDir()
 	if err != nil {
-		return nil, fmt.Errorf("找不到数据目录：%w", err)
+		return nil, nil, fmt.Errorf("找不到数据目录：%w", err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("创建数据目录 %s：%w", dir, err)
+		return nil, nil, fmt.Errorf("创建数据目录 %s：%w", dir, err)
 	}
 	st, err := store.Open(filepath.Join(dir, "ark.db"))
 	if err != nil {
-		return nil, fmt.Errorf("打不开记忆库：%w", err)
+		return nil, nil, fmt.Errorf("打不开记忆库：%w", err)
 	}
-	return app.NewService(st, sidecar.NewClient(sidecar.DefaultPort)), nil
+	client := sidecar.NewClient(sidecar.DefaultPort)
+	svc := app.NewService(st, client)
+	runner := agent.NewRunner(st, agent.QueryEmbedder{Client: client}, llm.NewRegistry(), nil)
+	return svc, runner, nil
 }
