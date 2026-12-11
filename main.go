@@ -64,6 +64,6 @@ func openService() (*app.Service, *agent.Runner, error) {
 	}
 	client := sidecar.NewClient(sidecar.DefaultPort)
 	svc := app.NewService(st, client)
-	runner := agent.NewRunnerWithService(st, agent.QueryEmbedder{Client: client}, svc, llm.NewRegistry(), nil)
+	runner := agent.NewRunnerWithService(st, agent.QueryEmbedder{Client: client}, svc, llm.NewRegistry())
 	return svc, runner, nil
 }

@@ -100,8 +100,8 @@ func TestChatSearchesRealMemories(t *testing.T) {
 	tt.Frame()
 	reply := ask(t, sh, tt, "我拍过的照片")
 
-	if !reply.Real || len(reply.Tools) != 1 || reply.Tools[0] != "语义检索" || reply.EvidenceSig.Peek() != 2 {
-		t.Errorf("应显示真实检索的过程与依据，实际 %+v", reply)
+	if !reply.Real || reply.EvidenceSig.Peek() != 2 {
+		t.Errorf("应显示真实检索的依据，实际 %+v", reply)
 	}
 	text := reply.Text.Peek()
 	for _, want := range []string{
@@ -112,8 +112,18 @@ func TestChatSearchesRealMemories(t *testing.T) {
 			t.Errorf("回复里缺少 %q：\n%s", want, text)
 		}
 	}
-	if !tt.HasText("海边日落，两人并肩坐在礁石上") || !tt.HasText("依据 · 2 条记忆") {
-		t.Error("检索到的记忆与依据条数没有显示到界面上")
+	if !tt.HasText("海边日落，两人并肩坐在礁石上") {
+		t.Error("检索到的记忆没有显示到界面上")
+	}
+	if tt.HasText("依据 · 2 条记忆") {
+		t.Error("依据不应再显示在正文之后")
+	}
+	if err := tt.Click("执行过程"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("依据 · 2 条记忆") {
+		t.Error("展开检索步骤后没有显示依据条数")
 	}
 	checkClean(t, tt)
 }
@@ -132,21 +142,13 @@ func TestChatShowsEvidenceThumbnails(t *testing.T) {
 	if reply.EvidenceSig.Peek() != 1 {
 		t.Fatalf("依据条数应为 1，实际 %d", reply.EvidenceSig.Peek())
 	}
-	waitUntil(t, tt, func() bool { return sh.photoThumbs[photoPath] != nil })
-	if _, ok := tt.Find("证据缩略图"); !ok {
-		t.Error("证据卡片没有显示缩略图")
-	}
-	if !tt.HasText(caption) {
-		t.Error("证据卡片没有显示照片文字描述")
-	}
 	if !tt.HasText("已完成 ") {
-		t.Error("回复完成后没有显示用时")
+		t.Error("完成状态行没有显示用时")
 	}
 	avatar, okAvatar := tt.Find("Ark 头像")
 	ark, okArk := tt.Find("回复作者 Ark")
-	done, okDone := tt.Find("已完成用时")
-	if !okAvatar || !okArk || !okDone {
-		t.Fatalf("头像、Ark、已完成没有显示：avatar=%v ark=%v done=%v", okAvatar, okArk, okDone)
+	if !okAvatar || !okArk {
+		t.Fatalf("头像和 Ark 没有显示：avatar=%v ark=%v", okAvatar, okArk)
 	}
 	if avatar.X >= ark.X {
 		t.Errorf("头像应在 Ark 左侧：avatarX=%.1f arkX=%.1f", avatar.X, ark.X)
@@ -154,38 +156,36 @@ func TestChatShowsEvidenceThumbnails(t *testing.T) {
 	if avatar.W < 24 || avatar.H < 24 {
 		t.Errorf("头像尺寸不应小于 24px：W=%.1f H=%.1f", avatar.W, avatar.H)
 	}
-	if done.Y <= ark.Y || done.Y <= avatar.Y {
-		t.Errorf("已完成应在头像和 Ark 下一行：avatarY=%.1f arkY=%.1f doneY=%.1f", avatar.Y, ark.Y, done.Y)
+	trigger, ok := tt.Find("执行过程")
+	if !ok {
+		t.Fatal("完成状态行没有显示")
 	}
-	if d := done.X - ark.X; d > 1 || d < -1 {
-		t.Errorf("Ark 与已完成没有左对齐：arkX=%.1f doneX=%.1f", ark.X, done.X)
+	if trigger.Y <= ark.Y || trigger.Y <= avatar.Y {
+		t.Errorf("完成状态行应在头像和 Ark 下一行：avatarY=%.1f arkY=%.1f triggerY=%.1f", avatar.Y, ark.Y, trigger.Y)
 	}
-	textMid := ark.Y + (done.Y+done.H-ark.Y)/2
-	if d := avatar.Y + avatar.H/2 - textMid; d > 3 || d < -3 {
-		t.Errorf("头像没有与文字块垂直居中：avatarMid=%.1f textMid=%.1f", avatar.Y+avatar.H/2, textMid)
+	if d := trigger.X - avatar.X; d > 1 || d < -1 {
+		t.Errorf("完成状态行应与头像左对齐：avatarX=%.1f triggerX=%.1f", avatar.X, trigger.X)
 	}
-	trigger, ok := tt.Find("查了 1 次：语义检索")
+	if tt.HasText("依据 · 1 条记忆") {
+		t.Error("依据应默认收在检索步骤内，不显示在正文之后")
+	}
+	if err := tt.Click("执行过程"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	waitUntil(t, tt, func() bool { return sh.photoThumbs[photoPath] != nil })
 	count, okCount := tt.Find("依据 · 1 条记忆")
-	if !ok || !okCount {
-		t.Fatalf("检索过程与依据条数没有显示：trigger=%v count=%v", ok, okCount)
+	if !okCount {
+		t.Fatal("展开检索步骤后没有显示依据条数")
 	}
-	if d := trigger.X - count.X; d > 1 || d < -1 {
-		t.Errorf("检索过程标题没有与依据条数左对齐：triggerX=%.1f countX=%.1f", trigger.X, count.X)
+	if count.Y <= trigger.Y {
+		t.Errorf("依据应在完成状态行下方展开：triggerY=%.1f countY=%.1f", trigger.Y, count.Y)
 	}
-	if tt.HasText("按相关度检索记忆，返回 1 条") {
-		t.Error("检索详情默认应收起")
+	if _, ok := tt.Find("证据缩略图"); !ok {
+		t.Error("证据卡片没有显示缩略图")
 	}
-	if err := tt.Click("已完成用时"); err != nil {
-		t.Fatal(err)
-	}
-	if tt.HasText("按相关度检索记忆，返回 1 条") {
-		t.Error("已完成用时不应展开检索详情")
-	}
-	if err := tt.Click("查了 1 次：语义检索"); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("按相关度检索记忆，返回 1 条") {
-		t.Error("点击检索过程标题应展开检索详情")
+	if !tt.HasText(caption) {
+		t.Error("证据卡片没有显示照片文字描述")
 	}
 	checkClean(t, tt)
 }
@@ -222,14 +222,4 @@ func TestChatIgnoresWeakMatches(t *testing.T) {
 		t.Error("弱相关问句不应把唯一记忆显示成命中")
 	}
 	checkClean(t, tt)
-}
-
-func TestMergeEvidenceKeepsUniqueHits(t *testing.T) {
-	got := mergeEvidence(
-		[]app.AgentEvidence{{ID: 1, Caption: "第一张", Path: "/a.jpg"}},
-		[]app.AgentEvidence{{ID: 1, Caption: "第一张", Path: "/a.jpg"}, {ID: 2, Caption: "第二张", Path: "/b.jpg"}, {}},
-	)
-	if len(got) != 2 || got[0].ID != 1 || got[1].ID != 2 || got[1].Caption != "第二张" {
-		t.Fatalf("证据合并应去重并跳过空项：%+v", got)
-	}
 }

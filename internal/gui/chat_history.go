@@ -64,6 +64,106 @@ func (sh *Shell) newLocalConv(title string) Conv {
 	return newLocalConversation(draftConvID, title)
 }
 
+// openConversation 切换当前会话，并按需加载这个会话的步骤、依据与生成物。
+func (sh *Shell) openConversation(id string) {
+	if sh.Conv.Peek() != id {
+		sh.Conv.Set(id)
+		sh.Page.Set("chat")
+	}
+	// 再次点击当前会话也要重新恢复：重启或从别的页面回来时，内存里的过程数据可能还是空的。
+	sh.loadConversationSteps(id)
+}
+
+// loadConversationSteps 在进入某个会话时从 ADK 事件恢复一轮对话的过程数据。
+// 启动时不会为所有会话拉事件；切走后的迟到结果也不会覆盖当前会话。
+func (sh *Shell) loadConversationSteps(convID string) {
+	if convID == draftConvID || sh.Svc == nil {
+		return
+	}
+	var msgs *ui.Signal[[]Msg]
+	for _, conv := range sh.Convs.Peek() {
+		if conv.ID == convID {
+			msgs = conv.Msgs
+			break
+		}
+	}
+	if msgs == nil {
+		return
+	}
+	c := ui.Current()
+	go func() {
+		ctx := context.Background()
+		events, err := sh.Svc.SessionEvents(ctx, convID)
+		if err != nil {
+			return
+		}
+		turns := app.Steps(events, sh.Svc.ArtifactMetaLookup(ctx, convID))
+		invocationTurn := make(map[string]int, len(turns))
+		eventTurn := make(map[string]int)
+		for i, turn := range turns {
+			invocationTurn[turn.InvocationID] = i
+			for _, eventID := range turn.AnchorEventIDs {
+				eventTurn[eventID] = i
+			}
+		}
+		// 正文事件的 ID 才是历史消息的 Msg.ID；它不一定带工具 part，
+		// 所以再按 invocation_id 把会话内所有事件都映射到对应 turn。
+		for _, ev := range events {
+			if ev == nil || ev.ID == "" {
+				continue
+			}
+			if idx, ok := invocationTurn[ev.InvocationID]; ok {
+				eventTurn[ev.ID] = idx
+			}
+		}
+		c.Post(func() {
+			if sh.Conv.Peek() != convID {
+				return
+			}
+			items := slices.Clone(msgs.Peek())
+			changed := false
+			for i := range items {
+				if items[i].User {
+					continue
+				}
+				turnIdx, ok := eventTurn[items[i].ID]
+				if !ok {
+					continue
+				}
+				turn := turns[turnIdx]
+				items[i].Steps.Set(turn.Steps)
+				items[i].EvidenceItems.Set(turn.Evidence)
+				items[i].EvidenceSig.Set(len(turn.Evidence))
+				groups := make([]stepEvidenceGroup, 0, len(turn.Steps))
+				for _, step := range turn.Steps {
+					if evidence := turn.EvidenceByStep[step.ID]; len(evidence) > 0 {
+						groups = append(groups, stepEvidenceGroup{StepID: step.ID, Items: evidence})
+					}
+				}
+				items[i].StepEvidence.Set(groups)
+				items[i].Artifacts.Set(turn.Artifacts)
+				usage := turn.Usage
+				if usage.Model == "" {
+					usage.Model = sh.LLMModel.Peek()
+				}
+				items[i].Usage.Set(usage)
+				for _, hit := range turn.Evidence {
+					sh.loadThumb(hit.Path)
+				}
+				for _, artifact := range turn.Artifacts {
+					if !artifact.Missing && strings.HasPrefix(artifact.MimeType, "image/") {
+						sh.loadArtifact(convID, artifact.FileName, artifact.Version)
+					}
+				}
+				changed = true
+			}
+			if changed {
+				msgs.Set(items)
+			}
+		})
+	}()
+}
+
 // displayNameFromQuery 生成不超过 20 字的兜底标题：超过 20 字取前 17 字加省略号。
 // 首问超过 20 字时先让 LLM 总结；总结失败才用这个兜底值创建 session。
 func displayNameFromQuery(query string) string {
@@ -170,8 +270,7 @@ func (sh *Shell) removeConversation(id string) {
 	}
 	sh.Convs.Set(kept)
 	if sh.Conv.Peek() == id {
-		sh.Conv.Set(kept[0].ID)
-		sh.Page.Set("chat")
+		sh.openConversation(kept[0].ID)
 	}
 }
 
@@ -221,12 +320,8 @@ func messagesFromStore(msgs []store.Message) []Msg {
 	for _, m := range msgs {
 		if m.Role == "user" {
 			lastUserAt = m.CreatedAt
-			out = append(out, Msg{ID: m.ID, User: true, Text: ui.NewSignal(m.Content)})
+			out = append(out, Msg{ID: m.ID, User: true, Text: ui.NewSignal(m.Content), CreatedAt: m.CreatedAt})
 			continue
-		}
-		tools := []string{"对话"}
-		if m.ToolCalls != "" {
-			tools = []string{"语义检索"}
 		}
 		elapsed := time.Duration(0)
 		if !lastUserAt.IsZero() && m.CreatedAt.After(lastUserAt) {
@@ -234,16 +329,20 @@ func messagesFromStore(msgs []store.Message) []Msg {
 		}
 		out = append(out, Msg{
 			ID:            m.ID,
+			ConvID:        m.ConvID,
 			Text:          ui.NewSignal(m.Content),
 			Found:         ui.NewSignal(true),
 			Done:          ui.NewSignal(true),
 			Complete:      ui.NewSignal(true),
-			Open:          ui.NewSignal(false),
-			Tools:         tools,
+			Steps:         ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
 			EvidenceSig:   ui.NewSignal(0),
 			EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
+			StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
+			Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
 			Real:          true,
 			Elapsed:       ui.NewSignal(elapsed),
+			Usage:         ui.NewSignal(app.TokenUsage{}),
+			FinishedAt:    ui.NewSignal(m.CreatedAt),
 		})
 	}
 	return out

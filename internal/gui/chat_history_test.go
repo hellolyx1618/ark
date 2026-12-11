@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"google.golang.org/adk/v2/session"
+	"google.golang.org/genai"
 
 	"ark/internal/agent"
 	"ark/internal/app"
@@ -30,7 +33,7 @@ func TestChatHistorySurvivesRestart(t *testing.T) {
 	svc := app.NewService(st, fake.Start(t))
 
 	sh1 := New(svc)
-	sh1.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{}, nil)
+	sh1.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{})
 	tt1 := ui.NewTesterWith(mount(sh1), 1180, 760, ui.TesterOptions{})
 	ask(t, sh1, tt1, titleQuery)
 	waitUntil(t, tt1, func() bool {
@@ -92,7 +95,7 @@ func TestDeleteConversationRemovesStoredSession(t *testing.T) {
 	fake := &sidecartest.Fake{}
 	svc := app.NewService(st, fake.Start(t))
 	sh := New(svc)
-	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{}, nil)
+	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{})
 	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -383,6 +386,127 @@ func TestConversationTitlesLeftAligned(t *testing.T) {
 	if diff := longTitle.X - shortTitle.X; diff > 0.5 || diff < -0.5 {
 		t.Fatalf("会话标题应左对齐，X 差为 %.2f：短标题 %.2f，长标题 %.2f", diff, shortTitle.X, longTitle.X)
 	}
+	checkClean(t, tt)
+}
+
+func TestConversationStepsRestoreOnStartupAndReopen(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := app.NewService(st, (&sidecartest.Fake{}).Start(t))
+	ctx := context.Background()
+
+	makeConversation := func(title, answer string) (string, string) {
+		t.Helper()
+		created, err := st.SessionService().Create(ctx, &session.CreateRequest{
+			AppName: store.AgentAppName, UserID: store.AgentUserID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.Session.ID()
+		if err := svc.RenameConversation(ctx, id, title); err != nil {
+			t.Fatal(err)
+		}
+		invocationID := "inv-" + title
+		call := &session.Event{
+			InvocationID: invocationID,
+			Timestamp:    time.Unix(1000, 0),
+			Content: &genai.Content{Parts: []*genai.Part{
+				{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_memory", Args: map[string]any{"query": answer}}},
+			}},
+		}
+		response := &session.Event{
+			InvocationID: invocationID,
+			Timestamp:    time.Unix(1001, 0),
+			Content: &genai.Content{Parts: []*genai.Part{
+				{FunctionResponse: &genai.FunctionResponse{
+					ID: "c1", Name: "search_memory",
+					Response: map[string]any{"result": []any{
+						map[string]any{"id": float64(7), "caption": answer, "originPath": "/photos/a.jpg"},
+					}},
+				}},
+			}},
+		}
+		msg := &session.Event{
+			InvocationID: invocationID,
+			Timestamp:    time.Unix(1002, 0),
+			Content:      genai.NewContentFromText(answer, genai.RoleModel),
+			ModelVersion: "history-model",
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 30, CandidatesTokenCount: 12, TotalTokenCount: 42,
+			},
+		}
+		for _, ev := range []*session.Event{call, response, msg} {
+			if err := st.SessionService().AppendEvent(ctx, created.Session, ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id, msg.ID
+	}
+
+	answerByID := map[string]string{}
+	titleByID := map[string]string{}
+	idA, answerA := makeConversation("甲会话", "甲的回答")
+	answerByID[idA], titleByID[idA] = answerA, "甲会话"
+	idB, answerB := makeConversation("乙会话", "乙的回答")
+	answerByID[idB], titleByID[idB] = answerB, "乙会话"
+
+	sh := New(svc)
+	loaded := func(convID, answerID string) bool {
+		for _, conv := range sh.Convs.Peek() {
+			if conv.ID != convID {
+				continue
+			}
+			for _, m := range conv.Msgs.Peek() {
+				usage := m.Usage.Peek()
+				if m.ID == answerID && len(m.Steps.Peek()) == 1 && m.EvidenceSig.Peek() == 1 &&
+					len(m.StepEvidence.Peek()) == 1 && usage.Total == 42 && usage.Model == sh.LLMModel.Peek() {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	initialID := sh.initialConvID
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	waitUntil(t, tt, func() bool { return loaded(initialID, answerByID[initialID]) })
+
+	targetID := idA
+	if initialID == idA {
+		targetID = idB
+	}
+	if err := tt.Click(titleByID[targetID]); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return sh.Conv.Peek() == targetID && loaded(targetID, answerByID[targetID])
+	})
+
+	// 再次点击当前会话也要恢复：先清空已加载的过程数据，再点同一个会话。
+	for _, m := range current(sh).Msgs.Peek() {
+		if m.ID == answerByID[targetID] {
+			m.Steps.Set(nil)
+			m.EvidenceItems.Set(nil)
+			m.StepEvidence.Set(nil)
+			m.EvidenceSig.Set(0)
+		}
+	}
+	if loaded(targetID, answerByID[targetID]) {
+		t.Fatal("清理后应先失去历史过程数据")
+	}
+	if err := tt.Click(titleByID[targetID]); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return sh.Conv.Peek() == targetID && loaded(targetID, answerByID[targetID])
+	})
 	checkClean(t, tt)
 }
 

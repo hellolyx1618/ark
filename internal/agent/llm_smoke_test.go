@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"ark/internal/app"
 	"ark/internal/llm"
 	"ark/internal/sidecar"
 	"ark/internal/store"
@@ -56,23 +55,23 @@ func TestRealLLMSmoke(t *testing.T) {
 
 	var reply strings.Builder
 	done := 0
-	r := NewRunner(tmp, fakeEmbedder{}, llm.NewRegistry(), nil)
+	r := NewRunner(tmp, fakeEmbedder{}, llm.NewRegistry())
 	sessionID, err := r.CreateSession(ctx, "模型连通性测试")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("Session ID: %s", sessionID)
-	_, err = r.SendWithEmit(ctx, sessionID, "请只回复 OK 两个字母，不要其他内容。", func(p app.AgentTokenPayload) {
-		if p.Error != "" {
-			t.Errorf("模型返回错误：%s", p.Error)
+	for payload, err := range r.Stream(ctx, sessionID, "请只回复 OK 两个字母，不要其他内容。") {
+		if err != nil {
+			t.Fatal(err)
 		}
-		reply.WriteString(p.Delta)
-		if p.Done {
+		if payload.Error != "" {
+			t.Errorf("模型返回错误：%s", payload.Error)
+		}
+		reply.WriteString(payload.Delta)
+		if payload.Done {
 			done++
 		}
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	if strings.TrimSpace(reply.String()) == "" {
 		t.Fatal("模型没有返回文本")

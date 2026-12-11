@@ -1,7 +1,7 @@
 // Package gui 是 Ark 的原生界面：用 MyGo 的原生 UI 以纯 Go 绘制，没有网页和前端工具链。
 //
 // 导入页已经接入 internal/app 的真实服务：选择的照片由本地模型服务加工成记忆并写入记忆库。
-// 对话页在接入服务时调用 Agent Runner，通过进程内回调流式更新回复；无服务时保留示例数据。
+// 对话页在接入服务时调用 Agent Runner.Stream，逐项送回主线程更新回复；无服务时保留示例数据。
 package gui
 
 import (
@@ -75,23 +75,109 @@ var (
 // ---------- 状态 ----------
 
 // Msg 是对话中的一条消息。AI 的回复由 Text 逐步追加而成。
+// AI 消息的过程、依据和生成物分别放在独立信号里，共用 app 层的归一化事件。
 type Msg struct {
 	ID            string
+	ConvID        string // 历史消息所属会话，用于生成物缩略图缓存
 	User          bool
 	Text          *ui.Signal[string]
 	Found         *ui.Signal[bool] // 检索完成，可以显示检索过程
 	Done          *ui.Signal[bool] // 回复不再变化：完整生成，或被用户停止
-	Complete      *ui.Signal[bool] // 完整生成，可以显示检索过程与依据
-	Open          *ui.Signal[bool] // 检索过程是否展开
-	Tools         []string
-	EvidenceSig   *ui.Signal[int]                 // 依据的条数；检索完成后才写入
-	EvidenceItems *ui.Signal[[]app.AgentEvidence] // 依据详情：缩略图路径与照片描述
+	Complete      *ui.Signal[bool] // 完整生成，可以显示依据
+	Steps         *ui.Signal[[]app.AgentStep]
+	EvidenceSig   *ui.Signal[int]                 // 整轮依据条数；保留给兼容读取
+	EvidenceItems *ui.Signal[[]app.AgentEvidence] // 整轮依据汇总；不再单独渲染
+	StepEvidence  *ui.Signal[[]stepEvidenceGroup] // 按步骤 ID 归属的依据，放回对应检索步骤
+	Artifacts     *ui.Signal[[]app.AgentArtifact] // 生成物元数据；Done 后整区显示
 	Real          bool                            // true 表示真实检索的结果，不是模拟回答
 	StartedAt     time.Time                       // 本轮回复开始时间，用于计算用时
 	Elapsed       *ui.Signal[time.Duration]       // 回复完成的实际用时
+	Usage         *ui.Signal[app.TokenUsage]      // 本轮 token 用量与模型
+	FinishedAt    *ui.Signal[time.Time]           // 本轮完成时间，用于回复信息栏
+	CreatedAt     time.Time                       // 用户提问时间；回复消息不用
+}
+
+// stepEvidenceGroup 把一个步骤ID和它产生的证据绑在一起，供 ui.For 使用稳定 key。
+type stepEvidenceGroup struct {
+	StepID string
+	Items  []app.AgentEvidence
 }
 
 func sameEvidence(a, b []app.AgentEvidence) bool { return slices.Equal(a, b) }
+
+func sameSteps(a, b []app.AgentStep) bool { return slices.Equal(a, b) }
+
+func sameStepEvidence(a, b []stepEvidenceGroup) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].StepID != b[i].StepID || !sameEvidence(a[i].Items, b[i].Items) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameArtifacts(a, b []app.AgentArtifact) bool { return slices.Equal(a, b) }
+
+// stepEvidenceItems 返回某个步骤的证据；只读 Peek，调用方应在绑定或 handler 中使用。
+func stepEvidenceItems(m Msg, stepID string) []app.AgentEvidence {
+	if m.StepEvidence == nil {
+		return nil
+	}
+	for _, group := range m.StepEvidence.Get() {
+		if group.StepID == stepID {
+			return group.Items
+		}
+	}
+	return nil
+}
+
+// lastStepID 返回最近一步的 ID；独立证据载荷没有步骤 ID 时归到最近一步。
+func lastStepID(m Msg) string {
+	if m.Steps == nil {
+		return ""
+	}
+	steps := m.Steps.Peek()
+	if len(steps) == 0 {
+		return ""
+	}
+	return steps[len(steps)-1].ID
+}
+
+// setStepEvidence 把新证据合并到对应步骤，保留首次出现顺序并按 ID/Path 去重。
+func setStepEvidence(m Msg, stepID string, items []app.AgentEvidence) {
+	if m.StepEvidence == nil || stepID == "" || len(items) == 0 {
+		return
+	}
+	groups := slices.Clone(m.StepEvidence.Peek())
+	idx := -1
+	for i := range groups {
+		if groups[i].StepID == stepID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		groups = append(groups, stepEvidenceGroup{StepID: stepID})
+		idx = len(groups) - 1
+	}
+	merged := append([]app.AgentEvidence(nil), groups[idx].Items...)
+	seen := make(map[app.AgentEvidence]bool, len(merged)+len(items))
+	for _, e := range merged {
+		seen[e] = true
+	}
+	for _, e := range items {
+		if seen[e] {
+			continue
+		}
+		seen[e] = true
+		merged = append(merged, e)
+	}
+	groups[idx].Items = merged
+	m.StepEvidence.Set(groups)
+}
 
 // Conv 是一次会话。ID 是 ADK session.Service 生成的 UUID 字符串，草稿会话为空串。
 type Conv struct {
@@ -114,8 +200,9 @@ type Shell struct {
 	Streaming      *ui.Signal[bool]
 	md             markdown.Options
 
-	Svc    *app.Service  // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
-	Runner *agent.Runner // 对话运行器；为 nil 时对话页走示例模拟
+	Svc           *app.Service  // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
+	Runner        *agent.Runner // 对话运行器；为 nil 时对话页走示例模拟
+	initialConvID string        // New 时的活动会话，供 root 触发一次历史恢复
 
 	// 设置页状态。密钥只写本机 SQLite，默认供应商为 DeepSeek。
 	LLMProvider    *ui.Signal[string]
@@ -125,14 +212,15 @@ type Shell struct {
 	SettingsStatus *ui.Signal[string]
 
 	// 记忆页状态。MemoryItems 由后台读取记忆库后填入；筛选条件写信号，视图按信号重画。
-	MemoryItems  *ui.Signal[[]memoryItem]
-	MemoryView   *ui.Signal[string] // timeline | map
-	MemoryYear   *ui.Signal[string]
-	MemoryPlace  *ui.Signal[string]
-	MemoryPerson *ui.Signal[string]
-	MemoryType   *ui.Signal[string]
-	MemoryQuery  *ui.Signal[string]
-	ThumbVersion *ui.Signal[int] // 照片缩略图加载完成后递增，触发时间轴重画
+	MemoryItems     *ui.Signal[[]memoryItem]
+	MemoryView      *ui.Signal[string] // timeline | map
+	MemoryYear      *ui.Signal[string]
+	MemoryPlace     *ui.Signal[string]
+	MemoryPerson    *ui.Signal[string]
+	MemoryType      *ui.Signal[string]
+	MemoryQuery     *ui.Signal[string]
+	ThumbVersion    *ui.Signal[int] // 照片缩略图加载完成后递增，触发时间轴重画
+	ArtifactVersion *ui.Signal[int] // 生成物缩略图加载完成后递增
 
 	// 人物页状态。人物列表来自后台读取；编辑/合并等临时状态写信号，由视图分支显示。
 	People           *ui.Signal[[]personItem]
@@ -167,7 +255,9 @@ type Shell struct {
 	searchCancel     context.CancelFunc    // 正在进行的问句检索，取消它时不再更新那条回复
 	photoThumbs      map[string]*ui.Bitmap // 按源文件路径缓存的照片缩略图
 	thumbLoading     map[string]bool       // 正在加载的路径，避免重复启动
-	thumbSem         chan struct{}         // 限制同时解码的照片数
+	artifactThumbs   map[string]*ui.Bitmap // 按会话与生成物版本缓存的缩略图
+	artifactLoading  map[string]bool       // 正在加载的生成物，避免重复启动
+	thumbSem         chan struct{}         // 限制同时解码的图片数
 }
 
 var nav = []struct{ ID, Label string }{
@@ -180,6 +270,26 @@ var navIcons = map[string]*ui.SVG{
 	"people":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2.2a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6ZM3 13.5c0-2.4 2.2-3.8 5-3.8s5 1.4 5 3.8" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
 	"import":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2v8M4.8 6.8 8 10l3.2-3.2M3 12.5h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
 	"settings": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10M6 2.5v3M10 6.5v3M5.5 10.5v3" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
+}
+
+var (
+	chevronDownIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
+	chevronRightIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
+)
+
+var stepIcons = map[string]*ui.SVG{
+	"search": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2" fill="none" stroke="#000" stroke-width="1.3"/><path d="m10.2 10.2 3.3 3.3" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
+	"write":  ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M11.4 2.6 13.4 4.6 6 12l-3 .8.8-3z" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.2 3.8 12.2 5.8" fill="none" stroke="#000" stroke-width="1.3"/></svg>`)),
+	"file":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2.5v3h3M6 9h4M6 11.5h4" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
+	"task":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M5.5 2.5h5v1.3h-5zM4 3.8h8v10H4zM6 7h4M6 9.5h4M6 12h2.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
+	"check":  ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
+	"error":  ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>`)),
+	"stop":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="none" stroke="#000" stroke-width="1.5"/></svg>`)),
+}
+
+var replyIcons = map[string]*ui.SVG{
+	"copy":  ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="#000" stroke-width="1.3"/><path d="M10.5 3.5h-7a1 1 0 0 0-1 1v7" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
+	"model": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 1.8 9.7 6.3 14.2 8l-4.5 1.7L8 14.2 6.3 9.7 1.8 8l4.5-1.7z" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/></svg>`)),
 }
 
 // New 创建外壳的状态，并装入示例会话。svc 是应用服务，可以为 nil。
@@ -226,6 +336,7 @@ func New(svc *app.Service) *Shell {
 		Streaming:        ui.NewSignal(false),
 		md:               markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
 		Svc:              svc,
+		initialConvID:    convState.active,
 		LLMProvider:      ui.NewSignal(provider),
 		LLMAPIKey:        ui.NewSignal(apiKey),
 		LLMBaseURL:       ui.NewSignal(baseURL),
@@ -239,6 +350,7 @@ func New(svc *app.Service) *Shell {
 		MemoryType:       ui.NewSignal("全部"),
 		MemoryQuery:      ui.NewSignal(""),
 		ThumbVersion:     ui.NewSignal(0),
+		ArtifactVersion:  ui.NewSignal(0),
 		People:           ui.NewSignalFunc([]personItem(nil), samePeople),
 		PeopleQuery:      ui.NewSignal(""),
 		PeopleEditing:    ui.NewSignal(int64(0)),
@@ -286,6 +398,8 @@ func New(svc *app.Service) *Shell {
 	}, nil)
 	sh.photoThumbs = map[string]*ui.Bitmap{}
 	sh.thumbLoading = map[string]bool{}
+	sh.artifactThumbs = map[string]*ui.Bitmap{}
+	sh.artifactLoading = map[string]bool{}
 	sh.thumbSem = make(chan struct{}, 4)
 	return sh
 }
@@ -295,8 +409,25 @@ func sampleConversations() []Conv {
 		var msgs []Msg
 		for i, q := range questions {
 			a := answerFor(q)
-			msgs = append(msgs, Msg{ID: id + "-user-" + strconv.Itoa(i), User: true, Text: ui.NewSignal(q)})
-			msgs = append(msgs, Msg{ID: id + "-assistant-" + strconv.Itoa(i), Text: ui.NewSignal(a.Text), Found: ui.NewSignal(true), Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Open: ui.NewSignal(false), Tools: a.Tools, EvidenceSig: ui.NewSignal(a.Evidence), EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence), Elapsed: ui.NewSignal(time.Duration(0))})
+			msgs = append(msgs, Msg{
+				ID: id + "-user-" + strconv.Itoa(i), User: true, Text: ui.NewSignal(q),
+				CreatedAt: time.Unix(1_700_000_000+int64(i)*60, 0),
+			})
+			msgs = append(msgs, Msg{
+				ID:            id + "-assistant-" + strconv.Itoa(i),
+				Text:          ui.NewSignal(a.Text),
+				Found:         ui.NewSignal(true),
+				Done:          ui.NewSignal(true),
+				Complete:      ui.NewSignal(true),
+				Steps:         ui.NewSignalFunc(a.Steps, sameSteps),
+				EvidenceSig:   ui.NewSignal(a.Evidence),
+				EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
+				StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
+				Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+				Elapsed:       ui.NewSignal(time.Duration(0)),
+				Usage:         ui.NewSignal(app.TokenUsage{}),
+				FinishedAt:    ui.NewSignal(time.Time{}),
+			})
 		}
 		return Conv{ID: id, Title: title, Group: group, Msgs: ui.NewSignalFunc(msgs, nil)}
 	}
@@ -311,19 +442,33 @@ func sampleConversations() []Conv {
 
 type answer struct {
 	Text     string
-	Tools    []string
+	Steps    []app.AgentStep
 	Evidence int
+}
+
+func sampleSteps(titles ...string) []app.AgentStep {
+	out := make([]app.AgentStep, 0, len(titles))
+	for i, title := range titles {
+		out = append(out, app.AgentStep{
+			ID:         "sample-" + strconv.Itoa(i),
+			Title:      title,
+			Status:     "ok",
+			ResultText: "已找到相关记忆",
+			Duration:   time.Duration(i+1) * time.Second,
+		})
+	}
+	return out
 }
 
 var answers = []struct {
 	test string
 	answer
 }{
-	{"去过", answer{"你一共去过 8 个城市。最难忘的应该是 **2023 年 7 月的青岛**，你和妈妈在海边看了日落，第二天还一起去了栈桥。", []string{"地点", "时间线", "人物"}, 12}},
-	{"妈妈", answer{"你和妈妈的合照共有 347 张。最近的一组是 2023 年 7 月 14 日在青岛栈桥拍的，一共 24 张。", []string{"人物", "类型"}, 6}},
-	{"吃了什么", answer{"那天你们在栈桥附近的一家小馆吃了海鲜饺子和辣炒蛤蜊，日记里写着这是这次旅行最好吃的一顿。", []string{"语义检索", "时间线"}, 3}},
+	{"去过", answer{"你一共去过 8 个城市。最难忘的应该是 **2023 年 7 月的青岛**，你和妈妈在海边看了日落，第二天还一起去了栈桥。", sampleSteps("地点", "时间线", "人物"), 12}},
+	{"妈妈", answer{"你和妈妈的合照共有 347 张。最近的一组是 2023 年 7 月 14 日在青岛栈桥拍的，一共 24 张。", sampleSteps("人物", "类型"), 6}},
+	{"吃了什么", answer{"那天你们在栈桥附近的一家小馆吃了海鲜饺子和辣炒蛤蜊，日记里写着这是这次旅行最好吃的一顿。", sampleSteps("语义检索", "时间线"), 3}},
 }
-var fallback = answer{"我在你的记忆里找到了一些相关的内容，整理在下方。点开任意一张缩略图可以查看这条记忆的详情。", []string{"语义检索", "时间线"}, 4}
+var fallback = answer{"我在你的记忆里找到了一些相关的内容，整理在下方。点开任意一张缩略图可以查看这条记忆的详情。", sampleSteps("语义检索", "时间线"), 4}
 
 func answerFor(q string) answer {
 	for _, a := range answers {
@@ -368,6 +513,8 @@ func root(sh *Shell) {
 			})
 		})
 	})
+	// 启动进入的活动会话也算“打开会话”：只恢复这一个会话的历史，不为全部会话拉事件。
+	sh.loadConversationSteps(sh.initialConvID)
 }
 
 // ---------- 侧栏 ----------
@@ -419,12 +566,12 @@ func sidebar(sh *Shell) {
 					}
 					return s.Transparent
 				})).OnClick(func() {
-				sh.Conv.Set(c.ID)
+				sh.openConversation(c.ID)
 				sh.Page.Set("chat")
 			}).Children(func() {
 				ui.Show(func() bool { return c.ID == draftConvID || sh.RenamingConvID.Get() != c.ID }, func() {
 					ui.ButtonBase().Label(c.Title).Key("conv-"+c.ID).Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Background(s.Transparent), s.BorderWidth(0)).OnClick(func() {
-						sh.Conv.Set(c.ID)
+						sh.openConversation(c.ID)
 						sh.Page.Set("chat")
 					}).Children(func() {
 						ui.Text(c.Title).Style(s.SingleLine(true), s.MinWidth(0), s.TextAlign(s.Start))
@@ -649,13 +796,41 @@ func thread(sh *Shell) {
 	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Gap(20)).Children(func() {
 		ui.For(c.Msgs, func(m Msg) string { return m.ID }, func(m Msg) {
 			if m.User {
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-					ui.Text(m.Text).Style(s.FontSize(16), s.LineHeight(1.5), s.MaxWidth(s.Percent(78)), s.Padding(s.Pad(8, 12)),
-						s.Radius(14, 14, 4, 14), s.Background(s.Palette.Accent), s.TextColor(userText), s.SelectionColor(s.LightDark(s.Hex("#ffffff66"), s.Hex("#00000055")))).Selectable()
+				ui.Column().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(4)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+						ui.Text(m.Text).Style(s.FontSize(16), s.LineHeight(1.5), s.MaxWidth(s.Percent(78)), s.Padding(s.Pad(8, 12)),
+							s.Radius(14, 14, 4, 14), s.Background(s.Palette.Accent), s.TextColor(userText), s.SelectionColor(s.LightDark(s.Hex("#ffffff66"), s.Hex("#00000055")))).Selectable()
+					})
+					userFooter(m)
 				})
 				return
 			}
 			aiMessage(sh, m)
+		})
+	})
+}
+
+// userFooter 在提问气泡下显示发送时间与复制按钮。
+func userFooter(m Msg) {
+	ui.Show(func() bool { return !m.CreatedAt.IsZero() }, func() {
+		copied := ui.NewSignal(false)
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(m.CreatedAt.Format("15:04")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.ButtonBase().Label("复制提问").Style(s.Gap(4), s.Padding(0), s.BorderWidth(0),
+				s.Background(s.Transparent), s.Radius(6), s.Cursor(s.CursorPointer)).OnClick(func() {
+				c := ui.Current()
+				c.WriteClipboard(m.Text.Peek())
+				copied.Set(true)
+				c.After(2*time.Second, func() { copied.Set(false) })
+			}).Children(func() {
+				ui.Icon(replyIcons["copy"]).Label("复制提问图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string {
+					if copied.Get() {
+						return "已复制"
+					}
+					return ""
+				}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			})
 		})
 	})
 }
@@ -665,90 +840,344 @@ func aiMessage(sh *Shell, m Msg) {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text("A").Style(s.Width(24), s.Height(24), s.TextAlign(s.Center), s.LineHeight(24.0/12.0), s.FontSize(12), s.FontWeight(s.Bold),
 				s.Radius(7), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).Label("Ark 头像")
-			ui.Column().Style(s.Gap(2)).Children(func() {
-				ui.Text("Ark").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).Label("回复作者 Ark")
-				ui.Show(func() bool { return m.Real && m.Complete.Get() && m.Elapsed.Get() > 0 }, func() {
-					ui.Text(func() string { return "已完成 " + formatElapsed(m.Elapsed.Get()) }).
-						Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).
-						Label("已完成用时")
-				})
-			})
+			ui.Text("Ark").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).Label("回复作者 Ark")
 		})
+		stepPanel(sh, m)
 		ui.Show(func() bool { return m.Found.Get() }, func() {
 			markdown.Stream(m.Text, m.Done, &sh.md).Style(s.FontSize(16))
 		}, func() {
 			ui.Text("正在查找相关记忆……").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
 		})
-		ui.Show(m.Complete, func() {
-			toolLabel := "查了 " + itoa(len(m.Tools)) + " 次：" + strings.Join(m.Tools, "、")
-			co := ui.CollapsibleBase(m.Open)
-			co.Trigger.Label(toolLabel).Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(0),
-				s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
-				ui.Text(toolLabel).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		artifactCards(sh, m)
+		replyFooter(sh, m)
+	})
+}
+
+// replyFooter 在一轮回答完成后显示复制、token、模型与时间；示例回答没有真实完成时隐藏。
+func replyFooter(sh *Shell, m Msg) {
+	ui.Show(func() bool {
+		return m.Complete.Get() && (!m.FinishedAt.Get().IsZero() || m.Usage.Get().Total > 0)
+	}, func() {
+		copied := ui.NewSignal(false)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Margin(s.Pad(4, 0, 0))).Children(func() {
+			ui.ButtonBase().Label("复制回答").Style(s.Gap(4), s.Padding(0), s.BorderWidth(0),
+				s.Background(s.Transparent), s.Radius(6), s.Cursor(s.CursorPointer)).OnClick(func() {
+				c := ui.Current()
+				c.WriteClipboard(m.Text.Peek())
+				copied.Set(true)
+				c.After(2*time.Second, func() { copied.Set(false) })
+			}).Children(func() {
+				ui.Icon(replyIcons["copy"]).Label("复制图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 				ui.Text(func() string {
-					if m.Open.Get() {
-						return "⌄"
+					if copied.Get() {
+						return "已复制"
 					}
-					return "›"
+					return "复制"
 				}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			})
-			co.Panel(func(panel ui.Element) {
-				panel.Style(s.Gap(4), s.Padding(s.Pad(2, 0, 2, 0)))
-				for range m.Tools {
-					ui.Text(func() string { return "按相关度检索记忆，返回 " + itoa(m.EvidenceSig.Get()) + " 条" }).
-						Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text(func() string { return "共消耗 " + formatTokenCount(m.Usage.Get().Total) + " tokens" }).
+				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Icon(replyIcons["model"]).Label("模型图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+			ui.Text(func() string {
+				if model := m.Usage.Get().Model; model != "" {
+					return model
 				}
-			})
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Margin(s.Pad(4, 0, 0))).Children(func() {
-				ui.Text(func() string { return "依据 · " + itoa(m.EvidenceSig.Get()) + " 条记忆" }).
-					Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				ui.Show(func() bool { return !m.Real }, func() {
-					// 记忆列表页还是占位，示例回答里的“查看全部”暂时只适用于演示数据。
-					ui.Link("查看全部", "").OnClick(func() { sh.Page.Set("memories") }).Style(s.FontSize(12))
-				})
-			})
-			ui.Show(func() bool { return len(m.EvidenceItems.Get()) > 0 }, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.For(m.EvidenceItems, func(e app.AgentEvidence) string {
-						if e.ID != 0 {
-							return strconv.FormatInt(e.ID, 10)
-						}
-						return e.Path
-					}, func(e app.AgentEvidence) {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(8), s.Radius(10),
-							s.Background(s.Palette.Surface), s.Align(s.Center)).Children(func() {
-							ui.Dynamic(func() {
-								// 缩略图异步解码完成后版本递增，这里让证据卡片换成真实照片。
-								sh.ThumbVersion.Get()
-								ui.Image(memoryThumb(sh, memoryItem{ID: e.ID, OriginPath: e.Path})).Fit(ui.Cover).
-									Label("证据缩略图").Key("evidence-thumb-"+strconv.FormatInt(e.ID, 10)).
-									Style(s.Width(64), s.Height(64), s.Radius(6), s.NoShrink(true))
-							})
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-								ui.Text(func() string {
-									if strings.TrimSpace(e.Caption) != "" {
-										return e.Caption
-									}
-									return "照片 " + strconv.FormatInt(e.ID, 10)
-								}).Style(s.FontSize(13), s.LineHeight(1.4))
-							})
-						})
-					})
-				})
-			})
-			ui.Show(func() bool { return !m.Real && len(m.EvidenceItems.Get()) == 0 }, func() {
-				ui.Row().Style(s.Gap(6)).Children(func() {
-					// 示例回答没有真实依据时仍保留占位缩略图。
-					for i := 0; i < 8; i++ {
-						i := i
-						ui.Show(func() bool { return i < m.EvidenceSig.Get() }, func() {
-							ui.Image(thumbs[i%len(thumbs)]).Style(s.Width(56), s.Height(56), s.Radius(6), s.Cursor(s.CursorPointer))
-						})
-					}
-				})
+				if model := sh.LLMModel.Get(); model != "" {
+					return model
+				}
+				return "未知模型"
+			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text(func() string {
+				if t := m.FinishedAt.Get(); !t.IsZero() {
+					return t.Format("15:04")
+				}
+				return "--:--"
+			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+
+func formatTokenCount(n int32) string {
+	if n <= 0 {
+		return "—"
+	}
+	s := strconv.FormatInt(int64(n), 10)
+	if len(s) <= 3 {
+		return s
+	}
+	var out strings.Builder
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			out.WriteByte(',')
+		}
+		out.WriteRune(c)
+	}
+	return out.String()
+}
+
+// stepPanel 把完成状态做成可折叠主行，展开后直接是步骤列表。折叠状态属于组件本身，不写回 Msg。
+func stepPanel(sh *Shell, m Msg) {
+	ui.Show(func() bool { return len(m.Steps.Get()) > 0 || m.Complete.Get() }, func() {
+		open := ui.NewSignal(false)
+		co := ui.CollapsibleBase(open)
+		co.Trigger.Label("执行过程").Style(s.Direction(s.Horizontal), s.Gap(4), s.Align(s.Center), s.Padding(0),
+			s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+			ui.Text(func() string { return processTitle(m) }).Label("完成状态文案").
+				Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			ui.Icon(func() *ui.SVG {
+				if open.Get() {
+					return chevronDownIcon
+				}
+				return chevronRightIcon
+			}).Label("展开图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+		})
+		co.Panel(func(panel ui.Element) {
+			panel.Style(s.Gap(6), s.Padding(s.Pad(2, 0, 2, 0)))
+			ui.For(m.Steps, func(step app.AgentStep) string { return step.ID }, func(step app.AgentStep) {
+				stepRow(sh, m, step)
 			})
 		})
 	})
+}
+
+// processTitle 把完成时间与步骤数合并成过程入口标题；运行中仍显示当前动作。
+func processTitle(m Msg) string {
+	steps := m.Steps.Get()
+	if len(steps) == 0 {
+		if m.Done.Get() && !m.Complete.Get() {
+			return "已停止"
+		}
+		if m.Complete.Get() {
+			title := "已完成"
+			if m.Elapsed.Get() > 0 {
+				title += " " + formatStepDuration(m.Elapsed.Get())
+			}
+			return title + " · 0 步"
+		}
+		return "正在查找相关记忆…"
+	}
+	if !m.Complete.Get() {
+		if m.Done.Get() {
+			return "已停止 · " + itoa(len(steps)) + " 步"
+		}
+		return stepPanelTitle(steps)
+	}
+	title := "已完成"
+	elapsed := m.Elapsed.Get()
+	if elapsed <= 0 {
+		elapsed = stepsDuration(steps)
+	}
+	if elapsed > 0 {
+		title += " " + formatStepDuration(elapsed)
+	}
+	return title + " · " + itoa(len(steps)) + " 步"
+}
+
+func stepPanelTitle(steps []app.AgentStep) string {
+	if len(steps) == 0 {
+		return "执行过程 · 0 步"
+	}
+	var running, done int
+	runningTitle := ""
+	for _, step := range steps {
+		switch step.Status {
+		case "running":
+			running++
+			runningTitle = step.Title
+		case "ok":
+			done++
+		}
+	}
+	if running == 1 {
+		title := "正在" + runningTitle + "…"
+		if done > 0 {
+			title += " · 已完成 " + itoa(done) + " 步"
+		}
+		return title
+	}
+	if running > 1 {
+		title := "正在同时执行 " + itoa(running) + " 个步骤…"
+		if done > 0 {
+			title += " · 已完成 " + itoa(done) + " 步"
+		}
+		return title
+	}
+	title := "执行过程 · " + itoa(len(steps)) + " 步"
+	if total := stepsDuration(steps); total > 0 {
+		title += " · 用时 " + formatStepDuration(total)
+	}
+	return title
+}
+
+func stepsDuration(steps []app.AgentStep) time.Duration {
+	var total time.Duration
+	for _, step := range steps {
+		total += step.Duration
+	}
+	return total
+}
+
+func formatStepDuration(d time.Duration) string {
+	if d < 10*time.Second {
+		return strconv.FormatFloat(d.Seconds(), 'f', 1, 64) + "s"
+	}
+	return formatElapsed(d)
+}
+
+func stepRow(sh *Shell, m Msg, step app.AgentStep) {
+	icon, iconLabel := stepIcon(step)
+	color := s.Palette.TextMuted
+	if step.Status == "error" {
+		color = s.Palette.Danger
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+		if step.Status == "running" {
+			ui.Spinner().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("步骤进行中")
+		} else {
+			ui.Icon(icon).Label(iconLabel).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
+		}
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.MinHeight(18)).Children(func() {
+				ui.Text(step.Title).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true)).Label("步骤名称")
+				if step.ArgsText != "" {
+					ui.Text(step.ArgsText).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("步骤参数")
+				} else {
+					ui.Spacer().Style(s.Grow(1))
+				}
+				if step.Duration > 0 {
+					ui.Text(formatStepDuration(step.Duration)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label("步骤耗时")
+				}
+			})
+			if step.ResultText != "" {
+				resultColor := s.Palette.TextMuted
+				if step.Status == "error" {
+					resultColor = s.Palette.Danger
+				}
+				ui.Text(step.ResultText).Style(s.FontSize(12), s.TextColor(resultColor), s.SingleLine(true)).Label("步骤结果")
+			}
+			stepEvidenceCards(sh, m, step.ID)
+		}).Selectable().Label("步骤内容")
+	})
+}
+
+// stepEvidenceCards 把属于这一步的依据卡片放在结果行下面；没有证据时不占位。
+func stepEvidenceCards(sh *Shell, m Msg, stepID string) {
+	ui.Dynamic(func() {
+		items := stepEvidenceItems(m, stepID)
+		if len(items) == 0 {
+			return
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Margin(s.Pad(2, 0, 0))).Children(func() {
+			ui.Text("依据 · "+itoa(len(items))+" 条记忆").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			for _, item := range items {
+				e := item
+				evidenceCard(sh, e)
+			}
+		})
+	})
+}
+
+func evidenceCard(sh *Shell, e app.AgentEvidence) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(8), s.Radius(10),
+		s.Background(s.Palette.Surface), s.Align(s.Center)).Children(func() {
+		ui.Dynamic(func() {
+			// 缩略图异步解码完成后版本递增，这里让证据卡片换成真实照片。
+			sh.ThumbVersion.Get()
+			ui.Image(memoryThumb(sh, memoryItem{ID: e.ID, OriginPath: e.Path})).Fit(ui.Cover).
+				Label("证据缩略图").Key("evidence-thumb-"+strconv.FormatInt(e.ID, 10)).
+				Style(s.Width(64), s.Height(64), s.Radius(6), s.NoShrink(true))
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Text(func() string {
+				if strings.TrimSpace(e.Caption) != "" {
+					return e.Caption
+				}
+				return "照片 " + strconv.FormatInt(e.ID, 10)
+			}).Style(s.FontSize(13), s.LineHeight(1.4))
+		})
+	})
+}
+
+// stepIcon 按工具语义选图标；失败与中断不用工具图标，避免把错误状态藏起来。
+func stepIcon(step app.AgentStep) (*ui.SVG, string) {
+	switch step.Status {
+	case "error":
+		return stepIcons["error"], "步骤失败图标"
+	case "interrupted":
+		return stepIcons["stop"], "步骤中断图标"
+	}
+	switch step.Name {
+	case "search_memory", "query_people":
+		return stepIcons["search"], "检索图标"
+	case "write_file":
+		return stepIcons["write"], "写文件图标"
+	case "copy_file", "load_artifacts":
+		return stepIcons["file"], "文件图标"
+	case "create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task":
+		return stepIcons["task"], "任务图标"
+	}
+	return stepIcons["check"], "步骤完成图标"
+}
+
+// artifactCards 在 Done 后整区出现；卡片只展示元数据，不提供导出或打开按钮。
+func artifactCards(sh *Shell, m Msg) {
+	ui.Show(func() bool { return m.Done.Get() && len(m.Artifacts.Get()) > 0 }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Margin(s.Pad(4, 0, 0))).Children(func() {
+			ui.Text("生成物").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.For(m.Artifacts, func(a app.AgentArtifact) string { return a.FileName }, func(a app.AgentArtifact) {
+				artifactCard(sh, m, a)
+			})
+		})
+	})
+}
+
+func artifactCard(sh *Shell, m Msg, a app.AgentArtifact) {
+	zoom := ui.NewSignal(false)
+	key := artifactKey(m.ConvID, a)
+	ui.Row().Label("生成物卡片："+a.FileName).Style(s.Width(s.Fill), s.Gap(10), s.Padding(8), s.Radius(10),
+		s.Background(s.Palette.Surface), s.Align(s.Center)).Children(func() {
+		ui.Dynamic(func() {
+			sh.ArtifactVersion.Get()
+			bitmap := sh.artifactThumbs[key]
+			if a.Missing {
+				ui.Text("文件已丢失").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Width(96))
+				return
+			}
+			if bitmap == nil {
+				ui.Text("预览加载中…").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Width(96))
+				return
+			}
+			ui.Image(bitmap).Fit(ui.Cover).Label("生成物缩略图").Style(
+				s.Width(func() s.Length {
+					if zoom.Get() {
+						return 480
+					}
+					return 96
+				}),
+				s.Height(func() s.Length {
+					if zoom.Get() {
+						return 320
+					}
+					return 64
+				}),
+				s.Radius(6), s.NoShrink(true), s.Cursor(s.CursorPointer),
+			).OnClick(func() { zoom.Set(!zoom.Peek()) })
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Text(a.FileName).Style(s.FontSize(13), s.FontWeight(s.Medium))
+			ui.Text(strings.TrimSpace(a.MimeType+" · "+formatSize(a.Size))).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+
+func formatSize(n int64) string {
+	if n < 1024 {
+		return strconv.FormatInt(n, 10) + " B"
+	}
+	if n < 1024*1024 {
+		return strconv.FormatInt(n/1024, 10) + " KB"
+	}
+	return strconv.FormatInt(n/(1024*1024), 10) + " MB"
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
@@ -839,21 +1268,25 @@ func (sh *Shell) Send(feed *ui.Element) {
 	if conv.Title == "新对话" && !deferTitle {
 		sh.renameConversation(conv.ID, q)
 	}
-	ask := Msg{ID: newMsgID(), User: true, Text: ui.NewSignal(q)}
-	// 检索次数与依据条数在创建时就是已知的，只是等回答完成（Done）后才显示。
+	ask := Msg{ID: newMsgID(), User: true, Text: ui.NewSignal(q), CreatedAt: time.Now()}
+	// 真实回复的步骤、依据与生成物由 Runner.Stream 的载荷逐步写入；示例回复在这里就带齐样例步骤。
 	reply := Msg{
-		ID: newMsgID(), Text: ui.NewSignal(""), Found: ui.NewSignal(false), Done: ui.NewSignal(false),
-		Complete: ui.NewSignal(false), Open: ui.NewSignal(false), Real: real,
+		ID: newMsgID(), ConvID: conv.ID, Text: ui.NewSignal(""), Found: ui.NewSignal(false),
+		Done: ui.NewSignal(false), Complete: ui.NewSignal(false), Real: real,
 		StartedAt: time.Now(), Elapsed: ui.NewSignal(time.Duration(0)),
 	}
 	evidence := 0
-	if real {
-		reply.Tools = []string{"语义检索"}
-	} else {
-		reply.Tools, evidence = a.Tools, a.Evidence
+	steps := []app.AgentStep(nil)
+	if !real {
+		steps, evidence = a.Steps, a.Evidence
 	}
+	reply.Steps = ui.NewSignalFunc(steps, sameSteps)
 	reply.EvidenceSig = ui.NewSignal(evidence)
 	reply.EvidenceItems = ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence)
+	reply.StepEvidence = ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence)
+	reply.Artifacts = ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts)
+	reply.Usage = ui.NewSignal(app.TokenUsage{Model: sh.LLMModel.Peek()})
+	reply.FinishedAt = ui.NewSignal(time.Time{})
 	conv.Msgs.Update(func(ms []Msg) []Msg { return append(slices.Clone(ms), ask, reply) })
 	sh.Streaming.Set(true)
 	if real {
@@ -900,6 +1333,9 @@ func (sh *Shell) answer(c *ui.Context, m Msg, a answer, feed *ui.Element) {
 		if i == len(runes) {
 			m.Done.Set(true)
 			m.Complete.Set(true)
+			if m.FinishedAt != nil {
+				m.FinishedAt.Set(time.Now())
+			}
 			finishAnswer(m)
 			sh.Streaming.Set(false)
 			return

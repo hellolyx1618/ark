@@ -171,6 +171,31 @@ CREATE TABLE IF NOT EXISTS agent_user_states (
   PRIMARY KEY (app_name, user_id)
 );
 
+-- agent 工作目录与生成物索引：字节落在 ~/MyArk 的真实文件里，这里只存元数据。
+CREATE TABLE IF NOT EXISTS agent_workspaces (
+  session_id TEXT PRIMARY KEY,
+  dir_name   TEXT NOT NULL,        -- YYYY-MM-DD-HH-MM-SS，冲突时追加 -2 等后缀
+  created_at TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_artifacts (
+  app_name        TEXT NOT NULL,
+  user_id         TEXT NOT NULL,
+  session_id      TEXT NOT NULL,
+  file_name       TEXT NOT NULL,
+  version         INTEGER NOT NULL,
+  storage_path    TEXT NOT NULL,   -- 相对工作区根目录；会话文件通常等于 file_name
+  kind            TEXT NOT NULL,   -- text | blob
+  mime_type       TEXT NOT NULL,
+  size            INTEGER NOT NULL,
+  sha256          TEXT NOT NULL DEFAULT '',
+  custom_metadata TEXT NOT NULL DEFAULT '{}',
+  create_time     TIMESTAMP NOT NULL,
+  PRIMARY KEY (app_name, user_id, session_id, file_name, version)
+);
+DROP INDEX IF EXISTS idx_agent_artifacts_lookup;
+CREATE INDEX IF NOT EXISTS idx_agent_artifacts_lookup
+  ON agent_artifacts(session_id, file_name, version DESC);
+
 -- 设置与密钥（仅存本机）
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,

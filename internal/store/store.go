@@ -11,11 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -51,13 +54,39 @@ var ErrNotImplemented = errors.New("ark/store: 尚未实现（当前为框架骨
 // 向量空间一旦建库不可更换：遇到维度不符的向量应报错，而不是写入后检索不到。
 var ErrBadVector = fmt.Errorf("ark/store: 向量维度应为 %d", EmbeddingDim)
 
-// Store 封装到 ark.db 的连接。
+// Store 封装到 ark.db 的连接与 agent 工作区根目录。
 type Store struct {
-	db *sql.DB
+	db            *sql.DB
+	workspaceRoot string
 }
 
 // Open 打开（必要时创建）数据库并应用 schema。path 为文件路径，":memory:" 表示内存库。
+// 文件库默认使用 ~/MyArk 作为 agent 工作区根目录；内存库不自动创建目录。
 func Open(path string) (*Store, error) {
+	root := ""
+	if path != ":memory:" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("ark/store: 读取用户目录：%w", err)
+		}
+		root = filepath.Join(home, "MyArk")
+	}
+	return openStore(path, root)
+}
+
+// OpenWithWorkspaceRoot 用显式 agent 工作区根目录打开数据库，主要给测试使用。
+func OpenWithWorkspaceRoot(path, root string) (*Store, error) {
+	if strings.TrimSpace(root) == "" {
+		return nil, errors.New("ark/store: 工作区根目录不能为空")
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("ark/store: 解析工作区根目录：%w", err)
+	}
+	return openStore(path, abs)
+}
+
+func openStore(path, root string) (*Store, error) {
 	// 单连接：读写在应用内串行，不会出现"数据库被锁"；几千条记忆的量级下这不是瓶颈。
 	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
 	if path == ":memory:" {
@@ -81,7 +110,26 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("ark/store: 迁移数据库：%w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, workspaceRoot: root}, nil
+}
+
+// WorkspaceDir 返回并创建 sessionID 对应的会话目录。
+func (s *Store) WorkspaceDir(sessionID string) (string, error) {
+	return s.ensureWorkspaceDir(context.Background(), sessionID)
+}
+
+// DeleteSessionWorkspace 删除会话目录映射、生成物索引和整个会话目录。
+// 未配置工作区根目录的内存库没有可删除的目录，直接返回 nil。
+func (s *Store) DeleteSessionWorkspace(ctx context.Context, sessionID string) error {
+	if s == nil || s.workspaceRoot == "" {
+		return nil
+	}
+	return s.deleteSessionWorkspace(ctx, sessionID)
+}
+
+// ArtifactService 返回把真实文件写入会话目录的 artifact.Service。
+func (s *Store) ArtifactService() artifact.Service {
+	return &diskArtifactService{store: s}
 }
 
 // migrate 给旧版本建库补上后来新增的列。CREATE TABLE IF NOT EXISTS 只建新表，

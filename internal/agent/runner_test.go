@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"google.golang.org/adk/v2/model"
-	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
 	"ark/internal/app"
@@ -46,6 +45,12 @@ func (m *streamingModel) GenerateContent(_ context.Context, _ *model.LLMRequest,
 		yield(&model.LLMResponse{
 			Content:      genai.NewContentFromText("你好", genai.RoleModel),
 			TurnComplete: true,
+			ModelVersion: "fake-streaming-v1",
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount:     11,
+				CandidatesTokenCount: 2,
+				TotalTokenCount:      13,
+			},
 		}, nil)
 	}
 }
@@ -120,7 +125,7 @@ func TestGenerateSessionTitle(t *testing.T) {
 	ctx := context.Background()
 
 	mdl := &titleModel{text: "  北京三日漫游。\n"}
-	r := NewRunnerWithModel(st, fakeEmbedder{}, mdl, nil)
+	r := NewRunnerWithModel(st, fakeEmbedder{}, mdl)
 	if got := r.GenerateSessionTitle(ctx, "帮我总结北京三天的行程"); got != "北京三日漫游" {
 		t.Fatalf("LLM 标题应被清洗：得到 %q", got)
 	}
@@ -128,7 +133,7 @@ func TestGenerateSessionTitle(t *testing.T) {
 		t.Fatalf("标题 prompt 应包含原查询：%q", mdl.prompt)
 	}
 
-	failing := NewRunnerWithModel(st, fakeEmbedder{}, &titleModel{err: errors.New("boom")}, nil)
+	failing := NewRunnerWithModel(st, fakeEmbedder{}, &titleModel{err: errors.New("boom")})
 	if got := failing.GenerateSessionTitle(ctx, "任意问题"); got != "" {
 		t.Fatalf("模型失败时应返回空串让调用方回退：得到 %q", got)
 	}
@@ -157,7 +162,7 @@ func TestRunnerUsesNativeSessionHistory(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 	mdl := &recordingModel{}
-	r := NewRunnerWithModel(st, fakeEmbedder{}, mdl, nil)
+	r := NewRunnerWithModel(st, fakeEmbedder{}, mdl)
 
 	convID, err := r.CreateSession(ctx, "上次我说过北京")
 	if err != nil {
@@ -191,23 +196,28 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 
 	var deltas strings.Builder
 	done := 0
-	var emittedID string
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}},
-		func(p app.AgentTokenPayload) {
-			emittedID = p.ConvID
-			deltas.WriteString(p.Delta)
-			if p.Done {
-				done++
-			}
-		})
+	var emittedID, msgID string
+	var gotUsage *app.TokenUsage
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}})
 
 	convID, err := r.CreateSession(ctx, "你好")
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgID, err := r.Send(ctx, convID, "你好")
-	if err != nil {
-		t.Fatal(err)
+	for payload, err := range r.Stream(ctx, convID, "你好") {
+		if err != nil {
+			t.Fatal(err)
+		}
+		emittedID = payload.ConvID
+		deltas.WriteString(payload.Delta)
+		if payload.Usage != nil {
+			u := *payload.Usage
+			gotUsage = &u
+		}
+		if payload.Done {
+			done++
+			msgID = payload.MsgID
+		}
 	}
 	if msgID == "" {
 		t.Fatal("没有返回回复消息 ID")
@@ -220,6 +230,9 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 	}
 	if done != 1 {
 		t.Fatalf("应只推送一次 Done，实际 %d 次", done)
+	}
+	if gotUsage == nil || gotUsage.Total != 13 || gotUsage.Prompt != 11 || gotUsage.Candidates != 2 || gotUsage.Model != "fake-streaming-v1" {
+		t.Fatalf("Done 应携带本轮 token 用量与模型：%+v", gotUsage)
 	}
 	convs, err := st.ListConversations(ctx)
 	if err != nil {
@@ -242,47 +255,5 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 		if m.ConvID != convID {
 			t.Fatalf("消息没有关联到新建的会话 ID：%+v", m)
 		}
-	}
-}
-
-func TestEvidenceFromResponse(t *testing.T) {
-	hit := map[string]any{
-		"id":         float64(7),
-		"caption":    "她穿着红色长裙",
-		"originPath": "/photos/wedding.jpg",
-	}
-	cases := []struct {
-		name     string
-		response any
-	}{
-		{"wrapped", map[string]any{"result": []any{hit}}},
-		{"direct", []any{hit}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := evidenceFromResponse(tc.response)
-			if len(got) != 1 || got[0].ID != 7 || got[0].Caption != "她穿着红色长裙" || got[0].Path != "/photos/wedding.jpg" {
-				t.Fatalf("检索命中解析不符：%+v", got)
-			}
-		})
-	}
-}
-
-func TestCollectEvidenceDedupes(t *testing.T) {
-	var got []app.AgentTokenPayload
-	r := &Runner{emit: func(p app.AgentTokenPayload) { got = append(got, p) }}
-	content := genai.NewContentFromFunctionResponse("search_memory", map[string]any{
-		"result": []any{map[string]any{
-			"id":         float64(7),
-			"caption":    "婚礼照",
-			"originPath": "/photos/wedding.jpg",
-		}},
-	}, genai.Role("tool"))
-	event := &session.Event{LLMResponse: model.LLMResponse{Content: content}}
-	seen := map[evidenceKey]bool{}
-	r.collectEvidence(event, "conv-1", seen)
-	r.collectEvidence(event, "conv-1", seen)
-	if len(got) != 1 || got[0].ConvID != "conv-1" || len(got[0].Evidence) != 1 || got[0].Evidence[0].ID != 7 {
-		t.Fatalf("同一条命中只应推送一次：%+v", got)
 	}
 }

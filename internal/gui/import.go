@@ -685,8 +685,7 @@ func (sh *Shell) viewTaskSource() {
 	if t == nil || t.SourceRef == "" {
 		return
 	}
-	sh.Conv.Set(strings.SplitN(t.SourceRef, ":", 2)[0])
-	sh.Page.Set("chat")
+	sh.openConversation(strings.SplitN(t.SourceRef, ":", 2)[0])
 }
 
 // ---------- 侧栏与辅助 ----------

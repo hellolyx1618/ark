@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,8 +19,8 @@ import (
 // searchLimit 是一次问句检索最多返回的记忆条数，与 agent 的 search_memory 工具一致。
 const searchLimit = 10
 
-// realAnswer 用 Agent Runner 生成回复；没有注入 Runner 时退回原始的语义检索展示。
-// 模型调用在协程里进行；信号属于主线程，所有增量都通过 c.Post 送回去。
+// realAnswer 用 Agent Runner.Stream 生成回复；没有注入 Runner 时退回原始的语义检索展示。
+// 载荷在协程里读取；信号属于主线程，所有增量都通过 c.Post 送回去。
 func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element, convID string) {
 	if sh.searchCancel != nil {
 		// 应用一次只处理一条消息：上一条若还在生成，先取消它。
@@ -32,63 +33,40 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 		if sh.Runner == nil {
 			items, err := sh.Svc.Search(ctx, query, searchLimit)
 			c.Post(func() {
-				sh.searchCancel = nil
 				if m.Done.Peek() {
 					return
 				}
 				m.Found.Set(true)
 				m.Text.Set(formatSearchAnswer(items, err))
-				evidence := evidenceFromItems(items)
-				m.EvidenceItems.Set(evidence)
-				m.EvidenceSig.Set(len(evidence))
-				for _, hit := range evidence {
+				var evidence app.EvidenceSet
+				found := evidence.Append(evidenceFromItems(items))
+				step := app.AgentStep{
+					ID: "local-search", Name: "search_memory", Title: "语义检索",
+					ArgsText: "“" + query + "”", Status: "ok",
+					ResultText: "返回 " + itoa(len(found)) + " 条记忆",
+				}
+				if err != nil {
+					step.Status = "error"
+					step.ResultText = "检索失败"
+				}
+				m.Steps.Set([]app.AgentStep{step})
+				m.EvidenceItems.Set(found)
+				m.EvidenceSig.Set(len(found))
+				setStepEvidence(m, step.ID, found)
+				for _, hit := range found {
 					sh.loadThumb(hit.Path)
 				}
 				m.Done.Set(true)
 				m.Complete.Set(true)
-				finishAnswer(m)
-				sh.Streaming.Set(false)
-				if feed != nil {
-					feed.ScrollTo(0, 1e6)
+				if m.FinishedAt != nil {
+					m.FinishedAt.Set(time.Now())
 				}
+				finishAnswer(m)
+				sh.searchCancel = nil
+				sh.Streaming.Set(false)
+				scrollFeed(feed)
 			})
 			return
-		}
-		emit := func(p app.AgentTokenPayload) {
-			c.Post(func() {
-				if m.Done.Peek() && p.Delta != "" {
-					// 用户点了停止，忽略迟到的增量。
-					return
-				}
-				switch {
-				case p.Error != "":
-					m.Text.Set("对话失败：" + p.Error)
-					m.Found.Set(true)
-				case p.Done:
-					m.Found.Set(true)
-					m.Done.Set(true)
-					m.Complete.Set(true)
-					finishAnswer(m)
-					sh.searchCancel = nil
-					sh.Streaming.Set(false)
-				case len(p.Evidence) > 0:
-					if m.Done.Peek() {
-						return
-					}
-					items := mergeEvidence(m.EvidenceItems.Peek(), p.Evidence)
-					m.EvidenceItems.Set(items)
-					m.EvidenceSig.Set(len(items))
-					for _, hit := range p.Evidence {
-						sh.loadThumb(hit.Path)
-					}
-				case p.Delta != "":
-					m.Found.Set(true)
-					m.Text.Update(func(s string) string { return s + p.Delta })
-				}
-				if feed != nil {
-					feed.ScrollTo(0, 1e6)
-				}
-			})
 		}
 		sessionID := convID
 		if sessionID == "" {
@@ -104,13 +82,8 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 			created, err := sh.Runner.CreateSession(ctx, title)
 			if err != nil {
 				c.Post(func() {
-					m.Text.Set("创建会话失败：" + err.Error())
-					m.Found.Set(true)
-					m.Done.Set(true)
-					m.Complete.Set(true)
-					finishAnswer(m)
-					sh.searchCancel = nil
-					sh.Streaming.Set(false)
+					m.Text.Set("创建会话失败：" + streamErrorText(err))
+					sh.finishStreamReply(m, feed, nil)
 				})
 				return
 			}
@@ -128,26 +101,159 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 			}
 		}
 
-		_, err := sh.Runner.SendWithEmit(ctx, sessionID, query, emit)
-
-		c.Post(func() {
-			sh.searchCancel = nil
-			if m.Done.Peek() {
-				return
+		var evidenceSet app.EvidenceSet
+		var artifactSet app.ArtifactSet
+		var streamErr error
+		for payload, err := range sh.Runner.Stream(ctx, sessionID, query) {
+			if err != nil && streamErr == nil {
+				streamErr = err
 			}
-			if err != nil && !strings.Contains(m.Text.Peek(), "对话失败：") {
-				m.Text.Set("对话失败：" + strings.TrimSpace(strings.ReplaceAll(err.Error(), "ark: ", "")))
-			}
-			m.Found.Set(true)
-			m.Done.Set(true)
-			m.Complete.Set(true)
-			finishAnswer(m)
-			sh.Streaming.Set(false)
-			if feed != nil {
-				feed.ScrollTo(0, 1e6)
-			}
-		})
+			p := payload
+			c.Post(func() {
+				sh.applyStreamPayload(m, p, feed, &evidenceSet, &artifactSet)
+			})
+		}
+		finalErr := streamErr
+		c.Post(func() { sh.finishStreamReply(m, feed, finalErr) })
 	}()
+}
+
+// applyStreamPayload 在主线程分发一条 Stream 载荷。
+func (sh *Shell) applyStreamPayload(m Msg, p app.AgentTokenPayload, feed *ui.Element, evidence *app.EvidenceSet, artifacts *app.ArtifactSet) {
+	switch p.Kind {
+	case app.PayloadKindStep:
+		if p.Step != nil {
+			sh.applyStep(m, *p.Step, evidence, artifacts, p.ConvID)
+		}
+	case app.PayloadKindEvidence:
+		sh.setEvidence(m, evidence.Append(p.Evidence), feed)
+	case app.PayloadKindDelta:
+		if m.Done.Peek() || p.Delta == "" {
+			break
+		}
+		m.Found.Set(true)
+		m.Text.Update(func(s string) string { return s + p.Delta })
+	case app.PayloadKindError:
+		if text := streamErrorText(errors.New(p.Error)); p.Error != "" && text != "" && !strings.Contains(m.Text.Peek(), "对话失败：") {
+			m.Text.Set("对话失败：" + text)
+		}
+		m.Found.Set(true)
+		sh.applyPayloadUsage(m, p.Usage)
+		sh.finishStreamReply(m, feed, nil)
+		return
+	case app.PayloadKindDone:
+		replaceMessage(sh, p.ConvID, m.ID, p.MsgID)
+		m.Found.Set(true)
+		sh.applyPayloadUsage(m, p.Usage)
+		sh.finishStreamReply(m, feed, nil)
+		return
+	}
+	scrollFeed(feed)
+}
+
+// applyPayloadUsage 把 Done / Error 载荷里的模型用量写入消息；模型为空时用当前设置兜底。
+func (sh *Shell) applyPayloadUsage(m Msg, usage *app.TokenUsage) {
+	if usage == nil || m.Usage == nil {
+		return
+	}
+	u := *usage
+	if u.Model == "" {
+		u.Model = sh.LLMModel.Peek()
+	}
+	m.Usage.Set(u)
+}
+
+// applyStep 调用 app.Apply，并把三路输出分别写入消息信号。
+func (sh *Shell) applyStep(m Msg, se app.StepEvent, evidence *app.EvidenceSet, artifacts *app.ArtifactSet, convID string) {
+	result := app.Apply(m.Steps.Peek(), se)
+	m.Steps.Set(result.Steps)
+	if len(result.Evidence) > 0 {
+		items := evidence.Append(result.Evidence)
+		m.EvidenceItems.Set(items)
+		m.EvidenceSig.Set(len(items))
+		setStepEvidence(m, se.Key(), result.Evidence)
+		for _, hit := range result.Evidence {
+			sh.loadThumb(hit.Path)
+		}
+	}
+	if len(result.Artifacts) > 0 {
+		m.Artifacts.Set(artifacts.Append(result.Artifacts))
+		for _, item := range result.Artifacts {
+			if !item.Missing && strings.HasPrefix(item.MimeType, "image/") {
+				sh.loadArtifact(convID, item.FileName, item.Version)
+			}
+		}
+	}
+}
+
+func (sh *Shell) setEvidence(m Msg, items []app.AgentEvidence, feed *ui.Element) {
+	m.EvidenceItems.Set(items)
+	m.EvidenceSig.Set(len(items))
+	setStepEvidence(m, lastStepID(m), items)
+	for _, hit := range items {
+		sh.loadThumb(hit.Path)
+	}
+	scrollFeed(feed)
+}
+
+// finishStreamReply 收口一轮真实回复；停止后的迟到载荷不能再改正文或显示已完成。
+func (sh *Shell) finishStreamReply(m Msg, feed *ui.Element, err error) {
+	sh.searchCancel = nil
+	if m.Done.Peek() {
+		return
+	}
+	if err != nil && !strings.Contains(m.Text.Peek(), "对话失败：") {
+		m.Text.Set("对话失败：" + streamErrorText(err))
+	}
+	m.Done.Set(true)
+	m.Complete.Set(true)
+	if m.Usage != nil && m.Usage.Peek().Model == "" {
+		u := m.Usage.Peek()
+		u.Model = sh.LLMModel.Peek()
+		m.Usage.Set(u)
+	}
+	if m.FinishedAt != nil && m.FinishedAt.Peek().IsZero() {
+		m.FinishedAt.Set(time.Now())
+	}
+	finishAnswer(m)
+	sh.Streaming.Set(false)
+	scrollFeed(feed)
+}
+
+// replaceMessage 把临时界面 ID 换成落库后的事件 ID，让历史恢复能按 Msg.ID 绑定步骤。
+func replaceMessage(sh *Shell, convID, oldID, newID string) {
+	if convID == "" || newID == "" || newID == oldID {
+		return
+	}
+	convs := sh.Convs.Peek()
+	for i := range convs {
+		if convs[i].ID != convID {
+			continue
+		}
+		msgs := slices.Clone(convs[i].Msgs.Peek())
+		for j := range msgs {
+			if msgs[j].ID != oldID {
+				continue
+			}
+			msgs[j].ID = newID
+			msgs[j].ConvID = convID
+			convs[i].Msgs.Set(msgs)
+			return
+		}
+	}
+}
+
+func streamErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.ReplaceAll(err.Error(), "ark: ", ""))
+}
+
+func scrollFeed(feed *ui.Element) {
+	if feed != nil {
+		feed.ScrollTo(0, 1e6)
+	}
 }
 
 // formatSearchAnswer 把检索结果写成可以直接显示的文本。
@@ -184,32 +290,10 @@ func formatSearchAnswer(items []store.Item, err error) string {
 	return b.String()
 }
 
-type guiEvidenceKey struct {
-	id   int64
-	path string
-}
-
 func evidenceFromItems(items []store.Item) []app.AgentEvidence {
 	out := make([]app.AgentEvidence, 0, len(items))
 	for _, item := range items {
 		out = append(out, app.AgentEvidence{ID: item.ID, Caption: item.Caption, Path: item.OriginPath})
-	}
-	return out
-}
-
-func mergeEvidence(current, incoming []app.AgentEvidence) []app.AgentEvidence {
-	out := append([]app.AgentEvidence(nil), current...)
-	seen := make(map[guiEvidenceKey]bool, len(out)+len(incoming))
-	for _, hit := range out {
-		seen[guiEvidenceKey{id: hit.ID, path: hit.Path}] = true
-	}
-	for _, hit := range incoming {
-		key := guiEvidenceKey{id: hit.ID, path: hit.Path}
-		if seen[key] || (hit.ID == 0 && hit.Path == "" && hit.Caption == "") {
-			continue
-		}
-		seen[key] = true
-		out = append(out, hit)
 	}
 	return out
 }

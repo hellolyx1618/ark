@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/model"
@@ -89,7 +90,7 @@ func TestChatStreamsFromRunner(t *testing.T) {
 	fake := &sidecartest.Fake{}
 	svc := app.NewService(st, fake.Start(t))
 	mdl := &runnerModel{}
-	runner := agent.NewRunnerWithModel(st, runnerEmbedder{}, mdl, nil)
+	runner := agent.NewRunnerWithModel(st, runnerEmbedder{}, mdl)
 
 	sh := New(svc)
 	sh.Runner = runner
@@ -136,7 +137,7 @@ func TestNewChatCreatesSessionOnFirstMessage(t *testing.T) {
 	defer st.Close()
 	fake := &sidecartest.Fake{}
 	svc := app.NewService(st, fake.Start(t))
-	runner := agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{}, nil)
+	runner := agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{})
 
 	sh := New(svc)
 	sh.Runner = runner
@@ -188,7 +189,7 @@ func TestShortQuestionUsesQueryAsTitle(t *testing.T) {
 	svc := app.NewService(st, fake.Start(t))
 	mdl := &runnerModel{}
 	sh := New(svc)
-	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, mdl, nil)
+	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, mdl)
 	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -225,7 +226,7 @@ func TestNewChatShowsSummaryBeforeAnswer(t *testing.T) {
 	answerStarted := make(chan struct{})
 	mdl := &runnerModel{titleStarted: started, titleRelease: release, answerStarted: answerStarted}
 	sh := New(svc)
-	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, mdl, nil)
+	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, mdl)
 	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -269,6 +270,116 @@ func TestNewChatShowsSummaryBeforeAnswer(t *testing.T) {
 	checkClean(t, tt)
 }
 
+func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
+	sh := New(nil)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	m := Msg{
+		ID: "m-1", ConvID: "conv-1", Text: ui.NewSignal("回答"), Found: ui.NewSignal(true),
+		Done: ui.NewSignal(false), Complete: ui.NewSignal(false), Real: true,
+		Steps:         ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
+		EvidenceSig:   ui.NewSignal(0),
+		EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
+		StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
+		Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+		Elapsed:       ui.NewSignal(time.Duration(0)),
+		Usage:         ui.NewSignal(app.TokenUsage{Model: "deepseek-test"}),
+		FinishedAt:    ui.NewSignal(time.Time{}),
+	}
+	conv := current(sh)
+	conv.Msgs.Set([]Msg{m})
+	var evidence app.EvidenceSet
+	var artifacts app.ArtifactSet
+	at := time.Unix(1000, 0)
+	sh.applyStep(m, app.StepEvent{
+		Kind: app.StepCall, InvocationID: "inv-1", CallID: "c1", Name: "search_memory",
+		Title: "语义检索", ArgsText: "“北京”", At: at,
+	}, &evidence, &artifacts, "conv-1")
+	sh.applyStep(m, app.StepEvent{
+		Kind: app.StepResponse, InvocationID: "inv-1", CallID: "c1", Name: "search_memory",
+		Title: "语义检索", ResultText: "找到 1 条", Evidence: []app.AgentEvidence{{ID: 7, Caption: "海边"}},
+		At: at.Add(time.Second),
+	}, &evidence, &artifacts, "conv-1")
+	sh.applyStep(m, app.StepEvent{
+		Kind: app.StepArtifact,
+		Artifact: &app.AgentArtifact{
+			FileName: "report.md", Version: 2, MimeType: "text/markdown", Size: 42,
+		},
+		At: at.Add(2 * time.Second),
+	}, &evidence, &artifacts, "conv-1")
+	m.Done.Set(true)
+	m.Complete.Set(true)
+	tt.Frame()
+
+	steps := m.Steps.Peek()
+	if len(steps) != 1 || steps[0].Status != "ok" || steps[0].Duration != time.Second {
+		t.Fatalf("调用与响应应合成一行已完成步骤：%+v", steps)
+	}
+	if got := m.EvidenceItems.Peek(); len(got) != 1 || got[0].ID != 7 || m.EvidenceSig.Peek() != 1 {
+		t.Fatalf("证据信号不正确：%+v / %d", got, m.EvidenceSig.Peek())
+	}
+	if got := m.Artifacts.Peek(); len(got) != 1 || got[0].FileName != "report.md" || got[0].Version != 2 {
+		t.Fatalf("生成物信号不正确：%+v", got)
+	}
+	if !tt.HasText("生成物") || !tt.HasText("report.md") || !tt.HasText("text/markdown · 42 B") {
+		t.Error("生成物卡片没有显示文件名、MIME 或大小")
+	}
+	if tt.HasText("另存为") || tt.HasText("导出") || tt.HasText("打开") {
+		t.Error("生成物卡片不应出现导出或打开按钮")
+	}
+	title, okTitle := tt.Find("完成状态文案")
+	arrow, okArrow := tt.Find("展开图标")
+	if !okTitle || !okArrow {
+		t.Fatalf("完成状态文案或展开图标没有显示：title=%v arrow=%v", okTitle, okArrow)
+	}
+	if arrow.X <= title.X+title.W {
+		t.Errorf("展开图标应在完成状态文案后边：titleX=%.1f titleW=%.1f arrowX=%.1f", title.X, title.W, arrow.X)
+	}
+	if err := tt.Click("执行过程"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("“北京”") || !tt.HasText("找到 1 条") {
+		t.Error("展开后没有显示步骤摘要")
+	}
+	if _, ok := tt.Find("检索图标"); !ok {
+		t.Error("语义检索步骤没有显示检索图标")
+	}
+	params, okParams := tt.Find("步骤参数")
+	duration, okDuration := tt.Find("步骤耗时")
+	result, okResult := tt.Find("步骤结果")
+	if !okParams || !okDuration || !okResult {
+		t.Fatalf("步骤行应显示参数、耗时和结果：params=%v duration=%v result=%v", okParams, okDuration, okResult)
+	}
+	if duration.X <= params.X {
+		t.Errorf("耗时应排在参数右侧：paramsX=%.1f durationX=%.1f", params.X, duration.X)
+	}
+	if diff := duration.Y - params.Y; diff > 2 || diff < -2 {
+		t.Errorf("耗时与参数应在同一行：paramsY=%.1f durationY=%.1f", params.Y, duration.Y)
+	}
+	if result.Y <= params.Y {
+		t.Errorf("结果摘要应在参数下一行：paramsY=%.1f resultY=%.1f", params.Y, result.Y)
+	}
+	if !tt.HasText("依据 · 1 条记忆") || !tt.HasText("海边") {
+		t.Error("展开后没有在对应步骤内显示依据")
+	}
+	if err := tt.Click("步骤名称"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.Command("selectAll") || !tt.Command("copy") {
+		t.Fatal("步骤内容应支持全选与复制")
+	}
+	copied := tt.Clipboard()
+	for _, want := range []string{"语义检索", "“北京”", "找到 1 条"} {
+		if !strings.Contains(copied, want) {
+			t.Errorf("复制的步骤内容缺少 %q：%q", want, copied)
+		}
+	}
+	checkClean(t, tt)
+}
+
 func TestChatUserMessageIsCopyable(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
@@ -278,7 +389,7 @@ func TestChatUserMessageIsCopyable(t *testing.T) {
 	fake := &sidecartest.Fake{}
 	svc := app.NewService(st, fake.Start(t))
 	sh := New(svc)
-	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{}, nil)
+	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &runnerModel{})
 	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()

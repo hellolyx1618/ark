@@ -10,6 +10,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"ark/internal/app"
 )
 
 func mount(sh *Shell) func() {
@@ -243,8 +245,12 @@ func TestNewChatAnswer(t *testing.T) {
 	if sh.Streaming.Peek() {
 		t.Error("回答完成后仍处于生成状态")
 	}
-	if !tt.HasText("查了 2 次：人物、类型") || !tt.HasText("依据 · 6 条记忆") {
-		t.Error("回答完成后没有显示检索过程或依据")
+	wantProcess := "已完成 " + formatStepDuration(msgs[1].Elapsed.Peek()) + " · 2 步"
+	if !tt.HasText(wantProcess) {
+		t.Error("回答完成后没有显示完成状态行")
+	}
+	if tt.HasText("依据 · 6 条记忆") {
+		t.Error("示例回答不应再显示正文之后的依据区")
 	}
 	if c := sh.Convs.Peek()[0]; c.Title != "找找和妈妈的合照" || sh.Conv.Peek() != c.ID {
 		t.Errorf("新会话没有出现在列表顶部并成为当前会话：%+v", c)
@@ -280,9 +286,9 @@ func TestStop(t *testing.T) {
 	}
 	tt.Advance(10 * time.Second)
 	tt.Frame()
-	if !m.Done.Peek() || m.Complete.Peek() || tt.HasText("依据 ·") || tt.HasText("查了 ") {
-		t.Errorf("被停止的回答不应再输出文字，也不应显示检索过程或依据：done=%v complete=%v 依据=%v 检索过程=%v",
-			m.Done.Peek(), m.Complete.Peek(), tt.HasText("依据 ·"), tt.HasText("查了 "))
+	if !m.Done.Peek() || m.Complete.Peek() || tt.HasText("依据 ·") {
+		t.Errorf("被停止的回答不应再输出文字，也不应显示依据：done=%v complete=%v 依据=%v",
+			m.Done.Peek(), m.Complete.Peek(), tt.HasText("依据 ·"))
 	}
 	checkClean(t, tt)
 }
@@ -314,6 +320,69 @@ func TestComposeEnter(t *testing.T) {
 	tt.Frame()
 	if !sh.Streaming.Peek() {
 		t.Fatal("回车没有发送消息")
+	}
+	checkClean(t, tt)
+}
+
+// TestReplyFooterCopiesAndShowsUsage 检查完成后的信息栏：复制按钮、token、模型与完成时间。
+func TestReplyFooterCopiesAndShowsUsage(t *testing.T) {
+	sh := New(nil)
+	finished := time.Date(2026, 12, 11, 23, 24, 0, 0, time.Local)
+	m := Msg{
+		ID: "m-footer", Text: ui.NewSignal("回答正文"), Found: ui.NewSignal(true),
+		Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Real: true,
+		Steps:         ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
+		EvidenceSig:   ui.NewSignal(0),
+		EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
+		StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
+		Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+		Elapsed:       ui.NewSignal(2 * time.Second),
+		Usage:         ui.NewSignal(app.TokenUsage{Prompt: 1200, Candidates: 34, Total: 1234, Model: "deepseek-test"}),
+		FinishedAt:    ui.NewSignal(finished),
+	}
+	current(sh).Msgs.Set([]Msg{m})
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	for _, want := range []string{"共消耗 1,234 tokens", "deepseek-test", "23:24"} {
+		if !tt.HasText(want) {
+			t.Errorf("回复信息栏缺少 %q", want)
+		}
+	}
+	if err := tt.Click("复制回答"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tt.Clipboard(); got != "回答正文" {
+		t.Errorf("复制按钮没有复制回答正文：%q", got)
+	}
+	if !tt.HasText("已复制") {
+		t.Error("点击复制后应显示“已复制”")
+	}
+	checkClean(t, tt)
+}
+
+// TestUserFooterCopiesAndShowsTime 检查提问气泡下的发送时间与复制按钮。
+func TestUserFooterCopiesAndShowsTime(t *testing.T) {
+	sh := New(nil)
+	sent := time.Date(2026, 12, 11, 16, 35, 0, 0, time.Local)
+	m := Msg{ID: "u-footer", User: true, Text: ui.NewSignal("google uuid v7"), CreatedAt: sent}
+	current(sh).Msgs.Set([]Msg{m})
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if !tt.HasText("16:35") {
+		t.Error("提问下方没有显示发送时间")
+	}
+	if err := tt.Click("复制提问"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tt.Clipboard(); got != "google uuid v7" {
+		t.Errorf("复制按钮没有复制提问：%q", got)
+	}
+	if !tt.HasText("已复制") {
+		t.Error("点击复制后应显示“已复制”")
 	}
 	checkClean(t, tt)
 }

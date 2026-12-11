@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"strings"
+	"time"
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
@@ -16,6 +18,7 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
+	"google.golang.org/adk/v2/tool/loadartifactstool"
 	"google.golang.org/genai"
 
 	"ark/internal/app"
@@ -28,10 +31,9 @@ const systemInstruction = `你是 Ark，一个基于本机记忆库的私人助�
 回答必须尽量依据检索到的记忆；没有相关记忆时直说没有找到，不要编造。
 需要查记忆时调用工具：search_memory 做语义检索，query_people 按人物查。
 用户明确要求导入本地照片文件或文件夹时调用 create_import_task；单张照片也要创建只含 1 个文件的任务。它只创建任务并立即返回 task_id，不等待导入完成，回答里告诉用户可在导入页查看进度。查询导入进度用 get_import_task 或 list_import_tasks。
+用户要求写文本文件时用 write_file，要求复制已有文件时用 copy_file；路径必须来自用户原话且位于当前会话目录内，不要自己编路径。除非用户明确要求覆盖，否则不要覆盖已有文件。
+需要读回本轮生成的文件时才调用 load_artifacts；它会增加 token。若文件已被改名或删除，要明确告诉用户“文件已丢失”。
 只输出最终回答本身，不要展示工具调用过程，也不要输出推理过程。`
-
-// EmitFunc 把一轮对话的增量事件交给调用方（原生界面用 c.Post 写 Signal）。
-type EmitFunc func(app.AgentTokenPayload)
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
 type Runner struct {
@@ -40,30 +42,28 @@ type Runner struct {
 	tools    *Tools
 	registry *llm.Registry
 	model    model.LLM // 非空时覆盖注册表配置，主要给测试注入替身
-	emit     EmitFunc
 }
 
 // NewRunner 创建对话运行器。提供方与密钥从本机设置读取，默认 DeepSeek。
-func NewRunner(st *store.Store, emb Embedder, registry *llm.Registry, emit EmitFunc) *Runner {
+func NewRunner(st *store.Store, emb Embedder, registry *llm.Registry) *Runner {
 	return &Runner{
 		store:    st,
 		sessions: st.SessionService(),
 		tools:    NewTools(st, emb),
 		registry: registry,
-		emit:     emit,
 	}
 }
 
 // NewRunnerWithService 创建带导入任务工具的对话运行器。
-func NewRunnerWithService(st *store.Store, emb Embedder, svc *app.Service, registry *llm.Registry, emit EmitFunc) *Runner {
-	r := NewRunner(st, emb, registry, emit)
+func NewRunnerWithService(st *store.Store, emb Embedder, svc *app.Service, registry *llm.Registry) *Runner {
+	r := NewRunner(st, emb, registry)
 	r.tools = NewToolsWithService(st, emb, svc)
 	return r
 }
 
 // NewRunnerWithModel 注入一个模型实例，供测试绕过网络。
-func NewRunnerWithModel(st *store.Store, emb Embedder, mdl model.LLM, emit EmitFunc) *Runner {
-	r := NewRunner(st, emb, nil, emit)
+func NewRunnerWithModel(st *store.Store, emb Embedder, mdl model.LLM) *Runner {
+	r := NewRunner(st, emb, nil)
 	r.model = mdl
 	return r
 }
@@ -104,6 +104,18 @@ type searchMemoryArgs struct {
 
 type queryPeopleArgs struct {
 	Name string `json:"name"`
+}
+
+type writeFileArgs struct {
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+	Overwrite bool   `json:"overwrite,omitempty"`
+}
+
+type copyFileArgs struct {
+	SourcePath string `json:"source_path"`
+	TargetPath string `json:"target_path"`
+	Overwrite  bool   `json:"overwrite,omitempty"`
 }
 
 // memoryHit 是工具返回给模型看的精简记忆字段；避免把整条记录和时间指针都塞进 prompt。
@@ -252,15 +264,50 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 		return nil, err
 	}
 
-	return []tool.Tool{search, people, create, getTask, listTasks, cancelTask, retryTask}, nil
-}
+	write, err := functiontool.New(functiontool.Config{
+		Name:        "write_file",
+		Description: "把文本内容写到当前会话目录里的真实文件。path 必须来自用户原话，默认不覆盖。",
+	}, func(ctx agent.Context, args writeFileArgs) (app.UserFileResult, error) {
+		if strings.TrimSpace(args.Path) == "" {
+			return app.UserFileResult{}, ErrInvalidArgs
+		}
+		if r.tools.svc == nil {
+			return app.UserFileResult{}, app.ErrNotImplemented
+		}
+		sessionID := ""
+		if s := ctx.Session(); s != nil {
+			sessionID = s.ID()
+		}
+		return r.tools.svc.WriteUserFile(ctx, sessionID, args.Path, strings.NewReader(args.Content), args.Overwrite)
+	})
+	if err != nil {
+		return nil, err
+	}
 
-// SendWithEmit 用一次性的回调发送消息，适合界面把增量投递给当前消息。
-func (r *Runner) SendWithEmit(ctx context.Context, convID string, text string, emit EmitFunc) (string, error) {
-	old := r.emit
-	r.emit = emit
-	defer func() { r.emit = old }()
-	return r.Send(ctx, convID, text)
+	copyFile, err := functiontool.New(functiontool.Config{
+		Name:        "copy_file",
+		Description: "在当前会话目录内复制已有真实文件。源和目标都必须来自用户原话，默认不覆盖。",
+	}, func(ctx agent.Context, args copyFileArgs) (app.UserFileResult, error) {
+		if strings.TrimSpace(args.SourcePath) == "" || strings.TrimSpace(args.TargetPath) == "" {
+			return app.UserFileResult{}, ErrInvalidArgs
+		}
+		if r.tools.svc == nil {
+			return app.UserFileResult{}, app.ErrNotImplemented
+		}
+		sessionID := ""
+		if s := ctx.Session(); s != nil {
+			sessionID = s.ID()
+		}
+		return r.tools.svc.CopyUserFile(ctx, sessionID, args.SourcePath, args.TargetPath, args.Overwrite)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return []tool.Tool{
+		search, people, create, getTask, listTasks, cancelTask, retryTask,
+		write, copyFile, loadartifactstool.New(),
+	}, nil
 }
 
 // CreateSession 在 run 之前显式创建 ADK session，返回真实 session ID。
@@ -345,112 +392,219 @@ func cleanSessionTitle(raw string) string {
 	return s
 }
 
-// Send 处理一条用户消息，并把回复以增量形式推送给界面。返回落库后的回复消息 ID。
+// Stream 产出本轮对话的归一化载荷。消费者提前停止时不再继续写库或产出后续载荷。
+// convID 必须是已经由 CreateSession 创建的真实 session ID。
+func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.AgentTokenPayload, error] {
+	return func(yield func(app.AgentTokenPayload, error) bool) {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			yield(app.AgentTokenPayload{Kind: app.PayloadKindError, Error: "ark/agent: 消息不能为空", Done: true}, errors.New("ark/agent: 消息不能为空"))
+			return
+		}
+		sessionID := strings.TrimSpace(convID)
+		if sessionID == "" {
+			err := errors.New("ark/agent: 会话 ID 不能为空，请先调用 CreateSession")
+			yield(app.AgentTokenPayload{Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			return
+		}
+
+		mdl, err := r.buildModel(ctx)
+		if err != nil {
+			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			return
+		}
+		tools, err := r.buildTools()
+		if err != nil {
+			err = fmt.Errorf("构造工具失败：%w", err)
+			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			return
+		}
+		a, err := llmagent.New(llmagent.Config{
+			Name:        "ark_memory_agent",
+			Description: "基于本机记忆库回答私人问题的助理。",
+			Model:       mdl,
+			Instruction: systemInstruction,
+			Tools:       tools,
+		})
+		if err != nil {
+			err = fmt.Errorf("构造 Agent 失败：%w", err)
+			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			return
+		}
+		loggingPlugin, err := loggingplugin.New("ark")
+		if err != nil {
+			err = fmt.Errorf("构造日志插件失败：%w", err)
+			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			return
+		}
+		ar, err := adkrunner.New(adkrunner.Config{
+			AppName:         store.AgentAppName,
+			Agent:           a,
+			SessionService:  r.sessions,
+			ArtifactService: r.store.ArtifactService(),
+			PluginConfig: adkrunner.PluginConfig{
+				Plugins: []*plugin.Plugin{loggingPlugin},
+			},
+		})
+		if err != nil {
+			err = fmt.Errorf("构造 Runner 失败：%w", err)
+			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			return
+		}
+
+		lookup := func(name string, version int64) (app.AgentArtifact, error) {
+			meta, metaErr := r.store.ArtifactMeta(ctx, sessionID, name, version)
+			if metaErr != nil {
+				return app.AgentArtifact{FileName: name, Version: version, Missing: true}, metaErr
+			}
+			return app.AgentArtifact{
+				FileName: name,
+				Version:  meta.Version,
+				MimeType: meta.MimeType,
+				Size:     meta.Size,
+				Missing:  meta.Missing,
+			}, nil
+		}
+		emit := func(payload app.AgentTokenPayload) bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			return yield(payload, nil)
+		}
+		emitFinish := func() bool {
+			return emit(app.AgentTokenPayload{
+				ConvID: sessionID,
+				Kind:   app.PayloadKindStep,
+				Step: &app.StepEvent{
+					Kind:         app.StepFinish,
+					FinishReason: "interrupted",
+					At:           time.Now(),
+				},
+			})
+		}
+		var usage app.TokenUsage
+		emitError := func(err error) bool {
+			if err == nil {
+				return true
+			}
+			u := usage
+			return yield(app.AgentTokenPayload{
+				ConvID: sessionID,
+				Kind:   app.PayloadKindError,
+				Error:  err.Error(),
+				Done:   true,
+				Usage:  &u,
+			}, err)
+		}
+
+		var answer strings.Builder
+		var runErr error
+		for event, err := range ar.Run(
+			ctx, store.AgentUserID, sessionID,
+			genai.NewContentFromText(text, genai.RoleUser),
+			agent.RunConfig{StreamingMode: agent.StreamingModeSSE},
+		) {
+			if err != nil {
+				runErr = err
+				emitFinish()
+				break
+			}
+			if ctx.Err() != nil {
+				emitFinish()
+				return
+			}
+			if event == nil {
+				continue
+			}
+			usage = app.AddEventUsage(usage, event)
+			if event.Interrupted {
+				emitFinish()
+				break
+			}
+			for _, se := range app.FromADKEvent(event, lookup) {
+				step := se
+				if !emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindStep, Step: &step}) {
+					return
+				}
+			}
+			if event.ErrorMessage != "" || event.ErrorCode != "" {
+				message := event.ErrorMessage
+				if message == "" {
+					message = event.ErrorCode
+				}
+				runErr = errors.New(message)
+				break
+			}
+			delta := textParts(event.Content)
+			if delta == "" {
+				continue
+			}
+			if event.Partial {
+				answer.WriteString(delta)
+				if !emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDelta, Delta: delta}) {
+					return
+				}
+				continue
+			}
+			// 非流式模型只有这条完整文本；流式模型这里通常与已推送的增量重复。
+			if answer.Len() == 0 {
+				answer.WriteString(delta)
+				if !emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDelta, Delta: delta}) {
+					return
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			emitFinish()
+			return
+		}
+		if runErr != nil {
+			emitError(runErr)
+			return
+		}
+
+		if answer.Len() == 0 {
+			fallback := "（模型没有返回文本）"
+			answer.WriteString(fallback)
+			if !emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDelta, Delta: fallback}) {
+				return
+			}
+			if _, err := r.store.AppendMessage(ctx, sessionID, "assistant", fallback, ""); err != nil {
+				emitError(fmt.Errorf("保存回复失败：%w", err))
+				return
+			}
+		}
+		msgs, err := r.store.RecentMessages(ctx, sessionID, 1)
+		if err != nil {
+			emitError(fmt.Errorf("读取回复失败：%w", err))
+			return
+		}
+		msgID := ""
+		if len(msgs) > 0 {
+			msgID = msgs[len(msgs)-1].ID
+		}
+		u := usage
+		yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDone, Done: true, MsgID: msgID, Usage: &u}, nil)
+	}
+}
+
+// Send 处理一条用户消息并返回落库后的回复消息 ID；它只是 Stream 的 drain 包装。
 // convID 必须是已经由 CreateSession 创建的真实 session ID。
 func (r *Runner) Send(ctx context.Context, convID string, text string) (string, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return "", errors.New("ark/agent: 消息不能为空")
-	}
-	sessionID := strings.TrimSpace(convID)
-	if sessionID == "" {
-		return "", errors.New("ark/agent: 会话 ID 不能为空，请先调用 CreateSession")
-	}
-
-	mdl, err := r.buildModel(ctx)
-	if err != nil {
-		return "", err
-	}
-	tools, err := r.buildTools()
-	if err != nil {
-		return "", fmt.Errorf("构造检索工具失败：%w", err)
-	}
-	a, err := llmagent.New(llmagent.Config{
-		Name:        "ark_memory_agent",
-		Description: "基于本机记忆库回答私人问题的助理。",
-		Model:       mdl,
-		Instruction: systemInstruction,
-		Tools:       tools,
-	})
-	if err != nil {
-		return "", fmt.Errorf("构造 Agent 失败：%w", err)
-	}
-	// 会话历史由基于 SQLite 的 ADK session.Service 持久化；每轮复用同一个会话 ID。
-	loggingPlugin, err := loggingplugin.New("ark")
-	if err != nil {
-		return "", fmt.Errorf("构造日志插件失败：%w", err)
-	}
-	runner, err := adkrunner.New(adkrunner.Config{
-		AppName:        store.AgentAppName,
-		Agent:          a,
-		SessionService: r.sessions,
-		PluginConfig: adkrunner.PluginConfig{
-			Plugins: []*plugin.Plugin{loggingPlugin},
-		},
-	})
-	if err != nil {
-		return "", fmt.Errorf("构造 Runner 失败：%w", err)
-	}
-
-	var answer strings.Builder
+	var msgID string
 	var runErr error
-	seenEvidence := map[evidenceKey]bool{}
-	for event, err := range runner.Run(
-		ctx, store.AgentUserID, sessionID,
-		genai.NewContentFromText(text, genai.RoleUser),
-		agent.RunConfig{StreamingMode: agent.StreamingModeSSE},
-	) {
+	for payload, err := range r.Stream(ctx, convID, text) {
 		if err != nil {
-			runErr = err
-			break
-		}
-		if event == nil {
+			if runErr == nil {
+				runErr = err
+			}
 			continue
 		}
-		r.collectEvidence(event, sessionID, seenEvidence)
-		if event.ErrorMessage != "" {
-			runErr = errors.New(event.ErrorMessage)
-			break
-		}
-		delta := textParts(event.Content)
-		if delta == "" {
-			continue
-		}
-		if event.Partial {
-			answer.WriteString(delta)
-			r.emitDelta(sessionID, delta)
-			continue
-		}
-		// 非流式模型只有这条完整文本；流式模型这里通常与已推送的增量重复。
-		if answer.Len() == 0 {
-			answer.WriteString(delta)
-			r.emitDelta(sessionID, delta)
+		if payload.Kind == app.PayloadKindDone && payload.MsgID != "" {
+			msgID = payload.MsgID
 		}
 	}
-	if runErr != nil {
-		r.emitError(sessionID, runErr)
-		return "", runErr
-	}
-	if answer.Len() == 0 {
-		fallback := "（模型没有返回文本）"
-		answer.WriteString(fallback)
-		r.emitDelta(sessionID, fallback)
-		if _, err := r.store.AppendMessage(ctx, sessionID, "assistant", fallback, ""); err != nil {
-			return "", fmt.Errorf("保存回复失败：%w", err)
-		}
-	}
-	msgs, err := r.store.RecentMessages(ctx, sessionID, 1)
-	if err != nil {
-		return "", fmt.Errorf("读取回复失败：%w", err)
-	}
-	msgID := ""
-	if len(msgs) > 0 {
-		msgID = msgs[len(msgs)-1].ID
-	}
-	if r.emit != nil {
-		r.emit(app.AgentTokenPayload{ConvID: sessionID, Done: true})
-	}
-	return msgID, nil
+	return msgID, runErr
 }
 
 func textParts(content *genai.Content) string {
@@ -464,72 +618,6 @@ func textParts(content *genai.Content) string {
 		}
 	}
 	return b.String()
-}
-
-type evidenceKey struct {
-	id   int64
-	path string
-}
-
-// collectEvidence 从检索工具的函数响应里取回命中详情，去重后交给界面。
-// 它不碰文本增量，避免把工具原始 JSON 混进回答。
-func (r *Runner) collectEvidence(event *session.Event, convID string, seen map[evidenceKey]bool) {
-	if r.emit == nil || event == nil || event.Content == nil {
-		return
-	}
-	for _, part := range event.Content.Parts {
-		if part == nil || part.FunctionResponse == nil {
-			continue
-		}
-		resp := part.FunctionResponse
-		if resp.Name != "search_memory" && resp.Name != "query_people" {
-			continue
-		}
-		fresh := make([]app.AgentEvidence, 0, len(resp.Response))
-		for _, hit := range evidenceFromResponse(resp.Response) {
-			key := evidenceKey{id: hit.ID, path: hit.Path}
-			if seen[key] || (hit.ID == 0 && hit.Path == "" && hit.Caption == "") {
-				continue
-			}
-			seen[key] = true
-			fresh = append(fresh, hit)
-		}
-		if len(fresh) > 0 {
-			r.emit(app.AgentTokenPayload{ConvID: convID, Evidence: fresh})
-		}
-	}
-}
-
-func evidenceFromResponse(response any) []app.AgentEvidence {
-	raw, err := json.Marshal(response)
-	if err != nil {
-		return nil
-	}
-	var wrapped struct {
-		Result []app.AgentEvidence `json:"result"`
-	}
-	if err := json.Unmarshal(raw, &wrapped); err == nil && len(wrapped.Result) > 0 {
-		return wrapped.Result
-	}
-	var direct []app.AgentEvidence
-	if err := json.Unmarshal(raw, &direct); err == nil {
-		return direct
-	}
-	return nil
-}
-
-func (r *Runner) emitDelta(convID string, delta string) {
-	if delta == "" || r.emit == nil {
-		return
-	}
-	r.emit(app.AgentTokenPayload{ConvID: convID, Delta: delta})
-}
-
-func (r *Runner) emitError(convID string, err error) {
-	if r.emit == nil || err == nil {
-		return
-	}
-	r.emit(app.AgentTokenPayload{ConvID: convID, Error: err.Error(), Done: true})
 }
 
 // RecentMessages 暴露最近几轮对话，供界面或测试检查历史；历史由 ADK session.Service 持久化。

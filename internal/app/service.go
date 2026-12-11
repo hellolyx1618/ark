@@ -3,12 +3,21 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"github.com/google/uuid"
+	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/session"
 
 	"ark/internal/pipeline"
@@ -69,16 +78,244 @@ func (s *Service) RecentMessages(ctx context.Context, convID string, limit int) 
 	return s.store.RecentMessages(ctx, convID, limit)
 }
 
-// DeleteConversation 删除会话及其事件；草稿会话没有落库，无需删除。
+// DeleteConversation 删除会话及其事件，并清理该会话的工作目录；草稿会话没有落库，无需删除。
 func (s *Service) DeleteConversation(ctx context.Context, convID string) error {
 	if convID == "" {
 		return nil
 	}
-	return s.store.SessionService().Delete(ctx, &session.DeleteRequest{
+	if err := s.store.SessionService().Delete(ctx, &session.DeleteRequest{
+		AppName:   store.AgentAppName,
+		UserID:    store.AgentUserID,
+		SessionID: convID,
+	}); err != nil {
+		return err
+	}
+	return s.store.DeleteSessionWorkspace(ctx, convID)
+}
+
+// SessionEvents 返回会话里的全部 ADK 事件，按时间升序。
+func (s *Service) SessionEvents(ctx context.Context, convID string) ([]*session.Event, error) {
+	if strings.TrimSpace(convID) == "" {
+		return nil, nil
+	}
+	snap, err := s.store.SessionService().Get(ctx, &session.GetRequest{
 		AppName:   store.AgentAppName,
 		UserID:    store.AgentUserID,
 		SessionID: convID,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.Collect(snap.Session.Events().All()), nil
+}
+
+// ArtifactData 是从 artifact.Service 读出的生成物字节与 MIME。
+type ArtifactData struct {
+	Data     []byte
+	MimeType string
+}
+
+// LoadArtifact 读回生成物真实文件；文件丢失时返回包装 fs.ErrNotExist 的错误。
+func (s *Service) LoadArtifact(ctx context.Context, convID, name string, version *int64) (ArtifactData, error) {
+	resp, err := s.store.ArtifactService().Load(ctx, &artifact.LoadRequest{
+		AppName:   store.AgentAppName,
+		UserID:    store.AgentUserID,
+		SessionID: convID,
+		FileName:  name,
+		Version:   version,
+	})
+	if err != nil {
+		return ArtifactData{}, err
+	}
+	if resp == nil || resp.Part == nil {
+		return ArtifactData{}, errors.New("ark/app: 生成物内容为空")
+	}
+	if resp.Part.InlineData != nil {
+		return ArtifactData{Data: resp.Part.InlineData.Data, MimeType: resp.Part.InlineData.MIMEType}, nil
+	}
+	return ArtifactData{Data: []byte(resp.Part.Text), MimeType: "text/plain"}, nil
+}
+
+// ArtifactMetaLookup 生成 FromADKEvent 使用的元数据补充函数。
+func (s *Service) ArtifactMetaLookup(ctx context.Context, convID string) ArtifactMetaLookup {
+	return func(name string, version int64) (AgentArtifact, error) {
+		meta, err := s.store.ArtifactMeta(ctx, convID, name, version)
+		if err != nil {
+			return AgentArtifact{FileName: name, Version: version, Missing: true}, err
+		}
+		return AgentArtifact{
+			FileName: name,
+			Version:  meta.Version,
+			MimeType: meta.MimeType,
+			Size:     meta.Size,
+			Missing:  meta.Missing,
+		}, nil
+	}
+}
+
+// UserFileResult 是写盘工具返回给 agent 的结果摘要。
+type UserFileResult struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// WriteUserFile 是当前会话目录内唯一的用户文件写入门面。
+// rawTarget 可以是相对路径，也可以是落在当前会话目录内的绝对路径。
+func (s *Service) WriteUserFile(ctx context.Context, sessionID, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
+	if src == nil {
+		return UserFileResult{}, errors.New("ark/app: 写入内容不能为空")
+	}
+	dir, err := s.store.WorkspaceDir(sessionID)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	target, err := resolveUserPath(dir, rawTarget)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	if info, err := os.Lstat(target); err == nil {
+		if info.IsDir() {
+			return UserFileResult{}, fmt.Errorf("ark/app: 目标路径是目录：%s", rawTarget)
+		}
+		if !overwrite {
+			return UserFileResult{}, fmt.Errorf("ark/app: 文件已存在，未覆盖：%s", rawTarget)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return UserFileResult{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return UserFileResult{}, fmt.Errorf("ark/app: 创建目标目录：%w", err)
+	}
+
+	tmpPath := filepath.Join(filepath.Dir(target), ".tmp-"+uuid.NewString())
+	file, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return UserFileResult{}, fmt.Errorf("ark/app: 创建临时文件：%w", err)
+	}
+	hasher := sha256.New()
+	limit := int64(store.MaxArtifactSize)
+	size, copyErr := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(src, limit+1))
+	closeErr := file.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		if copyErr != nil {
+			return UserFileResult{}, fmt.Errorf("ark/app: 写入文件：%w", copyErr)
+		}
+		return UserFileResult{}, fmt.Errorf("ark/app: 关闭文件：%w", closeErr)
+	}
+	if size > limit {
+		_ = os.Remove(tmpPath)
+		return UserFileResult{}, fmt.Errorf("ark/app: 文件超过 %d 字节上限", limit)
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		_ = os.Remove(tmpPath)
+		return UserFileResult{}, fmt.Errorf("ark/app: 保存文件：%w", err)
+	}
+	return UserFileResult{
+		Path:   target,
+		Size:   size,
+		SHA256: hex.EncodeToString(hasher.Sum(nil)),
+	}, nil
+}
+
+// CopyUserFile 在当前会话目录内复制真实文件，不读取 artifact 版本。
+func (s *Service) CopyUserFile(ctx context.Context, sessionID, rawSource, rawTarget string, overwrite bool) (UserFileResult, error) {
+	dir, err := s.store.WorkspaceDir(sessionID)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	source, err := resolveUserPath(dir, rawSource)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	target, err := resolveUserPath(dir, rawTarget)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	if source == target {
+		return UserFileResult{}, errors.New("ark/app: 源路径与目标路径不能相同")
+	}
+	info, err := os.Stat(source)
+	if err != nil {
+		return UserFileResult{}, fmt.Errorf("ark/app: 源文件不可用：%w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return UserFileResult{}, errors.New("ark/app: 源文件必须是普通文件")
+	}
+	file, err := os.Open(source)
+	if err != nil {
+		return UserFileResult{}, fmt.Errorf("ark/app: 打开源文件：%w", err)
+	}
+	defer file.Close()
+	return s.WriteUserFile(ctx, sessionID, rawTarget, file, overwrite)
+}
+
+func resolveUserPath(base, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.ContainsAny(raw, "\x00") {
+		return "", errors.New("ark/app: 文件路径不能为空或包含 NUL")
+	}
+	baseAbs, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Clean(raw)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(baseAbs, target)
+	}
+	if target == baseAbs || !withinUserBase(baseAbs, target) {
+		return "", fmt.Errorf("ark/app: 路径不在当前会话目录内：%s", raw)
+	}
+	resolvedBase, err := resolveExistingDir(baseAbs)
+	if err != nil {
+		return "", err
+	}
+	parent := filepath.Dir(target)
+	resolvedParent, err := resolveExistingDir(parent)
+	if err != nil {
+		return "", err
+	}
+	if !withinUserBase(resolvedBase, resolvedParent) {
+		return "", fmt.Errorf("ark/app: 路径经符号链接越界：%s", raw)
+	}
+	target = filepath.Join(resolvedParent, filepath.Base(target))
+	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("ark/app: 目标是符号链接：%s", raw)
+	}
+	return target, nil
+}
+
+func withinUserBase(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolveExistingDir 解析路径中已存在的最深祖先的符号链接，再拼回不存在的子路径。
+func resolveExistingDir(path string) (string, error) {
+	current := path
+	missing := make([]string, 0, 4)
+	for {
+		resolved, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", err
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
 }
 
 // RenameConversation 更新会话标题；草稿会话只改内存，不落库。

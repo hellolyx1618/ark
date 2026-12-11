@@ -13,6 +13,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/app"
 	"ark/internal/store"
 )
 
@@ -107,6 +108,40 @@ func (sh *Shell) loadThumb(path string) {
 			if err == nil && bitmap != nil {
 				sh.photoThumbs[path] = bitmap
 				sh.ThumbVersion.Update(func(v int) int { return v + 1 })
+			}
+		})
+	}()
+}
+
+// artifactKey 把生成物缩略图缓存限定在当前会话与当前版本内。
+func artifactKey(convID string, a app.AgentArtifact) string {
+	return convID + "\x00" + a.FileName + "\x00" + strconv.FormatInt(a.Version, 10)
+}
+
+// loadArtifact 在后台从 artifact.Service 读回图片并解码；缓存通过 c.Post 回主线程写入。
+func (sh *Shell) loadArtifact(convID, name string, version int64) {
+	if sh.Svc == nil || convID == "" || name == "" {
+		return
+	}
+	key := convID + "\x00" + name + "\x00" + strconv.FormatInt(version, 10)
+	if sh.artifactThumbs[key] != nil || sh.artifactLoading[key] {
+		return
+	}
+	sh.artifactLoading[key] = true
+	c := ui.Current()
+	go func() {
+		sh.thumbSem <- struct{}{}
+		data, err := sh.Svc.LoadArtifact(context.Background(), convID, name, &version)
+		var bitmap *ui.Bitmap
+		if err == nil {
+			bitmap, err = ui.DecodeBitmap(data.Data)
+		}
+		<-sh.thumbSem
+		c.Post(func() {
+			delete(sh.artifactLoading, key)
+			if err == nil && bitmap != nil {
+				sh.artifactThumbs[key] = bitmap
+				sh.ArtifactVersion.Update(func(v int) int { return v + 1 })
 			}
 		})
 	}()
