@@ -88,7 +88,7 @@ type importSubscription struct {
 type importTaskManager struct {
 	store     *store.Store
 	client    *sidecar.Client
-	recluster func(context.Context) (int, error)
+	recluster func(context.Context) (store.ReclusterResult, error)
 
 	mu          sync.Mutex
 	runningID   string
@@ -101,7 +101,7 @@ type importTaskManager struct {
 	lastState   map[string]string
 }
 
-func newImportTaskManager(st *store.Store, client *sidecar.Client, recluster func(context.Context) (int, error)) *importTaskManager {
+func newImportTaskManager(st *store.Store, client *sidecar.Client, recluster func(context.Context) (store.ReclusterResult, error)) *importTaskManager {
 	m := &importTaskManager{
 		store:     st,
 		client:    client,
@@ -689,10 +689,10 @@ func (m *importTaskManager) finishStatus(task ImportTask) string {
 	return store.ImportTaskPartial
 }
 
-func (m *importTaskManager) reclusterFaces(ctx context.Context) (int, error) {
+func (m *importTaskManager) reclusterFaces(ctx context.Context) (store.ReclusterResult, error) {
 	// 复用 Service 的聚类实现；一批任务只做一次全库聚类。
 	if m.recluster == nil {
-		return 0, nil
+		return store.ReclusterResult{}, nil
 	}
 	return m.recluster(ctx)
 }

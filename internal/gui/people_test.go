@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -56,7 +57,7 @@ func seedFaceStore(t *testing.T) *store.Store {
 	ctx := context.Background()
 	memoryVector := sidecartest.Vector(3)
 	for _, path := range []string{"/photos/a.jpg", "/photos/b.jpg"} {
-		face := store.Face{Embedding: sidecartest.FaceVector(1), Box: [4]int{1, 2, 3, 4}}
+		face := store.Face{Embedding: sidecartest.FaceVector(1), Box: [4]int{1, 2, 3, 4}, ModelVersion: store.FaceEmbeddingModelVersion}
 		if _, err := st.AddItemWithFaces(ctx, store.Item{SourceType: "photo", OriginPath: path},
 			memoryVector, []store.Face{face}); err != nil {
 			t.Fatal(err)
@@ -138,6 +139,40 @@ func TestPeoplePageRenamesPerson(t *testing.T) {
 		if p.Name == "妈妈" {
 			t.Error("旧名字不应再出现在人物列表")
 		}
+	}
+	checkClean(t, tt)
+}
+
+func TestPeoplePageShowsConflictNotice(t *testing.T) {
+	st := seedFaceStore(t)
+	defer st.Close()
+	ctx := context.Background()
+	faces, err := st.ListFaceEmbeddings(ctx)
+	if err != nil || len(faces) != 2 {
+		t.Fatalf("应有两个人脸：%+v, %v", faces, err)
+	}
+	if _, err := st.ApplyFaceClusters(ctx, []store.FaceAssignment{
+		{FaceID: faces[0].ID, ClusterID: 0},
+		{FaceID: faces[1].ID, ClusterID: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sh := New(app.NewService(st, (&sidecartest.Fake{Clusters: []int{0, 0}}).Start(t)))
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	if err := tt.Click("人物"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("重新聚类"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return sh.PeopleNotice.Peek() != "" })
+	notice := sh.PeopleNotice.Peek()
+	if !strings.Contains(notice, "1 个冲突") {
+		t.Fatalf("应提示冲突数量，实际 %q", notice)
+	}
+	if !tt.HasText(notice) {
+		t.Fatalf("冲突提示应显示在人物页：%q", notice)
 	}
 	checkClean(t, tt)
 }

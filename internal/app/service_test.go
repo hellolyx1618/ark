@@ -209,3 +209,67 @@ func TestStatusCountsMemories(t *testing.T) {
 		t.Error("本地服务在运行时 SidecarReady 应为 true")
 	}
 }
+
+func addFaceForService(t *testing.T, st *store.Store, path, version string) store.FaceEmbedding {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := st.AddItemWithFaces(ctx, store.Item{SourceType: "photo", OriginPath: path},
+		sidecartest.Vector(3), []store.Face{{
+			Embedding: sidecartest.FaceVector(1), Box: [4]int{1, 2, 3, 4}, ModelVersion: version,
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	faces, err := st.ListFaceEmbeddings(ctx)
+	if err != nil || len(faces) == 0 {
+		t.Fatalf("写入人脸后应能读出：%+v, %v", faces, err)
+	}
+	return faces[len(faces)-1]
+}
+
+func TestReclusterFacesRejectsMixedModelVersions(t *testing.T) {
+	fake := &sidecartest.Fake{Clusters: []int{0, 0}}
+	svc, st := newService(t, fake)
+	ctx := context.Background()
+	addFaceForService(t, st, "/photos/a.jpg", store.FaceEmbeddingModelVersion)
+	addFaceForService(t, st, "/photos/b.jpg", "other-version")
+
+	_, err := svc.ReclusterFaces(ctx)
+	if err == nil || !strings.Contains(err.Error(), "暂不支持跨版本聚类") {
+		t.Fatalf("混用版本应直接报错，实际 %v", err)
+	}
+	if calls := fake.ClusterCalls(); len(calls) != 0 {
+		t.Fatalf("版本混用时不应调用 sidecar 聚类，实际 %d 次", len(calls))
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 0 {
+		t.Fatalf("报错前不应创建人物：%+v, %v", people, err)
+	}
+}
+
+func TestReclusterFacesReportsConflicts(t *testing.T) {
+	fake := &sidecartest.Fake{Clusters: []int{0, 0, 0}}
+	svc, st := newService(t, fake)
+	ctx := context.Background()
+	first := addFaceForService(t, st, "/photos/a.jpg", store.FaceEmbeddingModelVersion)
+	second := addFaceForService(t, st, "/photos/b.jpg", store.FaceEmbeddingModelVersion)
+	third := addFaceForService(t, st, "/photos/c.jpg", store.FaceEmbeddingModelVersion)
+	if _, err := st.ApplyFaceClusters(ctx, []store.FaceAssignment{
+		{FaceID: first.ID, ClusterID: 0},
+		{FaceID: second.ID, ClusterID: 1},
+		{FaceID: third.ID, ClusterID: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := svc.ReclusterFaces(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ClusterCount != 1 || result.ConflictCount != 1 || len(result.ConflictFaceIDs) != 3 {
+		t.Fatalf("应报告 1 个簇和 1 个冲突簇：%+v", result)
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 3 {
+		t.Fatalf("冲突不应合并或删除人物：%+v, %v", people, err)
+	}
+}

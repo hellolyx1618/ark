@@ -138,6 +138,7 @@ type Shell struct {
 	PeopleSelected   *ui.Signal[[]int64]
 	PeopleClustering *ui.Signal[bool]
 	PeopleError      *ui.Signal[string]
+	PeopleNotice     *ui.Signal[string]
 
 	// 导入页与侧栏状态。GUI 只持有任务快照，真实状态在 Service/Store。
 	Sidecar            *ui.Signal[bool]
@@ -241,6 +242,7 @@ func New(svc *app.Service) *Shell {
 		PeopleSelected:   ui.NewSignalFunc([]int64(nil), sameIDs),
 		PeopleClustering: ui.NewSignal(false),
 		PeopleError:      ui.NewSignal(""),
+		PeopleNotice:     ui.NewSignal(""),
 		Sidecar:          ui.NewSignal(false),
 		Memories:         ui.NewSignal(memories),
 		ImportTasks:      ui.NewSignalFunc(tasks, sameImportTasks),
@@ -407,12 +409,16 @@ func sidebar(sh *Shell) {
 		ui.Spacer().Style(s.Height(12))
 		ui.Text("最近").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
 		ui.For(sh.VisibleConvs, func(c Conv) string { return c.ID }, func(c Conv) {
-			ui.Row().Style(convItem, s.Background(func() s.Color {
-				if sh.Page.Get() == "chat" && sh.Conv.Get() == c.ID {
-					return navOn
-				}
-				return s.Transparent
-			})).Children(func() {
+			ui.Row().Key("conv-row-"+c.ID).Label("会话行："+c.Title).
+				Style(convItem, s.Background(func() s.Color {
+					if sh.Page.Get() == "chat" && sh.Conv.Get() == c.ID {
+						return navOn
+					}
+					return s.Transparent
+				})).OnClick(func() {
+				sh.Conv.Set(c.ID)
+				sh.Page.Set("chat")
+			}).Children(func() {
 				ui.Show(func() bool { return c.ID == draftConvID || sh.RenamingConvID.Get() != c.ID }, func() {
 					ui.ButtonBase().Label(c.Title).Key("conv-"+c.ID).Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Background(s.Transparent), s.BorderWidth(0)).OnClick(func() {
 						sh.Conv.Set(c.ID)

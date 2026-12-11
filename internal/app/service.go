@@ -178,15 +178,22 @@ func (s *Service) SetItemPeople(ctx context.Context, itemID int64, names []strin
 	return s.store.SetItemPeople(ctx, itemID, names)
 }
 
-// ReclusterFaces 对全库人脸向量重新聚类，并回填人物与记忆关联，返回生成的簇数。
-// 没有人脸时直接返回 0；本地服务不可用时返回包装了 ErrSidecarUnavailable 的错误。
-func (s *Service) ReclusterFaces(ctx context.Context) (int, error) {
+// ReclusterFaces 对全库人脸向量重新聚类，并回填人物与记忆关联。
+// 没有人脸时返回空结果；版本混用直接报错；本地服务不可用时返回包装了 ErrSidecarUnavailable 的错误。
+func (s *Service) ReclusterFaces(ctx context.Context) (store.ReclusterResult, error) {
+	var result store.ReclusterResult
 	faces, err := s.store.ListFaceEmbeddings(ctx)
 	if err != nil {
-		return 0, err
+		return result, err
 	}
 	if len(faces) == 0 {
-		return 0, nil
+		return result, nil
+	}
+	version := faces[0].ModelVersion
+	for _, face := range faces[1:] {
+		if face.ModelVersion != version {
+			return result, errors.New("人脸向量版本混用，暂不支持跨版本聚类")
+		}
 	}
 	vectors := make([][]float32, len(faces))
 	for i, face := range faces {
@@ -195,23 +202,22 @@ func (s *Service) ReclusterFaces(ctx context.Context) (int, error) {
 	clusters, err := s.client.ClusterFaces(ctx, vectors)
 	if err != nil {
 		if errors.Is(err, sidecar.ErrUnavailable) {
-			return 0, fmt.Errorf("%w：%v", ErrSidecarUnavailable, err)
+			return result, fmt.Errorf("%w：%v", ErrSidecarUnavailable, err)
 		}
-		return 0, fmt.Errorf("人脸聚类失败：%w", err)
+		return result, fmt.Errorf("人脸聚类失败：%w", err)
 	}
 	assignments := make([]store.FaceAssignment, len(faces))
-	unique := map[int]bool{}
 	for i, cluster := range clusters {
 		if cluster < 0 {
-			return 0, fmt.Errorf("人脸聚类返回了无效簇编号 %d", cluster)
+			return result, fmt.Errorf("人脸聚类返回了无效簇编号 %d", cluster)
 		}
 		assignments[i] = store.FaceAssignment{FaceID: faces[i].ID, ClusterID: int64(cluster)}
-		unique[cluster] = true
 	}
-	if err := s.store.ApplyFaceClusters(ctx, assignments); err != nil {
-		return 0, err
+	result, err = s.store.ApplyFaceClusters(ctx, assignments)
+	if err != nil {
+		return store.ReclusterResult{}, err
 	}
-	return len(unique), nil
+	return result, nil
 }
 
 // MemoriesForPerson 返回某位人物关联的全部记忆。

@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS import_task_items (
 CREATE INDEX IF NOT EXISTS idx_import_task_items_task ON import_task_items(task_id, state);
 
 -- 人物（insightface 聚类自动生成，用户改名）
-CREATE TABLE IF NOT EXISTS persons (
+CREATE TABLE IF NOT EXISTS person_profiles (
   id           INTEGER PRIMARY KEY,
   name         TEXT,                  -- 默认 "人物 A"，用户可改 "妈妈"
   face_count   INTEGER DEFAULT 0,
@@ -79,17 +79,18 @@ CREATE TABLE IF NOT EXISTS persons (
 
 CREATE TABLE IF NOT EXISTS memory_item_people (
   item_id    INTEGER REFERENCES memory_items(id),
-  person_id  INTEGER REFERENCES persons(id),
+  person_id  INTEGER REFERENCES person_profiles(id),
   from_faces INTEGER NOT NULL DEFAULT 0, -- 1 表示由人脸聚类自动关联，重聚类时可重建
   PRIMARY KEY (item_id, person_id)
 );
 
 -- 人脸：每张脸保存 insightface 的 512 维向量，聚类后回填 person_id。
-CREATE TABLE IF NOT EXISTS faces (
+CREATE TABLE IF NOT EXISTS person_faces (
   id         INTEGER PRIMARY KEY,
   item_id    INTEGER NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,
-  person_id  INTEGER REFERENCES persons(id) ON DELETE SET NULL,
+  person_id  INTEGER REFERENCES person_profiles(id) ON DELETE SET NULL,
   embedding  BLOB NOT NULL,       -- 512 个 float32，小端序
+  embedding_model_version TEXT NOT NULL, -- 人脸模型版本；聚类时禁止混用
   box_x      INTEGER NOT NULL,
   box_y      INTEGER NOT NULL,
   box_w      INTEGER NOT NULL,
@@ -97,15 +98,8 @@ CREATE TABLE IF NOT EXISTS faces (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_faces_item ON faces(item_id);
-CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(person_id);
-
--- 聚类编号到人物的稳定映射：重聚类、改名、合并后仍复用同一人物。
-CREATE TABLE IF NOT EXISTS person_clusters (
-  cluster_key TEXT PRIMARY KEY,
-  person_id   INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
-  created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+CREATE INDEX IF NOT EXISTS idx_person_faces_item ON person_faces(item_id);
+CREATE INDEX IF NOT EXISTS idx_person_faces_person ON person_faces(person_id);
 
 -- 向量表（sqlite-vec 虚表）。维度 1024 对应锁定的 Qwen3-Embedding-0.6B-4bit-DWQ。
 -- 【扩展位，P1/P2】多模态向量 memory_vec_mm 的说明见 docs/design.md §4。

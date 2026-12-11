@@ -385,3 +385,37 @@ func TestConversationTitlesLeftAligned(t *testing.T) {
 	}
 	checkClean(t, tt)
 }
+
+func TestConversationRowClickOutsideTitle(t *testing.T) {
+	sh := New(nil)
+	convs := sh.Convs.Peek()
+	target := convs[1]
+	sh.Conv.Set(convs[0].ID)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	row, ok := tt.Find("会话行：" + target.Title)
+	if !ok {
+		t.Fatalf("找不到会话行 %q", target.Title)
+	}
+	menu, ok := tt.Find("会话操作：" + target.Title)
+	if !ok {
+		t.Fatalf("找不到会话菜单 %q", target.Title)
+	}
+	if menu.X <= row.X || menu.X >= row.X+row.W {
+		t.Fatalf("菜单应在会话行内：行 %.1f..%.1f，菜单左缘 %.1f", row.X, row.X+row.W, menu.X)
+	}
+	p := ui.Point{X: menu.X - 4, Y: row.Y + row.H/2}
+	tt.ClickAt(p)
+	if sh.Conv.Peek() != target.ID {
+		t.Fatalf("点击会话行空白处应切换会话，当前 %q，目标 %q", sh.Conv.Peek(), target.ID)
+	}
+
+	active := sh.Conv.Peek()
+	openConversationMenu(t, tt, convs[0].Title)
+	if sh.Conv.Peek() != active {
+		t.Fatalf("打开会话菜单不应切换会话，当前 %q，原为 %q", sh.Conv.Peek(), active)
+	}
+	checkClean(t, tt)
+}

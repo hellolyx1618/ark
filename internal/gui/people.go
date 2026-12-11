@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -111,6 +112,10 @@ func peoplePage(sh *Shell) {
 		ui.Show(func() bool { return sh.PeopleError.Get() != "" }, func() {
 			ui.Text(func() string { return sh.PeopleError.Get() }).Style(s.Padding(s.Pad(0, 20, 8)),
 				s.FontSize(12), s.TextColor(s.Palette.Danger))
+		})
+		ui.Show(func() bool { return sh.PeopleNotice.Get() != "" }, func() {
+			ui.Text(func() string { return sh.PeopleNotice.Get() }).Style(s.Padding(s.Pad(0, 20, 8)),
+				s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(s.Pad(8, 20, 20))).Children(func() {
 			ui.Dynamic(func() {
@@ -274,9 +279,10 @@ func (sh *Shell) reclusterPeople() {
 	}
 	sh.PeopleClustering.Set(true)
 	sh.PeopleError.Set("")
+	sh.PeopleNotice.Set("")
 	c := ui.Current()
 	go func() {
-		_, err := sh.Svc.ReclusterFaces(context.Background())
+		result, err := sh.Svc.ReclusterFaces(context.Background())
 		c.Post(func() {
 			sh.PeopleClustering.Set(false)
 			if err != nil {
@@ -284,6 +290,10 @@ func (sh *Shell) reclusterPeople() {
 				return
 			}
 			sh.PeopleError.Set("")
+			if result.ConflictCount > 0 {
+				sh.PeopleNotice.Set(fmt.Sprintf("已完成聚类：%d 个簇，%d 个冲突；冲突人脸保持原归属",
+					result.ClusterCount, result.ConflictCount))
+			}
 			sh.refreshPeople()
 		})
 	}()

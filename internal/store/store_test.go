@@ -108,7 +108,7 @@ func TestAddItemAndSearchMemory(t *testing.T) {
 	second := add(1, "青岛栈桥上和妈妈的合影")
 	add(2, "深夜在办公室加班改方案")
 
-	if _, err := st.db.Exec(`INSERT INTO persons(id, name, face_count) VALUES (1, '妈妈', 1),
+	if _, err := st.db.Exec(`INSERT INTO person_profiles(id, name, face_count) VALUES (1, '妈妈', 1),
 		(2, NULL, 0)`); err != nil {
 		t.Fatal(err)
 	}
@@ -264,13 +264,13 @@ func TestCountAndHasOriginPath(t *testing.T) {
 	}
 }
 
-func TestOpenMigratesOldPersonsTable(t *testing.T) {
+func TestOpenMigratesOldPersonProfilesTable(t *testing.T) {
 	path := testutil.DBPath(t)
 	old, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.Exec(`CREATE TABLE persons (
+	if _, err := old.Exec(`CREATE TABLE person_profiles (
 		id INTEGER PRIMARY KEY,
 		name TEXT,
 		face_count INTEGER DEFAULT 0
@@ -405,7 +405,7 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	add := func(path string, first float32) int64 {
 		t.Helper()
 		id, err := st.AddItemWithFaces(ctx, Item{SourceType: "photo", OriginPath: path},
-			memoryVector(), []Face{{Embedding: faceVector(first), Box: [4]int{1, 2, 3, 4}}})
+			memoryVector(), []Face{{Embedding: faceVector(first), Box: [4]int{1, 2, 3, 4}, ModelVersion: FaceEmbeddingModelVersion}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -417,15 +417,16 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	if err != nil || len(faces) != 3 {
 		t.Fatalf("应读出 3 张脸，实际 %+v, %v", faces, err)
 	}
-	if len(faces[0].Embedding) != FaceEmbeddingDim || faces[0].ItemID != first {
-		t.Fatalf("人脸向量或条目 ID 不符：%+v", faces[0])
+	if len(faces[0].Embedding) != FaceEmbeddingDim || faces[0].ItemID != first ||
+		faces[0].ModelVersion != FaceEmbeddingModelVersion {
+		t.Fatalf("人脸向量、条目 ID 或版本不符：%+v", faces[0])
 	}
 	assignments := []FaceAssignment{
 		{FaceID: faces[0].ID, ClusterID: 0},
 		{FaceID: faces[1].ID, ClusterID: 0},
 		{FaceID: faces[2].ID, ClusterID: 1},
 	}
-	if err := st.ApplyFaceClusters(ctx, assignments); err != nil {
+	if _, err := st.ApplyFaceClusters(ctx, assignments); err != nil {
 		t.Fatal(err)
 	}
 	people, err := st.ListPeople(ctx)
@@ -446,7 +447,7 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	if err := st.RenamePerson(ctx, mom, "妈妈"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ApplyFaceClusters(ctx, assignments); err != nil {
+	if _, err := st.ApplyFaceClusters(ctx, assignments); err != nil {
 		t.Fatal(err)
 	}
 	people, err = st.ListPeople(ctx)
@@ -465,4 +466,289 @@ func idsOf(items []Item) []int64 {
 		ids[i] = it.ID
 	}
 	return ids
+}
+
+func newClusterStore(t *testing.T) (*Store, context.Context) {
+	t.Helper()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st, context.Background()
+}
+
+func testMemoryVector() []float32 {
+	v := make([]float32, EmbeddingDim)
+	v[0] = 1
+	return v
+}
+
+func addTestFace(t *testing.T, st *Store, ctx context.Context, name, version string) FaceEmbedding {
+	t.Helper()
+	embedding := make([]float32, FaceEmbeddingDim)
+	embedding[0] = 1
+	item := Item{SourceType: "photo", OriginPath: "/photos/" + name + ".jpg"}
+	if _, err := st.AddItemWithFaces(ctx, item, testMemoryVector(),
+		[]Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}, ModelVersion: version}}); err != nil {
+		t.Fatal(err)
+	}
+	faces, err := st.ListFaceEmbeddings(ctx)
+	if err != nil || len(faces) == 0 {
+		t.Fatalf("写入人脸后应能读出：%+v, %v", faces, err)
+	}
+	return faces[len(faces)-1]
+}
+
+func facePersonID(t *testing.T, st *Store, ctx context.Context, faceID int64) sql.NullInt64 {
+	t.Helper()
+	faces, err := st.ListFaceEmbeddings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, face := range faces {
+		if face.ID == faceID {
+			return face.PersonID
+		}
+	}
+	t.Fatalf("找不到人脸 %d", faceID)
+	return sql.NullInt64{}
+}
+
+func personNamed(t *testing.T, st *Store, ctx context.Context, name string) Person {
+	t.Helper()
+	people, err := st.ListPeople(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, person := range people {
+		if person.Name == name {
+			return person
+		}
+	}
+	t.Fatalf("找不到人物 %q：%+v", name, people)
+	return Person{}
+}
+
+func TestApplyFaceClustersCreateNewPersonForUnknownCluster(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	face := addTestFace(t, st, ctx, "new", FaceEmbeddingModelVersion)
+
+	result, err := st.ApplyFaceClusters(ctx, []FaceAssignment{{FaceID: face.ID, ClusterID: 0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ClusterCount != 1 || result.ConflictCount != 0 {
+		t.Fatalf("全新簇应只创建一个分组且无冲突：%+v", result)
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 1 || people[0].Name != "人物 A" || people[0].Count != 1 {
+		t.Fatalf("全新簇应创建一个新人物：%+v, %v", people, err)
+	}
+}
+
+func TestApplyFaceClustersInheritSinglePerson(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	first := addTestFace(t, st, ctx, "a", FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", FaceEmbeddingModelVersion)
+	if _, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 0},
+		{FaceID: second.ID, ClusterID: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 2 {
+		t.Fatalf("初始化应有两个人物：%+v, %v", people, err)
+	}
+	momID := facePersonID(t, st, ctx, first.ID).Int64
+	if err := st.RenamePerson(ctx, momID, "妈妈"); err != nil {
+		t.Fatal(err)
+	}
+	newFace := addTestFace(t, st, ctx, "c", FaceEmbeddingModelVersion)
+
+	result, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 7},
+		{FaceID: second.ID, ClusterID: 8},
+		{FaceID: newFace.ID, ClusterID: 7},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConflictCount != 0 {
+		t.Fatalf("单人物簇不应冲突：%+v", result)
+	}
+	people, err = st.ListPeople(ctx)
+	if err != nil || len(people) != 2 {
+		t.Fatalf("继承不应新建人物：%+v, %v", people, err)
+	}
+	mom := personNamed(t, st, ctx, "妈妈")
+	if mom.ID != momID || mom.Count != 2 {
+		t.Fatalf("妈妈应继承原人物并新增一张脸：%+v", mom)
+	}
+	if got := facePersonID(t, st, ctx, newFace.ID); !got.Valid || got.Int64 != momID {
+		t.Fatalf("新脸应继承妈妈，实际 %+v", got)
+	}
+}
+
+func TestApplyFaceClustersConflictKeepsExistingAssignments(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	first := addTestFace(t, st, ctx, "a", FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", FaceEmbeddingModelVersion)
+	third := addTestFace(t, st, ctx, "c", FaceEmbeddingModelVersion)
+	if _, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 0},
+		{FaceID: second.ID, ClusterID: 1},
+		{FaceID: third.ID, ClusterID: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := []sql.NullInt64{
+		facePersonID(t, st, ctx, first.ID),
+		facePersonID(t, st, ctx, second.ID),
+		facePersonID(t, st, ctx, third.ID),
+	}
+	unassigned := addTestFace(t, st, ctx, "d", FaceEmbeddingModelVersion)
+
+	result, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 5},
+		{FaceID: second.ID, ClusterID: 5},
+		{FaceID: third.ID, ClusterID: 5},
+		{FaceID: unassigned.ID, ClusterID: 5},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ConflictCount != 1 || !slices.Equal(result.ConflictFaceIDs,
+		[]int64{first.ID, second.ID, third.ID, unassigned.ID}) {
+		t.Fatalf("应报告一个冲突簇及全部冲突人脸：%+v", result)
+	}
+	after := []FaceEmbedding{first, second, third}
+	for i, face := range after {
+		if got := facePersonID(t, st, ctx, face.ID); got != before[i] {
+			t.Fatalf("冲突簇的旧脸 %d 不应被改写：%+v -> %+v", face.ID, before[i], got)
+		}
+	}
+	if got := facePersonID(t, st, ctx, unassigned.ID); got.Valid {
+		t.Fatalf("冲突簇里的新脸应保持 NULL，实际 %+v", got)
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 3 {
+		t.Fatalf("冲突不应创建新人物：%+v, %v", people, err)
+	}
+}
+
+func TestApplyFaceClustersSplitKeepsSamePerson(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	first := addTestFace(t, st, ctx, "a", FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", FaceEmbeddingModelVersion)
+	if _, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 0},
+		{FaceID: second.ID, ClusterID: 0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 1 {
+		t.Fatalf("初始化应有一个人：%+v, %v", people, err)
+	}
+	personID := people[0].ID
+
+	if _, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 3},
+		{FaceID: second.ID, ClusterID: 4},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	people, err = st.ListPeople(ctx)
+	if err != nil || len(people) != 1 || people[0].ID != personID || people[0].Count != 2 {
+		t.Fatalf("一个人物被拆成多个簇后仍应只有原人物：%+v, %v", people, err)
+	}
+}
+
+func TestApplyFaceClustersIgnoreClusterLabelChange(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	first := addTestFace(t, st, ctx, "a", FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", FaceEmbeddingModelVersion)
+	if _, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 10},
+		{FaceID: second.ID, ClusterID: 10},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 1 {
+		t.Fatalf("初始化应有一个人：%+v, %v", people, err)
+	}
+	personID := people[0].ID
+	if err := st.RenamePerson(ctx, personID, "妈妈"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 99},
+		{FaceID: second.ID, ClusterID: 99},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mom := personNamed(t, st, ctx, "妈妈")
+	if mom.ID != personID || mom.Count != 2 {
+		t.Fatalf("簇编号变化不应换人物：%+v", mom)
+	}
+}
+
+func TestEmbeddingModelVersionWrittenOnInsert(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	face := addTestFace(t, st, ctx, "a", "custom-version")
+	if face.ModelVersion != "custom-version" {
+		t.Fatalf("应原样读回写入的模型版本，实际 %q", face.ModelVersion)
+	}
+}
+
+func TestInsertFacesRejectsEmptyModelVersion(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	embedding := make([]float32, FaceEmbeddingDim)
+	embedding[0] = 1
+	_, err := st.AddItemWithFaces(ctx, Item{SourceType: "photo", OriginPath: "/photos/a.jpg"},
+		testMemoryVector(), []Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}}})
+	if err == nil || !strings.Contains(err.Error(), "版本") {
+		t.Fatalf("空模型版本应报错，实际 %v", err)
+	}
+	faces, err := st.ListFaceEmbeddings(ctx)
+	if err != nil || len(faces) != 0 {
+		t.Fatalf("空版本不应落库：%+v, %v", faces, err)
+	}
+}
+
+func TestMergePeopleWithoutClusterTable(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	first := addTestFace(t, st, ctx, "a", FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", FaceEmbeddingModelVersion)
+	if _, err := st.ApplyFaceClusters(ctx, []FaceAssignment{
+		{FaceID: first.ID, ClusterID: 0},
+		{FaceID: second.ID, ClusterID: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	people, err := st.ListPeople(ctx)
+	if err != nil || len(people) != 2 {
+		t.Fatalf("初始化应有两个人：%+v, %v", people, err)
+	}
+	targetID := facePersonID(t, st, ctx, first.ID).Int64
+	fromID := facePersonID(t, st, ctx, second.ID).Int64
+	if err := st.MergePeople(ctx, []int64{fromID}, targetID); err != nil {
+		t.Fatal(err)
+	}
+	people, err = st.ListPeople(ctx)
+	if err != nil || len(people) != 1 || people[0].ID != targetID || people[0].Count != 2 {
+		t.Fatalf("合并后应只剩一个人并有两张脸：%+v, %v", people, err)
+	}
+	var count int
+	if err := st.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='person_clusters'").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatal("person_clusters 表不应存在")
+	}
 }
