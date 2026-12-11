@@ -229,8 +229,8 @@ func TestNewChatAnswer(t *testing.T) {
 	if !sh.Streaming.Peek() {
 		t.Fatal("点击建议问题后没有开始回答")
 	}
-	if tt.HasText("依据 · 6 条记忆") {
-		t.Fatal("回答完成之前不应显示依据")
+	if _, ok := tt.Find("步骤记忆卡片"); ok {
+		t.Fatal("回答完成之前不应显示记忆卡片")
 	}
 	tt.Advance(10 * time.Second)
 	tt.Frame()
@@ -249,8 +249,8 @@ func TestNewChatAnswer(t *testing.T) {
 	if !tt.HasText(wantProcess) {
 		t.Error("回答完成后没有显示完成状态行")
 	}
-	if tt.HasText("依据 · 6 条记忆") {
-		t.Error("示例回答不应再显示正文之后的依据区")
+	if _, ok := tt.Find("步骤记忆卡片"); ok {
+		t.Error("示例回答不应再显示正文之后的记忆卡片")
 	}
 	if c := sh.Convs.Peek()[0]; c.Title != "找找和妈妈的合照" || sh.Conv.Peek() != c.ID {
 		t.Errorf("新会话没有出现在列表顶部并成为当前会话：%+v", c)
@@ -286,9 +286,10 @@ func TestStop(t *testing.T) {
 	}
 	tt.Advance(10 * time.Second)
 	tt.Frame()
-	if !m.Done.Peek() || m.Complete.Peek() || tt.HasText("依据 ·") {
-		t.Errorf("被停止的回答不应再输出文字，也不应显示依据：done=%v complete=%v 依据=%v",
-			m.Done.Peek(), m.Complete.Peek(), tt.HasText("依据 ·"))
+	_, hasCards := tt.Find("步骤记忆卡片")
+	if !m.Done.Peek() || m.Complete.Peek() || hasCards {
+		t.Errorf("被停止的回答不应再输出文字，也不应显示记忆卡片：done=%v complete=%v 记忆卡片=%v",
+			m.Done.Peek(), m.Complete.Peek(), hasCards)
 	}
 	checkClean(t, tt)
 }
@@ -349,6 +350,9 @@ func TestReplyFooterCopiesAndShowsUsage(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Errorf("回复信息栏缺少 %q", want)
 		}
+	}
+	if _, ok := tt.Find("模型图标"); ok {
+		t.Error("回复信息栏不应再显示模型图标")
 	}
 	if err := tt.Click("复制回答"); err != nil {
 		t.Fatal(err)

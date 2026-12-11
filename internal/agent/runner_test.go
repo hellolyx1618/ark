@@ -257,3 +257,57 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemInstructionSetsPolicy(t *testing.T) {
+	for _, want := range []string{
+		"工具的使用时机与参数以工具声明为准",
+		"涉及个人经历、照片、人物、地点、时间等问题时，以检索到的本机记忆为依据",
+		"没有相关记忆时直说没有找到，不要编造",
+		"只创建任务并提示到导入页查看进度",
+		"用户没给文件名就直接起简洁安全的名字并保存，不要反问",
+		"默认不覆盖，重名就换名",
+		"源路径必须来自用户原话",
+		"只有需要核对、引用或比较生成物内容时才读取",
+		"不要只凭文件名猜测",
+		"读取会增加 token",
+		"文件已改名或删除时，明确告诉用户“文件已丢失”",
+		"不展示工具调用过程、推理过程或原始 JSON",
+	} {
+		if !strings.Contains(systemInstruction, want) {
+			t.Errorf("systemInstruction 缺少 %q", want)
+		}
+	}
+	for _, unwanted := range []string{
+		"save_artifact",
+		"search_memory 做语义检索",
+		"query_people 按人物查",
+		"create_import_task",
+	} {
+		if strings.Contains(systemInstruction, unwanted) {
+			t.Errorf("systemInstruction 不应重复工具声明或旧工具：%q", unwanted)
+		}
+	}
+}
+
+func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
+	tools, err := (&Runner{}).buildTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptions := make(map[string]string, len(tools))
+	for _, tl := range tools {
+		descriptions[tl.Name()] = tl.Description()
+	}
+	if _, ok := descriptions["save_artifact"]; ok {
+		t.Error("save_artifact 不应再注册为独立工具")
+	}
+	d := descriptions["write_file"]
+	for _, want := range []string{"可回读的生成物", "用户未给文件名时", "默认不覆盖", "不能包含路径分隔符"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("write_file 描述应包含 %q：%q", want, d)
+		}
+	}
+	if d := descriptions["copy_file"]; !strings.Contains(d, "源路径必须来自用户原话") {
+		t.Errorf("copy_file 描述应限定源路径：%q", d)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/genai"
 )
@@ -25,6 +26,96 @@ func newArtifactStore(t *testing.T) (*Store, string) {
 }
 
 func textPart(s string) *genai.Part { return &genai.Part{Text: s} }
+
+func TestAgentArtifactsSchema(t *testing.T) {
+	st, _ := newArtifactStore(t)
+	ctx := context.Background()
+
+	_, err := st.ArtifactService().Save(ctx, &artifact.SaveRequest{
+		AppName: AgentAppName, UserID: AgentUserID, SessionID: "s1",
+		FileName: "a.md", Part: textPart("hello"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var id string
+	if err := st.db.QueryRow(`SELECT id FROM agent_artifacts WHERE session_id='s1' AND file_name='a.md'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := uuid.Parse(id)
+	if err != nil || parsed.Version() != 7 {
+		t.Fatalf("生成物主键应为 UUIDv7：%q / %v", id, err)
+	}
+
+	rows, err := st.db.Query(`PRAGMA table_info(agent_artifacts)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var columns []string
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, typ string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		columns = append(columns, name)
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+	}
+	rows.Close()
+	want := []string{
+		"id", "session_id", "app_name", "user_id", "file_name", "version",
+		"storage_path", "kind", "mime_type", "size", "sha256", "custom_metadata", "create_time",
+	}
+	if len(columns) != len(want) {
+		t.Fatalf("生成物表字段数不正确：%v", columns)
+	}
+	for i := range want {
+		if columns[i] != want[i] {
+			t.Fatalf("生成物表字段顺序不正确：%v", columns)
+		}
+	}
+
+	indexRows, err := st.db.Query(`PRAGMA index_list(agent_artifacts)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uniqueIndex string
+	for indexRows.Next() {
+		var seq int
+		var name, origin string
+		var unique, partial int
+		if err := indexRows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
+			indexRows.Close()
+			t.Fatal(err)
+		}
+		if origin == "u" {
+			uniqueIndex = name
+		}
+	}
+	indexRows.Close()
+
+	var uniqueColumns string
+	err = st.db.QueryRow(`
+		SELECT group_concat(name, ',')
+		FROM pragma_index_info(?) ORDER BY seqno
+	`, uniqueIndex).Scan(&uniqueColumns)
+	if err != nil || uniqueColumns != "session_id,file_name" {
+		t.Fatalf("唯一约束应只覆盖 session_id/file_name：%q / %v", uniqueColumns, err)
+	}
+	var legacyIndex int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_agent_artifacts_lookup'`).Scan(&legacyIndex); err != nil {
+		t.Fatal(err)
+	}
+	if legacyIndex != 0 {
+		t.Fatal("旧 idx_agent_artifacts_lookup 索引应删除")
+	}
+}
 
 func TestArtifactSaveLoadListVersions(t *testing.T) {
 	st, root := newArtifactStore(t)

@@ -319,3 +319,16 @@ func TestImportTaskPresenterUsesShortSummaries(t *testing.T) {
 		t.Fatalf("导入结果不应暴露原始字段：%q", result)
 	}
 }
+
+func TestWriteFilePresenter(t *testing.T) {
+	p := presenterFor("write_file")
+	if got := presenterTitle(p, "write_file"); got != "写文件" {
+		t.Fatalf("写文件步骤标题不正确：%q", got)
+	}
+	if got := p.args(map[string]any{"path": "结婚照总结.md", "content": "正文"}); got != "“结婚照总结.md”" {
+		t.Fatalf("写文件参数摘要不正确：%q", got)
+	}
+	if got := p.result(map[string]any{"path": "结婚照总结.md", "version": float64(2), "size": float64(12)}); got != "已保存 结婚照总结.md（v2）" {
+		t.Fatalf("写文件结果摘要不正确：%q", got)
+	}
+}

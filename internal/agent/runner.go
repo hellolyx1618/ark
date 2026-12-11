@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"iter"
 	"strings"
 	"time"
@@ -26,14 +27,29 @@ import (
 	"ark/internal/store"
 )
 
-const systemInstruction = `你是 Ark，一个基于本机记忆库的私人助理。
-用中文回答，语气自然、克制，像在帮主人回忆往事，不要套话。
-回答必须尽量依据检索到的记忆；没有相关记忆时直说没有找到，不要编造。
-需要查记忆时调用工具：search_memory 做语义检索，query_people 按人物查。
-用户明确要求导入本地照片文件或文件夹时调用 create_import_task；单张照片也要创建只含 1 个文件的任务。它只创建任务并立即返回 task_id，不等待导入完成，回答里告诉用户可在导入页查看进度。查询导入进度用 get_import_task 或 list_import_tasks。
-用户要求写文本文件时用 write_file，要求复制已有文件时用 copy_file；路径必须来自用户原话且位于当前会话目录内，不要自己编路径。除非用户明确要求覆盖，否则不要覆盖已有文件。
-需要读回本轮生成的文件时才调用 load_artifacts；它会增加 token。若文件已被改名或删除，要明确告诉用户“文件已丢失”。
-只输出最终回答本身，不要展示工具调用过程，也不要输出推理过程。`
+const systemInstruction = `你是 Ark，一个基于本机记忆库工作的私人助理。
+用中文回答，语气自然、克制，像在帮主人回忆往事，不说套话。
+工具的使用时机与参数以工具声明为准；下面只约定回答原则和跨工具行为。
+
+## 回答依据
+- 涉及个人经历、照片、人物、地点、时间等问题时，以检索到的本机记忆为依据。
+- 没有相关记忆时直说没有找到，不要编造。
+- 区分事实与推测：记忆没有明说的内容，不要用肯定语气补完。
+- 只输出最终回答本身，不展示工具调用过程、推理过程或原始 JSON。
+
+## 本地任务
+- 用户要求导入照片或文件夹时，只创建任务并提示到导入页查看进度；不要等待完成或声称已入库。
+- 查询、取消、重试任务只按用户明确意图处理。
+
+## 文件与生成物
+- 生成或写入文本文件时，用户没给文件名就直接起简洁安全的名字并保存，不要反问；默认不覆盖，重名就换名。
+- 复制已有文件时，源路径必须来自用户原话。
+- 只有需要核对、引用或比较生成物内容时才读取；不要只凭文件名猜测。读取会增加 token。
+- 文件已改名或删除时，明确告诉用户“文件已丢失”。
+
+## 风格
+- 回答要直接、简短，先给结论，必要时再补依据。
+- 不要重复用户的问题，不要罗列工具过程，不要输出空泛客套。`
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
 type Runner struct {
@@ -110,6 +126,12 @@ type writeFileArgs struct {
 	Path      string `json:"path"`
 	Content   string `json:"content"`
 	Overwrite bool   `json:"overwrite,omitempty"`
+}
+
+type writeFileResult struct {
+	Path    string `json:"path"`
+	Version int64  `json:"version"`
+	Size    int64  `json:"size"`
 }
 
 type copyFileArgs struct {
@@ -266,19 +288,31 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 
 	write, err := functiontool.New(functiontool.Config{
 		Name:        "write_file",
-		Description: "把文本内容写到当前会话目录里的真实文件。path 必须来自用户原话，默认不覆盖。",
-	}, func(ctx agent.Context, args writeFileArgs) (app.UserFileResult, error) {
-		if strings.TrimSpace(args.Path) == "" {
-			return app.UserFileResult{}, ErrInvalidArgs
+		Description: "把文本内容写到当前会话目录，并保存为可回读的生成物；用户未给文件名时根据内容起一个简洁安全的文件名，默认不覆盖。路径不得越出当前会话目录，文件名不能包含路径分隔符。",
+	}, func(ctx agent.Context, args writeFileArgs) (writeFileResult, error) {
+		name := strings.TrimSpace(args.Path)
+		if name == "" || strings.TrimSpace(args.Content) == "" {
+			return writeFileResult{}, ErrInvalidArgs
 		}
-		if r.tools.svc == nil {
-			return app.UserFileResult{}, app.ErrNotImplemented
+		arts := ctx.Artifacts()
+		if arts == nil {
+			return writeFileResult{}, app.ErrNotImplemented
 		}
-		sessionID := ""
-		if s := ctx.Session(); s != nil {
-			sessionID = s.ID()
+		if !args.Overwrite {
+			if _, err := arts.Load(ctx, name); err == nil {
+				return writeFileResult{}, fmt.Errorf("ark/agent: 生成物已存在，未覆盖：%s", name)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return writeFileResult{}, err
+			}
 		}
-		return r.tools.svc.WriteUserFile(ctx, sessionID, args.Path, strings.NewReader(args.Content), args.Overwrite)
+		resp, err := arts.Save(ctx, name, genai.NewPartFromText(args.Content))
+		if err != nil {
+			return writeFileResult{}, err
+		}
+		if resp == nil {
+			return writeFileResult{}, errors.New("ark/agent: 保存生成物未返回版本")
+		}
+		return writeFileResult{Path: name, Version: resp.Version, Size: int64(len(args.Content))}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -286,7 +320,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 
 	copyFile, err := functiontool.New(functiontool.Config{
 		Name:        "copy_file",
-		Description: "在当前会话目录内复制已有真实文件。源和目标都必须来自用户原话，默认不覆盖。",
+		Description: "在当前会话目录内复制已有真实文件。源路径必须来自用户原话；目标未给时按源文件名生成不冲突名称；默认不覆盖。",
 	}, func(ctx agent.Context, args copyFileArgs) (app.UserFileResult, error) {
 		if strings.TrimSpace(args.SourcePath) == "" || strings.TrimSpace(args.TargetPath) == "" {
 			return app.UserFileResult{}, ErrInvalidArgs

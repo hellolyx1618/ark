@@ -288,8 +288,11 @@ var stepIcons = map[string]*ui.SVG{
 }
 
 var replyIcons = map[string]*ui.SVG{
-	"copy":  ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="#000" stroke-width="1.3"/><path d="M10.5 3.5h-7a1 1 0 0 0-1 1v7" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
-	"model": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 1.8 9.7 6.3 14.2 8l-4.5 1.7L8 14.2 6.3 9.7 1.8 8l4.5-1.7z" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/></svg>`)),
+	"copy": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="#000" stroke-width="1.3"/><path d="M10.5 3.5h-7a1 1 0 0 0-1 1v7" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
+}
+
+var evidenceIcons = map[string]*ui.SVG{
+	"photo": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="2.2" y="3" width="11.6" height="10" rx="2" fill="none" stroke="#000" stroke-width="1.2"/><circle cx="6" cy="6.4" r="1.1" fill="none" stroke="#000" stroke-width="1.1"/><path d="m3.2 11.4 3-3 2.2 2.2 2-1.8 2.4 2.6" fill="none" stroke="#000" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
 }
 
 // New 创建外壳的状态，并装入示例会话。svc 是应用服务，可以为 nil。
@@ -877,7 +880,6 @@ func replyFooter(sh *Shell, m Msg) {
 			})
 			ui.Text(func() string { return "共消耗 " + formatTokenCount(m.Usage.Get().Total) + " tokens" }).
 				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			ui.Icon(replyIcons["model"]).Label("模型图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 			ui.Text(func() string {
 				if model := m.Usage.Get().Model; model != "" {
 					return model
@@ -920,8 +922,8 @@ func stepPanel(sh *Shell, m Msg) {
 	ui.Show(func() bool { return len(m.Steps.Get()) > 0 || m.Complete.Get() }, func() {
 		open := ui.NewSignal(false)
 		co := ui.CollapsibleBase(open)
-		co.Trigger.Label("执行过程").Style(s.Direction(s.Horizontal), s.Gap(4), s.Align(s.Center), s.Padding(0),
-			s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+		co.Trigger.Label("执行过程").Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0)),
+			s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
 			ui.Text(func() string { return processTitle(m) }).Label("完成状态文案").
 				Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 			ui.Icon(func() *ui.SVG {
@@ -932,7 +934,7 @@ func stepPanel(sh *Shell, m Msg) {
 			}).Label("展开图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		})
 		co.Panel(func(panel ui.Element) {
-			panel.Style(s.Gap(6), s.Padding(s.Pad(2, 0, 2, 0)))
+			panel.Style(s.Gap(8), s.Padding(s.Pad(4, 0, 2, 0)), s.Margin(s.Pad(4, 0, 0, 0)))
 			ui.For(m.Steps, func(step app.AgentStep) string { return step.ID }, func(step app.AgentStep) {
 				stepRow(sh, m, step)
 			})
@@ -1030,12 +1032,15 @@ func stepRow(sh *Shell, m Msg, step app.AgentStep) {
 	if step.Status == "error" {
 		color = s.Palette.Danger
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
-		if step.Status == "running" {
-			ui.Spinner().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("步骤进行中")
-		} else {
-			ui.Icon(icon).Label(iconLabel).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
-		}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Start), s.Padding(s.Pad(2, 0, 2, 0))).Children(func() {
+		ui.Row().Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Radius(7), s.Background(s.Palette.SurfaceHover),
+			s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			if step.Status == "running" {
+				ui.Spinner().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("步骤进行中")
+			} else {
+				ui.Icon(icon).Label(iconLabel).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
+			}
+		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.MinHeight(18)).Children(func() {
 				ui.Text(step.Title).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true)).Label("步骤名称")
@@ -1067,8 +1072,9 @@ func stepEvidenceCards(sh *Shell, m Msg, stepID string) {
 		if len(items) == 0 {
 			return
 		}
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Margin(s.Pad(2, 0, 0))).Children(func() {
-			ui.Text("依据 · "+itoa(len(items))+" 条记忆").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Margin(s.Pad(6, 0, 0, 0)),
+			s.BorderWidth(0, 0, 0, 2), s.BorderColor(s.Palette.Border), s.Padding(s.Pad(0, 0, 0, 9))).
+			Label("步骤记忆卡片").Children(func() {
 			for _, item := range items {
 				e := item
 				evidenceCard(sh, e)
@@ -1078,22 +1084,26 @@ func stepEvidenceCards(sh *Shell, m Msg, stepID string) {
 }
 
 func evidenceCard(sh *Shell, e app.AgentEvidence) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(8), s.Radius(10),
-		s.Background(s.Palette.Surface), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(s.Pad(7, 9, 7, 9)), s.Radius(9),
+		s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Align(s.Center)).Children(func() {
 		ui.Dynamic(func() {
 			// 缩略图异步解码完成后版本递增，这里让证据卡片换成真实照片。
 			sh.ThumbVersion.Get()
 			ui.Image(memoryThumb(sh, memoryItem{ID: e.ID, OriginPath: e.Path})).Fit(ui.Cover).
 				Label("证据缩略图").Key("evidence-thumb-"+strconv.FormatInt(e.ID, 10)).
-				Style(s.Width(64), s.Height(64), s.Radius(6), s.NoShrink(true))
+				Style(s.Width(56), s.Height(56), s.Radius(7), s.NoShrink(true))
 		})
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+			ui.Icon(evidenceIcons["photo"]).Label("记忆图标").
+				Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 			ui.Text(func() string {
 				if strings.TrimSpace(e.Caption) != "" {
 					return e.Caption
 				}
 				return "照片 " + strconv.FormatInt(e.ID, 10)
-			}).Style(s.FontSize(13), s.LineHeight(1.4))
+			}).Style(s.FontSize(13), s.LineHeight(1.4), s.Grow(1), s.MinWidth(0), s.MaxLines(2)).
+				Label("证据描述").TooltipTruncated()
 		})
 	})
 }

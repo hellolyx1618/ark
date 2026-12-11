@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -115,22 +116,25 @@ func TestChatSearchesRealMemories(t *testing.T) {
 	if !tt.HasText("海边日落，两人并肩坐在礁石上") {
 		t.Error("检索到的记忆没有显示到界面上")
 	}
-	if tt.HasText("依据 · 2 条记忆") {
-		t.Error("依据不应再显示在正文之后")
+	if _, ok := tt.Find("步骤记忆卡片"); ok {
+		t.Error("记忆卡片不应显示在正文之后")
 	}
 	if err := tt.Click("执行过程"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("依据 · 2 条记忆") {
-		t.Error("展开检索步骤后没有显示依据条数")
+	if _, ok := tt.Find("步骤记忆卡片"); !ok {
+		t.Error("展开检索步骤后没有显示记忆卡片")
+	}
+	if _, ok := tt.Find("证据缩略图"); !ok {
+		t.Error("展开检索步骤后没有显示证据缩略图")
 	}
 	checkClean(t, tt)
 }
 
 func TestChatShowsEvidenceThumbnails(t *testing.T) {
 	photoPath := writeJPEG(t)
-	const caption = "婚礼现场，她穿着红色长裙"
+	const caption = "一对新人站在中式庭院的石阶上，女子身着红色长裙，红色绸带在风中飘扬，男子站在她身后微笑。背景是传统中式建筑群，有飞檐、石雕和香炉，天空阴沉。这是一张婚纱照。照片记录了这对新人在庭院里的婚纱时刻，周围有石阶、红灯笼和传统建筑，画面温暖而清晰，细节非常丰富。"
 	sh, tt := searchShellWithPaths(t, &sidecartest.Fake{Caption: "unused"}, []string{photoPath}, caption)
 	tt.Frame()
 	reply := ask(t, sh, tt, "婚礼那天的照片")
@@ -166,26 +170,34 @@ func TestChatShowsEvidenceThumbnails(t *testing.T) {
 	if d := trigger.X - avatar.X; d > 1 || d < -1 {
 		t.Errorf("完成状态行应与头像左对齐：avatarX=%.1f triggerX=%.1f", avatar.X, trigger.X)
 	}
-	if tt.HasText("依据 · 1 条记忆") {
-		t.Error("依据应默认收在检索步骤内，不显示在正文之后")
+	if _, ok := tt.Find("步骤记忆卡片"); ok {
+		t.Error("记忆卡片应默认收在检索步骤内，不显示在正文之后")
 	}
 	if err := tt.Click("执行过程"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	waitUntil(t, tt, func() bool { return sh.photoThumbs[photoPath] != nil })
-	count, okCount := tt.Find("依据 · 1 条记忆")
-	if !okCount {
-		t.Fatal("展开检索步骤后没有显示依据条数")
+	cards, okCards := tt.Find("步骤记忆卡片")
+	if !okCards {
+		t.Fatal("展开检索步骤后没有显示记忆卡片")
 	}
-	if count.Y <= trigger.Y {
-		t.Errorf("依据应在完成状态行下方展开：triggerY=%.1f countY=%.1f", trigger.Y, count.Y)
+	if cards.Y <= trigger.Y {
+		t.Errorf("记忆卡片应在完成状态行下方展开：triggerY=%.1f cardsY=%.1f", trigger.Y, cards.Y)
 	}
 	if _, ok := tt.Find("证据缩略图"); !ok {
 		t.Error("证据卡片没有显示缩略图")
 	}
 	if !tt.HasText(caption) {
 		t.Error("证据卡片没有显示照片文字描述")
+	}
+	beforeTip := strings.Count(strings.Join(tt.Texts(), "\n"), caption)
+	if err := tt.Hover("证据描述"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	if after := strings.Count(strings.Join(tt.Texts(), "\n"), caption); after <= beforeTip {
+		t.Errorf("截断的照片描述应在悬浮后显示全文：悬浮前 %d 次，悬浮后 %d 次", beforeTip, after)
 	}
 	checkClean(t, tt)
 }

@@ -362,8 +362,8 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 	if result.Y <= params.Y {
 		t.Errorf("结果摘要应在参数下一行：paramsY=%.1f resultY=%.1f", params.Y, result.Y)
 	}
-	if !tt.HasText("依据 · 1 条记忆") || !tt.HasText("海边") {
-		t.Error("展开后没有在对应步骤内显示依据")
+	if _, ok := tt.Find("步骤记忆卡片"); !ok || !tt.HasText("海边") {
+		t.Error("展开后没有在对应步骤内显示记忆卡片")
 	}
 	if err := tt.Click("步骤名称"); err != nil {
 		t.Fatal(err)

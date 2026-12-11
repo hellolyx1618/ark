@@ -19,6 +19,8 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/genai"
+
+	"ark/internal/idutil"
 )
 
 // MaxArtifactSize 是单个生成物的软上限。
@@ -42,9 +44,10 @@ type ArtifactMeta struct {
 }
 
 type artifactRow struct {
+	ID             string
+	SessionID      string
 	AppName        string
 	UserID         string
-	SessionID      string
 	FileName       string
 	Version        int64
 	StoragePath    string
@@ -56,7 +59,7 @@ type artifactRow struct {
 	CreateTime     time.Time
 }
 
-const artifactColumns = `app_name, user_id, session_id, file_name, version,
+const artifactColumns = `id, session_id, app_name, user_id, file_name, version,
   storage_path, kind, mime_type, size, sha256, custom_metadata, create_time`
 
 // Save 把 Part 写入当前会话目录里的真实文件，并只保留最新版本索引。
@@ -257,12 +260,16 @@ func (s *Store) saveArtifactRecord(ctx context.Context, req *artifact.SaveReques
 		return 0, err
 	}
 	created := time.Now().UTC()
+	id, err := idutil.NewUUIDv7()
+	if err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO agent_artifacts
-		  (app_name, user_id, session_id, file_name, version, storage_path, kind,
+		  (id, session_id, app_name, user_id, file_name, version, storage_path, kind,
 		   mime_type, size, sha256, custom_metadata, create_time)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		req.AppName, req.UserID, req.SessionID, req.FileName, version, storagePath,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, req.SessionID, req.AppName, req.UserID, req.FileName, version, storagePath,
 		kind, mimeType, size, sum, custom, created,
 	); err != nil {
 		return 0, err
@@ -624,7 +631,7 @@ type sqlScanner interface {
 func scanArtifactRow(scanner sqlScanner) (artifactRow, error) {
 	var row artifactRow
 	err := scanner.Scan(
-		&row.AppName, &row.UserID, &row.SessionID, &row.FileName, &row.Version,
+		&row.ID, &row.SessionID, &row.AppName, &row.UserID, &row.FileName, &row.Version,
 		&row.StoragePath, &row.Kind, &row.MimeType, &row.Size, &row.SHA256,
 		&row.CustomMetadata, &row.CreateTime,
 	)

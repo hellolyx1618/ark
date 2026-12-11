@@ -178,23 +178,21 @@ CREATE TABLE IF NOT EXISTS agent_workspaces (
   created_at TIMESTAMP NOT NULL
 );
 CREATE TABLE IF NOT EXISTS agent_artifacts (
-  app_name        TEXT NOT NULL,
-  user_id         TEXT NOT NULL,
+  id              TEXT PRIMARY KEY,        -- UUIDv7
   session_id      TEXT NOT NULL,
+  app_name        TEXT NOT NULL,           -- ADK 固定值：ark
+  user_id         TEXT NOT NULL,           -- ADK 固定值：local
   file_name       TEXT NOT NULL,
   version         INTEGER NOT NULL,
-  storage_path    TEXT NOT NULL,   -- 相对工作区根目录；会话文件通常等于 file_name
-  kind            TEXT NOT NULL,   -- text | blob
+  storage_path    TEXT NOT NULL,           -- 相对工作区根目录；会话文件通常等于 file_name
+  kind            TEXT NOT NULL,           -- text | blob
   mime_type       TEXT NOT NULL,
   size            INTEGER NOT NULL,
   sha256          TEXT NOT NULL DEFAULT '',
   custom_metadata TEXT NOT NULL DEFAULT '{}',
   create_time     TIMESTAMP NOT NULL,
-  PRIMARY KEY (app_name, user_id, session_id, file_name, version)
+  UNIQUE (session_id, file_name)
 );
-DROP INDEX IF EXISTS idx_agent_artifacts_lookup;
-CREATE INDEX IF NOT EXISTS idx_agent_artifacts_lookup
-  ON agent_artifacts(session_id, file_name, version DESC);
 
 -- 设置与密钥（仅存本机）
 CREATE TABLE IF NOT EXISTS settings (

@@ -140,7 +140,7 @@ var presenters = map[string]presenter{
 	"cancel_import_task": {title: "取消导入任务", args: summarizeTaskArgs, result: summarizeTaskResult},
 	"retry_import_task":  {title: "重试导入任务", args: summarizeTaskArgs, result: summarizeTaskResult},
 	"load_artifacts":     {title: "读取生成物", args: summarizeArgs, result: summarizeResult},
-	"write_file":         {title: "写文件", args: summarizeArgs, result: summarizeResult},
+	"write_file":         {title: "写文件", args: summarizeArtifactArgs, result: summarizeArtifactResult},
 	"copy_file":          {title: "复制文件", args: summarizeArgs, result: summarizeResult},
 }
 
@@ -172,6 +172,29 @@ func summarizeMemoryResult(response any) string {
 	}
 	if items, ok := resultItems(response); ok {
 		return "返回 " + strconv.Itoa(len(items)) + " 条记忆"
+	}
+	return summarizeResult(response)
+}
+
+func summarizeArtifactArgs(args map[string]any) string {
+	if name := stringField(args, "path", "file_name", "filename"); name != "" {
+		return "“" + briefText(name, 24) + "”"
+	}
+	return summarizeArgs(args)
+}
+
+func summarizeArtifactResult(response any) string {
+	if errText := errorText(response); errText != "" {
+		return "错误：" + errText
+	}
+	if m, ok := response.(map[string]any); ok {
+		name := stringField(m, "path", "file_name", "filename")
+		if name != "" {
+			if raw, exists := m["version"]; exists && raw != nil {
+				return "已保存 " + briefText(name, 24) + "（v" + shortValue(raw) + "）"
+			}
+			return "已保存 " + briefText(name, 24)
+		}
 	}
 	return summarizeResult(response)
 }
