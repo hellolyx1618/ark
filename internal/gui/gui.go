@@ -19,6 +19,7 @@ import (
 
 	"ark/internal/agent"
 	"ark/internal/app"
+	"ark/internal/idutil"
 	"ark/internal/llm"
 )
 
@@ -75,17 +76,22 @@ var (
 
 // Msg 是对话中的一条消息。AI 的回复由 Text 逐步追加而成。
 type Msg struct {
-	ID          int
-	User        bool
-	Text        *ui.Signal[string]
-	Found       *ui.Signal[bool] // 检索完成，可以显示检索过程
-	Done        *ui.Signal[bool] // 回复不再变化：完整生成，或被用户停止
-	Complete    *ui.Signal[bool] // 完整生成，可以显示检索过程与依据
-	Open        *ui.Signal[bool] // 检索过程是否展开
-	Tools       []string
-	EvidenceSig *ui.Signal[int] // 依据的条数；检索完成后才写入
-	Real        bool            // true 表示真实检索的结果，不是模拟回答
+	ID            string
+	User          bool
+	Text          *ui.Signal[string]
+	Found         *ui.Signal[bool] // 检索完成，可以显示检索过程
+	Done          *ui.Signal[bool] // 回复不再变化：完整生成，或被用户停止
+	Complete      *ui.Signal[bool] // 完整生成，可以显示检索过程与依据
+	Open          *ui.Signal[bool] // 检索过程是否展开
+	Tools         []string
+	EvidenceSig   *ui.Signal[int]                 // 依据的条数；检索完成后才写入
+	EvidenceItems *ui.Signal[[]app.AgentEvidence] // 依据详情：缩略图路径与照片描述
+	Real          bool                            // true 表示真实检索的结果，不是模拟回答
+	StartedAt     time.Time                       // 本轮回复开始时间，用于计算用时
+	Elapsed       *ui.Signal[time.Duration]       // 回复完成的实际用时
 }
+
+func sameEvidence(a, b []app.AgentEvidence) bool { return slices.Equal(a, b) }
 
 // Conv 是一次会话。ID 是 ADK session.Service 生成的 UUID 字符串，草稿会话为空串。
 type Conv struct {
@@ -107,7 +113,6 @@ type Shell struct {
 	Draft          *ui.Signal[string]
 	Streaming      *ui.Signal[bool]
 	md             markdown.Options
-	nextID         int
 
 	Svc    *app.Service  // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
 	Runner *agent.Runner // 对话运行器；为 nil 时对话页走示例模拟
@@ -152,7 +157,8 @@ type Shell struct {
 	ImportShowAll      *ui.Signal[bool]
 	SelectedPaths      *ui.Signal[[]string]
 	ImportError        *ui.Signal[string]
-	PickPhotos         func() ([]string, error) // 弹出文件夹选择框；测试里替换成直接返回路径的函数
+	PickPhotos         func() ([]string, error) // 弹出照片文件多选框；测试里替换成直接返回路径的函数
+	PickFolders        func() ([]string, error) // 弹出文件夹多选框；测试里替换成直接返回路径的函数
 
 	// 以下字段只在主线程读写，不需要信号。
 	importSubscribed bool                  // 已经订阅 Service 的任务事件
@@ -200,8 +206,8 @@ func New(svc *app.Service) *Shell {
 			}
 		}
 	}
-	convConvs, convNextID := sampleConversations()
-	convState := conversationState{convs: convConvs, active: convConvs[0].ID, nextID: convNextID}
+	convConvs := sampleConversations()
+	convState := conversationState{convs: convConvs, active: convConvs[0].ID}
 	if svc != nil {
 		convState = loadConversationState(svc)
 	}
@@ -219,7 +225,6 @@ func New(svc *app.Service) *Shell {
 		Draft:            ui.NewSignal(""),
 		Streaming:        ui.NewSignal(false),
 		md:               markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
-		nextID:           convState.nextID,
 		Svc:              svc,
 		LLMProvider:      ui.NewSignal(provider),
 		LLMAPIKey:        ui.NewSignal(apiKey),
@@ -252,7 +257,8 @@ func New(svc *app.Service) *Shell {
 		ImportShowAll:    ui.NewSignal(false),
 		SelectedPaths:    ui.NewSignalFunc([]string(nil), nil),
 		ImportError:      ui.NewSignal(""),
-		PickPhotos:       pickFolders,
+		PickPhotos:       pickPhotos,
+		PickFolders:      pickFolders,
 	}
 	sh.VisibleImportTasks = ui.NewMemoFunc(func() []app.ImportTask {
 		tab := sh.ImportTab.Get()
@@ -284,16 +290,13 @@ func New(svc *app.Service) *Shell {
 	return sh
 }
 
-func sampleConversations() ([]Conv, int) {
-	nextID := 0
+func sampleConversations() []Conv {
 	conv := func(id, title, group string, questions []string) Conv {
 		var msgs []Msg
-		for _, q := range questions {
+		for i, q := range questions {
 			a := answerFor(q)
-			msgs = append(msgs, Msg{ID: nextID, User: true, Text: ui.NewSignal(q)})
-			nextID++
-			msgs = append(msgs, Msg{ID: nextID, Text: ui.NewSignal(a.Text), Found: ui.NewSignal(true), Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Open: ui.NewSignal(false), Tools: a.Tools, EvidenceSig: ui.NewSignal(a.Evidence)})
-			nextID++
+			msgs = append(msgs, Msg{ID: id + "-user-" + strconv.Itoa(i), User: true, Text: ui.NewSignal(q)})
+			msgs = append(msgs, Msg{ID: id + "-assistant-" + strconv.Itoa(i), Text: ui.NewSignal(a.Text), Found: ui.NewSignal(true), Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Open: ui.NewSignal(false), Tools: a.Tools, EvidenceSig: ui.NewSignal(a.Evidence), EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence), Elapsed: ui.NewSignal(time.Duration(0))})
 		}
 		return Conv{ID: id, Title: title, Group: group, Msgs: ui.NewSignalFunc(msgs, nil)}
 	}
@@ -303,7 +306,7 @@ func sampleConversations() ([]Conv, int) {
 		conv("demo-3", "今年的计划", "最近", []string{"今年的计划完成得怎么样？"}),
 		conv("demo-4", "五一去哪儿", "旧一些", []string{"五一去哪儿玩了？"}),
 		conv("demo-5", "旧电脑里的照片", "旧一些", []string{"旧电脑里的照片是什么时候的？"}),
-	}, nextID
+	}
 }
 
 type answer struct {
@@ -644,7 +647,7 @@ func thread(sh *Shell) {
 		return
 	}
 	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Gap(20)).Children(func() {
-		ui.For(c.Msgs, func(m Msg) int { return m.ID }, func(m Msg) {
+		ui.For(c.Msgs, func(m Msg) string { return m.ID }, func(m Msg) {
 			if m.User {
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
 					ui.Text(m.Text).Style(s.FontSize(16), s.LineHeight(1.5), s.MaxWidth(s.Percent(78)), s.Padding(s.Pad(8, 12)),
@@ -660,9 +663,16 @@ func thread(sh *Shell) {
 func aiMessage(sh *Shell, m Msg) {
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text("A").Style(s.Width(18), s.Height(18), s.TextAlign(s.Center), s.LineHeight(18.0/11.0), s.FontSize(11), s.FontWeight(s.Bold),
-				s.Radius(5), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
-			ui.Text("Ark").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			ui.Text("A").Style(s.Width(24), s.Height(24), s.TextAlign(s.Center), s.LineHeight(24.0/12.0), s.FontSize(12), s.FontWeight(s.Bold),
+				s.Radius(7), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).Label("Ark 头像")
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Text("Ark").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).Label("回复作者 Ark")
+				ui.Show(func() bool { return m.Real && m.Complete.Get() && m.Elapsed.Get() > 0 }, func() {
+					ui.Text(func() string { return "已完成 " + formatElapsed(m.Elapsed.Get()) }).
+						Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).
+						Label("已完成用时")
+				})
+			})
 		})
 		ui.Show(func() bool { return m.Found.Get() }, func() {
 			markdown.Stream(m.Text, m.Done, &sh.md).Style(s.FontSize(16))
@@ -670,12 +680,25 @@ func aiMessage(sh *Shell, m Msg) {
 			ui.Text("正在查找相关记忆……").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
 		})
 		ui.Show(m.Complete, func() {
-			ui.Collapsible("查了 "+itoa(len(m.Tools))+" 次："+strings.Join(m.Tools, "、"), m.Open, func() {
+			toolLabel := "查了 " + itoa(len(m.Tools)) + " 次：" + strings.Join(m.Tools, "、")
+			co := ui.CollapsibleBase(m.Open)
+			co.Trigger.Label(toolLabel).Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(0),
+				s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+				ui.Text(toolLabel).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string {
+					if m.Open.Get() {
+						return "⌄"
+					}
+					return "›"
+				}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			})
+			co.Panel(func(panel ui.Element) {
+				panel.Style(s.Gap(4), s.Padding(s.Pad(2, 0, 2, 0)))
 				for range m.Tools {
 					ui.Text(func() string { return "按相关度检索记忆，返回 " + itoa(m.EvidenceSig.Get()) + " 条" }).
-						Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(2, 0, 2, 18)))
+						Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				}
-			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			})
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Margin(s.Pad(4, 0, 0))).Children(func() {
 				ui.Text(func() string { return "依据 · " + itoa(m.EvidenceSig.Get()) + " 条记忆" }).
 					Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
@@ -684,9 +707,38 @@ func aiMessage(sh *Shell, m Msg) {
 					ui.Link("查看全部", "").OnClick(func() { sh.Page.Set("memories") }).Style(s.FontSize(12))
 				})
 			})
-			ui.Show(func() bool { return !m.Real }, func() {
+			ui.Show(func() bool { return len(m.EvidenceItems.Get()) > 0 }, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.For(m.EvidenceItems, func(e app.AgentEvidence) string {
+						if e.ID != 0 {
+							return strconv.FormatInt(e.ID, 10)
+						}
+						return e.Path
+					}, func(e app.AgentEvidence) {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(8), s.Radius(10),
+							s.Background(s.Palette.Surface), s.Align(s.Center)).Children(func() {
+							ui.Dynamic(func() {
+								// 缩略图异步解码完成后版本递增，这里让证据卡片换成真实照片。
+								sh.ThumbVersion.Get()
+								ui.Image(memoryThumb(sh, memoryItem{ID: e.ID, OriginPath: e.Path})).Fit(ui.Cover).
+									Label("证据缩略图").Key("evidence-thumb-"+strconv.FormatInt(e.ID, 10)).
+									Style(s.Width(64), s.Height(64), s.Radius(6), s.NoShrink(true))
+							})
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+								ui.Text(func() string {
+									if strings.TrimSpace(e.Caption) != "" {
+										return e.Caption
+									}
+									return "照片 " + strconv.FormatInt(e.ID, 10)
+								}).Style(s.FontSize(13), s.LineHeight(1.4))
+							})
+						})
+					})
+				})
+			})
+			ui.Show(func() bool { return !m.Real && len(m.EvidenceItems.Get()) == 0 }, func() {
 				ui.Row().Style(s.Gap(6)).Children(func() {
-					// 最多 8 个位置；每个位置自己跟着依据条数显示或隐藏。
+					// 示例回答没有真实依据时仍保留占位缩略图。
 					for i := 0; i < 8; i++ {
 						i := i
 						ui.Show(func() bool { return i < m.EvidenceSig.Get() }, func() {
@@ -700,6 +752,35 @@ func aiMessage(sh *Shell, m Msg) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// newMsgID 为新消息分配稳定的界面主键；落库后的历史消息使用事件 UUID。
+func newMsgID() string {
+	id, err := idutil.NewUUIDv7()
+	if err != nil {
+		return "tmp-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return id
+}
+
+// formatElapsed 把回复用时写成 WorkBuddy 那种简短的秒数。
+func formatElapsed(d time.Duration) string {
+	if d < time.Second {
+		return "<1s"
+	}
+	secs := int(d.Seconds())
+	if secs < 60 {
+		return strconv.Itoa(secs) + "s"
+	}
+	return strconv.Itoa(secs/60) + "m" + strconv.Itoa(secs%60) + "s"
+}
+
+// finishAnswer 在回复完成时记下实际用时；停止生成的消息不写，避免出现“已完成”。
+func finishAnswer(m Msg) {
+	if m.StartedAt.IsZero() || m.Elapsed == nil || m.Elapsed.Peek() > 0 {
+		return
+	}
+	m.Elapsed.Set(time.Since(m.StartedAt))
+}
 
 // ---------- 输入区 ----------
 
@@ -758,12 +839,12 @@ func (sh *Shell) Send(feed *ui.Element) {
 	if conv.Title == "新对话" && !deferTitle {
 		sh.renameConversation(conv.ID, q)
 	}
-	ask := Msg{ID: sh.nextID, User: true, Text: ui.NewSignal(q)}
-	sh.nextID++
+	ask := Msg{ID: newMsgID(), User: true, Text: ui.NewSignal(q)}
 	// 检索次数与依据条数在创建时就是已知的，只是等回答完成（Done）后才显示。
 	reply := Msg{
-		ID: sh.nextID, Text: ui.NewSignal(""), Found: ui.NewSignal(false), Done: ui.NewSignal(false),
+		ID: newMsgID(), Text: ui.NewSignal(""), Found: ui.NewSignal(false), Done: ui.NewSignal(false),
 		Complete: ui.NewSignal(false), Open: ui.NewSignal(false), Real: real,
+		StartedAt: time.Now(), Elapsed: ui.NewSignal(time.Duration(0)),
 	}
 	evidence := 0
 	if real {
@@ -772,7 +853,7 @@ func (sh *Shell) Send(feed *ui.Element) {
 		reply.Tools, evidence = a.Tools, a.Evidence
 	}
 	reply.EvidenceSig = ui.NewSignal(evidence)
-	sh.nextID++
+	reply.EvidenceItems = ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence)
 	conv.Msgs.Update(func(ms []Msg) []Msg { return append(slices.Clone(ms), ask, reply) })
 	sh.Streaming.Set(true)
 	if real {
@@ -819,6 +900,7 @@ func (sh *Shell) answer(c *ui.Context, m Msg, a answer, feed *ui.Element) {
 		if i == len(runes) {
 			m.Done.Set(true)
 			m.Complete.Set(true)
+			finishAnswer(m)
 			sh.Streaming.Set(false)
 			return
 		}

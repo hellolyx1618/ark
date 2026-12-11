@@ -32,6 +32,22 @@ func checkClean(t *testing.T, tt *ui.Tester) {
 	}
 }
 
+func TestFormatElapsed(t *testing.T) {
+	cases := []struct {
+		in   time.Duration
+		want string
+	}{
+		{500 * time.Millisecond, "<1s"},
+		{5 * time.Second, "5s"},
+		{65 * time.Second, "1m5s"},
+	}
+	for _, tc := range cases {
+		if got := formatElapsed(tc.in); got != tc.want {
+			t.Errorf("formatElapsed(%v) = %q，期望 %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 // TestComposerSize 保证对话输入框比旧版更宽、更高，发送按钮也足够大。
 func TestComposerSize(t *testing.T) {
 	sh := New(nil)

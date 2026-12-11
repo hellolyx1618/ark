@@ -38,9 +38,15 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 				}
 				m.Found.Set(true)
 				m.Text.Set(formatSearchAnswer(items, err))
-				m.EvidenceSig.Set(len(items))
+				evidence := evidenceFromItems(items)
+				m.EvidenceItems.Set(evidence)
+				m.EvidenceSig.Set(len(evidence))
+				for _, hit := range evidence {
+					sh.loadThumb(hit.Path)
+				}
 				m.Done.Set(true)
 				m.Complete.Set(true)
+				finishAnswer(m)
 				sh.Streaming.Set(false)
 				if feed != nil {
 					feed.ScrollTo(0, 1e6)
@@ -62,8 +68,19 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 					m.Found.Set(true)
 					m.Done.Set(true)
 					m.Complete.Set(true)
+					finishAnswer(m)
 					sh.searchCancel = nil
 					sh.Streaming.Set(false)
+				case len(p.Evidence) > 0:
+					if m.Done.Peek() {
+						return
+					}
+					items := mergeEvidence(m.EvidenceItems.Peek(), p.Evidence)
+					m.EvidenceItems.Set(items)
+					m.EvidenceSig.Set(len(items))
+					for _, hit := range p.Evidence {
+						sh.loadThumb(hit.Path)
+					}
 				case p.Delta != "":
 					m.Found.Set(true)
 					m.Text.Update(func(s string) string { return s + p.Delta })
@@ -91,6 +108,7 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 					m.Found.Set(true)
 					m.Done.Set(true)
 					m.Complete.Set(true)
+					finishAnswer(m)
 					sh.searchCancel = nil
 					sh.Streaming.Set(false)
 				})
@@ -123,6 +141,7 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 			m.Found.Set(true)
 			m.Done.Set(true)
 			m.Complete.Set(true)
+			finishAnswer(m)
 			sh.Streaming.Set(false)
 			if feed != nil {
 				feed.ScrollTo(0, 1e6)
@@ -163,4 +182,34 @@ func formatSearchAnswer(items []store.Item, err error) string {
 	}
 	b.WriteString("\n对话模型还没有接入，以上是按语义检索到的原始记忆。")
 	return b.String()
+}
+
+type guiEvidenceKey struct {
+	id   int64
+	path string
+}
+
+func evidenceFromItems(items []store.Item) []app.AgentEvidence {
+	out := make([]app.AgentEvidence, 0, len(items))
+	for _, item := range items {
+		out = append(out, app.AgentEvidence{ID: item.ID, Caption: item.Caption, Path: item.OriginPath})
+	}
+	return out
+}
+
+func mergeEvidence(current, incoming []app.AgentEvidence) []app.AgentEvidence {
+	out := append([]app.AgentEvidence(nil), current...)
+	seen := make(map[guiEvidenceKey]bool, len(out)+len(incoming))
+	for _, hit := range out {
+		seen[guiEvidenceKey{id: hit.ID, path: hit.Path}] = true
+	}
+	for _, hit := range incoming {
+		key := guiEvidenceKey{id: hit.ID, path: hit.Path}
+		if seen[key] || (hit.ID == 0 && hit.Path == "" && hit.Caption == "") {
+			continue
+		}
+		seen[key] = true
+		out = append(out, hit)
+	}
+	return out
 }

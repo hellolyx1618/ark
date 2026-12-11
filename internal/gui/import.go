@@ -34,6 +34,20 @@ func sameImportItems(a, b []app.ImportTaskItem) bool {
 	})
 }
 
+// pickPhotos 弹出系统照片选择框；取消时返回空切片。
+func pickPhotos() ([]string, error) {
+	return mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title:       "选择照片",
+		Message:     "选择要导入的照片（可多选）",
+		ButtonLabel: "选择",
+		Filters: []mygo.FileFilter{{
+			Name:       "照片",
+			Extensions: []string{"jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp", "tif", "tiff"},
+		}},
+		Multiple: true,
+	})
+}
+
 // pickFolders 弹出系统文件夹选择框；取消时返回空切片。
 func pickFolders() ([]string, error) {
 	return mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -43,6 +57,14 @@ func pickFolders() ([]string, error) {
 		Multiple:    true,
 		Directory:   true,
 	})
+}
+
+func selectedPathIcon(path string) string {
+	info, err := os.Stat(path)
+	if err == nil && info.IsDir() {
+		return "📁"
+	}
+	return "🖼️"
 }
 
 var (
@@ -80,17 +102,20 @@ func newTaskSection(sh *Shell) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 14)), s.Radius(10), s.Background(s.Palette.Surface), s.Gap(8)).Children(func() {
 		ui.Text("新建导入任务").Style(s.FontWeight(s.Semibold))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Button("＋ 选择文件夹").Key("pick-folders").Style(addBtn).
-				Disabled(func() bool { return sh.Svc == nil || sh.picking }).OnClick(sh.pickFolders)
-			ui.Text("可多选；任务串行执行，排队任务会在当前任务结束后自动开始。").
+			ui.MenuButton("＋ 选择", func(m *ui.Menu) {
+				m.Item("照片（可多选）").OnClick(sh.pickPhotos)
+				m.Item("文件夹（可多选）").OnClick(sh.pickFolders)
+			}).Key("pick-menu").Style(addBtn).
+				Disabled(func() bool { return sh.Svc == nil || sh.picking })
+			ui.Text("照片和文件夹可以一起加入同一任务；任务串行执行，排队任务会在当前任务结束后自动开始。").
 				Style(s.TextColor(s.Palette.TextMuted), s.LineHeight(1.5))
 		})
 		ui.Show(func() bool { return len(sh.SelectedPaths.Get()) == 0 }, func() {
-			ui.Text("还没有选择文件夹。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text("还没有选择照片或文件夹。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}, func() {
 			ui.For(sh.SelectedPaths, func(path string) string { return path }, func(path string) {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(7, 9)), s.Radius(8), s.Background(s.Palette.Background), s.Gap(7)).Children(func() {
-					ui.Text("📁")
+					ui.Text(selectedPathIcon(path))
 					ui.Text(filepath.Base(path)).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 					ui.Text(shortPath(path)).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					ui.Button("移除").Key("remove-picked-" + path).Style(subtleBtn).OnClick(func() {
@@ -142,7 +167,7 @@ func taskLayout(sh *Shell) {
 			}, func() {
 				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
 					ui.Text("还没有导入任务").Style(s.FontSize(16), s.FontWeight(s.Medium))
-					ui.Text("选择文件夹并创建任务后，进度和失败原因会显示在这里。").
+					ui.Text("选择照片或文件夹并创建任务后，进度和失败原因会显示在这里。").
 						Style(s.TextColor(s.Palette.TextMuted))
 				})
 			})
@@ -604,22 +629,33 @@ func (sh *Shell) runImportAction(fn func(context.Context) error) {
 	}()
 }
 
+func (sh *Shell) pickPhotos() {
+	sh.pickPaths(sh.PickPhotos, "照片")
+}
+
 func (sh *Shell) pickFolders() {
-	if sh.Svc == nil || sh.picking {
+	sh.pickPaths(sh.PickFolders, "文件夹")
+}
+
+func (sh *Shell) pickPaths(pick func() ([]string, error), label string) {
+	if sh.Svc == nil || sh.picking || pick == nil {
 		return
 	}
 	sh.picking = true
 	c := ui.Current()
 	go func() {
-		paths, err := sh.PickPhotos()
+		paths, err := pick()
 		c.Post(func() {
 			sh.picking = false
 			switch {
 			case err != nil:
-				sh.ImportError.Set("没能打开文件夹选择框（" + err.Error() + "）")
+				sh.ImportError.Set("没能打开" + label + "选择框（" + err.Error() + "）")
 			case len(paths) > 0:
 				seen := map[string]bool{}
-				selected := []string{}
+				selected := slices.Clone(sh.SelectedPaths.Get())
+				for _, p := range selected {
+					seen[p] = true
+				}
 				for _, p := range paths {
 					if !seen[p] {
 						seen[p] = true

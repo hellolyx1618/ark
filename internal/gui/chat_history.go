@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -23,7 +24,6 @@ const collapsedConversationLimit = 6
 type conversationState struct {
 	convs  []Conv
 	active string
-	nextID int
 }
 
 // loadConversationState 从本机数据库恢复会话列表与消息；没有历史时建一个空会话。
@@ -32,11 +32,10 @@ func loadConversationState(svc *app.Service) conversationState {
 	stored, err := svc.ListConversations(ctx)
 	if err != nil || len(stored) == 0 {
 		blank := newLocalConversation(draftConvID, "新对话")
-		return conversationState{convs: []Conv{blank}, active: blank.ID, nextID: 1}
+		return conversationState{convs: []Conv{blank}, active: blank.ID}
 	}
 
 	convs := make([]Conv, 0, len(stored))
-	maxMsg := 0
 	for _, c := range stored {
 		msgs, err := svc.RecentMessages(ctx, c.ID, 200)
 		if err != nil {
@@ -48,21 +47,12 @@ func loadConversationState(svc *app.Service) conversationState {
 			Group: "最近",
 			Msgs:  ui.NewSignalFunc(messagesFromStore(msgs), nil),
 		})
-		for _, m := range msgs {
-			if int(m.ID) > maxMsg {
-				maxMsg = int(m.ID)
-			}
-		}
 	}
 	if len(convs) == 0 {
 		blank := newLocalConversation(draftConvID, "新对话")
-		return conversationState{convs: []Conv{blank}, active: blank.ID, nextID: 1}
+		return conversationState{convs: []Conv{blank}, active: blank.ID}
 	}
-	return conversationState{
-		convs:  convs,
-		active: convs[0].ID,
-		nextID: max(1, maxMsg+1),
-	}
+	return conversationState{convs: convs, active: convs[0].ID}
 }
 
 func newLocalConversation(id, title string) Conv {
@@ -227,25 +217,33 @@ func (sh *Shell) renameConversation(id, title string) {
 
 func messagesFromStore(msgs []store.Message) []Msg {
 	out := make([]Msg, 0, len(msgs))
+	var lastUserAt time.Time
 	for _, m := range msgs {
 		if m.Role == "user" {
-			out = append(out, Msg{ID: int(m.ID), User: true, Text: ui.NewSignal(m.Content)})
+			lastUserAt = m.CreatedAt
+			out = append(out, Msg{ID: m.ID, User: true, Text: ui.NewSignal(m.Content)})
 			continue
 		}
 		tools := []string{"对话"}
 		if m.ToolCalls != "" {
 			tools = []string{"语义检索"}
 		}
+		elapsed := time.Duration(0)
+		if !lastUserAt.IsZero() && m.CreatedAt.After(lastUserAt) {
+			elapsed = m.CreatedAt.Sub(lastUserAt)
+		}
 		out = append(out, Msg{
-			ID:          int(m.ID),
-			Text:        ui.NewSignal(m.Content),
-			Found:       ui.NewSignal(true),
-			Done:        ui.NewSignal(true),
-			Complete:    ui.NewSignal(true),
-			Open:        ui.NewSignal(false),
-			Tools:       tools,
-			EvidenceSig: ui.NewSignal(0),
-			Real:        true,
+			ID:            m.ID,
+			Text:          ui.NewSignal(m.Content),
+			Found:         ui.NewSignal(true),
+			Done:          ui.NewSignal(true),
+			Complete:      ui.NewSignal(true),
+			Open:          ui.NewSignal(false),
+			Tools:         tools,
+			EvidenceSig:   ui.NewSignal(0),
+			EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
+			Real:          true,
+			Elapsed:       ui.NewSignal(elapsed),
 		})
 	}
 	return out

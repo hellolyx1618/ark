@@ -87,6 +87,25 @@ func TestImportTaskToolsCreateGetList(t *testing.T) {
 	}
 }
 
+func TestImportTaskToolsCreateSinglePhoto(t *testing.T) {
+	tools, svc := importToolFixture(t, &sidecartest.Fake{Caption: "海边日落"})
+	ctx := context.Background()
+	photo := filepath.Join(importToolDir(t), "photo-a.jpg")
+	raw, _ := json.Marshal(createImportTaskArgs{Paths: []string{photo}})
+
+	created, err := tools.CreateImportTask(ctx, "session-single", "call-single", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitServiceTask(t, svc, created.TaskID, store.ImportTaskSucceeded)
+	if done.Total != 1 || done.Done != 1 || done.Success != 1 || done.Failed != 0 {
+		t.Fatalf("单张照片应创建只含 1 个文件的成功任务：%+v", done)
+	}
+	if done.Title != "photo-a.jpg" || done.SourceKind != "agent" || done.SourceRef != "session-single:call-single" {
+		t.Fatalf("单张照片任务的标题与 Agent 来源不正确：%+v", done)
+	}
+}
+
 func TestImportTaskToolsCancelAndRetry(t *testing.T) {
 	started, release := make(chan string, 4), make(chan struct{})
 	tools, svc := importToolFixture(t, &sidecartest.Fake{

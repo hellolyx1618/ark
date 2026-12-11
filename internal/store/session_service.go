@@ -13,8 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/platform"
 	"google.golang.org/adk/v2/session"
+	"google.golang.org/genai"
+
+	"ark/internal/idutil"
 )
 
 // AgentAppName 与 AgentUserID 是本机桌面应用传给 ADK session.Service 的固定标识。
@@ -119,14 +123,18 @@ func (e adkSessionEvents) At(i int) *session.Event {
 	return e[i]
 }
 
-// Create 新建会话。SessionID 为空时交由 ADK 的 platform 生成。
+// Create 新建会话。SessionID 为空时生成 UUIDv7；显式传入的 ID 保持原样。
 func (s *adkSessionService) Create(ctx context.Context, req *session.CreateRequest) (*session.CreateResponse, error) {
 	if req == nil || req.AppName == "" || req.UserID == "" {
 		return nil, fmt.Errorf("app_name 与 user_id 不能为空")
 	}
 	id := req.SessionID
 	if id == "" {
-		id = platform.NewUUID(ctx)
+		var err error
+		id, err = idutil.NewUUIDv7()
+		if err != nil {
+			return nil, err
+		}
 	}
 	now := platform.Now(ctx).UTC().Truncate(time.Microsecond)
 	appDelta, userDelta, sessionState := splitState(req.State)
@@ -211,13 +219,18 @@ func (s *adkSessionService) Get(ctx context.Context, req *session.GetRequest) (*
 
 	var events []*session.Event
 	if !req.ExcludeEvents {
-		query := `SELECT payload FROM agent_events WHERE app_name=? AND user_id=? AND session_id=?`
+		query := `SELECT id, invocation_id, author, actions,
+			long_running_tool_ids_json, routes_json, output_json, node_info_json, requested_input_json,
+			branch, isolation_scope, timestamp, content, grounding_metadata, custom_metadata,
+			usage_metadata, citation_metadata, input_transcription, output_transcription, cache_metadata,
+			partial, turn_complete, error_code, error_message, interrupted
+			FROM agent_events WHERE app_name=? AND user_id=? AND session_id=?`
 		args := []any{req.AppName, req.UserID, req.SessionID}
 		if !req.After.IsZero() {
 			query += ` AND timestamp >= ?`
 			args = append(args, req.After)
 		}
-		query += ` ORDER BY timestamp DESC, seq DESC`
+		query += ` ORDER BY timestamp DESC, id DESC`
 		if req.NumRecentEvents > 0 {
 			query += ` LIMIT ?`
 			args = append(args, req.NumRecentEvents)
@@ -226,27 +239,34 @@ func (s *adkSessionService) Get(ctx context.Context, req *session.GetRequest) (*
 		if err != nil {
 			return nil, err
 		}
-		var payloads []string
+		stored := make([]*session.Event, 0)
 		for rows.Next() {
-			var payload string
-			if err := rows.Scan(&payload); err != nil {
+			var c eventColumns
+			if err := rows.Scan(
+				&c.ID, &c.InvocationID, &c.Author, &c.Actions,
+				&c.LongRunning, &c.Routes, &c.Output, &c.NodeInfo, &c.RequestedInput,
+				&c.Branch, &c.IsolationScope, &c.Timestamp, &c.Content, &c.Grounding,
+				&c.Custom, &c.Usage, &c.Citation, &c.InputTranscription, &c.OutputTranscription, &c.Cache,
+				&c.Partial, &c.TurnComplete, &c.ErrorCode, &c.ErrorMessage, &c.Interrupted,
+			); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			payloads = append(payloads, payload)
+			event, err := eventFromColumns(c)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			stored = append(stored, event)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		rows.Close()
-		events = make([]*session.Event, 0, len(payloads))
-		for i := len(payloads) - 1; i >= 0; i-- {
-			var event session.Event
-			if err := json.Unmarshal([]byte(payloads[i]), &event); err != nil {
-				return nil, fmt.Errorf("解码会话事件失败：%w", err)
-			}
-			events = append(events, &event)
+		events = make([]*session.Event, 0, len(stored))
+		for i := len(stored) - 1; i >= 0; i-- {
+			events = append(events, stored[i])
 		}
 	}
 
@@ -353,6 +373,161 @@ func (s *adkSessionService) Delete(ctx context.Context, req *session.DeleteReque
 	return tx.Commit()
 }
 
+// eventColumns 保存从 agent_events 标准列读出的原始字段。
+type eventColumns struct {
+	ID, InvocationID, Author string
+	Actions                  []byte
+	LongRunning              sql.NullString
+	Routes                   sql.NullString
+	Output                   sql.NullString
+	NodeInfo                 sql.NullString
+	RequestedInput           sql.NullString
+	Branch                   sql.NullString
+	IsolationScope           sql.NullString
+	Timestamp                time.Time
+	Content                  sql.NullString
+	Grounding                sql.NullString
+	Custom                   sql.NullString
+	Usage                    sql.NullString
+	Citation                 sql.NullString
+	InputTranscription       sql.NullString
+	OutputTranscription      sql.NullString
+	Cache                    sql.NullString
+	Partial                  sql.NullInt64
+	TurnComplete             sql.NullInt64
+	ErrorCode                sql.NullString
+	ErrorMessage             sql.NullString
+	Interrupted              sql.NullInt64
+}
+
+func decodeEventJSON[T any](column sql.NullString) (*T, error) {
+	if !column.Valid || column.String == "" {
+		return nil, nil
+	}
+	var value T
+	if err := json.Unmarshal([]byte(column.String), &value); err != nil {
+		return nil, fmt.Errorf("解码事件标准列失败：%w", err)
+	}
+	return &value, nil
+}
+
+func eventString(column sql.NullString) string {
+	if column.Valid {
+		return column.String
+	}
+	return ""
+}
+
+func eventBool(column sql.NullInt64) bool {
+	return column.Valid && column.Int64 != 0
+}
+
+// eventFromColumns 从标准列重建 ADK 事件，不再依赖整条事件的 JSON 副本。
+func eventFromColumns(c eventColumns) (*session.Event, error) {
+	var actions session.EventActions
+	if len(c.Actions) > 0 {
+		if err := json.Unmarshal(c.Actions, &actions); err != nil {
+			return nil, fmt.Errorf("解码事件 actions 失败：%w", err)
+		}
+	}
+	content, err := decodeEventJSON[genai.Content](c.Content)
+	if err != nil {
+		return nil, err
+	}
+	grounding, err := decodeEventJSON[genai.GroundingMetadata](c.Grounding)
+	if err != nil {
+		return nil, err
+	}
+	custom, err := decodeEventJSON[map[string]any](c.Custom)
+	if err != nil {
+		return nil, err
+	}
+	usage, err := decodeEventJSON[genai.GenerateContentResponseUsageMetadata](c.Usage)
+	if err != nil {
+		return nil, err
+	}
+	citation, err := decodeEventJSON[genai.CitationMetadata](c.Citation)
+	if err != nil {
+		return nil, err
+	}
+	inputTranscription, err := decodeEventJSON[genai.Transcription](c.InputTranscription)
+	if err != nil {
+		return nil, err
+	}
+	outputTranscription, err := decodeEventJSON[genai.Transcription](c.OutputTranscription)
+	if err != nil {
+		return nil, err
+	}
+	cache, err := decodeEventJSON[model.CacheMetadata](c.Cache)
+	if err != nil {
+		return nil, err
+	}
+	output, err := decodeEventJSON[any](c.Output)
+	if err != nil {
+		return nil, err
+	}
+	nodeInfo, err := decodeEventJSON[session.NodeInfo](c.NodeInfo)
+	if err != nil {
+		return nil, err
+	}
+	requestedInput, err := decodeEventJSON[session.RequestInput](c.RequestedInput)
+	if err != nil {
+		return nil, err
+	}
+	longRunning, err := decodeEventJSON[[]string](c.LongRunning)
+	if err != nil {
+		return nil, err
+	}
+	routes, err := decodeEventJSON[[]string](c.Routes)
+	if err != nil {
+		return nil, err
+	}
+
+	event := &session.Event{
+		ID:             c.ID,
+		InvocationID:   c.InvocationID,
+		Author:         c.Author,
+		Timestamp:      c.Timestamp.UTC(),
+		Actions:        actions,
+		Branch:         eventString(c.Branch),
+		IsolationScope: eventString(c.IsolationScope),
+		LLMResponse: model.LLMResponse{
+			Content:             content,
+			GroundingMetadata:   grounding,
+			CustomMetadata:      derefMap(custom),
+			UsageMetadata:       usage,
+			CitationMetadata:    citation,
+			InputTranscription:  inputTranscription,
+			OutputTranscription: outputTranscription,
+			CacheMetadata:       cache,
+			Partial:             eventBool(c.Partial),
+			TurnComplete:        eventBool(c.TurnComplete),
+			ErrorCode:           eventString(c.ErrorCode),
+			ErrorMessage:        eventString(c.ErrorMessage),
+			Interrupted:         eventBool(c.Interrupted),
+		},
+		NodeInfo:       nodeInfo,
+		RequestedInput: requestedInput,
+	}
+	if longRunning != nil {
+		event.LongRunningToolIDs = *longRunning
+	}
+	if routes != nil {
+		event.Routes = *routes
+	}
+	if output != nil {
+		event.Output = *output
+	}
+	return event, nil
+}
+
+func derefMap(m *map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	return *m
+}
+
 // AppendEvent 持久化一个完整事件，并应用它的状态增量。
 func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.Session, event *session.Event) error {
 	if curSession == nil {
@@ -368,9 +543,12 @@ func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.
 	if !ok {
 		return fmt.Errorf("unexpected session type %T", curSession)
 	}
-	if event.ID == "" {
-		event.ID = platform.NewUUID(ctx)
+	// 事件表用 id 做全局主键；服务端统一分配 UUIDv7，不信任调用方给的 ID。
+	eventID, err := idutil.NewUUIDv7()
+	if err != nil {
+		return err
 	}
+	event.ID = eventID
 	if event.Timestamp.IsZero() {
 		event.Timestamp = platform.Now(ctx)
 	}
@@ -386,7 +564,7 @@ func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.
 	sess.mu.Unlock()
 
 	stored := trimTempState(event)
-	payload, err := json.Marshal(stored)
+	values, err := eventInsertArgs(sess.appName, sess.userID, sess.id, stored)
 	if err != nil {
 		return err
 	}
@@ -427,12 +605,7 @@ func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO agent_events(app_name,user_id,session_id,event_id,role,content,tool_calls,timestamp,payload)
-		 VALUES(?,?,?,?,?,?,?,?,?)`,
-		sess.appName, sess.userID, sess.id, stored.ID,
-		eventRole(stored), eventText(stored), eventToolCalls(stored), event.Timestamp, string(payload),
-	); err != nil {
+	if _, err := tx.ExecContext(ctx, eventInsertSQL, values...); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -557,6 +730,109 @@ func mergeState(app, user, sess map[string]any) map[string]any {
 	return out
 }
 
+// eventInsertSQL 的列顺序与 eventInsertArgs 一致。
+// 标准列对齐本地 adk-go 的 storageEvent，content_text 是 Ark 的消息正文投影。
+const eventInsertSQL = `INSERT INTO agent_events(
+	app_name, user_id, session_id, id, invocation_id, author, actions,
+	long_running_tool_ids_json, routes_json, output_json, node_info_json, requested_input_json,
+	branch, isolation_scope, timestamp, content, grounding_metadata, custom_metadata,
+	usage_metadata, citation_metadata, input_transcription, output_transcription, cache_metadata,
+	partial, turn_complete, error_code, error_message, interrupted, content_text
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+
+func eventInsertArgs(appName, userID, sessionID string, event *session.Event) ([]any, error) {
+	actions, err := json.Marshal(event.Actions)
+	if err != nil {
+		return nil, fmt.Errorf("编码事件 actions 失败：%w", err)
+	}
+	longRunning, err := jsonColumn(event.LongRunningToolIDs, len(event.LongRunningToolIDs) > 0)
+	if err != nil {
+		return nil, err
+	}
+	routes, err := jsonColumn(event.Routes, len(event.Routes) > 0)
+	if err != nil {
+		return nil, err
+	}
+	output, err := jsonColumn(event.Output, event.Output != nil)
+	if err != nil {
+		return nil, err
+	}
+	nodeInfo, err := jsonColumn(event.NodeInfo, event.NodeInfo != nil)
+	if err != nil {
+		return nil, err
+	}
+	requestedInput, err := jsonColumn(event.RequestedInput, event.RequestedInput != nil)
+	if err != nil {
+		return nil, err
+	}
+	content, err := jsonColumn(event.Content, event.Content != nil)
+	if err != nil {
+		return nil, err
+	}
+	grounding, err := jsonColumn(event.GroundingMetadata, event.GroundingMetadata != nil)
+	if err != nil {
+		return nil, err
+	}
+	custom, err := jsonColumn(event.CustomMetadata, len(event.CustomMetadata) > 0)
+	if err != nil {
+		return nil, err
+	}
+	usage, err := jsonColumn(event.UsageMetadata, event.UsageMetadata != nil)
+	if err != nil {
+		return nil, err
+	}
+	citation, err := jsonColumn(event.CitationMetadata, event.CitationMetadata != nil)
+	if err != nil {
+		return nil, err
+	}
+	inputTranscription, err := jsonColumn(event.InputTranscription, event.InputTranscription != nil)
+	if err != nil {
+		return nil, err
+	}
+	outputTranscription, err := jsonColumn(event.OutputTranscription, event.OutputTranscription != nil)
+	if err != nil {
+		return nil, err
+	}
+	cacheMetadata, err := jsonColumn(event.CacheMetadata, event.CacheMetadata != nil)
+	if err != nil {
+		return nil, err
+	}
+	return []any{
+		appName, userID, sessionID, event.ID, event.InvocationID, event.Author, actions,
+		longRunning, routes, output, nodeInfo, requestedInput,
+		nullableColumn(event.Branch), nullableColumn(event.IsolationScope), event.Timestamp,
+		content, grounding, custom, usage, citation, inputTranscription, outputTranscription,
+		cacheMetadata, boolColumn(event.Partial), boolColumn(event.TurnComplete),
+		nullableColumn(event.ErrorCode), nullableColumn(event.ErrorMessage),
+		boolColumn(event.Interrupted), eventText(event),
+	}, nil
+}
+
+func jsonColumn(value any, present bool) (any, error) {
+	if !present || value == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("编码事件字段失败：%w", err)
+	}
+	return string(raw), nil
+}
+
+func nullableColumn(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func boolColumn(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
 func trimTempState(event *session.Event) *session.Event {
 	copied := *event
 	delta := make(map[string]any, len(event.Actions.StateDelta))
@@ -573,13 +849,6 @@ func trimTempState(event *session.Event) *session.Event {
 	return &copied
 }
 
-func eventRole(event *session.Event) string {
-	if event.Author == "user" {
-		return "user"
-	}
-	return "assistant"
-}
-
 func eventText(event *session.Event) string {
 	if event.Content == nil {
 		return ""
@@ -591,29 +860,4 @@ func eventText(event *session.Event) string {
 		}
 	}
 	return b.String()
-}
-
-func eventToolCalls(event *session.Event) string {
-	var names []string
-	if event.Content != nil {
-		for _, part := range event.Content.Parts {
-			if part == nil {
-				continue
-			}
-			if part.FunctionCall != nil {
-				names = append(names, part.FunctionCall.Name)
-			}
-			if part.FunctionResponse != nil {
-				names = append(names, part.FunctionResponse.Name)
-			}
-		}
-	}
-	if len(names) == 0 {
-		return ""
-	}
-	b, err := json.Marshal(names)
-	if err != nil {
-		return ""
-	}
-	return string(b)
 }

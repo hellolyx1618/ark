@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/egoist/mygo v1.0.0-beta.9
+	github.com/google/uuid v1.6.0
 	google.golang.org/adk/v2 v2.9.0
 	google.golang.org/genai v1.77.0
 	modernc.org/sqlite v1.64.0
@@ -27,7 +28,6 @@ require (
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/s2a-go v0.1.11 // indirect
 	github.com/google/safehtml v0.1.0 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.25 // indirect
 	github.com/googleapis/gax-go/v2 v2.27.0 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect

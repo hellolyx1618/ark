@@ -1,5 +1,5 @@
 -- Ark 记忆库 schema（设计见 docs/design.md §4）。
--- 全部语句幂等（IF NOT EXISTS），Open 时整体执行一次。
+-- 全部语句可重复执行，Open 时整体执行一次；索引先 DROP 再 CREATE 以应用最新定义。
 
 -- 记忆条目：所有数据源加工后的统一沉淀
 CREATE TABLE IF NOT EXISTS memory_items (
@@ -108,33 +108,54 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(
   embedding FLOAT[1024]
 );
 
--- 对话历史：ADK session.Service 的持久化表，payload 存完整的 session.Event JSON。
 CREATE TABLE IF NOT EXISTS agent_sessions (
+  id          TEXT PRIMARY KEY,
   app_name    TEXT NOT NULL,
   user_id     TEXT NOT NULL,
-  id          TEXT NOT NULL,
   title       TEXT NOT NULL DEFAULT '',
   state       TEXT NOT NULL DEFAULT '{}',
   create_time TIMESTAMP NOT NULL,
-  update_time TIMESTAMP NOT NULL,
-  PRIMARY KEY (app_name, user_id, id)
+  update_time TIMESTAMP NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_agent_sessions_update ON agent_sessions(app_name, user_id, update_time);
 
+-- 事件表：id 是 UUIDv7 主键；content_text 是 Ark 的唯一扩展列，作为消息列表的正文投影。
+-- 标准列对齐本地 adk-go session/database 的 storageEvent；级联删除由代码显式处理。
 CREATE TABLE IF NOT EXISTS agent_events (
-  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-  app_name   TEXT NOT NULL,
-  user_id    TEXT NOT NULL,
-  session_id TEXT NOT NULL,
-  event_id   TEXT NOT NULL,
-  role       TEXT NOT NULL,
-  content    TEXT NOT NULL DEFAULT '',
-  tool_calls TEXT NOT NULL DEFAULT '',
-  timestamp  TIMESTAMP NOT NULL,
-  payload    TEXT NOT NULL,
-  UNIQUE (app_name, user_id, session_id, event_id)
+  id                         TEXT PRIMARY KEY,
+  app_name                   TEXT NOT NULL,
+  user_id                    TEXT NOT NULL,
+  session_id                 TEXT NOT NULL,
+  invocation_id              TEXT NOT NULL DEFAULT '',
+  author                     TEXT NOT NULL DEFAULT '',
+  actions                    BLOB NOT NULL,
+  long_running_tool_ids_json TEXT,
+  routes_json                TEXT,
+  output_json                TEXT,
+  node_info_json             TEXT,
+  requested_input_json       TEXT,
+  branch                     TEXT,
+  isolation_scope            TEXT,
+  timestamp                  TIMESTAMP NOT NULL,
+  content                    TEXT,
+  grounding_metadata         TEXT,
+  custom_metadata            TEXT,
+  usage_metadata             TEXT,
+  citation_metadata          TEXT,
+  input_transcription        TEXT,
+  output_transcription       TEXT,
+  cache_metadata             TEXT,
+  partial                    NUMERIC NOT NULL DEFAULT 0,
+  turn_complete              NUMERIC NOT NULL DEFAULT 0,
+  error_code                 TEXT,
+  error_message              TEXT,
+  interrupted                NUMERIC NOT NULL DEFAULT 0,
+  content_text               TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_agent_events_lookup ON agent_events(app_name, user_id, session_id, timestamp, seq);
+-- 索引定义可更新：旧库同名索引先删再建，避免 IF NOT EXISTS 保留旧定义。
+DROP INDEX IF EXISTS idx_agent_sessions_update;
+DROP INDEX IF EXISTS idx_agent_events_lookup;
+-- Ark 是本地单用户助手，app_name/user_id 固定；事件索引只保留有区分度的列。
+CREATE INDEX IF NOT EXISTS idx_agent_events_lookup ON agent_events(session_id, timestamp DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS agent_app_states (
   app_name    TEXT PRIMARY KEY,

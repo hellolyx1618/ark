@@ -17,9 +17,10 @@ import (
 	"time"
 
 	"google.golang.org/adk/v2/model"
-	"google.golang.org/adk/v2/platform"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
+
+	"ark/internal/idutil"
 
 	_ "modernc.org/sqlite"     // 驱动锁定：纯 Go、无 cgo（见 docs/design.md §4）
 	_ "modernc.org/sqlite/vec" // sqlite-vec：空导入自动注册 vec0；代价是不可用 RegisterPageCache
@@ -1029,9 +1030,9 @@ type Conversation struct {
 	CreatedAt time.Time
 }
 
-// Message 是对话里的一条消息。ToolCalls 用 JSON 保存工具调用与结果。
+// Message 是对话里的一条消息。ID 是事件 UUID；ToolCalls 从 content 里的函数部件推导。
 type Message struct {
-	ID        int64
+	ID        string
 	ConvID    string
 	Role      string // user | assistant | tool
 	Content   string
@@ -1088,7 +1089,7 @@ func (s *Store) EnsureConversation(ctx context.Context, id, title string) error 
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO agent_sessions(app_name,user_id,id,title,state,create_time,update_time)
 		 VALUES(?,?,?,?,?,?,?)
-		 ON CONFLICT(app_name,user_id,id) DO UPDATE SET
+		 ON CONFLICT(id) DO UPDATE SET
 		   title = CASE
 		     WHEN agent_sessions.title = '' OR agent_sessions.title = '新对话' THEN excluded.title
 		     ELSE agent_sessions.title END,
@@ -1097,19 +1098,23 @@ func (s *Store) EnsureConversation(ctx context.Context, id, title string) error 
 	return err
 }
 
-// AppendMessage 向会话追加一条消息，返回 ADK 事件的行号。
-func (s *Store) AppendMessage(ctx context.Context, convID, role, content, toolCalls string) (int64, error) {
+// AppendMessage 向会话追加一条消息，返回 ADK 事件 ID。
+func (s *Store) AppendMessage(ctx context.Context, convID, role, content, toolCalls string) (string, error) {
 	convID = strings.TrimSpace(convID)
 	if convID == "" {
-		return 0, errors.New("ark/store: 会话 ID 不能为空")
+		return "", errors.New("ark/store: 会话 ID 不能为空")
 	}
 	var genRole genai.Role = genai.RoleUser
 	if role != "user" {
 		genRole = genai.RoleModel
 	}
-	now := time.Now()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	eventID, err := idutil.NewUUIDv7()
+	if err != nil {
+		return "", err
+	}
 	event := &session.Event{
-		ID:           platform.NewUUID(ctx),
+		ID:           eventID,
 		Timestamp:    now,
 		InvocationID: "store",
 		Author:       role,
@@ -1117,20 +1122,47 @@ func (s *Store) AppendMessage(ctx context.Context, convID, role, content, toolCa
 			Content: genai.NewContentFromText(content, genRole),
 		},
 	}
-	payload, err := json.Marshal(event)
-	if err != nil {
-		return 0, err
+	if err := appendToolCalls(event, eventID, toolCalls); err != nil {
+		return "", err
 	}
-	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO agent_events(app_name,user_id,session_id,event_id,role,content,tool_calls,timestamp,payload)
-		 VALUES(?,?,?,?,?,?,?,?,?)`,
-		AgentAppName, AgentUserID, convID, event.ID,
-		role, content, toolCalls, now, string(payload),
-	)
+	values, err := eventInsertArgs(AgentAppName, AgentUserID, convID, event)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
-	return res.LastInsertId()
+	if _, err := s.db.ExecContext(ctx, eventInsertSQL, values...); err != nil {
+		return "", err
+	}
+	return eventID, nil
+}
+
+// appendToolCalls 把旧调用方传入的工具名转换为 FunctionCall 部件，
+// 这样删掉 tool_calls 列后仍能从 content 推导工具轨迹。
+func appendToolCalls(event *session.Event, eventID, raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal([]byte(raw), &names); err != nil {
+		return fmt.Errorf("ark/store: 工具名不是 JSON 数组：%w", err)
+	}
+	if event.Content == nil {
+		event.Content = &genai.Content{Role: genai.RoleModel}
+	}
+	for i, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		event.Content.Parts = append(event.Content.Parts, &genai.Part{
+			FunctionCall: &genai.FunctionCall{
+				ID:   eventID + "-" + strconv.Itoa(i),
+				Name: name,
+				Args: map[string]any{},
+			},
+		})
+	}
+	return nil
 }
 
 // RecentMessages 返回会话最近 limit 条有正文的消息，按时间从早到晚排列。
@@ -1140,9 +1172,9 @@ func (s *Store) RecentMessages(ctx context.Context, convID string, limit int) ([
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT seq, role, content, tool_calls, timestamp FROM agent_events
-		 WHERE app_name=? AND user_id=? AND session_id=? AND content <> ''
-		 ORDER BY seq DESC LIMIT ?`,
+		`SELECT id, author, content, content_text, timestamp FROM agent_events
+		 WHERE app_name=? AND user_id=? AND session_id=? AND content_text <> ''
+		 ORDER BY timestamp DESC, id DESC LIMIT ?`,
 		AgentAppName, AgentUserID, convID, limit)
 	if err != nil {
 		return nil, err
@@ -1151,12 +1183,14 @@ func (s *Store) RecentMessages(ctx context.Context, convID string, limit int) ([
 	out := make([]Message, 0, limit)
 	for rows.Next() {
 		var m Message
-		var tools sql.NullString
-		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &tools, &m.CreatedAt); err != nil {
+		var author string
+		var content sql.NullString
+		if err := rows.Scan(&m.ID, &author, &content, &m.Content, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		m.ConvID = convID
-		m.ToolCalls = tools.String
+		m.Role = roleFromAuthor(author)
+		m.ToolCalls = toolCallsFromContent(content.String)
 		out = append(out, m)
 	}
 	if err := rows.Err(); err != nil {
@@ -1164,6 +1198,44 @@ func (s *Store) RecentMessages(ctx context.Context, convID string, limit int) ([
 	}
 	slices.Reverse(out)
 	return out, nil
+}
+
+func roleFromAuthor(author string) string {
+	if author == "user" {
+		return "user"
+	}
+	return "assistant"
+}
+
+func toolCallsFromContent(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var content genai.Content
+	if err := json.Unmarshal([]byte(raw), &content); err != nil {
+		return ""
+	}
+	names := make([]string, 0)
+	for _, part := range content.Parts {
+		if part == nil {
+			continue
+		}
+		if part.FunctionCall != nil && strings.TrimSpace(part.FunctionCall.Name) != "" {
+			names = append(names, part.FunctionCall.Name)
+		}
+		if part.FunctionResponse != nil && strings.TrimSpace(part.FunctionResponse.Name) != "" {
+			names = append(names, part.FunctionResponse.Name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(names)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // GetSetting 读取本机设置；没有保存过返回空串，不报错。

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
 	"ark/internal/app"
@@ -208,7 +209,7 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msgID == 0 {
+	if msgID == "" {
 		t.Fatal("没有返回回复消息 ID")
 	}
 	if emittedID != convID {
@@ -241,5 +242,47 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 		if m.ConvID != convID {
 			t.Fatalf("消息没有关联到新建的会话 ID：%+v", m)
 		}
+	}
+}
+
+func TestEvidenceFromResponse(t *testing.T) {
+	hit := map[string]any{
+		"id":         float64(7),
+		"caption":    "她穿着红色长裙",
+		"originPath": "/photos/wedding.jpg",
+	}
+	cases := []struct {
+		name     string
+		response any
+	}{
+		{"wrapped", map[string]any{"result": []any{hit}}},
+		{"direct", []any{hit}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evidenceFromResponse(tc.response)
+			if len(got) != 1 || got[0].ID != 7 || got[0].Caption != "她穿着红色长裙" || got[0].Path != "/photos/wedding.jpg" {
+				t.Fatalf("检索命中解析不符：%+v", got)
+			}
+		})
+	}
+}
+
+func TestCollectEvidenceDedupes(t *testing.T) {
+	var got []app.AgentTokenPayload
+	r := &Runner{emit: func(p app.AgentTokenPayload) { got = append(got, p) }}
+	content := genai.NewContentFromFunctionResponse("search_memory", map[string]any{
+		"result": []any{map[string]any{
+			"id":         float64(7),
+			"caption":    "婚礼照",
+			"originPath": "/photos/wedding.jpg",
+		}},
+	}, genai.Role("tool"))
+	event := &session.Event{LLMResponse: model.LLMResponse{Content: content}}
+	seen := map[evidenceKey]bool{}
+	r.collectEvidence(event, "conv-1", seen)
+	r.collectEvidence(event, "conv-1", seen)
+	if len(got) != 1 || got[0].ConvID != "conv-1" || len(got[0].Evidence) != 1 || got[0].Evidence[0].ID != 7 {
+		t.Fatalf("同一条命中只应推送一次：%+v", got)
 	}
 }

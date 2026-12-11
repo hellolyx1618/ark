@@ -2,10 +2,9 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
-	"google.golang.org/adk/v2/platform"
+	"github.com/google/uuid"
 	"google.golang.org/adk/v2/session"
 )
 
@@ -32,13 +31,17 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 }
 
-// testUUIDContext 用 ADK 的 provider 生成可预期的 ID，验证会话 ID 确实来自 ADK。
+// testUUIDContext 返回普通上下文；生成的会话 ID 由 store 统一分配 UUIDv7。
 func testUUIDContext() context.Context {
-	n := 0
-	return platform.WithUUIDProvider(context.Background(), func() string {
-		n++
-		return fmt.Sprintf("adk-uuid-%d", n)
-	})
+	return context.Background()
+}
+
+func assertUUIDv7(t *testing.T, id string) {
+	t.Helper()
+	parsed, err := uuid.Parse(id)
+	if err != nil || parsed.Version() != 7 {
+		t.Fatalf("ID 应为 UUIDv7：%q, %v", id, err)
+	}
 }
 
 func newSession(t *testing.T, st *Store, ctx context.Context, title string) string {
@@ -67,8 +70,10 @@ func TestListConversations(t *testing.T) {
 
 	firstID := newSession(t, st, ctx, "第一句提问")
 	secondID := newSession(t, st, ctx, "第二句提问")
-	if firstID != "adk-uuid-1" || secondID != "adk-uuid-2" {
-		t.Fatalf("会话 ID 应来自 ADK：%q, %q", firstID, secondID)
+	assertUUIDv7(t, firstID)
+	assertUUIDv7(t, secondID)
+	if firstID == secondID {
+		t.Fatalf("两个会话 ID 不应相同：%q", firstID)
 	}
 	convs, err := st.ListConversations(ctx)
 	if err != nil {
@@ -88,9 +93,7 @@ func TestConversationMessagesRoundTrip(t *testing.T) {
 	ctx := testUUIDContext()
 
 	id := newSession(t, st, ctx, "测试对话")
-	if id != "adk-uuid-1" {
-		t.Fatalf("会话 ID 应来自 ADK：%q", id)
-	}
+	assertUUIDv7(t, id)
 	if err := st.EnsureConversation(ctx, id, "不应覆盖"); err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +105,10 @@ func TestConversationMessagesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if userID == 0 || assistantID <= userID {
-		t.Fatalf("消息 ID 应递增：%d, %d", userID, assistantID)
+	assertUUIDv7(t, userID)
+	assertUUIDv7(t, assistantID)
+	if userID == assistantID {
+		t.Fatalf("两条消息应有不同的事件 ID：%q, %q", userID, assistantID)
 	}
 	msgs, err := st.RecentMessages(ctx, id, 10)
 	if err != nil {

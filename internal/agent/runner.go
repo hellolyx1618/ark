@@ -27,7 +27,7 @@ const systemInstruction = `你是 Ark，一个基于本机记忆库的私人助�
 用中文回答，语气自然、克制，像在帮主人回忆往事，不要套话。
 回答必须尽量依据检索到的记忆；没有相关记忆时直说没有找到，不要编造。
 需要查记忆时调用工具：search_memory 做语义检索，query_people 按人物查。
-用户明确要求导入文件夹时调用 create_import_task；它只创建任务并立即返回 task_id，不等待导入完成，回答里告诉用户可在导入页查看进度。查询导入进度用 get_import_task 或 list_import_tasks。
+用户明确要求导入本地照片文件或文件夹时调用 create_import_task；单张照片也要创建只含 1 个文件的任务。它只创建任务并立即返回 task_id，不等待导入完成，回答里告诉用户可在导入页查看进度。查询导入进度用 get_import_task 或 list_import_tasks。
 只输出最终回答本身，不要展示工具调用过程，也不要输出推理过程。`
 
 // EmitFunc 把一轮对话的增量事件交给调用方（原生界面用 c.Post 写 Signal）。
@@ -177,7 +177,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	}
 	create, err := functiontool.New(functiontool.Config{
 		Name:        "create_import_task",
-		Description: "用户明确要求导入本地文件夹时调用。只创建导入任务并立即返回 task_id，不等待导入完成。paths 必须是用户确认的文件夹或明确说出的路径。",
+		Description: "用户明确要求导入本地照片文件或文件夹时调用。单张照片也创建只含 1 个文件的任务。只创建任务并立即返回 task_id，不等待导入完成。paths 可以是用户明确说出的单张图片文件，也可以是用户确认或明确说出的文件夹。",
 	}, func(ctx agent.Context, args createImportTaskArgs) (importTaskSummary, error) {
 		if len(args.Paths) == 0 {
 			return importTaskSummary{}, ErrInvalidArgs
@@ -256,7 +256,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 }
 
 // SendWithEmit 用一次性的回调发送消息，适合界面把增量投递给当前消息。
-func (r *Runner) SendWithEmit(ctx context.Context, convID string, text string, emit EmitFunc) (int64, error) {
+func (r *Runner) SendWithEmit(ctx context.Context, convID string, text string, emit EmitFunc) (string, error) {
 	old := r.emit
 	r.emit = emit
 	defer func() { r.emit = old }()
@@ -347,23 +347,23 @@ func cleanSessionTitle(raw string) string {
 
 // Send 处理一条用户消息，并把回复以增量形式推送给界面。返回落库后的回复消息 ID。
 // convID 必须是已经由 CreateSession 创建的真实 session ID。
-func (r *Runner) Send(ctx context.Context, convID string, text string) (int64, error) {
+func (r *Runner) Send(ctx context.Context, convID string, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return 0, errors.New("ark/agent: 消息不能为空")
+		return "", errors.New("ark/agent: 消息不能为空")
 	}
 	sessionID := strings.TrimSpace(convID)
 	if sessionID == "" {
-		return 0, errors.New("ark/agent: 会话 ID 不能为空，请先调用 CreateSession")
+		return "", errors.New("ark/agent: 会话 ID 不能为空，请先调用 CreateSession")
 	}
 
 	mdl, err := r.buildModel(ctx)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	tools, err := r.buildTools()
 	if err != nil {
-		return 0, fmt.Errorf("构造检索工具失败：%w", err)
+		return "", fmt.Errorf("构造检索工具失败：%w", err)
 	}
 	a, err := llmagent.New(llmagent.Config{
 		Name:        "ark_memory_agent",
@@ -373,12 +373,12 @@ func (r *Runner) Send(ctx context.Context, convID string, text string) (int64, e
 		Tools:       tools,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("构造 Agent 失败：%w", err)
+		return "", fmt.Errorf("构造 Agent 失败：%w", err)
 	}
 	// 会话历史由基于 SQLite 的 ADK session.Service 持久化；每轮复用同一个会话 ID。
 	loggingPlugin, err := loggingplugin.New("ark")
 	if err != nil {
-		return 0, fmt.Errorf("构造日志插件失败：%w", err)
+		return "", fmt.Errorf("构造日志插件失败：%w", err)
 	}
 	runner, err := adkrunner.New(adkrunner.Config{
 		AppName:        store.AgentAppName,
@@ -389,11 +389,12 @@ func (r *Runner) Send(ctx context.Context, convID string, text string) (int64, e
 		},
 	})
 	if err != nil {
-		return 0, fmt.Errorf("构造 Runner 失败：%w", err)
+		return "", fmt.Errorf("构造 Runner 失败：%w", err)
 	}
 
 	var answer strings.Builder
 	var runErr error
+	seenEvidence := map[evidenceKey]bool{}
 	for event, err := range runner.Run(
 		ctx, store.AgentUserID, sessionID,
 		genai.NewContentFromText(text, genai.RoleUser),
@@ -406,6 +407,7 @@ func (r *Runner) Send(ctx context.Context, convID string, text string) (int64, e
 		if event == nil {
 			continue
 		}
+		r.collectEvidence(event, sessionID, seenEvidence)
 		if event.ErrorMessage != "" {
 			runErr = errors.New(event.ErrorMessage)
 			break
@@ -427,21 +429,21 @@ func (r *Runner) Send(ctx context.Context, convID string, text string) (int64, e
 	}
 	if runErr != nil {
 		r.emitError(sessionID, runErr)
-		return 0, runErr
+		return "", runErr
 	}
 	if answer.Len() == 0 {
 		fallback := "（模型没有返回文本）"
 		answer.WriteString(fallback)
 		r.emitDelta(sessionID, fallback)
 		if _, err := r.store.AppendMessage(ctx, sessionID, "assistant", fallback, ""); err != nil {
-			return 0, fmt.Errorf("保存回复失败：%w", err)
+			return "", fmt.Errorf("保存回复失败：%w", err)
 		}
 	}
 	msgs, err := r.store.RecentMessages(ctx, sessionID, 1)
 	if err != nil {
-		return 0, fmt.Errorf("读取回复失败：%w", err)
+		return "", fmt.Errorf("读取回复失败：%w", err)
 	}
-	var msgID int64
+	msgID := ""
 	if len(msgs) > 0 {
 		msgID = msgs[len(msgs)-1].ID
 	}
@@ -462,6 +464,58 @@ func textParts(content *genai.Content) string {
 		}
 	}
 	return b.String()
+}
+
+type evidenceKey struct {
+	id   int64
+	path string
+}
+
+// collectEvidence 从检索工具的函数响应里取回命中详情，去重后交给界面。
+// 它不碰文本增量，避免把工具原始 JSON 混进回答。
+func (r *Runner) collectEvidence(event *session.Event, convID string, seen map[evidenceKey]bool) {
+	if r.emit == nil || event == nil || event.Content == nil {
+		return
+	}
+	for _, part := range event.Content.Parts {
+		if part == nil || part.FunctionResponse == nil {
+			continue
+		}
+		resp := part.FunctionResponse
+		if resp.Name != "search_memory" && resp.Name != "query_people" {
+			continue
+		}
+		fresh := make([]app.AgentEvidence, 0, len(resp.Response))
+		for _, hit := range evidenceFromResponse(resp.Response) {
+			key := evidenceKey{id: hit.ID, path: hit.Path}
+			if seen[key] || (hit.ID == 0 && hit.Path == "" && hit.Caption == "") {
+				continue
+			}
+			seen[key] = true
+			fresh = append(fresh, hit)
+		}
+		if len(fresh) > 0 {
+			r.emit(app.AgentTokenPayload{ConvID: convID, Evidence: fresh})
+		}
+	}
+}
+
+func evidenceFromResponse(response any) []app.AgentEvidence {
+	raw, err := json.Marshal(response)
+	if err != nil {
+		return nil
+	}
+	var wrapped struct {
+		Result []app.AgentEvidence `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &wrapped); err == nil && len(wrapped.Result) > 0 {
+		return wrapped.Result
+	}
+	var direct []app.AgentEvidence
+	if err := json.Unmarshal(raw, &direct); err == nil {
+		return direct
+	}
+	return nil
 }
 
 func (r *Runner) emitDelta(convID string, delta string) {

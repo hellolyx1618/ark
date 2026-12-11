@@ -36,7 +36,8 @@ func importShell(t *testing.T, fake *sidecartest.Fake) (*Shell, *ui.Tester, []st
 		}
 		paths = append(paths, path)
 	}
-	sh.PickPhotos = func() ([]string, error) { return []string{dir}, nil }
+	sh.PickPhotos = func() ([]string, error) { return paths[:2], nil }
+	sh.PickFolders = func() ([]string, error) { return []string{dir}, nil }
 	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
 	t.Cleanup(tt.Close)
 	return sh, tt, paths
@@ -89,11 +90,19 @@ func waitTaskStatus(t *testing.T, sh *Shell, tt *ui.Tester, status string) {
 	}
 }
 
-func createTaskFromPicker(t *testing.T, sh *Shell, tt *ui.Tester) {
+func chooseImportSource(t *testing.T, tt *ui.Tester, item string) {
 	t.Helper()
-	if err := tt.Click("＋ 选择文件夹"); err != nil {
+	if err := tt.Click("＋ 选择"); err != nil {
 		t.Fatal(err)
 	}
+	if err := tt.ChooseMenuItem(item); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func createTaskFromPicker(t *testing.T, sh *Shell, tt *ui.Tester) {
+	t.Helper()
+	chooseImportSource(t, tt, "文件夹（可多选）")
 	waitUntil(t, tt, func() bool { return len(sh.SelectedPaths.Peek()) == 1 })
 	if err := tt.Click("创建任务"); err != nil {
 		t.Fatal(err)
@@ -137,6 +146,49 @@ func TestImportTaskPage(t *testing.T) {
 	}
 	if !tt.HasText("已完成") || sh.Memories.Peek() != 3 {
 		t.Errorf("完成后应能在 tab 与记忆条数里看到结果：记忆 %d", sh.Memories.Peek())
+	}
+	checkClean(t, tt)
+}
+
+func TestImportTaskPagePicksPhotosAndFolders(t *testing.T) {
+	checked := make(chan struct{}, 8)
+	sh, tt, paths := importShell(t, &sidecartest.Fake{Checked: checked})
+	tt.Frame()
+	openImportPage(t, sh, tt, checked, true)
+
+	sh.PickPhotos = func() ([]string, error) { return paths[:2], nil }
+	chooseImportSource(t, tt, "照片（可多选）")
+	waitUntil(t, tt, func() bool { return len(sh.SelectedPaths.Peek()) == 2 })
+	chooseImportSource(t, tt, "照片（可多选）")
+	waitUntil(t, tt, func() bool { return !sh.picking })
+	if got := len(sh.SelectedPaths.Peek()); got != 2 {
+		t.Fatalf("重复选择同一批照片不应重复加入，实际 %d 项", got)
+	}
+
+	extraDir := filepath.Join(t.TempDir(), "more-photos")
+	if err := os.MkdirAll(extraDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extraDir, "extra.jpg"), []byte("fake jpeg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sh.PickFolders = func() ([]string, error) { return []string{extraDir}, nil }
+	chooseImportSource(t, tt, "文件夹（可多选）")
+	waitUntil(t, tt, func() bool { return len(sh.SelectedPaths.Peek()) == 3 })
+	if got := sh.SelectedPaths.Peek(); got[2] != extraDir {
+		t.Fatalf("文件夹选择结果应合并到照片后面，实际 %v", got)
+	}
+	if !tt.HasText(filepath.Base(paths[0])) || !tt.HasText(filepath.Base(extraDir)) {
+		t.Fatal("已选列表应同时显示照片和文件夹")
+	}
+
+	if err := tt.Click("创建任务"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return len(sh.ImportTasks.Peek()) == 1 })
+	task := sh.ImportTasks.Peek()[0]
+	if task.Total != 3 {
+		t.Fatalf("两张照片加一个文件夹应创建 3 个文件任务，实际 %d", task.Total)
 	}
 	checkClean(t, tt)
 }
@@ -207,12 +259,12 @@ func TestImportTaskPageNeedsRunningSidecar(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(sh.ImportTasks.Peek()) != 0 {
-		t.Error("没有选择文件夹时不应创建任务")
+		t.Error("没有选择照片或文件夹时不应创建任务")
 	}
 	checkClean(t, tt)
 }
 
-// TestImportTaskCreateButtonReadable 保证选中文件夹后“创建任务”是可读的强调色按钮，
+// TestImportTaskCreateButtonReadable 保证选中路径后“创建任务”是可读的强调色按钮，
 // 不会被画成淡灰的禁用态。
 func TestImportTaskCreateButtonReadable(t *testing.T) {
 	checked := make(chan struct{}, 8)
@@ -220,9 +272,7 @@ func TestImportTaskCreateButtonReadable(t *testing.T) {
 	tt.Frame()
 	openImportPage(t, sh, tt, checked, true)
 
-	if err := tt.Click("＋ 选择文件夹"); err != nil {
-		t.Fatal(err)
-	}
+	chooseImportSource(t, tt, "文件夹（可多选）")
 	waitUntil(t, tt, func() bool { return len(sh.SelectedPaths.Peek()) == 1 })
 
 	rect, ok := tt.Find("创建任务")

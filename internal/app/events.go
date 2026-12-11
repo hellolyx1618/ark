@@ -21,12 +21,20 @@ var (
 	ImportProgress = mygo.NewEvent[ImportProgressPayload]("import:progress")
 )
 
+// AgentEvidence 是一条检索命中，供界面显示缩略图与文字描述。
+type AgentEvidence struct {
+	ID      int64  `json:"id"`
+	Caption string `json:"caption,omitempty"`
+	Path    string `json:"originPath,omitempty"`
+}
+
 // AgentTokenPayload 是一次对话流式输出中的一个事件。
 type AgentTokenPayload struct {
-	ConvID string `json:"convId"`          // 本轮使用的会话 ID
-	Delta  string `json:"delta"`           // 本增量文本
-	Done   bool   `json:"done"`            // 本轮回复是否结束
-	Error  string `json:"error,omitempty"` // 出错时的可读信息
+	ConvID   string          `json:"convId"`             // 本轮使用的会话 ID
+	Delta    string          `json:"delta"`              // 本增量文本
+	Done     bool            `json:"done"`               // 本轮回复是否结束
+	Error    string          `json:"error,omitempty"`    // 出错时的可读信息
+	Evidence []AgentEvidence `json:"evidence,omitempty"` // 检索命中；与文本增量分开推送
 }
 
 // PipelineProgressPayload 描述建库队列的整体进度。
