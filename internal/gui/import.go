@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -71,54 +70,66 @@ var (
 	addBtn     = s.Of(s.Padding(s.Pad(5, 12)), s.Radius(8))
 	primaryBtn = s.Of(s.Padding(s.Pad(6, 14)), s.Radius(8),
 		s.Disabled(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted)))
-	subtleBtn   = s.Of(s.Padding(s.Pad(5, 10)), s.Radius(8), s.Background(s.Palette.Surface))
-	taskCardSel = s.Of(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Accent))
-	taskCardOff = s.Of(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	subtleBtn = s.Of(s.Padding(s.Pad(5, 10)), s.Radius(8), s.Background(s.Palette.Surface))
+	quietBtn  = s.Of(s.Padding(s.Pad(3, 5)), s.Radius(6), s.Background(s.Transparent), s.BorderWidth(0),
+		s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)))
+	linkBtn = s.Of(s.Padding(s.Pad(2, 4)), s.Background(s.Transparent), s.BorderWidth(0),
+		s.TextColor(s.Palette.Accent), s.Cursor(s.CursorPointer),
+		s.Hover(s.TextColor(s.Palette.AccentHover)))
+	taskCardSel = s.Of(s.Background(s.Palette.Surface), s.BorderWidth(1, 1, 1, 3), s.BorderColor(s.Palette.Accent))
+	taskCardOff = s.Of(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Hover(s.BorderColor(s.Palette.Accent.Alpha(0.45))))
 )
 
 func importPage(sh *Shell) {
-	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), s.Gap(8)).Children(func() {
-			ui.Column().Style(s.Gap(2)).Children(func() {
-				ui.Text("导入").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-				ui.Text("每个导入都是可追踪的任务；Agent 与手动导入共用同一套任务、进度和失败重试。").
-					Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			})
+	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Selectable().Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), s.Gap(8)).Children(func() {
+			ui.Text("导入").Label("页面标题").Style(s.FontSize(20), s.FontWeight(s.Medium))
 		})
-		ui.ScrollView().Style(s.Padding(s.Pad(16, 20))).Children(func() {
+		ui.ScrollView().Style(s.Padding(s.Pad(6, 20, 20))).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1080), s.Margin(s.Pad(0, s.AutoMargin)), s.Gap(12)).Children(func() {
 				newTaskSection(sh)
 				ui.Show(func() bool { return sh.ImportError.Get() != "" }, func() {
 					notice(func() string { return sh.ImportError.Get() }, s.Palette.Danger)
 				})
 				taskLayout(sh)
-				localModels(sh)
+				upcomingSection()
 			})
 		})
 	})
 }
 
 func newTaskSection(sh *Shell) {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 14)), s.Radius(10), s.Background(s.Palette.Surface), s.Gap(8)).Children(func() {
-		ui.Text("新建导入任务").Style(s.FontWeight(s.Semibold))
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+	ui.Column().Label("新建任务卡片").Style(s.Width(s.Fill), s.Padding(s.Pad(14, 16)), s.Radius(10),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(12), s.Padding(s.Pad(7, 0)), s.Align(s.Center)).Children(func() {
 			ui.MenuButton("＋ 选择", func(m *ui.Menu) {
 				m.Item("照片（可多选）").OnClick(sh.pickPhotos)
 				m.Item("文件夹（可多选）").OnClick(sh.pickFolders)
-			}).Key("pick-menu").Style(addBtn).
+			}).Key("pick-menu").Style(addBtn, s.Padding(s.Pad(6, 12)), s.MinWidth(112)).
 				Disabled(func() bool { return sh.Svc == nil || sh.picking })
-			ui.Text("照片和文件夹可以一起加入同一任务；任务串行执行，排队任务会在当前任务结束后自动开始。").
-				Style(s.TextColor(s.Palette.TextMuted), s.LineHeight(1.5))
+			ui.Column().Style(s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text("新建导入任务").Style(s.FontWeight(s.Semibold))
+				ui.Text("照片或文件夹可多选，按顺序执行。").
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.LineHeight(1.4))
+			})
+			ui.Spacer().Style(s.Grow(1))
+			ui.PrimaryButton("创建任务").Key("create-task").Style(primaryBtn).
+				Disabled(func() bool { return len(sh.SelectedPaths.Get()) == 0 }).
+				DimDisabled(false).OnClick(sh.createImportTask)
 		})
-		ui.Show(func() bool { return len(sh.SelectedPaths.Get()) == 0 }, func() {
-			ui.Text("还没有选择照片或文件夹。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		}, func() {
+		ui.Show(func() bool { return len(sh.SelectedPaths.Get()) > 0 }, func() {
 			ui.For(sh.SelectedPaths, func(path string) string { return path }, func(path string) {
-				ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(7, 9)), s.Radius(8), s.Background(s.Palette.Background), s.Gap(7)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Radius(8),
+					s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
 					ui.Text(selectedPathIcon(path))
-					ui.Text(filepath.Base(path)).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-					ui.Text(shortPath(path)).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-					ui.Button("移除").Key("remove-picked-" + path).Style(subtleBtn).OnClick(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(filepath.Base(path)).Style(s.SingleLine(true), s.FontWeight(s.Medium))
+						ui.Text(shortPath(path)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					})
+					ui.Button("移除").Key("remove-picked-" + path).Style(quietBtn).OnClick(func() {
 						sh.SelectedPaths.Update(func(paths []string) []string {
 							out := make([]string, 0, len(paths)-1)
 							for _, p := range paths {
@@ -132,19 +143,27 @@ func newTaskSection(sh *Shell) {
 				})
 			})
 		})
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Spacer().Style(s.Grow(1))
-			ui.PrimaryButton("创建任务").Key("create-task").Style(primaryBtn).
-				Disabled(func() bool { return len(sh.SelectedPaths.Get()) == 0 }).
-				DimDisabled(false).OnClick(sh.createImportTask)
+	})
+}
+
+func upcomingSection() {
+	ui.Column().Label("即将支持").Style(s.Width(s.Fill), s.Padding(s.Pad(14, 16)), s.Radius(10),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
+		ui.Text("即将支持").Style(s.FontSize(14), s.FontWeight(s.Semibold))
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			for _, label := range []string{"定位轨迹", "微信朋友圈与聊天记录", "购物与账单"} {
+				ui.Text(label).Style(s.Padding(s.Pad(3, 10)), s.Radius(999), s.FontSize(12),
+					s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted))
+			}
 		})
 	})
 }
 
 func taskLayout(sh *Shell) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
-		ui.Column().Style(s.Width(268), s.NoShrink(true), s.Gap(6)).Children(func() {
-			ui.Row().Style(s.Gap(4)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Column().Label("任务列表栏").Style(s.Width(360), s.NoShrink(true), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(s.Palette.Border), s.Margin(s.Pad(0, 0, 10, 0))).Children(func() {
 				tabButton(sh, "active", "进行中")
 				tabButton(sh, "done", "已完成")
 			})
@@ -160,14 +179,14 @@ func taskLayout(sh *Shell) {
 				}).Style(s.Padding(s.Pad(18, 12)), s.TextColor(s.Palette.TextMuted))
 			})
 		})
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(s.Pad(12, 14)), s.Radius(10),
-			s.Background(s.Palette.Surface), s.MinHeight(260)).Children(func() {
+		ui.Column().Label("任务详情面板").Style(s.Grow(1), s.MinWidth(0), s.Padding(s.Pad(16)), s.Radius(10),
+			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.MinHeight(260)).Children(func() {
 			ui.Show(func() bool { return sh.activeTask() != nil }, func() {
 				taskDetail(sh)
 			}, func() {
 				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
 					ui.Text("还没有导入任务").Style(s.FontSize(16), s.FontWeight(s.Medium))
-					ui.Text("选择照片或文件夹并创建任务后，进度和失败原因会显示在这里。").
+					ui.Text("在上方填写路径创建任务，或让 Agent 在对话里直接创建。").
 						Style(s.TextColor(s.Palette.TextMuted))
 				})
 			})
@@ -177,26 +196,46 @@ func taskLayout(sh *Shell) {
 
 func tabButton(sh *Shell, id, label string) {
 	on := func() bool { return sh.ImportTab.Get() == id }
-	ui.ButtonBase().Label(label).Key("task-tab-"+id).Style(s.Padding(s.Pad(5, 10)), s.Radius(8), s.Grow(1),
-		s.Background(func() s.Color {
+	ui.ButtonBase().Label(label).Key("task-tab-"+id).Style(s.Padding(s.Pad(5, 2, 8, 2)),
+		s.Background(s.Transparent), s.BorderWidth(0, 0, 2, 0),
+		s.BorderColor(func() s.Color {
 			if on() {
 				return s.Palette.Accent
 			}
-			return s.Palette.Background
+			return s.Transparent
 		}), s.TextColor(func() s.Color {
 			if on() {
-				return s.Palette.Background
+				return s.Palette.Text
 			}
-			return s.Palette.Text
-		})).Children(func() {
-		ui.Text(label)
-		ui.Text(func() string { return strconv.Itoa(sh.tabCount(id)) })
+			return s.Palette.TextMuted
+		}), s.FontWeight(func() s.Weight {
+			if on() {
+				return s.Semibold
+			}
+			return s.Regular
+		}), s.Margin(s.Pad(0, 0, -2, 0)), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			ui.Text(label)
+			ui.Text(func() string { return strconv.Itoa(sh.tabCount(id)) }).
+				Style(s.MinWidth(18), s.Padding(s.Pad(0, 5)), s.Radius(999), s.TextAlign(s.Center),
+					s.FontSize(11), s.Background(func() s.Color {
+						if on() {
+							return s.Palette.Accent.Alpha(0.15)
+						}
+						return s.Palette.SurfaceHover
+					}), s.TextColor(func() s.Color {
+						if on() {
+							return s.Palette.Accent
+						}
+						return s.Palette.TextMuted
+					}))
+		})
 	}).OnClick(func() { sh.ImportTab.Set(id) })
 }
 
 func taskCard(sh *Shell, t app.ImportTask) {
-	ui.ButtonBase().Label(t.Title).Key("task-"+t.ID).Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Radius(8),
-		s.Justify(s.Start), s.Gap(6), s.Dynamic(func() s.Attr {
+	ui.ButtonBase().Label(t.ID).Key("task-"+t.ID).Style(s.Width(s.Fill), s.Padding(s.Pad(10, 12)), s.Radius(10),
+		s.Justify(s.Start), s.Gap(8), s.Dynamic(func() s.Attr {
 			if sh.ActiveTaskID.Get() == t.ID {
 				return taskCardSel
 			}
@@ -209,81 +248,89 @@ func taskCard(sh *Shell, t app.ImportTask) {
 			return "📁"
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-			ui.Text(t.Title).Style(s.SingleLine(true), s.FontWeight(s.Medium))
-			ui.Text(func() string { return importSourceLabel(t) + " · " + shortPath(firstPath(t.Paths)) }).
-				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Box().Label("task-progress-track-"+t.ID).
-					Style(s.Grow(1), s.Height(4), s.Radius(999), s.Background(s.Palette.Border)).Children(func() {
-					ui.Box().Label("task-progress-fill-"+t.ID).
-						Style(s.Width(func() s.Length { return s.Percent(float32(t.Percent() * 100)) }), s.Height(4), s.Radius(999), s.Background(s.Palette.Accent))
-				})
-				ui.Text(func() string { return strconv.Itoa(t.Done) + "/" + strconv.Itoa(t.Total) }).
-					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-			})
+			ui.Text(t.ID).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
+			ui.Text(func() string { return importSourceLabel(t) }).
+				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Text(func() string { return strconv.Itoa(t.Done) + " / " + strconv.Itoa(t.Total) }).
+				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
-		ui.Text(func() string { return statusLabel(t.Status) }).
-			Style(s.FontSize(11), s.TextColor(func() s.Color { return statusColor(t.Status) }))
+		statusChip(t.Status, "task-status-"+t.ID)
 	}).OnClick(func() { sh.selectTask(t.ID) })
 }
 
 func taskDetail(sh *Shell) {
 	ui.Column().Style(s.Grow(1), s.Gap(10)).Children(func() {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(func() string {
-				t := sh.activeTask()
-				if t == nil {
-					return ""
-				}
-				return statusLabel(t.Status)
-			}).Style(s.FontSize(12), s.TextColor(func() s.Color {
-				t := sh.activeTask()
-				if t == nil {
-					return s.Palette.TextMuted
-				}
-				return statusColor(t.Status)
-			}))
-			ui.Text(func() string {
-				t := sh.activeTask()
-				if t == nil {
-					return ""
-				}
-				return t.Title
-			}).Style(s.FontSize(16), s.FontWeight(s.Semibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-			ui.Text(func() string {
-				t := sh.activeTask()
-				if t == nil {
-					return ""
-				}
-				return "#" + t.ID
-			}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-		})
-		ui.Text(func() string {
-			t := sh.activeTask()
-			if t == nil {
-				return ""
-			}
-			return strings.Join(t.Paths, " · ") + " · " + importSourceLabel(*t) + " · " + taskAge(*t)
-		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.LineHeight(1.5))
-		ui.Show(func() bool {
-			t := sh.activeTask()
-			return t != nil && t.SourceKind == "agent"
-		}, func() {
-			ui.Row().Style(s.Gap(8), s.Padding(s.Pad(8, 10)), s.Radius(8), s.Background(s.Palette.Background)).Children(func() {
-				ui.Text("🤖 Agent 创建").Style(s.FontWeight(s.Medium))
+		ui.Row().Style(s.Gap(10), s.Align(s.Start)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string {
 					t := sh.activeTask()
 					if t == nil {
 						return ""
 					}
-					return t.SourceRef
-				}).Style(s.Grow(1), s.MinWidth(0), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-				ui.Button("查看来源").Key("task-view-source").Style(subtleBtn).OnClick(sh.viewTaskSource)
+					return t.ID
+				}).Label("任务详情任务ID").
+					Style(s.Grow(1), s.MinWidth(0), s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+				ui.Box().Label("任务详情状态").Style(s.Padding(s.Pad(2, 8)), s.Radius(999), s.NoShrink(true),
+					s.FontSize(11), s.Background(func() s.Color {
+						t := sh.activeTask()
+						if t == nil {
+							return s.Palette.SurfaceHover
+						}
+						return statusColor(t.Status).Alpha(0.15)
+					}), s.TextColor(func() s.Color {
+						t := sh.activeTask()
+						if t == nil {
+							return s.Palette.TextMuted
+						}
+						return statusColor(t.Status)
+					})).Children(func() {
+					ui.Text(func() string {
+						t := sh.activeTask()
+						if t == nil {
+							return ""
+						}
+						return statusLabel(t.Status)
+					})
+				})
+				ui.Text(func() string {
+					t := sh.activeTask()
+					if t == nil {
+						return ""
+					}
+					return "来源：" + importSourceLabel(*t)
+				}).Label("任务详情来源").
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			})
+			ui.Show(func() bool {
+				t := sh.activeTask()
+				return t != nil && (t.SourceKind == "agent" || taskCanHide(t.Status))
+			}, func() {
+				ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
+					ui.Show(func() bool {
+						t := sh.activeTask()
+						return t != nil && t.SourceKind == "agent"
+					}, func() {
+						ui.Button("查看来源").Key("task-view-source").Style(quietBtn).OnClick(sh.viewTaskSource)
+					})
+					ui.Show(func() bool {
+						t := sh.activeTask()
+						return t != nil && taskCanHide(t.Status)
+					}, func() {
+						ui.Button("移除").Label("从列表移除").Key("task-hide").Style(quietBtn).OnClick(func() {
+							t := sh.activeTask()
+							if t == nil {
+								return
+							}
+							sh.runImportAction(func(ctx context.Context) error { return sh.Svc.HideImportTask(ctx, t.ID) })
+						})
+					})
+				})
 			})
 		})
-		ui.Column().Style(s.Gap(4)).Children(func() {
+		ui.Column().Style(s.Padding(s.Pad(14)), s.Radius(10), s.Background(s.Palette.SurfaceHover),
+			s.Gap(6), s.Margin(s.Pad(14, 0, 12, 0))).Children(func() {
 			ui.Row().Style(s.Align(s.Center)).Children(func() {
-				ui.Text("导入进度").Style(s.FontWeight(s.Medium))
+				ui.Text("导入进度").Style(s.TextColor(s.Palette.TextMuted))
 				ui.Spacer().Style(s.Grow(1))
 				ui.Text(func() string {
 					t := sh.activeTask()
@@ -291,7 +338,7 @@ func taskDetail(sh *Shell) {
 						return "0%"
 					}
 					return strconv.Itoa(int(t.Percent()*100)) + "%"
-				}).Style(s.FontWeight(s.Semibold))
+				}).Style(s.FontSize(22), s.FontWeight(s.Semibold))
 			})
 			ui.ProgressBar(func() float64 {
 				t := sh.activeTask()
@@ -299,49 +346,62 @@ func taskDetail(sh *Shell) {
 					return 0
 				}
 				return t.Percent()
-			}).Label("任务导入进度")
-			ui.Text(func() string {
+			}).Label("任务导入进度").Style(s.Width(s.Fill), s.Height(8))
+			ui.Show(func() bool {
 				t := sh.activeTask()
-				if t == nil || t.CurrentPath == "" {
-					return ""
-				}
-				return "正在处理 " + filepath.Base(t.CurrentPath) + " · " + strconv.Itoa(t.Done) + "/" + strconv.Itoa(t.Total)
-			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-		})
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			stat := func(label string, value func() string) {
-				ui.Column().Style(s.Grow(1), s.Padding(s.Pad(8, 10)), s.Radius(8), s.Background(s.Palette.Background), s.Gap(2)).Children(func() {
-					ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-					ui.Text(value).Style(s.FontWeight(s.Medium))
+				return t != nil && t.CurrentPath != ""
+			}, func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Text("●").Style(s.FontSize(10), s.TextColor(s.Palette.Accent))
+					ui.Text(func() string {
+						t := sh.activeTask()
+						if t == nil {
+							return ""
+						}
+						return filepath.Base(t.CurrentPath)
+					}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					ui.Spacer().Style(s.Grow(1))
+					ui.Text(func() string {
+						t := sh.activeTask()
+						if t == nil {
+							return ""
+						}
+						return strconv.Itoa(t.Done) + "/" + strconv.Itoa(t.Total)
+					}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				})
-			}
-			stat("文件总数", func() string { return sh.taskStat("total") })
-			stat("已处理", func() string { return sh.taskStat("done") })
-			stat("已入库", func() string { return sh.taskStat("success") })
-			stat("失败 / 跳过", func() string { return sh.taskStat("failed") + " / " + sh.taskStat("skipped") })
-		})
-		ui.Row().Style(s.Align(s.Center)).Children(func() {
-			ui.Text(func() string {
-				if sh.ImportShowAll.Get() {
-					return "文件明细 · 全部"
-				}
-				return "文件明细 · 最近 4 项"
-			}).Style(s.FontWeight(s.Medium))
-			ui.Spacer().Style(s.Grow(1))
-			ui.Button(func() string {
-				if sh.ImportShowAll.Get() {
-					return "收起"
-				}
-				return "查看全部"
-			}).Key("task-view-all").Style(subtleBtn).OnClick(func() {
-				sh.ImportShowAll.Set(!sh.ImportShowAll.Get())
 			})
 		})
-		ui.For(sh.VisibleImportItems, func(it app.ImportTaskItem) int64 { return it.ID }, func(it app.ImportTaskItem) {
-			taskFileRow(it)
-		})
-		ui.Show(func() bool { return len(sh.VisibleImportItems.Get()) == 0 }, func() {
-			ui.Text("还没有文件明细。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 2)))
+		ui.Text(func() string {
+			return "共 " + sh.taskStat("total") + " 个文件 · 已处理 " + sh.taskStat("done") +
+				" · 已入库 " + sh.taskStat("success") + " · 失败 " + sh.taskStat("failed") +
+				" · 跳过 " + sh.taskStat("skipped")
+		}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+		ui.Show(func() bool { return len(sh.VisibleImportItems.Get()) > 0 }, func() {
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.Row().Style(s.Padding(s.Pad(10, 0, 6, 0)), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+						ui.Text("文件明细").Style(s.FontWeight(s.Semibold))
+						ui.Text(func() string {
+							if sh.ImportShowAll.Get() {
+								return "· 全部"
+							}
+							return "· 最近 4 项"
+						}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					})
+					ui.Spacer().Style(s.Grow(1))
+					ui.Button(func() string {
+						if sh.ImportShowAll.Get() {
+							return "收起"
+						}
+						return "查看全部"
+					}).Key("task-view-all").Style(linkBtn).OnClick(func() {
+						sh.ImportShowAll.Set(!sh.ImportShowAll.Get())
+					})
+				})
+				ui.For(sh.VisibleImportItems, func(it app.ImportTaskItem) int64 { return it.ID }, func(it app.ImportTaskItem) {
+					taskFileRow(it)
+				})
+			})
 		})
 		ui.Show(func() bool { return sh.activeTask() != nil }, func() {
 			taskActions(sh)
@@ -353,15 +413,11 @@ func taskFileRow(it app.ImportTaskItem) {
 	mark := map[string]string{
 		app.StoreItemSucceeded: "✓", app.StoreItemFailed: "!", app.StoreItemRunning: "…",
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(6, 8)), s.Radius(8), s.Background(s.Palette.Background), s.Gap(8)).Children(func() {
-		ui.Text(mark[it.State]).Style(s.Width(14), s.TextColor(func() s.Color {
-			if it.State == app.StoreItemFailed {
-				return s.Palette.Danger
-			}
-			return s.Palette.TextMuted
-		}))
+	ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(9, 10)), s.Radius(8), s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
+		ui.Text(mark[it.State]).Style(s.Width(16), s.TextAlign(s.Center), s.TextColor(itemStateColor(it.State)))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(filepath.Base(it.Path)).Style(s.SingleLine(true))
+			ui.Text(filepath.Base(it.Path)).Style(s.SingleLine(true), s.FontWeight(s.Medium))
 			ui.Text(func() string {
 				if it.Error == "" {
 					return it.Stage
@@ -370,19 +426,15 @@ func taskFileRow(it app.ImportTaskItem) {
 			}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 		ui.Text(func() string { return itemStateLabel(it.State) }).
-			Style(s.FontSize(11), s.TextColor(func() s.Color {
-				if it.State == app.StoreItemFailed {
-					return s.Palette.Danger
-				}
-				return s.Palette.TextMuted
-			}))
+			Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
 func taskActions(sh *Shell) {
-	ui.Row().Style(s.Gap(8), s.Margin(s.Pad(6, 0, 0))).Children(func() {
-		action := func(label, key string, fn func(context.Context, string) error) {
-			ui.Button(label).Key(key).Style(subtleBtn).OnClick(func() {
+	ui.Row().Style(s.Gap(8), s.Margin(s.Pad(12, 0, 0))).Children(func() {
+		action := func(label, key string, fn func(context.Context, string) error, styles ...s.Attr) {
+			attrs := append([]s.Attr{subtleBtn}, styles...)
+			ui.Button(label).Key(key).Style(attrs...).OnClick(func() {
 				t := sh.activeTask()
 				if t == nil {
 					return
@@ -401,29 +453,27 @@ func taskActions(sh *Shell) {
 			t := sh.activeTask()
 			return t != nil && t.Status == app.StoreTaskPaused
 		}, func() {
-			action("继续", "task-resume", func(ctx context.Context, id string) error { return sh.Svc.ResumeImportTask(ctx, id) })
+			action("继续", "task-resume", func(ctx context.Context, id string) error { return sh.Svc.ResumeImportTask(ctx, id) }, primaryBtn)
 			action("取消任务", "task-cancel-paused", func(ctx context.Context, id string) error { return sh.Svc.CancelImportTask(ctx, id) })
 		})
 		ui.Show(func() bool {
 			t := sh.activeTask()
 			return t != nil && t.Status == app.StoreTaskQueued
 		}, func() {
-			action("立即开始", "task-start", func(ctx context.Context, id string) error { return sh.Svc.StartImportTask(ctx, id) })
+			action("立即开始", "task-start", func(ctx context.Context, id string) error { return sh.Svc.StartImportTask(ctx, id) }, primaryBtn)
 			action("取消任务", "task-cancel-queued", func(ctx context.Context, id string) error { return sh.Svc.CancelImportTask(ctx, id) })
 		})
 		ui.Show(func() bool {
 			t := sh.activeTask()
 			return t != nil && (t.Status == app.StoreTaskPartial || t.Status == app.StoreTaskFailed)
 		}, func() {
-			ui.ButtonBase().Label("重试失败项").Key("task-retry-failed").Style(subtleBtn).Children(func() {
-				ui.Text(func() string {
-					t := sh.activeTask()
-					if t == nil {
-						return "重试"
-					}
-					return "重试 " + strconv.Itoa(t.Failed) + " 项"
-				})
-			}).OnClick(func() {
+			ui.Button(func() string {
+				t := sh.activeTask()
+				if t == nil {
+					return "重试"
+				}
+				return "重试 " + strconv.Itoa(t.Failed) + " 项"
+			}).Key("task-retry-failed").Label("重试失败项").Style(primaryBtn).OnClick(func() {
 				t := sh.activeTask()
 				if t == nil {
 					return
@@ -434,27 +484,6 @@ func taskActions(sh *Shell) {
 				_, err := sh.Svc.IgnoreFailedImportItems(ctx, id)
 				return err
 			})
-		})
-		ui.Show(func() bool {
-			t := sh.activeTask()
-			return t != nil && (t.Status == app.StoreTaskSucceeded || t.Status == app.StoreTaskCanceled)
-		}, func() {
-			action("从列表移除", "task-hide", func(ctx context.Context, id string) error { return sh.Svc.HideImportTask(ctx, id) })
-		})
-	})
-}
-
-func localModels(sh *Shell) {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 14)), s.Radius(10), s.Background(s.Palette.Surface), s.Gap(8)).Children(func() {
-		ui.Text("本地模型").Style(s.FontWeight(s.Semibold))
-		ui.Row().Children(func() {
-			ui.Text("照片描述 · Qwen3-VL-4B-Instruct-4bit").Style(s.Grow(1))
-			ui.Text("已就绪").Style(s.TextColor(s.Palette.Success))
-		})
-		ui.Row().Children(func() {
-			ui.Text("视频转写 · Qwen3-ASR-1.7B").Style(s.Grow(1))
-			ui.Text("未下载").Style(s.TextColor(s.Palette.Warning))
-			ui.Button("去设置").Key("models-settings").Style(subtleBtn).OnClick(func() { sh.Page.Set("settings") })
 		})
 	})
 }
@@ -805,6 +834,14 @@ func statusColor(status string) s.Color {
 	return s.Palette.TextMuted
 }
 
+func statusChip(status, label string) {
+	color := statusColor(status)
+	ui.Box().Label(label).Style(s.Padding(s.Pad(2, 8)), s.Radius(999), s.NoShrink(true),
+		s.Background(color.Alpha(0.15)), s.TextColor(color), s.FontSize(11)).Children(func() {
+		ui.Text(statusLabel(status))
+	})
+}
+
 func itemStateLabel(state string) string {
 	switch state {
 	case app.StoreItemSucceeded:
@@ -819,6 +856,22 @@ func itemStateLabel(state string) string {
 		return "已取消"
 	}
 	return "等待中"
+}
+
+func itemStateColor(state string) s.Color {
+	switch state {
+	case app.StoreItemSucceeded:
+		return s.Palette.Success
+	case app.StoreItemFailed:
+		return s.Palette.Danger
+	case app.StoreItemRunning:
+		return s.Palette.Accent
+	}
+	return s.Palette.TextMuted
+}
+
+func taskCanHide(status string) bool {
+	return status == app.StoreTaskSucceeded || status == app.StoreTaskCanceled
 }
 
 func importSourceLabel(t app.ImportTask) string {
@@ -847,27 +900,23 @@ func shortPath(path string) string {
 	return path
 }
 
-func taskAge(t app.ImportTask) string {
-	if t.CreatedAt.IsZero() {
-		return ""
-	}
-	d := time.Since(t.CreatedAt)
-	switch {
-	case d < time.Minute:
-		return "刚刚"
-	case d < time.Hour:
-		return strconv.Itoa(int(d.Minutes())) + " 分钟前"
-	case d < 24*time.Hour:
-		return strconv.Itoa(int(d.Hours())) + " 小时前"
-	default:
-		return t.CreatedAt.Format("01-02 15:04")
-	}
-}
-
 func friendly(message, path string) string {
 	for _, prefix := range []string{"ark/pipeline: ", "ark/sidecar: ", "ark/store: ", "ark: "} {
 		message = strings.ReplaceAll(message, prefix, "")
 	}
 	message = strings.ReplaceAll(message, "加工照片 "+path+"：", "")
-	return strings.TrimSpace(strings.ReplaceAll(message, "本地服务拒绝了请求：", ""))
+	message = strings.TrimSpace(strings.ReplaceAll(message, "本地服务拒绝了请求：", ""))
+	if strings.Contains(message, "本地服务暂不可用") {
+		switch {
+		case strings.Contains(message, "connection refused"), strings.Contains(message, "dial tcp"), strings.Contains(message, "no such host"):
+			return "本地服务未启动，请在“设置 → 本地模型”启动后重试。"
+		case strings.Contains(message, "尚未下载"):
+			return "本地服务缺少所需模型，请在“设置 → 本地模型”下载后重试。"
+		case strings.Contains(message, "尚未就绪"):
+			return "本地服务还在准备模型，请稍后重试。"
+		default:
+			return "本地服务暂不可用，请稍后重试。"
+		}
+	}
+	return message
 }

@@ -83,7 +83,7 @@ func visiblePeople(sh *Shell) []personItem {
 func peoplePage(sh *Shell) {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-			ui.Text("人物").Style(s.Grow(1), s.FontSize(20), s.FontWeight(s.Medium))
+			ui.Text("人物").Label("页面标题").Style(s.Grow(1), s.FontSize(20), s.FontWeight(s.Medium))
 			ui.TextInput(sh.PeopleQuery).Placeholder("搜索人物").Key("people-search").Style(filterInputStyle)
 			ui.Button("＋ 手动添加").Key("people-add").Style(addBtn).OnClick(func() { sh.addPerson() })
 		})

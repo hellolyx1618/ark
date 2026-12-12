@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from enum import Enum
 from pathlib import Path
 
@@ -29,6 +28,27 @@ FACE_MODEL_FILES = (
 # 官方 model-zoo Release；ZIP 的 SHA-256 也来自该 Release（2026-12-10 核对）。
 FACE_MODEL_URL = "https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip"
 FACE_MODEL_SHA256 = "80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f"
+# Hugging Face 上的同哈希副本，可直接套用 hf-mirror.com 等端点。
+FACE_MODEL_MIRROR_PATH = "/datasets/Gourieff/ReActor/resolve/main/models/buffalo_l.zip"
+
+
+def hf_endpoint() -> str:
+    """返回当前 Hugging Face 端点；空串表示直连官方。"""
+    return os.environ.get("HF_ENDPOINT", "").strip().rstrip("/")
+
+
+def face_model_urls() -> list[str]:
+    """人脸模型下载源：镜像优先，官方 Release 兜底。
+
+    镜像侧同样用 FACE_MODEL_SHA256 校验；任一源哈希不符都不会被安装。
+    """
+    endpoint = hf_endpoint()
+    if not endpoint or endpoint == "https://huggingface.co":
+        return [FACE_MODEL_URL]
+    mirror = endpoint + FACE_MODEL_MIRROR_PATH
+    if mirror == FACE_MODEL_URL:
+        return [FACE_MODEL_URL]
+    return [mirror, FACE_MODEL_URL]
 
 # 锁定的权重精度：每个参数 4 位。精度不同，同一段文字得到的向量也不同，
 # 所以它和 EMBEDDING_DIM 一样属于"建库后不可更换"的部分；加载时会据此核对权重文件。
@@ -56,20 +76,14 @@ QUERY_INSTRUCTION = (
 
 
 def models_dir() -> Path:
-    """模型文件的缓存目录。
+    """模型文件的缓存目录：~/.myark/models。
 
-    默认是应用数据目录下的 models/（打包后由 Go 侧按平台约定指定）；
+    这是用户主目录下的隐藏目录，只放模型权重；记忆库在 ~/.myark/ark.db。
     开发时可用环境变量 ARK_MODELS_DIR 改到别处。
     """
     if env := os.environ.get("ARK_MODELS_DIR"):
         return Path(env).expanduser()
-    if sys.platform == "darwin":
-        base = Path("~/Library/Application Support")
-    elif sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA", "~/AppData/Local"))
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME", "~/.local/share"))
-    return base.expanduser() / "ark" / "models"
+    return Path("~/.myark/models").expanduser()
 
 
 class Role(str, Enum):
@@ -91,7 +105,17 @@ class ModelSpec:
     """一个本地模型的静态描述。"""
 
     def __init__(
-        self, model_id: str, kind: ModelKind, pinned: bool = False, repo: str | None = None
+        self,
+        model_id: str,
+        kind: ModelKind,
+        pinned: bool = False,
+        repo: str | None = None,
+        label: str | None = None,
+        group: str | None = None,
+        default: bool = False,
+        selectable: bool = False,
+        enabled: bool = True,
+        reason: str = "",
     ) -> None:
         self.id = model_id
         self.kind = kind
@@ -99,9 +123,15 @@ class ModelSpec:
         self.pinned = pinned
         # Hugging Face 上已转换为 MLX 格式的权重仓库；None 表示来源尚未确定，不能下载。
         self.repo = repo
+        self.label = label or model_id
+        self.group = group or kind.value
+        self.default = default
+        self.selectable = selectable
+        self.enabled = enabled
+        self.reason = reason
 
 
-# 当前定案的模型清单（见 docs/design.md §8）。
+# 当前定案的模型清单（见 docs/local-model-management-plan.md §4）。
 MODELS: dict[str, ModelSpec] = {
     spec.id: spec
     for spec in (
@@ -112,14 +142,32 @@ MODELS: dict[str, ModelSpec] = {
             ModelKind.EMBEDDING,
             pinned=True,
             repo="mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ",
+            label="Qwen3-Embedding-0.6B-4bit-DWQ",
+            reason="1024 维向量与检索索引绑定，不能切换或卸载",
         ),
-        # 看图说话的默认档：约 40 亿参数，4 位量化，权重约 3.1 GB，加载后峰值内存约 1.7 GB。
-        ModelSpec("Qwen3-VL-4B-Instruct-4bit", ModelKind.VLM, repo="mlx-community/Qwen3-VL-4B-Instruct-4bit"),
-        # 备选的高质量档：约 80 亿参数，4 位量化。权重仓库已确认存在，尚未下载和试跑。
-        ModelSpec("Qwen3-VL-8B-Instruct-4bit", ModelKind.VLM, repo="mlx-community/Qwen3-VL-8B-Instruct-4bit"),
-        ModelSpec("Qwen3-ASR-1.7B-5bit", ModelKind.ASR),
+        # 看图说话固定档：约 40 亿参数，4 位量化，权重约 3.1 GB，加载后峰值内存约 1.7 GB。
+        ModelSpec(
+            "Qwen3-VL-4B-Instruct-4bit",
+            ModelKind.VLM,
+            repo="mlx-community/Qwen3-VL-4B-Instruct-4bit",
+            label="Qwen3-VL-4B",
+            default=True,
+            reason="照片描述固定使用 4B，不提供切换入口",
+        ),
+        ModelSpec(
+            "Qwen3-ASR-0.6B-8bit",
+            ModelKind.ASR,
+            repo="mlx-community/Qwen3-ASR-0.6B-8bit",
+            label="Qwen3-ASR-0.6B-8bit",
+            reason="视频转写尚未接入，只允许下载模型",
+        ),
         # buffalo_l 不是 Hugging Face 仓库：model_store.download 按 model-zoo Release 处理。
-        ModelSpec(FACE_MODEL_ID, ModelKind.FACES),
+        ModelSpec(
+            FACE_MODEL_ID,
+            ModelKind.FACES,
+            label="insightface / buffalo_l",
+            reason="人物聚类按需加载",
+        ),
     )
 }
 

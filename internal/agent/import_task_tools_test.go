@@ -101,7 +101,7 @@ func TestImportTaskToolsCreateSinglePhoto(t *testing.T) {
 	if done.Total != 1 || done.Done != 1 || done.Success != 1 || done.Failed != 0 {
 		t.Fatalf("单张照片应创建只含 1 个文件的成功任务：%+v", done)
 	}
-	if done.Title != "photo-a.jpg" || done.SourceKind != "agent" || done.SourceRef != "session-single:call-single" {
+	if done.Title != done.ID || done.SourceKind != "agent" || done.SourceRef != "session-single:call-single" {
 		t.Fatalf("单张照片任务的标题与 Agent 来源不正确：%+v", done)
 	}
 }

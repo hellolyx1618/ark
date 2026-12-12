@@ -79,6 +79,7 @@ def create_app(
             yield
         finally:
             # 两个队列都会先做完正在执行的任务再退出；排队中的任务以 QueueStopped 结束。
+            await models.close()
             await online.stop()
             await offline.stop()
 

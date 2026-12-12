@@ -31,7 +31,7 @@ func main() {
 			mygo.Dialog.Error("Ark 无法启动", err.Error())
 			return
 		}
-		// TODO(M1): 由 sidecar.Manager 拉起并守护本地服务；现在它由用户在终端启动。
+		// 应用启动时不自动拉起 sidecar；用户在设置 → 本地模型中显式启动或关闭。
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Ark",
 			Width:           1180,
@@ -40,6 +40,7 @@ func main() {
 			MinHeight:       360,
 			BackgroundColor: "light-dark(#f6f7f9, #0f1115)", // 需与 gui.Theme 的页面底色保持一致
 			StateKey:        "main",                         // 在上次关闭的位置打开
+			TitleBarStyle:   mygo.TitleBarHiddenInset,       // 自绘标题栏，右上角放进程资源指标
 			Content:         ui.View(func() { gui.View(svc, runner) }),
 		})
 	})
@@ -49,7 +50,7 @@ func main() {
 }
 
 // openService 打开记忆库，并创建指向本地模型服务（127.0.0.1:8970）的应用服务。
-// 记忆库是数据目录下的 ark.db，与本地模型服务的权重（同一目录下的 models/）放在一起。
+// 记忆库在数据目录 ~/.myark 下；模型权重在同级的 ~/.myark/models，不放在记忆库里。
 func openService() (*app.Service, *agent.Runner, error) {
 	dir, err := sidecar.DataDir()
 	if err != nil {
@@ -62,8 +63,19 @@ func openService() (*app.Service, *agent.Runner, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("打不开记忆库：%w", err)
 	}
-	client := sidecar.NewClient(sidecar.DefaultPort)
-	svc := app.NewService(st, client)
+	modelsDir, err := sidecar.ModelsDir()
+	if err != nil {
+		return nil, nil, fmt.Errorf("找不到模型目录：%w", err)
+	}
+	manager := sidecar.NewManager(sidecar.Config{
+		BinaryPath: sidecar.DefaultBinaryPath(),
+		DataDir:    dir,
+		ModelsDir:  modelsDir,
+		Port:       sidecar.DefaultPort,
+		Role:       sidecar.RoleAll,
+	})
+	client := manager.Client()
+	svc := app.NewServiceWithManager(st, client, manager)
 	runner := agent.NewRunnerWithService(st, agent.QueryEmbedder{Client: client}, svc, llm.NewRegistry())
 	return svc, runner, nil
 }

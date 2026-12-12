@@ -220,22 +220,11 @@ func collectImportFiles(paths []string) ([]string, error) {
 }
 
 func newImportTaskID() string {
-	b := make([]byte, 8)
+	b := make([]byte, 3)
 	if _, err := rand.Read(b); err != nil {
-		return "t_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		return "t_" + strconv.FormatInt(time.Now().UnixMilli(), 36)
 	}
-	return "t_" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_" + hex.EncodeToString(b)
-}
-
-func importTaskTitle(paths []string) string {
-	if len(paths) == 0 {
-		return "新的导入"
-	}
-	name := filepath.Base(paths[0])
-	if len(paths) > 1 {
-		return name + " 等 " + strconv.Itoa(len(paths)) + " 项"
-	}
-	return name
+	return "t_" + strconv.FormatInt(time.Now().UnixMilli(), 36) + hex.EncodeToString(b)
 }
 
 func sourceRef(src ImportSource) string {
@@ -265,9 +254,10 @@ func (m *importTaskManager) CreateImportTask(ctx context.Context, paths []string
 	for _, path := range files {
 		items = append(items, ImportTaskItem{Path: path})
 	}
+	id := newImportTaskID()
 	task, err := m.store.CreateImportTask(ctx, ImportTask{
-		ID:          newImportTaskID(),
-		Title:       importTaskTitle(paths),
+		ID:          id,
+		Title:       id,
 		SourceKind:  kind,
 		SourceRef:   sourceRef(source),
 		Paths:       paths,

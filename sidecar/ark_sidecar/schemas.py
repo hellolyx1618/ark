@@ -37,6 +37,14 @@ class ThumbRequest(BaseModel):
     max_side: int = Field(default=320, ge=16, le=2048)
 
 
+class ProcessStats(BaseModel):
+    """sidecar 进程快照，字段与 Go 侧 sidecar.MemoryStats 对应。"""
+
+    rss_bytes: int = Field(ge=0)
+    peak_bytes: int = Field(ge=0)
+    cpu_seconds: float = Field(default=0, ge=0)
+
+
 class Face(BaseModel):
     cluster_id: int = -1  # 检测时未知，由 Go 侧聚类后回填
     box: list[int] = Field(min_length=4, max_length=4)  # x, y, w, h
@@ -92,9 +100,33 @@ class ModelIDRequest(BaseModel):
 class ModelInfo(BaseModel):
     id: str
     kind: str  # embedding | vlm | asr | faces
+    label: str = ""
+    group: str = ""
+    default: bool = False
+    selectable: bool = False
+    enabled: bool = True
+    reason: str = ""
     loaded: bool = False
     pinned: bool = False
     downloaded: bool = False
+    download_status: str = "unknown"
+    runtime_status: str = "unloaded"
+
+
+class DownloadJobAccepted(BaseModel):
+    job_id: str
+    model_id: str
+    status: str = "downloading"
+
+
+class DownloadJob(BaseModel):
+    job_id: str
+    model_id: str
+    status: str  # downloading | downloaded | download_failed | download_cancelled
+    error: str = ""
+    progress: int = Field(default=0, ge=0, le=100)
+    downloaded_bytes: int = Field(default=0, ge=0)
+    total_bytes: int = Field(default=0, ge=0)
 
 
 class HealthResponse(BaseModel):

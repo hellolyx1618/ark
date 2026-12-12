@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import resource
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +23,27 @@ def _not_implemented(what: str) -> HTTPException:
     return HTTPException(status_code=501, detail=f"{what} 尚未实现")
 
 
+def _process_stats() -> schemas.ProcessStats:
+    """读取当前进程 RSS、峰值 RSS 与累计 CPU 秒数；ps 不可用时回落到 resource 的峰值。"""
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    peak = usage.ru_maxrss
+    cpu_seconds = usage.ru_utime + usage.ru_stime
+    if sys.platform != "darwin":  # Linux 的 ru_maxrss 单位是 KB
+        peak *= 1024
+    try:
+        out = subprocess.check_output(
+            ["ps", "-o", "rss=", "-p", str(os.getpid())], text=True, timeout=1
+        )
+        rss = int(out.strip().splitlines()[-1]) * 1024
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        rss = peak
+    if rss <= 0:
+        rss = peak
+    return schemas.ProcessStats(
+        rss_bytes=rss, peak_bytes=max(peak, rss), cpu_seconds=cpu_seconds
+    )
+
+
 def build_routers(
     online: OnlineQueue, offline: OfflineQueue, models: ModelManager, role: str
 ) -> list[APIRouter]:
@@ -32,6 +57,16 @@ def build_routers(
     async def health_check() -> schemas.HealthResponse:
         # 进程存活即返回 ok；嵌入模型是否可用看 embedding_loaded，Go 侧据此判断能否对话。
         return schemas.HealthResponse(role=role, embedding_loaded=models.embedding_loaded)
+
+    @health.get("/stats", response_model=schemas.ProcessStats)
+    async def process_stats() -> schemas.ProcessStats:
+        # ps 会短暂阻塞，放到线程里，避免占住事件循环。
+        return await asyncio.to_thread(_process_stats)
+
+    @health.get("/pid")
+    async def process_id() -> dict[str, int]:
+        # Go 侧接管外部已启动的 sidecar 时记录 PID，关闭时才能真正结束它。
+        return {"pid": os.getpid()}
 
     @embed.post("/embed", response_model=schemas.EmbedResponse)
     async def embed_texts(req: schemas.EmbedRequest) -> schemas.EmbedResponse:
@@ -106,14 +141,49 @@ def build_routers(
     async def list_models() -> list[schemas.ModelInfo]:
         return [schemas.ModelInfo(**info) for info in models.list()]
 
-    @model_routes.post("/models/download", response_model=schemas.ModelInfo)
-    async def download_model(req: schemas.ModelIDRequest) -> schemas.ModelInfo:
-        """下载一个模型的权重，完成后返回它的状态。
-
-        契约里的进度（SSE）尚未实现：目前请求会一直挂起到下载结束。
-        """
+    @model_routes.post("/models/download", response_model=schemas.DownloadJobAccepted)
+    async def download_model(req: schemas.ModelIDRequest) -> schemas.DownloadJobAccepted:
+        """创建下载任务，立即返回 job_id；进度通过 GET /models/download/{job_id} 轮询。"""
         try:
-            info = await models.download(req.model_id)
+            job_id = await models.start_download(req.model_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"未知的模型：{req.model_id}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return schemas.DownloadJobAccepted(job_id=job_id, model_id=req.model_id)
+
+    @model_routes.get("/models/download/{job_id}", response_model=schemas.DownloadJob)
+    async def download_job(job_id: str) -> schemas.DownloadJob:
+        try:
+            return schemas.DownloadJob(**models.download_job(job_id))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"未知的下载任务：{job_id}") from exc
+
+    @model_routes.post("/models/download/{job_id}/cancel", response_model=schemas.DownloadJob)
+    async def cancel_download_job(job_id: str) -> schemas.DownloadJob:
+        try:
+            return schemas.DownloadJob(**await models.cancel_download(job_id))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"未知的下载任务：{job_id}") from exc
+
+    @model_routes.post("/models/load", response_model=schemas.ModelInfo)
+    async def load_model(req: schemas.ModelIDRequest) -> schemas.ModelInfo:
+        try:
+            info = await models.load(req.model_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"未知的模型：{req.model_id}") from exc
+        except ModelNotDownloaded as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return schemas.ModelInfo(**info)
+
+    @model_routes.post("/models/unload", response_model=schemas.ModelInfo)
+    async def unload_model(req: schemas.ModelIDRequest) -> schemas.ModelInfo:
+        try:
+            info = await models.unload(req.model_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=f"未知的模型：{req.model_id}") from exc
         except ValueError as exc:

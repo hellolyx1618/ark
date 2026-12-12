@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,12 @@ func TestImportTaskRunsToCompletion(t *testing.T) {
 	task, err := svc.CreateImportTask(ctx, taskPhotos(t, 2), app.ImportSource{Kind: "manual"}, app.ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if task.Title != task.ID {
+		t.Errorf("任务标题应为任务ID：标题 %q，ID %q", task.Title, task.ID)
+	}
+	if !strings.HasPrefix(task.ID, "t_") || len(task.ID) > 16 {
+		t.Errorf("任务ID应短且保留 t_ 前缀：%q", task.ID)
 	}
 	done := waitTaskStatus(t, events, task.ID, store.ImportTaskSucceeded)
 	if done.Total != 2 || done.Done != 2 || done.Success != 2 || done.Failed != 0 {

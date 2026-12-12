@@ -9,17 +9,21 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/session"
 
+	"ark/internal/localmodels"
 	"ark/internal/pipeline"
 	"ark/internal/sidecar"
 	"ark/internal/store"
@@ -29,12 +33,80 @@ import (
 var ErrNotImplemented = errors.New("ark: 尚未实现（当前为框架骨架）")
 
 // ErrSidecarUnavailable 表示本地模型服务没有运行（或中途退出），导入无法进行。
-// 服务由用户在终端启动；应用内自动拉起与守护尚未实现。
+// 服务可由设置页通过 LocalServiceManager 显式启动；导入等能力在进程未就绪时仍返回此错误。
 var ErrSidecarUnavailable = errors.New("ark: 本地模型服务没有运行")
 
 // ErrImportRunning 表示已有一批文件正在导入。本地服务一次只加工一个文件，
 // 同时提交两批只会排队，所以后提交的一批直接拒绝。
 var ErrImportRunning = errors.New("ark: 已有一批文件正在导入")
+
+const (
+	// SettingHFEndpoint 保存模型下载使用的 Hugging Face 端点。空串表示直连官方站。
+	SettingHFEndpoint = "local.hfEndpoint"
+	// HFEndpointMirror 是国内镜像预设值，界面上也用它识别“国内镜像”选项。
+	HFEndpointMirror = "https://hf-mirror.com"
+
+	// DownloadInterrupted 表示本地服务停止后，原先的下载任务已不可能继续。
+	DownloadInterrupted = "download_interrupted"
+	// DownloadCancelled 表示用户主动取消下载；已完整下载的文件保留，可再次下载续传。
+	DownloadCancelled = "download_cancelled"
+)
+
+// hfEndpointSetter 由 sidecar.Manager 实现。用可选接口避免测试替身必须实现进程管理之外的能力。
+type hfEndpointSetter interface {
+	SetHFEndpoint(endpoint string)
+}
+
+// LocalServiceManager 是本地模型服务的进程守护能力，由 sidecar.Manager 实现。
+// 测试用替身实现同一接口，GUI 不直接依赖进程管理细节。
+type LocalServiceManager interface {
+	Start(ctx context.Context) error
+	Stop(grace time.Duration) error
+	State() sidecar.State
+	LastError() error
+	Status() (sidecar.State, error)
+}
+
+// LocalModelView 是设置页展示的一行本地模型状态。
+type LocalModelView struct {
+	ID              string
+	Kind            string
+	Group           string
+	GroupLabel      string
+	GroupFirst      bool
+	Label           string
+	Description     string
+	Repo            string
+	DetailURL       string
+	DetailLabel     string
+	DetailPrefix    string
+	Reason          string
+	Default         bool
+	Selectable      bool
+	Pinned          bool
+	RequiresReindex bool
+	Enabled         bool
+	Downloadable    bool
+	Loadable        bool
+	Downloaded      bool
+	Loaded          bool
+	DownloadStatus  string
+	RuntimeStatus   string
+	Memory          string
+	MemoryMinGB     float64
+	MemoryMaxGB     float64
+}
+
+// LocalDownloadJob 是一次模型下载的可轮询状态。
+type LocalDownloadJob struct {
+	JobID           string
+	ModelID         string
+	Status          string
+	Error           string
+	Progress        int
+	DownloadedBytes int64
+	TotalBytes      int64
+}
 
 // 单个文件的导入结果，即 ImportProgressPayload.State 的取值。
 const (
@@ -49,13 +121,42 @@ type Service struct {
 	client    *sidecar.Client
 	importing atomic.Bool // 兼容旧的 ImportPaths 调用
 	tasks     *importTaskManager
+
+	manager LocalServiceManager // 本地模型服务守护器；测试可注入替身
+	localMu sync.Mutex
+	// 服务停止时无法向 Python 查询，缓存最后一次可见状态，避免把已下载模型显示成未下载。
+	localModels []LocalModelView
+	localJobs   map[string]LocalDownloadJob
 }
 
 // NewService 创建服务实例。st 是记忆库，client 指向运行中的本地模型服务。
 func NewService(st *store.Store, client *sidecar.Client) *Service {
-	svc := &Service{store: st, client: client}
+	return NewServiceWithManager(st, client, nil)
+}
+
+// NewServiceWithManager 创建带本地服务守护器的服务实例。
+func NewServiceWithManager(st *store.Store, client *sidecar.Client, manager LocalServiceManager) *Service {
+	svc := &Service{
+		store:     st,
+		client:    client,
+		manager:   manager,
+		localJobs: make(map[string]LocalDownloadJob),
+	}
 	svc.tasks = newImportTaskManager(st, client, svc.ReclusterFaces)
+	if endpoint, err := st.GetSetting(context.Background(), SettingHFEndpoint); err == nil {
+		if value, err := normalizeHFEndpoint(endpoint); err == nil {
+			setManagerHFEndpoint(manager, value)
+		}
+	}
 	return svc
+}
+
+func setManagerHFEndpoint(manager LocalServiceManager, endpoint string) {
+	setter, ok := manager.(hfEndpointSetter)
+	if !ok {
+		return
+	}
+	setter.SetHFEndpoint(endpoint)
 }
 
 // GetSetting 读取本机设置。
@@ -66,6 +167,44 @@ func (s *Service) GetSetting(ctx context.Context, key string) (string, error) {
 // SetSetting 写入本机设置。
 func (s *Service) SetSetting(ctx context.Context, key, value string) error {
 	return s.store.SetSetting(ctx, key, value)
+}
+
+// HFEndpoint 返回当前保存的模型下载端点；空串表示直连 Hugging Face。
+func (s *Service) HFEndpoint(ctx context.Context) (string, error) {
+	value, err := s.store.GetSetting(ctx, SettingHFEndpoint)
+	if err != nil {
+		return "", err
+	}
+	return normalizeHFEndpoint(value)
+}
+
+// SetHFEndpoint 校验并保存模型下载端点。非空值会覆盖 sidecar 继承的 HF_ENDPOINT，
+// 但只对下次启动的 sidecar 生效。
+func (s *Service) SetHFEndpoint(ctx context.Context, endpoint string) error {
+	value, err := normalizeHFEndpoint(endpoint)
+	if err != nil {
+		return err
+	}
+	if err := s.store.SetSetting(ctx, SettingHFEndpoint, value); err != nil {
+		return err
+	}
+	setManagerHFEndpoint(s.manager, value)
+	return nil
+}
+
+func normalizeHFEndpoint(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", nil
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", fmt.Errorf("镜像地址必须是 http 或 https URL")
+	}
+	if parsed.User != nil {
+		return "", fmt.Errorf("镜像地址不能包含用户名或密码")
+	}
+	return strings.TrimRight(value, "/"), nil
 }
 
 // ListConversations 返回本机保存的对话列表。
@@ -360,7 +499,7 @@ type Status struct {
 	Sidecar        SidecarInfo `json:"sidecar"`
 	MemoryCount    int64       `json:"memoryCount"`
 	LLMConfigured  bool        `json:"llmConfigured"`  // 是否已配置对话模型供应商与 Key
-	VLMModel       string      `json:"vlmModel"`       // 当前 VLM 档位，如 Qwen3-VL-4B-Instruct-4bit
+	VLMModel       string      `json:"vlmModel"`       // 固定 4B；字段保留给旧状态读取，不提供切换设置
 	BuildingMemory bool        `json:"buildingMemory"` // 是否正在批量建库
 }
 
@@ -487,6 +626,14 @@ func (s *Service) SidecarReady() bool {
 	return err == nil
 }
 
+// SidecarMemory 返回 sidecar 进程的实时内存快照。
+func (s *Service) SidecarMemory(ctx context.Context) (sidecar.MemoryStats, error) {
+	if s == nil || s.client == nil {
+		return sidecar.MemoryStats{}, ErrSidecarUnavailable
+	}
+	return s.client.MemoryStats(ctx)
+}
+
 // ImportPaths 把一批照片逐个加工成记忆并写入记忆库，返回时全部处理完毕。
 //
 // 每个文件处理完后调用 onProgress 报告结果（done、skipped 或 failed 及原因），
@@ -570,8 +717,295 @@ func (s *Service) SetLLMProvider(p LLMProvider) error { return ErrNotImplemented
 // TestLLMProvider 用给定配置发起一次最小调用，验证 Key 与端点可用。
 func (s *Service) TestLLMProvider(p LLMProvider) error { return ErrNotImplemented }
 
-// SelectVLMModel 切换 VLM 档位（仅 4B / 8B 互切；嵌入模型不参与换挡）。
-func (s *Service) SelectVLMModel(modelID string) error { return ErrNotImplemented }
-
 // RebuildVectorIndex 显式重建全库向量索引（嵌入模型锁定，这是唯一允许的更换入口）。
 func (s *Service) RebuildVectorIndex() error { return ErrNotImplemented }
+
+// ListLocalModels 返回内置模型的展示状态。服务不可用时保留最后一次已知状态，
+// 只把运行时状态改成 unloaded，避免把已下载模型误显示为未下载。
+func (s *Service) ListLocalModels(ctx context.Context) ([]LocalModelView, error) {
+	var infos []sidecar.ModelInfo
+	var err error
+	if s.client != nil {
+		infos, err = s.client.ListModels(ctx)
+	} else {
+		err = ErrSidecarUnavailable
+	}
+	ready := s.localServiceReady()
+	s.localMu.Lock()
+	defer s.localMu.Unlock()
+	if err != nil {
+		return s.cachedLocalModelsLocked(ready), nil
+	}
+	byID := make(map[string]sidecar.ModelInfo, len(infos))
+	for _, info := range infos {
+		byID[info.ID] = info
+	}
+	catalog := localmodels.All()
+	views := make([]LocalModelView, 0, len(catalog))
+	for i, descriptor := range catalog {
+		info, found := byID[descriptor.ID]
+		view := newLocalModelView(descriptor, info, found)
+		view.GroupFirst = i == 0 || catalog[i-1].GroupLabel != descriptor.GroupLabel
+		view = effectiveLocalModelView(view, ready)
+		views = append(views, view)
+	}
+	s.localModels = append([]LocalModelView(nil), views...)
+	return append([]LocalModelView(nil), views...), nil
+}
+
+// DownloadLocalModel 创建下载任务并返回 job_id。
+func (s *Service) DownloadLocalModel(ctx context.Context, modelID string) (string, error) {
+	descriptor, ok := localmodels.Get(modelID)
+	if !ok {
+		return "", fmt.Errorf("未知的本地模型：%s", modelID)
+	}
+	if !descriptor.Downloadable() {
+		return "", fmt.Errorf("模型 %s 不可下载：%s", modelID, descriptor.Reason)
+	}
+	jobID, err := s.client.DownloadModel(ctx, modelID)
+	if err != nil {
+		return "", err
+	}
+	s.localMu.Lock()
+	s.localJobs[jobID] = LocalDownloadJob{JobID: jobID, ModelID: modelID, Status: "downloading"}
+	s.localMu.Unlock()
+	return jobID, nil
+}
+
+// LocalDownloadJob 返回一次下载任务的状态；服务短暂不可用时回落到缓存。
+func (s *Service) LocalDownloadJob(ctx context.Context, jobID string) (LocalDownloadJob, error) {
+	job, err := s.client.DownloadJob(ctx, jobID)
+	ready := s.localServiceReady()
+	if err == nil {
+		cached := LocalDownloadJob{
+			JobID: job.JobID, ModelID: job.ModelID, Status: job.Status, Error: job.Error,
+			Progress: job.Progress, DownloadedBytes: job.DownloadedBytes, TotalBytes: job.TotalBytes,
+		}
+		cached = effectiveLocalDownloadJob(cached, ready)
+		s.localMu.Lock()
+		s.localJobs[jobID] = cached
+		s.localMu.Unlock()
+		return cached, nil
+	}
+	s.localMu.Lock()
+	defer s.localMu.Unlock()
+	if cached, ok := s.localJobs[jobID]; ok {
+		return effectiveLocalDownloadJob(cached, ready), nil
+	}
+	return LocalDownloadJob{}, err
+}
+
+// CancelLocalDownload 取消一次下载；已完整下载的文件保留，可再次下载续传。
+func (s *Service) CancelLocalDownload(ctx context.Context, jobID string) error {
+	job, err := s.client.CancelDownload(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	s.localMu.Lock()
+	s.localJobs[jobID] = LocalDownloadJob{
+		JobID: job.JobID, ModelID: job.ModelID, Status: job.Status, Error: job.Error,
+		Progress: job.Progress, DownloadedBytes: job.DownloadedBytes, TotalBytes: job.TotalBytes,
+	}
+	s.localMu.Unlock()
+	return nil
+}
+
+// RefreshLocalDownloadJobs 轮询所有已跟踪任务的真实状态，供界面定时调用。
+func (s *Service) RefreshLocalDownloadJobs(ctx context.Context) {
+	s.localMu.Lock()
+	ids := make([]string, 0, len(s.localJobs))
+	for id := range s.localJobs {
+		ids = append(ids, id)
+	}
+	s.localMu.Unlock()
+	for _, id := range ids {
+		_, _ = s.LocalDownloadJob(ctx, id)
+	}
+}
+
+// LocalDownloadJobs 返回当前已跟踪的下载任务。
+func (s *Service) LocalDownloadJobs() map[string]LocalDownloadJob {
+	ready := s.localServiceReady()
+	s.localMu.Lock()
+	defer s.localMu.Unlock()
+	jobs := make(map[string]LocalDownloadJob, len(s.localJobs))
+	for id, job := range s.localJobs {
+		jobs[id] = effectiveLocalDownloadJob(job, ready)
+	}
+	return jobs
+}
+
+func (s *Service) localServiceReady() bool {
+	// NewService 的 client 约定指向运行中的本地服务；没有守护器时按就绪处理。
+	if s.manager == nil {
+		return true
+	}
+	return s.manager.State() == sidecar.StateReady
+}
+
+func effectiveLocalDownloadJob(job LocalDownloadJob, ready bool) LocalDownloadJob {
+	job.Status = effectiveDownloadStatus(job.Status, ready)
+	if job.Status == DownloadInterrupted && job.Error == "" {
+		job.Error = "本地服务已停止，下载已中断"
+	}
+	return job
+}
+
+func effectiveDownloadStatus(status string, ready bool) string {
+	if ready || status != "downloading" {
+		return status
+	}
+	return DownloadInterrupted
+}
+
+func effectiveLocalModelView(view LocalModelView, ready bool) LocalModelView {
+	view.DownloadStatus = effectiveDownloadStatus(view.DownloadStatus, ready)
+	if ready {
+		return view
+	}
+	// 本地服务停止后 sidecar 可能还在优雅退出窗口内返回旧清单；运行时状态不能
+	// 再沿用，否则会出现左侧“已停止”、右侧“运行中”的不一致。
+	view.Loaded = false
+	if view.RuntimeStatus != "unsupported" {
+		view.RuntimeStatus = "unloaded"
+	}
+	return view
+}
+
+// StartLocalService 启动本地模型服务，并阻塞到健康检查通过。
+func (s *Service) StartLocalService(ctx context.Context) error {
+	if s.manager == nil {
+		return errors.New("本地服务守护器未配置")
+	}
+	return s.manager.Start(ctx)
+}
+
+// StopLocalService 优雅停止本地模型服务。
+func (s *Service) StopLocalService() error {
+	if s.manager == nil {
+		return errors.New("本地服务守护器未配置")
+	}
+	return s.manager.Stop(5 * time.Second)
+}
+
+// RestartLocalService 先停止再启动本地模型服务。
+func (s *Service) RestartLocalService(ctx context.Context) error {
+	if err := s.StopLocalService(); err != nil {
+		return err
+	}
+	return s.StartLocalService(ctx)
+}
+
+// LocalServiceStatus 原子返回本地模型服务的状态与错误。
+func (s *Service) LocalServiceStatus() (sidecar.State, error) {
+	if s.manager == nil {
+		return sidecar.StateStopped, nil
+	}
+	return s.manager.Status()
+}
+
+// LocalServiceState 返回本地模型服务的进程状态。
+func (s *Service) LocalServiceState() sidecar.State {
+	state, _ := s.LocalServiceStatus()
+	return state
+}
+
+// LocalServiceError 返回最近一次启动失败或进程退出错误。
+func (s *Service) LocalServiceError() error {
+	_, err := s.LocalServiceStatus()
+	return err
+}
+
+// LoadLocalModel 按需加载一个模型。
+func (s *Service) LoadLocalModel(ctx context.Context, modelID string) error {
+	descriptor, ok := localmodels.Get(modelID)
+	if !ok {
+		return fmt.Errorf("未知的本地模型：%s", modelID)
+	}
+	if !descriptor.Loadable() {
+		return fmt.Errorf("模型 %s 不可运行：%s", modelID, descriptor.Reason)
+	}
+	return s.client.LoadModel(ctx, modelID)
+}
+
+// UnloadLocalModel 卸载一个按需模型。
+func (s *Service) UnloadLocalModel(ctx context.Context, modelID string) error {
+	if _, ok := localmodels.Get(modelID); !ok {
+		return fmt.Errorf("未知的本地模型：%s", modelID)
+	}
+	return s.client.UnloadModel(ctx, modelID)
+}
+
+func newLocalModelView(descriptor localmodels.Descriptor, info sidecar.ModelInfo, found bool) LocalModelView {
+	view := LocalModelView{
+		ID:              descriptor.ID,
+		Kind:            descriptor.Kind,
+		Group:           descriptor.Group,
+		GroupLabel:      descriptor.GroupLabel,
+		Label:           descriptor.Label,
+		Description:     descriptor.Description,
+		Repo:            descriptor.Repo,
+		DetailURL:       descriptor.DetailURL(),
+		DetailLabel:     descriptor.DetailLabel(),
+		DetailPrefix:    descriptor.DetailPrefix(),
+		Reason:          descriptor.Reason,
+		Memory:          descriptor.Memory,
+		MemoryMinGB:     descriptor.MemoryMinGB,
+		MemoryMaxGB:     descriptor.MemoryMaxGB,
+		Default:         descriptor.Default,
+		Selectable:      descriptor.Selectable,
+		Pinned:          descriptor.Pinned,
+		RequiresReindex: descriptor.RequiresReindex,
+		Enabled:         descriptor.Enabled,
+		Downloadable:    descriptor.Downloadable(),
+		Loadable:        descriptor.Loadable(),
+		DownloadStatus:  "unknown",
+		RuntimeStatus:   "unloaded",
+	}
+	if descriptor.Kind == "asr" {
+		view.RuntimeStatus = "unsupported"
+	}
+	if !found {
+		return view
+	}
+	view.Downloaded = info.Downloaded
+	view.Loaded = info.Loaded
+	if info.DownloadStatus != "" {
+		view.DownloadStatus = info.DownloadStatus
+	} else if info.Downloaded {
+		view.DownloadStatus = "downloaded"
+	}
+	if info.RuntimeStatus != "" {
+		view.RuntimeStatus = info.RuntimeStatus
+	} else if info.Loaded {
+		view.RuntimeStatus = "loaded"
+	}
+	return view
+}
+
+func (s *Service) cachedLocalModelsLocked(ready bool) []LocalModelView {
+	catalog := localmodels.All()
+	cached := make(map[string]LocalModelView, len(s.localModels))
+	for _, view := range s.localModels {
+		cached[view.ID] = view
+	}
+	modelsDir, _ := sidecar.ModelsDir()
+	views := make([]LocalModelView, 0, len(catalog))
+	for i, descriptor := range catalog {
+		view := newLocalModelView(descriptor, sidecar.ModelInfo{}, false)
+		view.GroupFirst = i == 0 || catalog[i-1].GroupLabel != descriptor.GroupLabel
+		old, hasOld := cached[descriptor.ID]
+		if hasOld && old.DownloadStatus != "" && old.DownloadStatus != "unknown" {
+			// sidecar 曾经报告过状态时，保留最后一次已知结果。
+			view.Downloaded = old.Downloaded
+			view.DownloadStatus = old.DownloadStatus
+		} else if descriptor.DownloadedAt(modelsDir) {
+			// 冷启动时没有缓存，直接按本地权重目录判定磁盘事实。
+			view.Downloaded = true
+			view.DownloadStatus = "downloaded"
+		}
+		view = effectiveLocalModelView(view, ready)
+		views = append(views, view)
+	}
+	return views
+}

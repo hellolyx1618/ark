@@ -5,10 +5,15 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import time
 import zipfile
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,6 +25,22 @@ from ark_sidecar.config import DEFAULT_VLM, EMBEDDING_MODEL_ID, FACE_EMBEDDING_D
 from ark_sidecar.core import model_store
 
 HEIC_FIXTURE = Path(__file__).parent / "fixtures" / "sample.heic"
+
+
+def test_models_dir_default_is_dot_myark(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ARK_MODELS_DIR", raising=False)
+    assert config.models_dir() == Path.home() / ".myark" / "models"
+
+
+def test_face_model_urls_follow_hf_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HF_ENDPOINT", raising=False)
+    assert config.face_model_urls() == [config.FACE_MODEL_URL]
+
+    monkeypatch.setenv("HF_ENDPOINT", "https://hf-mirror.com/")
+    assert config.face_model_urls() == [
+        "https://hf-mirror.com" + config.FACE_MODEL_MIRROR_PATH,
+        config.FACE_MODEL_URL,
+    ]
 
 
 class FakeEmbedder:
@@ -39,6 +60,13 @@ def fake_model_dir(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def test_pid_endpoint_reports_sidecar_process(tmp_path: Path) -> None:
+    with TestClient(create_app(models_dir=tmp_path, embedding_loader=FakeEmbedder)) as client:
+        resp = client.get("/pid")
+        assert resp.status_code == 200
+        assert resp.json() == {"pid": os.getpid()}
+
+
 def test_health_without_model_reports_not_loaded(tmp_path: Path) -> None:
     with TestClient(create_app(models_dir=tmp_path, embedding_loader=FakeEmbedder)) as client:
         body = client.get("/health").json()
@@ -50,6 +78,14 @@ def test_health_without_model_reports_not_loaded(tmp_path: Path) -> None:
 def test_role_is_reported(tmp_path: Path) -> None:
     client = TestClient(create_app(Role.EMBEDDER, models_dir=tmp_path))
     assert client.get("/health").json()["role"] == "embedder"
+
+
+def test_stats_reports_process_memory(tmp_path: Path) -> None:
+    with TestClient(create_app(models_dir=tmp_path, embedding_loader=FakeEmbedder)) as client:
+        body = client.get("/stats").json()
+    assert body["rss_bytes"] > 0
+    assert body["peak_bytes"] >= body["rss_bytes"]
+    assert body["cpu_seconds"] >= 0
 
 
 def test_embed_returns_one_vector_per_text(fake_model_dir: Path) -> None:
@@ -78,17 +114,213 @@ def test_embed_rejects_bad_requests(fake_model_dir: Path) -> None:
 def test_models_list_and_download_errors(tmp_path: Path) -> None:
     with TestClient(create_app(models_dir=tmp_path)) as client:
         models = client.get("/models").json()
+        ids = {m["id"] for m in models}
+        assert DEFAULT_VLM in ids
+        assert "Qwen3-VL-8B-Instruct-4bit" not in ids
         embedding = next(m for m in models if m["id"] == EMBEDDING_MODEL_ID)
-        assert embedding == {
+        assert {k: embedding[k] for k in (
+            "id", "kind", "loaded", "pinned", "downloaded",
+            "download_status", "runtime_status", "selectable",
+        )} == {
             "id": EMBEDDING_MODEL_ID,
             "kind": "embedding",
             "loaded": False,
             "pinned": True,
             "downloaded": False,
+            "download_status": "not_downloaded",
+            "runtime_status": "unloaded",
+            "selectable": False,
         }
+        assert embedding["reason"]
         assert client.post("/models/download", json={"model_id": "nope"}).status_code == 404
-        # 语音识别模型的权重来源尚未确定，不能下载。
-        assert client.post("/models/download", json={"model_id": "Qwen3-ASR-1.7B-5bit"}).status_code == 400
+
+
+def test_download_job_reports_progress(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fake_download(
+        model_id: str,
+        root: Path | None,
+        progress: Any | None = None,
+        cancel: Any | None = None,
+    ) -> Path:
+        target = model_store.model_dir(model_id, root)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "config.json").write_text("{}", encoding="utf-8")
+        (target / "model.safetensors").touch()
+        if progress is not None:
+            progress(1024, 2048)
+        return target
+
+    monkeypatch.setattr(model_store, "download", fake_download)
+    with TestClient(create_app(models_dir=tmp_path)) as client:
+        resp = client.post("/models/download", json={"model_id": "Qwen3-ASR-0.6B-8bit"})
+        assert resp.status_code == 200, resp.text
+        job = resp.json()
+        assert job["status"] == "downloading"
+        assert job["model_id"] == "Qwen3-ASR-0.6B-8bit"
+
+        for _ in range(100):
+            job = client.get(f"/models/download/{job['job_id']}").json()
+            if job["status"] == "downloaded":
+                break
+            time.sleep(0.01)
+        assert job["status"] == "downloaded"
+        assert job["progress"] == 100
+        assert job["downloaded_bytes"] >= 0
+        assert job["total_bytes"] >= 0
+
+        models = client.get("/models").json()
+        asr = next(m for m in models if m["id"] == "Qwen3-ASR-0.6B-8bit")
+        assert asr["download_status"] == "downloaded"
+        assert asr["runtime_status"] == "unsupported"
+        assert asr["selectable"] is False
+        assert client.get("/models/download/missing").status_code == 404
+
+
+def test_hf_progress_class_is_silent_and_reports_bytes() -> None:
+    reported: list[tuple[int, int]] = []
+    controller = model_store._HubDownloadProgress(
+        lambda downloaded, total: reported.append((downloaded, total)), 0, Event()
+    )
+    cls = controller.tqdm_class()
+    bar = cls(name="huggingface_hub.snapshot_download", total=10, initial=0)
+
+    assert bar.disable is True
+    bar.update(3)
+    assert reported == [(3, 0)]
+
+
+def test_hf_progress_refines_chunked_updates() -> None:
+    reported: list[tuple[int, int]] = []
+    controller = model_store._HubDownloadProgress(
+        lambda downloaded, total: reported.append((downloaded, total)), 0, Event()
+    )
+    controller.add(10 * 1024 * 1024)
+    controller.report_absolute(12 * 1024 * 1024)
+    controller.report_absolute(11 * 1024 * 1024)
+
+    assert reported == [(10 * 1024 * 1024, 0), (12 * 1024 * 1024, 0)]
+
+    capped: list[tuple[int, int]] = []
+    model_store._HubDownloadProgress(
+        lambda downloaded, total: capped.append((downloaded, total)), 100, Event()
+    ).add(120)
+    assert capped == [(100, 100)]
+
+
+def test_hf_disk_bytes_counts_active_incomplete_and_reused_files(tmp_path: Path) -> None:
+    target = tmp_path / "model"
+    cache = target / ".cache" / "huggingface" / "download"
+    cache.mkdir(parents=True)
+    (target / "config.json").write_text("{}", encoding="utf-8")
+    (target / "model.safetensors").write_bytes(b"x" * 40)
+    active = cache / "active.incomplete"
+    active.write_bytes(b"y" * 25)
+    stale = cache / "stale.incomplete"
+    stale.write_bytes(b"z" * 100)
+    old = time.time() - 60
+    os.utime(stale, (old, old))
+
+    started_at = time.time() - 1
+    assert model_store._hf_disk_bytes(target, started_at) == 2 + 40 + 25
+
+
+def test_hf_download_reports_progress_between_chunks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import huggingface_hub
+
+    def fake_snapshot_download(**kwargs: Any) -> Any:
+        if kwargs.get("dry_run"):
+            return [SimpleNamespace(file_size=100)]
+        target = Path(kwargs["local_dir"])
+        cache = target / ".cache" / "huggingface" / "download"
+        cache.mkdir(parents=True, exist_ok=True)
+        partial = cache / "part.incomplete"
+        for size in (20, 40, 60, 80, 100):
+            partial.write_bytes(b"x" * size)
+            time.sleep(0.2)
+        partial.rename(target / "model.safetensors")
+        return str(target)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    reported: list[tuple[int, int]] = []
+    target = model_store.download(
+        EMBEDDING_MODEL_ID,
+        tmp_path,
+        lambda downloaded, total: reported.append((downloaded, total)),
+    )
+
+    assert target == model_store.model_dir(EMBEDDING_MODEL_ID, tmp_path)
+    assert len(reported) >= 3
+    values = [downloaded for downloaded, _ in reported]
+    assert values == sorted(values)
+    assert reported[-1] == (100, 100)
+
+
+def test_download_job_can_be_cancelled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started = Event()
+
+    def fake_download(
+        model_id: str,
+        root: Path | None,
+        progress: Any | None = None,
+        cancel: Any | None = None,
+    ) -> Path:
+        started.set()
+        assert cancel is not None
+        while not cancel.wait(0.01):
+            pass
+        raise model_store.DownloadCancelled()
+
+    monkeypatch.setattr(model_store, "download", fake_download)
+    with TestClient(create_app(models_dir=tmp_path)) as client:
+        resp = client.post("/models/download", json={"model_id": "Qwen3-ASR-0.6B-8bit"})
+        assert resp.status_code == 200, resp.text
+        job_id = resp.json()["job_id"]
+        assert started.wait(2)
+
+        cancelled = client.post(f"/models/download/{job_id}/cancel")
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["status"] == "download_cancelled"
+        assert cancelled.json()["error"] == "下载已取消"
+
+        for _ in range(100):
+            job = client.get(f"/models/download/{job_id}").json()
+            if job["status"] == "download_cancelled":
+                break
+            time.sleep(0.01)
+        assert job["status"] == "download_cancelled"
+
+        models = client.get("/models").json()
+        asr = next(m for m in models if m["id"] == "Qwen3-ASR-0.6B-8bit")
+        assert asr["download_status"] == "download_cancelled"
+        assert client.post("/models/download/missing/cancel").status_code == 404
+
+
+def test_load_and_unload_report_runtime_status(fake_vlm_dir: Path) -> None:
+    app = create_app(
+        models_dir=fake_vlm_dir,
+        captioner_loader=lambda path, model_id: FakeCaptioner(),
+    )
+    with TestClient(app) as client:
+        resp = client.post("/models/load", json={"model_id": DEFAULT_VLM})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["runtime_status"] == "active"
+        assert next(
+            m for m in client.get("/models").json() if m["id"] == DEFAULT_VLM
+        )["loaded"] is True
+
+        resp = client.post("/models/unload", json={"model_id": DEFAULT_VLM})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["runtime_status"] == "unloaded"
+        assert client.post("/models/unload", json={"model_id": EMBEDDING_MODEL_ID}).status_code == 400
+        assert client.post(
+            "/models/load", json={"model_id": "Qwen3-ASR-0.6B-8bit"}
+        ).status_code == 400
 
 
 def test_unimplemented_routes_say_so(tmp_path: Path) -> None:
@@ -311,18 +543,54 @@ def test_cluster_faces_groups_similar_vectors(tmp_path: Path) -> None:
 
 def test_download_face_pack_verifies_checksum_and_installs(tmp_path: Path, monkeypatch) -> None:
     archive = tmp_path / "buffalo_l.zip"
+    uncompressed = 0
+    license_text = "non-commercial research only"
     with zipfile.ZipFile(archive, "w") as zf:
         for name in config.FACE_MODEL_FILES:
-            zf.writestr(f"buffalo_l/{name}", name)
-        zf.writestr("buffalo_l/MODEL.LICENSE", "non-commercial research only")
+            payload = os.urandom(1_200_000)
+            uncompressed += len(payload)
+            zf.writestr(f"buffalo_l/{name}", payload)
+        zf.writestr("buffalo_l/MODEL.LICENSE", license_text)
+        uncompressed += len(license_text)
     monkeypatch.setattr(config, "FACE_MODEL_URL", archive.as_uri())
     monkeypatch.setattr(config, "FACE_MODEL_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest())
 
-    target = model_store.download(config.FACE_MODEL_ID, tmp_path)
+    reported: list[tuple[int, int]] = []
+    target = model_store.download(
+        config.FACE_MODEL_ID,
+        tmp_path,
+        lambda downloaded, total: reported.append((downloaded, total)),
+    )
     assert target == model_store.model_dir(config.FACE_MODEL_ID, tmp_path)
     assert model_store.is_downloaded(config.FACE_MODEL_ID, tmp_path)
-    assert (target / "MODEL.LICENSE").read_text(encoding="utf-8") == "non-commercial research only"
+    assert (target / "MODEL.LICENSE").read_text(encoding="utf-8") == license_text
+
+    archive_size = archive.stat().st_size
+    total_work = archive_size + uncompressed
+    assert len(reported) >= 3
+    assert {total for _, total in reported} == {archive_size, total_work}
+    values = [downloaded for downloaded, _ in reported]
+    assert values == sorted(values)
+    assert reported[-1] == (total_work, total_work)
 
     monkeypatch.setattr(config, "FACE_MODEL_SHA256", "0" * 64)
     with pytest.raises(ValueError, match="校验失败"):
         model_store.download(config.FACE_MODEL_ID, tmp_path / "other")
+
+
+def test_download_face_pack_falls_back_after_mirror_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "buffalo_l.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for name in config.FACE_MODEL_FILES:
+            zf.writestr(f"buffalo_l/{name}", name)
+    monkeypatch.setattr(config, "FACE_MODEL_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest())
+    monkeypatch.setattr(config, "face_model_urls", lambda: [
+        (tmp_path / "missing.zip").as_uri(),
+        archive.as_uri(),
+    ])
+
+    target = model_store.download(config.FACE_MODEL_ID, tmp_path)
+    assert target == model_store.model_dir(config.FACE_MODEL_ID, tmp_path)
+    assert model_store.is_downloaded(config.FACE_MODEL_ID, tmp_path)

@@ -48,6 +48,35 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+func TestPID(t *testing.T) {
+	client, paths := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, http.StatusOK, map[string]any{"pid": 4321})
+	})
+	pid, err := client.PID(context.Background())
+	if err != nil || pid != 4321 {
+		t.Fatalf("PID = %d, %v", pid, err)
+	}
+	if !slices.Equal(*paths, []string{"GET /pid"}) {
+		t.Errorf("请求路径 = %v", *paths)
+	}
+}
+
+func TestMemoryStats(t *testing.T) {
+	client, paths := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, http.StatusOK, map[string]any{"rss_bytes": 1024, "peak_bytes": 2048, "cpu_seconds": 3.5})
+	})
+	stats, err := client.MemoryStats(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats != (MemoryStats{RSSBytes: 1024, PeakBytes: 2048, CPUSeconds: 3.5}) {
+		t.Errorf("MemoryStats = %+v", stats)
+	}
+	if !slices.Equal(*paths, []string{"GET /stats"}) {
+		t.Errorf("请求路径 = %v", *paths)
+	}
+}
+
 func TestEmbedSendsPriorityAndReturnsVectors(t *testing.T) {
 	var got embedRequest
 	client, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -146,13 +175,29 @@ func TestListModelsAndDownload(t *testing.T) {
 	client, paths := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/models":
-			writeJSON(t, w, http.StatusOK, []ModelInfo{{ID: "Qwen3-Embedding-0.6B-4bit-DWQ", Kind: "embedding", Pinned: true}})
+			writeJSON(t, w, http.StatusOK, []ModelInfo{{
+				ID: "Qwen3-Embedding-0.6B-4bit-DWQ", Kind: "embedding", Pinned: true,
+				DownloadStatus: "not_downloaded", RuntimeStatus: "unloaded",
+			}})
 		case "/models/download":
 			var req modelIDRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ModelID != "Qwen3-Embedding-0.6B-4bit-DWQ" {
 				t.Errorf("下载请求 = %+v, %v", req, err)
 			}
-			writeJSON(t, w, http.StatusOK, ModelInfo{ID: req.ModelID, Downloaded: true})
+			writeJSON(t, w, http.StatusOK, DownloadJobAccepted{JobID: "job-1", ModelID: req.ModelID, Status: "downloading"})
+		case "/models/download/job-1/cancel":
+			if r.Method != http.MethodPost {
+				t.Errorf("取消下载方法 = %s", r.Method)
+			}
+			writeJSON(t, w, http.StatusOK, DownloadJob{JobID: "job-1", ModelID: "Qwen3-Embedding-0.6B-4bit-DWQ", Status: "download_cancelled", Error: "下载已取消"})
+		case "/models/download/job-1":
+			writeJSON(t, w, http.StatusOK, DownloadJob{JobID: "job-1", ModelID: "Qwen3-Embedding-0.6B-4bit-DWQ", Status: "downloaded"})
+		case "/models/load", "/models/unload":
+			var req modelIDRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ModelID == "" {
+				t.Errorf("%s 请求 = %+v, %v", r.URL.Path, req, err)
+			}
+			writeJSON(t, w, http.StatusOK, map[string]bool{"ok": true})
 		default:
 			t.Errorf("意外的请求 %s", r.URL.Path)
 		}
@@ -161,11 +206,30 @@ func TestListModelsAndDownload(t *testing.T) {
 	if err != nil || len(models) != 1 || !models[0].Pinned {
 		t.Fatalf("ListModels = %+v, %v", models, err)
 	}
-	if err := client.DownloadModel(context.Background(), "Qwen3-Embedding-0.6B-4bit-DWQ"); err != nil {
-		t.Fatalf("DownloadModel: %v", err)
+	jobID, err := client.DownloadModel(context.Background(), "Qwen3-Embedding-0.6B-4bit-DWQ")
+	if err != nil || jobID != "job-1" {
+		t.Fatalf("DownloadModel = %q, %v", jobID, err)
 	}
-	if !slices.Equal(*paths, []string{"GET /models", "POST /models/download"}) {
-		t.Errorf("请求路径 = %v", *paths)
+	job, err := client.DownloadJob(context.Background(), jobID)
+	if err != nil || job.Status != "downloaded" {
+		t.Fatalf("DownloadJob = %+v, %v", job, err)
+	}
+	cancelled, err := client.CancelDownload(context.Background(), jobID)
+	if err != nil || cancelled.Status != "download_cancelled" || cancelled.Error != "下载已取消" {
+		t.Fatalf("CancelDownload = %+v, %v", cancelled, err)
+	}
+	if err := client.LoadModel(context.Background(), "insightface"); err != nil {
+		t.Fatalf("LoadModel: %v", err)
+	}
+	if err := client.UnloadModel(context.Background(), "insightface"); err != nil {
+		t.Fatalf("UnloadModel: %v", err)
+	}
+	want := []string{
+		"GET /models", "POST /models/download", "GET /models/download/job-1",
+		"POST /models/download/job-1/cancel", "POST /models/load", "POST /models/unload",
+	}
+	if !slices.Equal(*paths, want) {
+		t.Errorf("请求路径 = %v，期望 %v", *paths, want)
 	}
 }
 

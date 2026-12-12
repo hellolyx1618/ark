@@ -3,7 +3,7 @@
 Embedder 与 Captioner 已实现；其余各类只声明职责与输入输出，方法体在 M1 起分步实现：
   Embedder      Qwen3-Embedding-0.6B-4bit-DWQ   文本 → 向量（pinned 常驻）
   Captioner     Qwen3-VL-4B/8B-Instruct-4bit   照片 / 视频帧 → 中文画面描述
-  Transcriber   Qwen3-ASR-1.7B         音轨 → 带时间戳的文字稿
+  Transcriber   Qwen3-ASR-0.6B-8bit   音轨 → 带时间戳的文字稿（转写端点尚未接入）
   FaceDetector  insightface            人脸 → 脸部向量 → 人物簇
   OCR           macOS Vision           照片内文字
 """

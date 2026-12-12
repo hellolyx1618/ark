@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -64,6 +65,29 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	var h Health
 	err := c.call(ctx, http.MethodGet, "/health", nil, &h)
 	return h, err
+}
+
+// PID 返回 sidecar 进程号；Go 侧接管外部进程后据此在关闭时结束它。
+func (c *Client) PID(ctx context.Context) (int, error) {
+	var payload struct {
+		PID int `json:"pid"`
+	}
+	err := c.call(ctx, http.MethodGet, "/pid", nil, &payload)
+	return payload.PID, err
+}
+
+// MemoryStats 是 sidecar 进程的实时内存与累计 CPU 时间快照。
+type MemoryStats struct {
+	RSSBytes   int64   `json:"rss_bytes"`
+	PeakBytes  int64   `json:"peak_bytes"`
+	CPUSeconds float64 `json:"cpu_seconds"`
+}
+
+// MemoryStats 返回 sidecar 当前占用的内存、进程峰值和累计 CPU 秒数。
+func (c *Client) MemoryStats(ctx context.Context) (MemoryStats, error) {
+	var stats MemoryStats
+	err := c.call(ctx, http.MethodGet, "/stats", nil, &stats)
+	return stats, err
 }
 
 // embedRequest 与 embedResponse 对应 POST /embed 的请求体和响应体。
@@ -281,14 +305,40 @@ func (c *Client) ProcessVideo(ctx context.Context, req ProcessVideoRequest) (Pro
 
 // ModelInfo 描述一个本地模型及其状态。
 type ModelInfo struct {
-	ID         string `json:"id"`     // 如 Qwen3-VL-4B-Instruct-4bit
-	Kind       string `json:"kind"`   // vlm | asr | embedding | faces
-	Loaded     bool   `json:"loaded"` // 是否在内存中
-	Pinned     bool   `json:"pinned"` // 是否常驻（仅 Qwen3-Embedding-0.6B-4bit-DWQ）
-	Downloaded bool   `json:"downloaded"`
+	ID             string `json:"id"` // 如 Qwen3-VL-4B-Instruct-4bit
+	Kind           string `json:"kind"`
+	Label          string `json:"label"`
+	Group          string `json:"group"`
+	Default        bool   `json:"default"`
+	Selectable     bool   `json:"selectable"`
+	Enabled        bool   `json:"enabled"`
+	Reason         string `json:"reason"`
+	Loaded         bool   `json:"loaded"`
+	Pinned         bool   `json:"pinned"`
+	Downloaded     bool   `json:"downloaded"`
+	DownloadStatus string `json:"download_status"`
+	RuntimeStatus  string `json:"runtime_status"`
 }
 
-// modelIDRequest 对应 POST /models/download 与 /models/switch 的请求体。
+// DownloadJobAccepted 是 POST /models/download 的响应：任务已创建，尚未完成。
+type DownloadJobAccepted struct {
+	JobID   string `json:"job_id"`
+	ModelID string `json:"model_id"`
+	Status  string `json:"status"`
+}
+
+// DownloadJob 是一次下载任务的可轮询状态。
+type DownloadJob struct {
+	JobID           string `json:"job_id"`
+	ModelID         string `json:"model_id"`
+	Status          string `json:"status"` // downloading | downloaded | download_failed | download_cancelled
+	Error           string `json:"error"`
+	Progress        int    `json:"progress"`
+	DownloadedBytes int64  `json:"downloaded_bytes"`
+	TotalBytes      int64  `json:"total_bytes"`
+}
+
+// modelIDRequest 是 /models/download、/models/load、/models/unload 共用的请求体。
 type modelIDRequest struct {
 	ModelID string `json:"model_id"`
 }
@@ -302,15 +352,38 @@ func (c *Client) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	return models, nil
 }
 
-// DownloadModel 下载一个模型的权重，在下载完成后返回。
-// 服务目前不回传进度，所以这个调用会一直阻塞到下载结束。
-func (c *Client) DownloadModel(ctx context.Context, modelID string) error {
-	// 权重有一千多兆，不能沿用普通请求的超时；能否结束由 ctx 决定。
-	client := *c.httpClient
-	client.Timeout = 0
-	slow := &Client{baseURL: c.baseURL, httpClient: &client}
-	return slow.call(ctx, http.MethodPost, "/models/download", modelIDRequest{ModelID: modelID}, nil)
+// DownloadModel 创建下载任务，只返回 job_id；进度用 DownloadJob 轮询。
+func (c *Client) DownloadModel(ctx context.Context, modelID string) (string, error) {
+	var accepted DownloadJobAccepted
+	if err := c.call(ctx, http.MethodPost, "/models/download", modelIDRequest{ModelID: modelID}, &accepted); err != nil {
+		return "", err
+	}
+	return accepted.JobID, nil
 }
 
-// SwitchVLM 切换 VLM 档位（仅 4B / 8B 互切）。
+// DownloadJob 返回一次下载任务的当前状态。
+func (c *Client) DownloadJob(ctx context.Context, jobID string) (DownloadJob, error) {
+	var job DownloadJob
+	err := c.call(ctx, http.MethodGet, "/models/download/"+url.PathEscape(jobID), nil, &job)
+	return job, err
+}
+
+// CancelDownload 取消一次下载；已完整下载的文件保留，可再次下载续传。
+func (c *Client) CancelDownload(ctx context.Context, jobID string) (DownloadJob, error) {
+	var job DownloadJob
+	err := c.call(ctx, http.MethodPost, "/models/download/"+url.PathEscape(jobID)+"/cancel", nil, &job)
+	return job, err
+}
+
+// LoadModel 按需加载一个模型。
+func (c *Client) LoadModel(ctx context.Context, modelID string) error {
+	return c.call(ctx, http.MethodPost, "/models/load", modelIDRequest{ModelID: modelID}, nil)
+}
+
+// UnloadModel 卸载一个按需模型并释放内存。
+func (c *Client) UnloadModel(ctx context.Context, modelID string) error {
+	return c.call(ctx, http.MethodPost, "/models/unload", modelIDRequest{ModelID: modelID}, nil)
+}
+
+// SwitchVLM 保留为旧接口；本方案固定 4B，不提供切换。
 func (c *Client) SwitchVLM(ctx context.Context, modelID string) error { return ErrNotImplemented }

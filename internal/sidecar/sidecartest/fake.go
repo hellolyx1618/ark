@@ -7,11 +7,13 @@ package sidecartest
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,19 +35,25 @@ type Fake struct {
 	Longitude     *float64   // 加工成功时返回的 GPS 经度
 	PhotoStatus   int
 	EmbedStatus   int
-	EmbedVector   []float32       // /embed 返回的向量；nil 时使用 Vector(3)
-	Faces         []sidecar.Face  // /process/photo 返回的人脸；nil 表示没有检测到人
-	ClusterStatus int             // /cluster/faces 的状态码；0 表示成功
-	Clusters      []int           // /cluster/faces 返回的簇编号；nil 时所有脸归到第 0 簇
-	HealthStatus  int             // 0 表示服务正常；其他状态码表示服务不可用
-	Started       chan<- string   // 每开始加工一张照片时发送它的路径
-	Checked       chan<- struct{} // 每次被探测是否在运行（/health）时发送一个空值
-	ThumbChecked  chan<- struct{} // 每次生成缩略图（/process/thumb）成功时发送一个空值
-	Release       <-chan struct{} // 加工会停下来等它放行，用来观察"正在处理"的中间状态
+	EmbedVector   []float32                      // /embed 返回的向量；nil 时使用 Vector(3)
+	Faces         []sidecar.Face                 // /process/photo 返回的人脸；nil 表示没有检测到人
+	ClusterStatus int                            // /cluster/faces 的状态码；0 表示成功
+	Clusters      []int                          // /cluster/faces 返回的簇编号；nil 时所有脸归到第 0 簇
+	HealthStatus  int                            // 0 表示服务正常；其他状态码表示服务不可用
+	Models        []sidecar.ModelInfo            // /models 返回的模型清单
+	ModelStatus   int                            // 0 表示 /models 正常；其他状态码返回该错误
+	MemoryStats   sidecar.MemoryStats            // /stats 返回的内存快照；零值表示返回零值
+	LoadedModels  []string                       // /models/load 收到过的模型 ID
+	DownloadJobs  map[string]sidecar.DownloadJob // /models/download/{job_id} 的任务表
+	Started       chan<- string                  // 每开始加工一张照片时发送它的路径
+	Checked       chan<- struct{}                // 每次被探测是否在运行（/health）时发送一个空值
+	ThumbChecked  chan<- struct{}                // 每次生成缩略图（/process/thumb）成功时发送一个空值
+	Release       <-chan struct{}                // 加工会停下来等它放行，用来观察"正在处理"的中间状态
 
 	mu           sync.Mutex
 	embedded     []Call
 	clusterCalls [][][]float32
+	jobSeq       int
 }
 
 // Call 是替身收到的一次向量化请求。
@@ -75,6 +83,13 @@ func (f *Fake) ClusterCalls() [][][]float32 {
 	return append([][][]float32(nil), f.clusterCalls...)
 }
 
+// Loads 返回到目前为止收到过加载请求的模型 ID。
+func (f *Fake) Loads() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.LoadedModels...)
+}
+
 // Start 启动替身，并返回指向它的客户端。测试结束时替身自动关闭。
 func (f *Fake) Start(t *testing.T) *sidecar.Client {
 	t.Helper()
@@ -102,6 +117,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(sidecar.Health{Status: "ok", Role: "all", EmbeddingLoaded: true})
+	case "/stats":
+		f.mu.Lock()
+		stats := f.MemoryStats
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(stats)
 	case "/process/photo":
 		var req sidecar.ProcessPhotoRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
@@ -188,7 +208,94 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			vector = Vector(3)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"vectors": [][]float32{vector}})
+	case "/models":
+		if f.ModelStatus != 0 {
+			http.Error(w, `{"detail":"模型清单不可用"}`, f.ModelStatus)
+			return
+		}
+		f.mu.Lock()
+		models := append([]sidecar.ModelInfo(nil), f.Models...)
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(models)
+	case "/models/download":
+		var req struct {
+			ModelID string `json:"model_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ModelID == "" {
+			http.Error(w, `{"detail":"请求体应为 {model_id}"}`, http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.jobSeq++
+		jobID := fmt.Sprintf("job-%d", f.jobSeq)
+		if f.DownloadJobs == nil {
+			f.DownloadJobs = make(map[string]sidecar.DownloadJob)
+		}
+		f.DownloadJobs[jobID] = sidecar.DownloadJob{JobID: jobID, ModelID: req.ModelID, Status: "downloading"}
+		for i := range f.Models {
+			if f.Models[i].ID == req.ModelID {
+				f.Models[i].DownloadStatus = "downloading"
+			}
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(sidecar.DownloadJobAccepted{JobID: jobID, ModelID: req.ModelID, Status: "downloading"})
+	case "/models/load", "/models/unload":
+		var req struct {
+			ModelID string `json:"model_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ModelID == "" {
+			http.Error(w, `{"detail":"请求体应为 {model_id}"}`, http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		if r.URL.Path == "/models/load" {
+			f.LoadedModels = append(f.LoadedModels, req.ModelID)
+			for i := range f.Models {
+				if f.Models[i].ID == req.ModelID {
+					f.Models[i].Loaded = true
+					if f.Models[i].RuntimeStatus == "unloaded" {
+						f.Models[i].RuntimeStatus = "loaded"
+					}
+				}
+			}
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 	default:
+		if strings.HasPrefix(r.URL.Path, "/models/download/") && strings.HasSuffix(r.URL.Path, "/cancel") && r.Method == http.MethodPost {
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/models/download/"), "/cancel")
+			f.mu.Lock()
+			job, ok := f.DownloadJobs[id]
+			if ok && job.Status == "downloading" {
+				job.Status = "download_cancelled"
+				job.Error = "下载已取消"
+				f.DownloadJobs[id] = job
+				for i := range f.Models {
+					if f.Models[i].ID == job.ModelID {
+						f.Models[i].DownloadStatus = "download_cancelled"
+					}
+				}
+			}
+			f.mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(job)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/models/download/") {
+			id := strings.TrimPrefix(r.URL.Path, "/models/download/")
+			f.mu.Lock()
+			job, ok := f.DownloadJobs[id]
+			f.mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(job)
+			return
+		}
 		http.NotFound(w, r)
 	}
 }

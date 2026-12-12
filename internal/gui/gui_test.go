@@ -129,7 +129,7 @@ func TestComposerPosition(t *testing.T) {
 		t.Fatal("找不到空会话的输入框")
 	}
 	center := empty.Y + empty.H/2
-	if center < 250 || center > 500 {
+	if center < 250 || center > 540 {
 		t.Errorf("空的新会话输入框应在中部，实际中心 Y %.1f", center)
 	}
 	checkClean(t, tt)
@@ -387,6 +387,27 @@ func TestUserFooterCopiesAndShowsTime(t *testing.T) {
 	}
 	if !tt.HasText("已复制") {
 		t.Error("点击复制后应显示“已复制”")
+	}
+	checkClean(t, tt)
+}
+
+func TestWindowTitleBarProcessUsageIndicator(t *testing.T) {
+	sh := New(nil)
+	sh.ProcessUsage.Set(processUsage{RSSBytes: 128 * 1024 * 1024, CPUPercent: 12.3})
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	want := "内存 128 MB · CPU 12.3%"
+	if !tt.HasExactText(want) {
+		t.Errorf("标题栏应显示进程资源指标：%q", want)
+	}
+	indicator, ok := tt.Find("进程资源指标")
+	if !ok {
+		t.Fatal("找不到进程资源指标")
+	}
+	if indicator.Y > 48 || indicator.X < 900 {
+		t.Errorf("进程资源指标应位于标题栏右上角：%v", indicator)
 	}
 	checkClean(t, tt)
 }

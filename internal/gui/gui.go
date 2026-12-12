@@ -6,11 +6,17 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"image"
 	"image/color"
+	"maps"
+	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -21,6 +27,7 @@ import (
 	"ark/internal/app"
 	"ark/internal/idutil"
 	"ark/internal/llm"
+	"ark/internal/sidecar"
 )
 
 // ---------- 主题 ----------
@@ -68,7 +75,8 @@ func Theme(dark bool) *ui.Theme {
 // 主题调色板之外、随明暗变化的颜色。
 var (
 	pageBG   = s.LightDark(s.Hex("#f6f7f9"), s.Hex("#0f1115"))
-	navOn    = s.LightDark(s.Hex("#ffffff"), s.Hex("#22262e"))
+	navOn    = s.LightDark(s.Hex("#e4e7ec"), s.Hex("#22262e"))
+	navHover = s.LightDark(s.Hex("#dfe3e9"), s.Hex("#292e37"))
 	userText = s.LightDark(s.Hex("#ffffff"), s.Hex("#1a1d23"))
 )
 
@@ -120,6 +128,10 @@ func sameStepEvidence(a, b []stepEvidenceGroup) bool {
 }
 
 func sameArtifacts(a, b []app.AgentArtifact) bool { return slices.Equal(a, b) }
+
+func sameLocalModels(a, b []app.LocalModelView) bool { return slices.Equal(a, b) }
+
+func sameLocalDownloadJobs(a, b map[string]app.LocalDownloadJob) bool { return maps.Equal(a, b) }
 
 // stepEvidenceItems 返回某个步骤的证据；只读 Peek，调用方应在绑定或 handler 中使用。
 func stepEvidenceItems(m Msg, stepID string) []app.AgentEvidence {
@@ -187,10 +199,27 @@ type Conv struct {
 	Msgs  *ui.Signal[[]Msg]
 }
 
+// processUsage 是 Ark 主进程与 sidecar 合计的资源占用快照。
+type processUsage struct {
+	RSSBytes   int64
+	CPUPercent float64
+}
+
+func sameProcessUsage(a, b processUsage) bool {
+	return a.RSSBytes == b.RSSBytes && a.CPUPercent == b.CPUPercent
+}
+
+type cpuSample struct {
+	mainSeconds    float64
+	sidecarSeconds float64
+	at             time.Time
+}
+
 // Shell 是应用外壳的状态。
 type Shell struct {
-	Page           *ui.Signal[string] // chat | memories | people | import | settings
-	Conv           *ui.Signal[string] // 当前会话 UUID；空串表示尚未落库的新对话
+	Page           *ui.Signal[string]  // chat | memories | people | import | settings
+	SidebarWidth   *ui.Signal[float32] // 侧栏宽度，由中间分隔条拖拽调整
+	Conv           *ui.Signal[string]  // 当前会话 UUID；空串表示尚未落库的新对话
 	Convs          *ui.Signal[[]Conv]
 	ShowAllConvs   *ui.Signal[bool]
 	VisibleConvs   *ui.Memo[[]Conv]
@@ -205,11 +234,21 @@ type Shell struct {
 	initialConvID string        // New 时的活动会话，供 root 触发一次历史恢复
 
 	// 设置页状态。密钥只写本机 SQLite，默认供应商为 DeepSeek。
-	LLMProvider    *ui.Signal[string]
-	LLMAPIKey      *ui.Signal[string]
-	LLMBaseURL     *ui.Signal[string]
-	LLMModel       *ui.Signal[string]
-	SettingsStatus *ui.Signal[string]
+	LLMProvider       *ui.Signal[string]
+	LLMAPIKey         *ui.Signal[string]
+	LLMBaseURL        *ui.Signal[string]
+	LLMModel          *ui.Signal[string]
+	SettingsStatus    *ui.Signal[string]
+	SettingsTab       *ui.Signal[int] // 0 对话模型，1 本地模型
+	LocalModels       *ui.Signal[[]app.LocalModelView]
+	LocalServiceState *ui.Signal[sidecar.State]
+	LocalServiceError *ui.Signal[string]
+	LocalMemoryStats  *ui.Signal[sidecar.MemoryStats]
+	ProcessUsage      *ui.Signal[processUsage]
+	LocalDownloadJobs *ui.Signal[map[string]app.LocalDownloadJob]
+	HFEndpointMode    *ui.Signal[string]
+	HFEndpointCustom  *ui.Signal[string]
+	HFEndpointStatus  *ui.Signal[string]
 
 	// 记忆页状态。MemoryItems 由后台读取记忆库后填入；筛选条件写信号，视图按信号重画。
 	MemoryItems     *ui.Signal[[]memoryItem]
@@ -248,6 +287,10 @@ type Shell struct {
 	PickPhotos         func() ([]string, error) // 弹出照片文件多选框；测试里替换成直接返回路径的函数
 	PickFolders        func() ([]string, error) // 弹出文件夹多选框；测试里替换成直接返回路径的函数
 
+	// 进程资源采样状态只在后台刷新 goroutine 里读写。
+	procMu         sync.Mutex
+	lastProcSample cpuSample
+
 	// 以下字段只在主线程读写，不需要信号。
 	importSubscribed bool                  // 已经订阅 Service 的任务事件
 	checking         bool                  // 正在后台探测本地服务
@@ -260,6 +303,13 @@ type Shell struct {
 	thumbSem         chan struct{}         // 限制同时解码的图片数
 }
 
+const (
+	defaultSidebarWidth float32 = 220
+	minSidebarWidth     float32 = 180
+	maxSidebarWidth     float32 = 360
+	minContentWidth     float32 = 420
+)
+
 var nav = []struct{ ID, Label string }{
 	{"chat", "对话"}, {"memories", "记忆"}, {"people", "人物"}, {"import", "导入"}, {"settings", "设置"},
 }
@@ -271,6 +321,11 @@ var navIcons = map[string]*ui.SVG{
 	"import":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2v8M4.8 6.8 8 10l3.2-3.2M3 12.5h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
 	"settings": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10M6 2.5v3M10 6.5v3M5.5 10.5v3" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
 }
+
+var (
+	eyeIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8s-2.4 4.2-6.5 4.2S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2.1"/></svg>`))
+	eyeOffIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.2 6.5-4.2c1.6 0 2.9.6 3.9 1.4M14.5 8s-2.4 4.2-6.5 4.2c-1.6 0-2.9-.6-3.9-1.4"/><path d="m2.5 13.5 11-11"/></svg>`))
+)
 
 var (
 	chevronDownIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
@@ -303,11 +358,13 @@ func New(svc *app.Service) *Shell {
 	ctx := context.Background()
 	var memories int64
 	var tasks []app.ImportTask
+	hfEndpoint := ""
 	defaults := llm.NewRegistry().Default()
 	provider, apiKey, baseURL, model := string(defaults.ID), "", defaults.DefaultBaseURL, defaults.DefaultModel
 	if svc != nil {
 		memories = svc.MemoryCount()
 		tasks, _ = svc.ListImportTasks(ctx, 0)
+		hfEndpoint, _ = svc.HFEndpoint(ctx)
 		for key, dst := range map[string]*string{
 			llm.SettingProvider: &provider,
 			llm.SettingAPIKey:   &apiKey,
@@ -328,52 +385,76 @@ func New(svc *app.Service) *Shell {
 	if len(tasks) > 0 {
 		activeTaskID = tasks[0].ID
 	}
+	localModels := []app.LocalModelView(nil)
+	localState := sidecar.StateStopped
+	var localServiceErr error
+	localJobs := map[string]app.LocalDownloadJob{}
+	if svc != nil {
+		localModels, _ = svc.ListLocalModels(ctx)
+		localState, localServiceErr = svc.LocalServiceStatus()
+		localJobs = svc.LocalDownloadJobs()
+	}
+	localErrText := ""
+	if localServiceErr != nil {
+		localErrText = localServiceErr.Error()
+	}
 	sh := &Shell{
-		Page:             ui.NewSignal("chat"),
-		Conv:             ui.NewSignal(convState.active),
-		Convs:            ui.NewSignalFunc(convState.convs, nil),
-		ShowAllConvs:     ui.NewSignal(false),
-		RenamingConvID:   ui.NewSignal(""),
-		RenameDraft:      ui.NewSignal(""),
-		Draft:            ui.NewSignal(""),
-		Streaming:        ui.NewSignal(false),
-		md:               markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
-		Svc:              svc,
-		initialConvID:    convState.active,
-		LLMProvider:      ui.NewSignal(provider),
-		LLMAPIKey:        ui.NewSignal(apiKey),
-		LLMBaseURL:       ui.NewSignal(baseURL),
-		LLMModel:         ui.NewSignal(model),
-		SettingsStatus:   ui.NewSignal(""),
-		MemoryItems:      ui.NewSignalFunc([]memoryItem(nil), sameMemoryItems),
-		MemoryView:       ui.NewSignal("timeline"),
-		MemoryYear:       ui.NewSignal("全部"),
-		MemoryPlace:      ui.NewSignal("全部"),
-		MemoryPerson:     ui.NewSignal("全部"),
-		MemoryType:       ui.NewSignal("全部"),
-		MemoryQuery:      ui.NewSignal(""),
-		ThumbVersion:     ui.NewSignal(0),
-		ArtifactVersion:  ui.NewSignal(0),
-		People:           ui.NewSignalFunc([]personItem(nil), samePeople),
-		PeopleQuery:      ui.NewSignal(""),
-		PeopleEditing:    ui.NewSignal(int64(0)),
-		PeopleDraft:      ui.NewSignal(""),
-		PeopleMerging:    ui.NewSignal(false),
-		PeopleSelected:   ui.NewSignalFunc([]int64(nil), sameIDs),
-		PeopleClustering: ui.NewSignal(false),
-		PeopleError:      ui.NewSignal(""),
-		PeopleNotice:     ui.NewSignal(""),
-		Sidecar:          ui.NewSignal(false),
-		Memories:         ui.NewSignal(memories),
-		ImportTasks:      ui.NewSignalFunc(tasks, sameImportTasks),
-		ImportItems:      ui.NewSignalFunc([]app.ImportTaskItem(nil), sameImportItems),
-		ActiveTaskID:     ui.NewSignal(activeTaskID),
-		ImportTab:        ui.NewSignal("active"),
-		ImportShowAll:    ui.NewSignal(false),
-		SelectedPaths:    ui.NewSignalFunc([]string(nil), nil),
-		ImportError:      ui.NewSignal(""),
-		PickPhotos:       pickPhotos,
-		PickFolders:      pickFolders,
+		Page:              ui.NewSignal("chat"),
+		SidebarWidth:      ui.NewSignal(defaultSidebarWidth),
+		Conv:              ui.NewSignal(convState.active),
+		Convs:             ui.NewSignalFunc(convState.convs, nil),
+		ShowAllConvs:      ui.NewSignal(false),
+		RenamingConvID:    ui.NewSignal(""),
+		RenameDraft:       ui.NewSignal(""),
+		Draft:             ui.NewSignal(""),
+		Streaming:         ui.NewSignal(false),
+		md:                markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
+		Svc:               svc,
+		initialConvID:     convState.active,
+		LLMProvider:       ui.NewSignal(provider),
+		LLMAPIKey:         ui.NewSignal(apiKey),
+		LLMBaseURL:        ui.NewSignal(baseURL),
+		LLMModel:          ui.NewSignal(model),
+		SettingsStatus:    ui.NewSignal(""),
+		SettingsTab:       ui.NewSignal(0),
+		LocalModels:       ui.NewSignalFunc(localModels, sameLocalModels),
+		LocalServiceState: ui.NewSignal(localState),
+		LocalServiceError: ui.NewSignal(localErrText),
+		LocalMemoryStats:  ui.NewSignal(sidecar.MemoryStats{}),
+		ProcessUsage:      ui.NewSignalFunc(processUsage{}, sameProcessUsage),
+		LocalDownloadJobs: ui.NewSignalFunc(localJobs, sameLocalDownloadJobs),
+		HFEndpointMode:    ui.NewSignal(hfEndpointMode(hfEndpoint)),
+		HFEndpointCustom:  ui.NewSignal(hfEndpointCustomValue(hfEndpoint)),
+		HFEndpointStatus:  ui.NewSignal(""),
+		MemoryItems:       ui.NewSignalFunc([]memoryItem(nil), sameMemoryItems),
+		MemoryView:        ui.NewSignal("timeline"),
+		MemoryYear:        ui.NewSignal("全部"),
+		MemoryPlace:       ui.NewSignal("全部"),
+		MemoryPerson:      ui.NewSignal("全部"),
+		MemoryType:        ui.NewSignal("全部"),
+		MemoryQuery:       ui.NewSignal(""),
+		ThumbVersion:      ui.NewSignal(0),
+		ArtifactVersion:   ui.NewSignal(0),
+		People:            ui.NewSignalFunc([]personItem(nil), samePeople),
+		PeopleQuery:       ui.NewSignal(""),
+		PeopleEditing:     ui.NewSignal(int64(0)),
+		PeopleDraft:       ui.NewSignal(""),
+		PeopleMerging:     ui.NewSignal(false),
+		PeopleSelected:    ui.NewSignalFunc([]int64(nil), sameIDs),
+		PeopleClustering:  ui.NewSignal(false),
+		PeopleError:       ui.NewSignal(""),
+		PeopleNotice:      ui.NewSignal(""),
+		Sidecar:           ui.NewSignal(false),
+		Memories:          ui.NewSignal(memories),
+		ImportTasks:       ui.NewSignalFunc(tasks, sameImportTasks),
+		ImportItems:       ui.NewSignalFunc([]app.ImportTaskItem(nil), sameImportItems),
+		ActiveTaskID:      ui.NewSignal(activeTaskID),
+		ImportTab:         ui.NewSignal("active"),
+		ImportShowAll:     ui.NewSignal(false),
+		SelectedPaths:     ui.NewSignalFunc([]string(nil), nil),
+		ImportError:       ui.NewSignal(""),
+		PickPhotos:        pickPhotos,
+		PickFolders:       pickFolders,
 	}
 	sh.VisibleImportTasks = ui.NewMemoFunc(func() []app.ImportTask {
 		tab := sh.ImportTab.Get()
@@ -492,29 +573,59 @@ func View(svc *app.Service, runner *agent.Runner) {
 	sh.checkSidecar()
 }
 
+func windowTitleBar(sh *Shell) {
+	bar := ui.Current().TitleBar()
+	ui.Row().DragWindow().Label("窗口标题栏").Style(s.Width(s.Fill), s.Background(pageBG),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), s.Align(s.End), s.Gap(12),
+		s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			return s.Of(s.Height(max(b.Bottom+6, 34)), s.Padding(0, b.Right+12, 8, b.Left+8))
+		})).Children(func() {
+		ui.Spacer().Style(s.Grow(1))
+		ui.Text(func() string {
+			usage := sh.ProcessUsage.Get()
+			if usage.RSSBytes <= 0 {
+				return "内存 — · CPU —"
+			}
+			return processMemoryText(usage) + " · " + processCPUText(usage)
+		}).Label("进程资源指标").Style(s.NoShrink(true), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+	})
+}
+
 func root(sh *Shell) {
 	sh.startImportEvents()
-	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		sidebar(sh)
-		// 高度必须显式撑满：只写 Grow 的话，这一列的高度按内容计算，会被最外层的行垂直居中。
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(pageBG)).Children(func() {
-			ui.Dynamic(func() {
-				switch sh.Page.Get() {
-				case "chat":
-					chat(sh)
-				case "import":
-					importPage(sh)
-				case "memories":
-					memoryPage(sh)
-				case "people":
-					peoplePage(sh)
-				case "settings":
-					settingsPage(sh)
-				default:
-					placeholder(sh)
-				}
-			})
-		})
+	startProcessRefresh(sh)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		windowTitleBar(sh)
+		split := ui.Split(sh.SidebarWidth,
+			func() { sidebar(sh) },
+			func() {
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Height(s.Fill), s.Background(pageBG)).Children(func() {
+					ui.Dynamic(func() {
+						switch sh.Page.Get() {
+						case "chat":
+							chat(sh)
+						case "import":
+							importPage(sh)
+						case "memories":
+							memoryPage(sh)
+						case "people":
+							peoplePage(sh)
+						case "settings":
+							settingsPage(sh)
+						default:
+							placeholder(sh)
+						}
+					})
+				})
+			}).
+			Limits(ui.SplitLimits{
+				FirstMin:  minSidebarWidth,
+				FirstMax:  maxSidebarWidth,
+				SecondMin: minContentWidth,
+			}).
+			Reset(defaultSidebarWidth)
+		split.Style(s.Width(s.Fill), s.Height(s.Fill))
 	})
 	// 启动进入的活动会话也算“打开会话”：只恢复这一个会话的历史，不为全部会话拉事件。
 	sh.loadConversationSteps(sh.initialConvID)
@@ -523,9 +634,11 @@ func root(sh *Shell) {
 // ---------- 侧栏 ----------
 
 func sidebar(sh *Shell) {
-	ui.Column().Style(s.Width(220), s.NoShrink(true), s.Height(s.Fill), s.Padding(s.Pad(14, 10, 10)), s.Gap(2)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Height(s.Fill), s.Padding(s.Pad(14, 10, 10)), s.Gap(2)).Children(func() {
 		ui.Text("Ark").Style(s.FontSize(17), s.FontWeight(s.Bold), s.Padding(s.Pad(0, 10)), s.Margin(s.Pad(0, 0, 12)))
-		ui.Button("＋ 新对话").Key("new-chat").Style(sideBtn).OnClick(func() { sh.startNewChat(); sh.Page.Set("chat") })
+		ui.ButtonBase().Label("新对话").Key("new-chat").Style(sideBtn).OnClick(func() { sh.startNewChat(); sh.Page.Set("chat") }).Children(func() {
+			ui.Text("＋ 新对话")
+		})
 		ui.Spacer().Style(s.Height(10))
 		for _, n := range nav {
 			n := n
@@ -533,6 +646,11 @@ func sidebar(sh *Shell) {
 			ui.ButtonBase().Label(n.Label).Key("nav-"+n.ID).Style(navItem, s.Background(func() s.Color {
 				if selected() {
 					return navOn
+				}
+				return s.Transparent
+			}), s.BorderColor(func() s.Color {
+				if selected() {
+					return s.Palette.Accent
 				}
 				return s.Transparent
 			}), s.FontWeight(func() s.Weight {
@@ -566,6 +684,11 @@ func sidebar(sh *Shell) {
 				Style(convItem, s.Background(func() s.Color {
 					if sh.Page.Get() == "chat" && sh.Conv.Get() == c.ID {
 						return navOn
+					}
+					return s.Transparent
+				}), s.BorderColor(func() s.Color {
+					if sh.Page.Get() == "chat" && sh.Conv.Get() == c.ID {
+						return s.Palette.Accent
 					}
 					return s.Transparent
 				})).OnClick(func() {
@@ -664,9 +787,95 @@ func sidebar(sh *Shell) {
 }
 
 var (
-	sideBtn  = s.Of(s.Width(s.Fill), s.Justify(s.Start), s.Padding(s.Pad(7, 10)), s.Radius(8))
-	navItem  = s.Of(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Gap(8), s.Padding(s.Pad(6, 10)), s.Radius(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.LightDark(s.Hex("#e2e5ea"), s.Hex("#1c2028")))))
-	convItem = s.Of(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Padding(s.Pad(5, 10)), s.Radius(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.LightDark(s.Hex("#e2e5ea"), s.Hex("#1c2028")))))
+	sideBtn = s.Of(
+		s.Width(s.Fill), s.Justify(s.Start), s.Gap(8),
+		s.Padding(s.Pad(8, 10)), s.Radius(8),
+		s.Background(navHover), s.TextColor(s.Palette.Text), s.FontWeight(s.Medium),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.LightDark(s.Hex("#d7dce4"), s.Hex("#303641")))),
+		s.Pressed(s.Background(s.LightDark(s.Hex("#ccd2dc"), s.Hex("#383f4a")))),
+	)
+	navItem = s.Of(
+		s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Gap(8),
+		s.Padding(s.Pad(6, 10, 6, 7)), s.Radius(8), s.BorderWidth(0, 0, 0, 3),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(navHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	)
+	convItem = s.Of(
+		s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start),
+		s.Padding(s.Pad(5, 10, 5, 7)), s.Radius(8), s.BorderWidth(0, 0, 0, 3),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(navHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	)
+
+	localCard = s.Of(
+		s.Padding(16),
+		s.Background(s.Palette.Surface),
+		s.Radius(12),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+	)
+	localStatusPill = s.Of(
+		s.Gap(6),
+		s.Align(s.Center),
+		s.Padding(s.Pad(4, 9)),
+		s.Radius(999),
+		s.Background(s.Palette.SurfaceHover),
+	)
+	settingsInput = s.Of(
+		s.Height(40),
+		s.Padding(s.Pad(9, 12)),
+		s.Background(s.Palette.Surface),
+		s.Radius(10),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.FontSize(14),
+	)
+	settingsSecretWrap = s.Of(settingsInput, s.Padding(0), s.Align(s.Center))
+	settingsSecretText = s.Of(
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+		s.Padding(s.Pad(9, 12)), s.Background(s.Transparent), s.BorderWidth(0),
+		s.FontSize(14),
+	)
+	settingsRevealBtn = s.Of(
+		s.Width(36), s.Height(36), s.NoShrink(true), s.Padding(0), s.Radius(8),
+		s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+	)
+	settingsSaveBtn = s.Of(
+		s.Height(34),
+		s.MinWidth(76),
+		s.Padding(s.Pad(0, 18)),
+		s.Radius(8),
+		s.FontSize(13),
+		s.FontWeight(s.Semibold),
+	)
+	localSecondaryBtn = s.Of(
+		s.Padding(s.Pad(5, 11)),
+		s.Radius(8),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.TextColor(s.Palette.Text),
+		s.FontSize(12),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		s.Disabled(s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted)),
+	)
+	localPrimaryBtn = s.Of(
+		s.Padding(s.Pad(5, 11)),
+		s.Radius(8),
+		s.Background(s.Palette.Accent),
+		s.TextColor(s.Palette.AccentText),
+		s.FontSize(12),
+		s.FontWeight(s.Semibold),
+		s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
+		s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
+		s.Disabled(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted)),
+	)
+	localMutedText    = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	localDetailPrefix = s.Of(localMutedText, s.NoShrink(true), s.SingleLine(true))
+	localDetailLink   = s.Of(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 )
 
 // ---------- 页面 ----------
@@ -689,64 +898,742 @@ func placeholder(sh *Shell) {
 	})
 }
 
+const (
+	hfModeDefault = "默认（直连 HF）"
+	hfModeMirror  = "国内镜像（hf-mirror.com）"
+	hfModeCustom  = "自定义"
+)
+
+var hfEndpointModes = []string{hfModeDefault, hfModeMirror, hfModeCustom}
+
+func hfEndpointMode(endpoint string) string {
+	switch endpoint {
+	case "":
+		return hfModeDefault
+	case app.HFEndpointMirror:
+		return hfModeMirror
+	default:
+		return hfModeCustom
+	}
+}
+
+func hfEndpointCustomValue(endpoint string) string {
+	if hfEndpointMode(endpoint) == hfModeCustom {
+		return endpoint
+	}
+	return ""
+}
+
+func hfEndpointFromMode(mode, custom string) (string, error) {
+	switch mode {
+	case hfModeDefault:
+		return "", nil
+	case hfModeMirror:
+		return app.HFEndpointMirror, nil
+	case hfModeCustom:
+		value := strings.TrimSpace(custom)
+		if value == "" {
+			return "", errors.New("请填写自定义镜像地址")
+		}
+		return value, nil
+	default:
+		return "", errors.New("未知的镜像选项")
+	}
+}
+
 func settingsPage(sh *Shell) {
+	showKey := ui.NewSignal(false)
 	field := func(label string, value *ui.Signal[string], placeholder string) {
-		ui.Column().Style(s.Gap(4)).Children(func() {
-			ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium))
-			ui.TextInput(value).Placeholder(placeholder).Key("settings-"+label).Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8))
+		ui.Column().Style(s.Gap(6)).Children(func() {
+			ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Medium))
+			ui.TextInput(value).Placeholder(placeholder).Key("settings-" + label).Style(settingsInput)
+		})
+	}
+	secretField := func(label string, value *ui.Signal[string], placeholder string) {
+		ui.Column().Style(s.Gap(6)).Children(func() {
+			ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Medium))
+			ui.Row().Style(settingsSecretWrap).Children(func() {
+				input := ui.TextInput(value).Placeholder(placeholder).Password(func() bool { return !showKey.Get() })
+				input.Key("settings-" + label).Style(settingsSecretText)
+				ui.ToggleBase(showKey).Key("settings-api-key-visible").Label("显示 API Key").
+					Style(settingsRevealBtn).Children(func() {
+					ui.Icon(func() *ui.SVG {
+						if showKey.Get() {
+							return eyeOffIcon
+						}
+						return eyeIcon
+					}).Style(s.Width(16), s.Height(16))
+				})
+			})
+		})
+	}
+	conversationPanel := func() {
+		ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
+			ui.Column().Label("对话模型配置").Style(localCard, s.Width(s.Fill), s.MaxWidth(640),
+				s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(20), s.Gap(18)).Children(func() {
+				ui.Column().Style(s.Gap(4)).Children(func() {
+					ui.Text("连接信息").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+					ui.Text("默认使用 DeepSeek；密钥只保存在本机数据库，不会随代码提交。").Style(localMutedText)
+				})
+				field("供应商", sh.LLMProvider, "deepseek")
+				field("模型", sh.LLMModel, "deepseek-v4-flash")
+				field("接口地址", sh.LLMBaseURL, "https://api.deepseek.com")
+				secretField("API Key", sh.LLMAPIKey, "sk-...")
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
+					s.Padding(s.Pad(16, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+					ui.Text(sh.SettingsStatus).Label("保存状态").Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					ui.PrimaryButton("保存").Key("settings-save").Style(settingsSaveBtn).OnClick(func() {
+						c := ui.Current()
+						values := []struct{ key, value string }{
+							{llm.SettingProvider, sh.LLMProvider.Peek()},
+							{llm.SettingModel, sh.LLMModel.Peek()},
+							{llm.SettingBaseURL, sh.LLMBaseURL.Peek()},
+							{llm.SettingAPIKey, sh.LLMAPIKey.Peek()},
+						}
+						if sh.Svc == nil {
+							sh.SettingsStatus.Set("未接入服务，设置未保存")
+							return
+						}
+						go func() {
+							status := "已保存到本机设置"
+							for _, kv := range values {
+								if err := sh.Svc.SetSetting(context.Background(), kv.key, kv.value); err != nil {
+									status = "保存失败：" + err.Error()
+									break
+								}
+							}
+							c.Post(func() { sh.SettingsStatus.Set(status) })
+						}()
+					})
+				})
+			})
+		})
+	}
+	localPanel := func() {
+		ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
+			startLocalModelRefresh(sh)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Start)).Children(func() {
+				ui.Column().Style(s.Width(s.Percent(32)), s.MinWidth(220), s.MaxWidth(304), s.Gap(12)).Children(func() {
+					ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(12), s.MinHeight(104)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text("本地服务").Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
+							ui.Row().Style(localStatusPill).Children(func() {
+								ui.Column().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(func() s.Color {
+									return localStateColor(sh.LocalServiceState.Get())
+								}))
+								ui.Text(func() string { return localServiceLabel(sh.LocalServiceState.Get()) }).Style(s.FontWeight(s.Semibold))
+							})
+						})
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+							ui.Button("启动").Key("local-service-start").Style(localPrimaryBtn, s.Grow(1)).
+								Disabled(func() bool {
+									state := sh.LocalServiceState.Get()
+									return state != sidecar.StateStopped && state != sidecar.StateError
+								}).
+								OnClick(func() {
+									runLocalAction(sh, "本地服务已启动", func(ctx context.Context) error { return sh.Svc.StartLocalService(ctx) })
+								})
+							ui.Button("关闭").Key("local-service-stop").Style(localSecondaryBtn, s.Grow(1)).
+								Disabled(func() bool { return sh.LocalServiceState.Get() != sidecar.StateReady }).
+								OnClick(func() {
+									runLocalAction(sh, "本地服务已关闭", func(context.Context) error { return sh.Svc.StopLocalService() })
+								})
+							ui.Button("重启").Key("local-service-restart").Style(localSecondaryBtn, s.Grow(1)).
+								Disabled(func() bool { return sh.LocalServiceState.Get() != sidecar.StateReady }).
+								OnClick(func() {
+									runLocalAction(sh, "本地服务已重启", func(ctx context.Context) error { return sh.Svc.RestartLocalService(ctx) })
+								})
+						})
+						ui.Text(func() string {
+							if sh.LocalServiceState.Get() != sidecar.StateError {
+								return ""
+							}
+							return sh.LocalServiceError.Get()
+						}).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+					})
+					ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(5), s.MinHeight(104)).Children(func() {
+						ui.Text("本地服务内存").Style(localMutedText)
+						ui.Text(func() string {
+							return formatMemoryBytes(sh.LocalMemoryStats.Get().RSSBytes)
+						}).Style(s.FontSize(18), s.FontWeight(s.Semibold))
+						ui.ProgressBar(func() float64 {
+							return localMemoryUsage(sh.LocalMemoryStats.Get())
+						}).Label("本地服务内存占用").Style(s.Width(s.Fill), s.Height(5))
+						ui.Text(func() string {
+							stats := sh.LocalMemoryStats.Get()
+							if stats.PeakBytes <= 0 {
+								return "每秒刷新"
+							}
+							return "峰值 " + formatMemoryBytes(stats.PeakBytes) + " · 每秒刷新"
+						}).Style(localMutedText)
+					})
+					ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(10)).Children(func() {
+						ui.Text("模型下载镜像").Style(localMutedText)
+						ui.Select(sh.HFEndpointMode, hfEndpointModes).Label("镜像选择").Key("hf-endpoint-mode").
+							Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8),
+								s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+						ui.Show(func() bool { return sh.HFEndpointMode.Get() == hfModeCustom }, func() {
+							ui.TextInput(sh.HFEndpointCustom).Placeholder("https://...").Label("自定义镜像地址").Key("hf-endpoint-custom").
+								Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8),
+									s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+						})
+						ui.Button("保存镜像设置").Key("hf-endpoint-save").Style(localPrimaryBtn, s.Width(s.Fill)).
+							OnClick(func() {
+								c := ui.Current()
+								endpoint, err := hfEndpointFromMode(sh.HFEndpointMode.Peek(), sh.HFEndpointCustom.Peek())
+								if err != nil {
+									sh.HFEndpointStatus.Set(err.Error())
+									return
+								}
+								if sh.Svc == nil {
+									sh.HFEndpointStatus.Set("未接入服务，设置未保存")
+									return
+								}
+								status := "已保存；下次启动生效"
+								if sh.LocalServiceState.Peek() == sidecar.StateReady {
+									status = "已保存；重启本地服务后生效"
+								}
+								go func() {
+									if err := sh.Svc.SetHFEndpoint(context.Background(), endpoint); err != nil {
+										c.Post(func() { sh.HFEndpointStatus.Set("保存失败：" + err.Error()) })
+										return
+									}
+									c.Post(func() { sh.HFEndpointStatus.Set(status) })
+								}()
+							})
+						ui.Text(sh.HFEndpointStatus).Style(localMutedText)
+						ui.Text("镜像用于 Hugging Face 与人脸模型下载；仅影响新下载。").Style(localMutedText)
+					})
+				})
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 2, 8)), s.Gap(10), s.Align(s.Center),
+						s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Selectable().Children(func() {
+						ui.Text("内置模型").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+						ui.Text("下载后点运行，无需重启").Style(s.Grow(1), s.Align(s.End), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					})
+					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+						ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
+							ui.For(sh.LocalModels, func(m app.LocalModelView) string { return m.ID }, func(m app.LocalModelView) {
+								localModelRow(sh, m)
+							})
+						})
+					})
+				})
+			})
 		})
 	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 			ui.Text("设置").Style(s.FontSize(20), s.FontWeight(s.Medium))
 		})
-		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(560), s.Padding(s.Pad(20)), s.Gap(14)).Children(func() {
-			ui.Text("对话模型").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-			ui.Text("默认使用 DeepSeek；密钥只保存在本机数据库，不会随代码提交。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			field("供应商", sh.LLMProvider, "deepseek")
-			field("模型", sh.LLMModel, "deepseek-v4-flash")
-			field("接口地址", sh.LLMBaseURL, "https://api.deepseek.com")
-			field("API Key", sh.LLMAPIKey, "sk-...")
-			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Button("保存").Key("settings-save").Style(sendBtn).OnClick(func() {
-					c := ui.Current()
-					values := []struct{ key, value string }{
-						{llm.SettingProvider, sh.LLMProvider.Peek()},
-						{llm.SettingModel, sh.LLMModel.Peek()},
-						{llm.SettingBaseURL, sh.LLMBaseURL.Peek()},
-						{llm.SettingAPIKey, sh.LLMAPIKey.Peek()},
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(1080), s.Padding(s.Pad(16, 20)), s.Gap(14)).Children(func() {
+			ui.Tabs(sh.SettingsTab, "对话模型", "本地模型")
+			ui.TabPanels(sh.SettingsTab, conversationPanel, localPanel)
+		})
+	})
+}
+
+func localModelRow(sh *Shell, m app.LocalModelView) {
+	ui.Column().Key("local-model-"+m.ID).Label("本地模型："+m.Label).
+		Style(localCard, s.Width(s.Fill), s.Gap(10)).
+		Selectable().
+		Children(func() {
+			if m.GroupFirst {
+				ui.Text(m.GroupLabel).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted), s.Margin(s.Pad(0, 0, 2)))
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+					ui.Text(m.Label).Style(s.FontWeight(s.Semibold))
+					if m.DetailURL != "" {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
+							ui.Text(m.DetailPrefix).Style(localDetailPrefix)
+							ui.Link(m.DetailLabel, m.DetailURL).Style(localDetailLink).Tooltip(m.DetailLabel)
+						})
 					}
-					if sh.Svc == nil {
-						sh.SettingsStatus.Set("未接入服务，设置未保存")
-						return
-					}
-					go func() {
-						status := "已保存到本机设置"
-						for _, kv := range values {
-							if err := sh.Svc.SetSetting(context.Background(), kv.key, kv.value); err != nil {
-								status = "保存失败：" + err.Error()
-								break
+					ui.Text("预计内存 " + m.Memory).Style(localMutedText)
+					ui.Show(func() bool {
+						job, ok := localDownloadJobForModel(sh.LocalDownloadJobs.Get(), m.ID)
+						return ok && job.Status == "downloading"
+					}, func() {
+						ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+								ui.Text("下载进度").Style(localMutedText)
+								ui.Text(func() string {
+									job, ok := localDownloadJobForModel(sh.LocalDownloadJobs.Get(), m.ID)
+									if !ok {
+										return ""
+									}
+									return formatLocalDownloadProgress(job)
+								}).Style(s.Grow(1), s.Align(s.End), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+							})
+							ui.ProgressBar(func() float64 {
+								return localDownloadProgressValue(sh.LocalDownloadJobs.Get(), m.ID)
+							}).Label("下载进度").Style(s.Width(s.Fill), s.Height(6))
+						})
+					})
+					ui.Show(func() bool {
+						job, ok := localDownloadJobForModel(sh.LocalDownloadJobs.Get(), m.ID)
+						return ok && job.Error != "" && (job.Status == "download_failed" || job.Status == app.DownloadInterrupted)
+					}, func() {
+						ui.Text(func() string {
+							job, ok := localDownloadJobForModel(sh.LocalDownloadJobs.Get(), m.ID)
+							if !ok {
+								return ""
 							}
-						}
-						c.Post(func() { sh.SettingsStatus.Set(status) })
-					}()
+							return job.Error
+						}).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+					})
 				})
-				ui.Text(sh.SettingsStatus).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Column().Style(s.Gap(8), s.Align(s.End), s.NoShrink(true)).Children(func() {
+					ui.Row().Style(localStatusPill).Children(func() {
+						ui.Column().Style(s.Width(7), s.Height(7), s.Radius(999), s.Background(func() s.Color {
+							return localModelStateColor(m)
+						}))
+						ui.Text(localModelStateLabel(m)).Style(s.FontSize(12), s.FontWeight(s.Semibold))
+					})
+					switch {
+					case m.DownloadStatus == "downloading":
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Button("下载中").Key("local-model-downloading-" + m.ID).Style(localSecondaryBtn).Disabled(true)
+							ui.Button("取消下载").Key("local-model-cancel-" + m.ID).Style(localSecondaryBtn).
+								Disabled(func() bool { return sh.LocalServiceState.Get() != sidecar.StateReady }).
+								OnClick(func() { cancelLocalDownload(sh, m) })
+						})
+					case !m.Downloaded && m.Downloadable:
+						ui.Button(localDownloadLabel(m)).Key("local-model-download-" + m.ID).Style(localSecondaryBtn).
+							Label(localDownloadLabel(m) + " " + m.Label).
+							Disabled(func() bool { return sh.LocalServiceState.Get() != sidecar.StateReady }).
+							OnClick(func() { downloadLocalModel(sh, m) })
+					case m.Downloaded && m.Loadable && !localModelRunning(m) && m.RuntimeStatus != "loading":
+						ui.Button("运行").Key("local-model-run-" + m.ID).Style(localSecondaryBtn).
+							Label("运行 " + m.Label).
+							Disabled(func() bool { return sh.LocalServiceState.Get() != sidecar.StateReady }).
+							OnClick(func() { runLocalModel(sh, m) })
+					}
+				})
 			})
 		})
+}
+
+func localModelRunning(m app.LocalModelView) bool {
+	return m.Loaded || m.RuntimeStatus == "loaded" || m.RuntimeStatus == "active"
+}
+
+func localDownloadJobForModel(jobs map[string]app.LocalDownloadJob, modelID string) (app.LocalDownloadJob, bool) {
+	var best app.LocalDownloadJob
+	found := false
+	for _, job := range jobs {
+		if job.ModelID != modelID {
+			continue
+		}
+		if !found || localDownloadJobPriority(job.Status) > localDownloadJobPriority(best.Status) {
+			best = job
+			found = true
+		}
+	}
+	return best, found
+}
+
+func localDownloadJobPriority(status string) int {
+	switch status {
+	case "downloading":
+		return 5
+	case app.DownloadInterrupted:
+		return 4
+	case "download_failed":
+		return 3
+	case app.DownloadCancelled:
+		return 2
+	case "downloaded":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func localDownloadProgressValue(jobs map[string]app.LocalDownloadJob, modelID string) float64 {
+	job, ok := localDownloadJobForModel(jobs, modelID)
+	if !ok || job.Status != "downloading" || job.TotalBytes <= 0 {
+		return -1
+	}
+	value := float64(job.Progress) / 100
+	if value < 0 {
+		return 0
+	}
+	if value > 1 {
+		return 1
+	}
+	return value
+}
+
+func formatLocalDownloadProgress(job app.LocalDownloadJob) string {
+	if job.TotalBytes > 0 {
+		return formatMemoryBytes(job.DownloadedBytes) + " / " + formatMemoryBytes(job.TotalBytes) + " · " + strconv.Itoa(job.Progress) + "%"
+	}
+	if job.DownloadedBytes > 0 {
+		return "已下载 " + formatMemoryBytes(job.DownloadedBytes)
+	}
+	return "正在准备下载"
+}
+
+func localModelStateLabel(m app.LocalModelView) string {
+	switch {
+	case m.DownloadStatus == "downloading":
+		return "下载中"
+	case m.DownloadStatus == app.DownloadInterrupted:
+		return "下载中断"
+	case m.DownloadStatus == app.DownloadCancelled:
+		return "已取消"
+	case m.DownloadStatus == "download_failed":
+		return "下载失败"
+	case !m.Downloaded:
+		return "未下载"
+	case m.RuntimeStatus == "unsupported":
+		return "已下载 · 暂不支持运行"
+	case m.RuntimeStatus == "loading":
+		return "加载中"
+	case localModelRunning(m):
+		return "运行中"
+	default:
+		return "已下载"
+	}
+}
+
+func localModelStateColor(m app.LocalModelView) s.Color {
+	switch {
+	case m.DownloadStatus == "downloading" || m.RuntimeStatus == "loading":
+		return s.Palette.Warning
+	case m.DownloadStatus == "download_failed" || m.DownloadStatus == app.DownloadInterrupted:
+		return s.Palette.Danger
+	case m.DownloadStatus == app.DownloadCancelled:
+		return s.Palette.TextMuted
+	case m.Downloaded && localModelRunning(m):
+		return s.Palette.Success
+	default:
+		return s.Palette.TextMuted
+	}
+}
+
+func localDownloadLabel(m app.LocalModelView) string {
+	if m.DownloadStatus == app.DownloadCancelled {
+		return "重新下载"
+	}
+	if m.DownloadStatus == "download_failed" || m.DownloadStatus == app.DownloadInterrupted {
+		return "重试下载"
+	}
+	return "下载"
+}
+
+func localServiceLabel(state sidecar.State) string {
+	switch state {
+	case sidecar.StateReady:
+		return "已就绪"
+	case sidecar.StateStarting:
+		return "启动中"
+	case sidecar.StateStopping:
+		return "停止中"
+	case sidecar.StateError:
+		return "异常"
+	default:
+		return "已停止"
+	}
+}
+
+func localStateColor(state sidecar.State) s.Color {
+	switch state {
+	case sidecar.StateReady:
+		return s.Palette.Success
+	case sidecar.StateStarting, sidecar.StateStopping:
+		return s.Palette.Warning
+	case sidecar.StateError, sidecar.StateStopped:
+		return s.Palette.Danger
+	default:
+		return s.Palette.TextMuted
+	}
+}
+
+func localMemoryUsage(stats sidecar.MemoryStats) float64 {
+	if stats.PeakBytes <= 0 || stats.RSSBytes <= 0 {
+		return 0
+	}
+	value := float64(stats.RSSBytes) / float64(stats.PeakBytes)
+	if value < 0 {
+		return 0
+	}
+	if value > 1 {
+		return 1
+	}
+	return value
+}
+
+func formatMemoryBytes(bytes int64) string {
+	if bytes <= 0 {
+		return "—"
+	}
+	const mb = 1024 * 1024
+	if bytes < 1024*mb {
+		return strconv.FormatFloat(float64(bytes)/mb, 'f', 0, 64) + " MB"
+	}
+	return strconv.FormatFloat(float64(bytes)/(1024*mb), 'f', 1, 64) + " GB"
+}
+
+func rusageCPUSeconds(r syscall.Rusage) float64 {
+	toSeconds := func(sec int64, usec int32) float64 {
+		return float64(sec) + float64(usec)/1e6
+	}
+	return toSeconds(r.Utime.Sec, r.Utime.Usec) + toSeconds(r.Stime.Sec, r.Stime.Usec)
+}
+
+func processRSSBytes(pid int) int64 {
+	out, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return 0
+	}
+	kb, err := strconv.ParseInt(fields[len(fields)-1], 10, 64)
+	if err != nil || kb <= 0 {
+		return 0
+	}
+	return kb * 1024
+}
+
+func roundCPUPercent(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	return float64(int(v*10+0.5)) / 10
+}
+
+func processMemoryText(usage processUsage) string {
+	if usage.RSSBytes <= 0 {
+		return "内存 —"
+	}
+	return "内存 " + formatMemoryBytes(usage.RSSBytes)
+}
+
+func processCPUText(usage processUsage) string {
+	if usage.RSSBytes <= 0 {
+		return "CPU —"
+	}
+	return "CPU " + strconv.FormatFloat(usage.CPUPercent, 'f', 1, 64) + "%"
+}
+
+// sampleProcessUsage 把主进程与 sidecar 的 CPU 时间差换算成合计使用率，
+// 并合计两者当前 RSS。sidecar 重启导致累计时间回退时按 0 处理。
+func (sh *Shell) sampleProcessUsage(stats sidecar.MemoryStats) processUsage {
+	mainCPU := 0.0
+	var rusage syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &rusage); err == nil {
+		mainCPU = rusageCPUSeconds(rusage)
+	}
+	now := time.Now()
+
+	sh.procMu.Lock()
+	defer sh.procMu.Unlock()
+	cpu := 0.0
+	if elapsed := now.Sub(sh.lastProcSample.at).Seconds(); elapsed > 0 && !sh.lastProcSample.at.IsZero() {
+		mainDelta := mainCPU - sh.lastProcSample.mainSeconds
+		sideDelta := stats.CPUSeconds - sh.lastProcSample.sidecarSeconds
+		if mainDelta < 0 {
+			mainDelta = 0
+		}
+		if sideDelta < 0 {
+			sideDelta = 0
+		}
+		cpu = (mainDelta + sideDelta) / elapsed * 100
+	}
+	sh.lastProcSample = cpuSample{mainSeconds: mainCPU, sidecarSeconds: stats.CPUSeconds, at: now}
+	return processUsage{
+		RSSBytes:   processRSSBytes(os.Getpid()) + stats.RSSBytes,
+		CPUPercent: roundCPUPercent(cpu),
+	}
+}
+
+func startProcessRefresh(sh *Shell) {
+	c := ui.Current()
+	stop := make(chan struct{})
+	ui.OnCleanup(func() { close(stop) })
+	refresh := func() {
+		if sh.Svc == nil {
+			return
+		}
+		stats, err := sh.Svc.SidecarMemory(context.Background())
+		if err != nil {
+			stats = sidecar.MemoryStats{}
+		}
+		usage := sh.sampleProcessUsage(stats)
+		c.Post(func() { sh.ProcessUsage.Set(usage) })
+	}
+	refresh()
+	go func() {
+		ticker := time.NewTicker(localFullRefreshInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				refresh()
+			}
+		}
+	}()
+}
+
+const (
+	localFullRefreshInterval = time.Second
+	localJobRefreshInterval  = 200 * time.Millisecond
+)
+
+func startLocalModelRefresh(sh *Shell) {
+	c := ui.Current()
+	stop := make(chan struct{})
+	ui.OnCleanup(func() { close(stop) })
+
+	refreshAll := func() {
+		if sh.Svc == nil {
+			return
+		}
+		ctx := context.Background()
+		models, _ := sh.Svc.ListLocalModels(ctx)
+		sh.Svc.RefreshLocalDownloadJobs(ctx)
+		jobs := sh.Svc.LocalDownloadJobs()
+		state, serviceErr := sh.Svc.LocalServiceStatus()
+		memory, _ := sh.Svc.SidecarMemory(ctx)
+		errText := ""
+		if serviceErr != nil {
+			errText = serviceErr.Error()
+		}
+		c.Post(func() {
+			sh.LocalModels.Set(models)
+			sh.LocalDownloadJobs.Set(jobs)
+			sh.LocalServiceState.Set(state)
+			sh.LocalServiceError.Set(errText)
+			sh.LocalMemoryStats.Set(memory)
+		})
+	}
+	refreshJobs := func() {
+		if sh.Svc == nil {
+			return
+		}
+		hasActive := false
+		for _, job := range sh.Svc.LocalDownloadJobs() {
+			if job.Status == "downloading" {
+				hasActive = true
+				break
+			}
+		}
+		if !hasActive {
+			return
+		}
+		ctx := context.Background()
+		sh.Svc.RefreshLocalDownloadJobs(ctx)
+		jobs := sh.Svc.LocalDownloadJobs()
+		c.Post(func() { sh.LocalDownloadJobs.Set(jobs) })
+	}
+
+	go func() {
+		refreshAll()
+		fullTicker := time.NewTicker(localFullRefreshInterval)
+		jobTicker := time.NewTicker(localJobRefreshInterval)
+		defer fullTicker.Stop()
+		defer jobTicker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-fullTicker.C:
+				refreshAll()
+			case <-jobTicker.C:
+				refreshJobs()
+			}
+		}
+	}()
+}
+
+func runLocalAction(sh *Shell, success string, action func(context.Context) error) {
+	c := ui.Current()
+	if sh.Svc == nil {
+		sh.SettingsStatus.Set("未接入服务，操作未执行")
+		return
+	}
+	go func() {
+		err := action(context.Background())
+		status := success
+		if err != nil {
+			status = success + "失败：" + err.Error()
+		}
+		ctx := context.Background()
+		models, _ := sh.Svc.ListLocalModels(ctx)
+		sh.Svc.RefreshLocalDownloadJobs(ctx)
+		jobs := sh.Svc.LocalDownloadJobs()
+		state, serviceErr := sh.Svc.LocalServiceStatus()
+		memory, _ := sh.Svc.SidecarMemory(ctx)
+		errText := ""
+		if serviceErr != nil {
+			errText = serviceErr.Error()
+		}
+		c.Post(func() {
+			sh.SettingsStatus.Set(status)
+			sh.LocalModels.Set(models)
+			sh.LocalDownloadJobs.Set(jobs)
+			sh.LocalServiceState.Set(state)
+			sh.LocalServiceError.Set(errText)
+			sh.LocalMemoryStats.Set(memory)
+		})
+	}()
+}
+
+func runLocalModel(sh *Shell, m app.LocalModelView) {
+	runLocalAction(sh, "模型已运行："+m.Label, func(ctx context.Context) error {
+		return sh.Svc.LoadLocalModel(ctx, m.ID)
+	})
+}
+
+func downloadLocalModel(sh *Shell, m app.LocalModelView) {
+	c := ui.Current()
+	if sh.Svc == nil {
+		sh.SettingsStatus.Set("未接入服务，下载未开始")
+		return
+	}
+	go func() {
+		jobID, err := sh.Svc.DownloadLocalModel(context.Background(), m.ID)
+		status := "已开始下载：" + m.Label
+		if err != nil {
+			status = "下载失败：" + err.Error()
+		} else {
+			status += "（" + jobID + "）"
+		}
+		jobs := sh.Svc.LocalDownloadJobs()
+		c.Post(func() {
+			sh.SettingsStatus.Set(status)
+			sh.LocalDownloadJobs.Set(jobs)
+		})
+	}()
+}
+
+func cancelLocalDownload(sh *Shell, m app.LocalModelView) {
+	job, ok := localDownloadJobForModel(sh.LocalDownloadJobs.Peek(), m.ID)
+	if !ok || job.Status != "downloading" {
+		return
+	}
+	runLocalAction(sh, "已取消下载："+m.Label, func(ctx context.Context) error {
+		return sh.Svc.CancelLocalDownload(ctx, job.JobID)
 	})
 }
 
 func chat(sh *Shell) {
 	var feed ui.Element
 	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 			ui.Text(func() string {
 				if c := current(sh); c != nil {
 					return c.Title
 				}
 				return "新对话"
-			}).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+			}).Style(s.FontSize(20), s.FontWeight(s.Medium))
 		})
 		ui.Show(func() bool {
 			c := current(sh)
@@ -1246,9 +2133,8 @@ func composer(sh *Shell, feed *ui.Element) {
 }
 
 var (
-	sendBtn = s.Of(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(8), s.Padding(s.Pad(0)), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.FontWeight(s.Bold))
-	// composerBtn 只用于对话输入区；设置页的“保存”沿用较小的 sendBtn。
-	// 背景与交互色由 ui.PrimaryButton / 停止按钮自己提供，避免悬停时被基础按钮样式改成灰色。
+	// composerBtn 只用于对话输入区；背景与交互色由 ui.PrimaryButton / 停止按钮自己提供，
+	// 避免悬停时被基础按钮样式改成灰色。
 	composerBtn = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
 )
 
