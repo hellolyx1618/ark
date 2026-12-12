@@ -26,7 +26,7 @@ ark/
 │   ├── pipeline/           把一张照片加工成记忆（看图描述 → 向量化 → 入库）
 │   ├── sidecar/            本地 Python 服务的守护与客户端（含测试用的替身 sidecartest）
 │   └── store/              SQLite schema 与存储层
-├── models/                 本地模型权重（不入库；位置可用环境变量 ARK_MODELS_DIR 修改）
+├── models/                 开发期本地模型权重（不入库；发布版默认 ~/.myark/models）
 ├── sidecar/                Python 本地模型服务（FastAPI，127.0.0.1:8970）
 └── docs/                   设计文档
 ```
@@ -65,10 +65,11 @@ go tool mygo dev                                             # 第二个终端
 导入时会解析照片的 EXIF 拍摄时间与 GPS 坐标：时间优先取 `DateTimeOriginal`，没有时回退到文件修改时间；
 坐标写入 `latitude`/`longitude`。逆地理编码（坐标转地名）尚未接入。
 
-- 记忆库是数据目录下的 `ark.db`。数据目录在 macOS 上是 `~/Library/Application Support/ark/`，
-  Windows 上是 `%LOCALAPPDATA%\ark\`，与模型权重（其中的 `models/`）在同一个目录。
+- 记忆库是 `~/.myark/ark.db`；模型权重单独放在 `~/.myark/models/`，Agent 工作文件在 `~/MyArk`。
+  当前开发阶段不做旧库迁移，旧应用数据目录中的数据库不会自动导入。
 - 开发或测试时不想动真实的记忆库，可以用环境变量 `ARK_DATA_DIR` 把数据目录指到别处。
-- 本地模型服务没有运行时，导入页和侧栏底部会提示“本地模型服务没有运行”。
+- 应用启动时不自动拉起本地模型服务；在“设置 → 本地模型”里可以启动、关闭、重启，并查看模型下载与加载状态。
+- 本地模型服务没有运行时，导入页和侧栏仍会提示“本地模型服务没有运行”。
 - iPhone 默认拍摄的 HEIC/HEIF 照片可原生导入；sidecar 用 `pillow-heif` 解码，时间轴缩略图由 sidecar 转成 JPEG 后显示。
 
 导入后回到“对话”页输入问句（如“我的结婚照”），Agent 会通过 `search_memory` / `query_people` 查本机记忆，并把回答逐字显示出来。
@@ -101,8 +102,8 @@ ARK_MODELS_DIR=../models uv run python -c \
   "from ark_sidecar.core import model_store; print(model_store.download('insightface'))"
 ```
 
-- 模型默认放在 `~/Library/Application Support/ark/models/`；上面的 `ARK_MODELS_DIR` 把它放到仓库根目录的 `models/` 下，便于开发。
-- `HF_ENDPOINT` 指向国内镜像；能直接访问 Hugging Face 时可以去掉。
+- 发布版模型默认放在 `~/.myark/models/`；上面的 `ARK_MODELS_DIR` 把它放到仓库根目录的 `models/` 下，便于开发。
+- 模型下载镜像也可在“设置 → 本地模型”里配置；上面的 `HF_ENDPOINT` 只用于命令行下载，能直接访问 Hugging Face 时可以去掉。
 - 之后启动服务时要带上同一个 `ARK_MODELS_DIR`。模型未下载时服务照常启动，但 `/embed` 与 `/process/photo` 返回 503。
 - 嵌入模型锁定为 `Qwen3-Embedding-0.6B-4bit-DWQ`：6 亿参数，4 位 DWQ 量化，1024 维，权重约 335 MB。加载时会核对权重精度，目录里放了其他精度的权重时模型不会加载，`/embed` 返回 503。
 - 看图模型默认用 `Qwen3-VL-4B-Instruct-4bit`：约 40 亿参数，4 位量化，权重约 3.1 GB。服务启动时不加载它，第一次提交照片时才加载（几秒）；之后单张照片约 3 到 5 秒。
