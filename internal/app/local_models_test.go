@@ -81,7 +81,7 @@ func TestListLocalModelsMergesCatalogAndKeepsCache(t *testing.T) {
 			embedding = view
 		}
 	}
-	if vlm.Label != "Qwen3-VL-4B-Instruct-4bit" || vlm.GroupLabel != "照片描述模型" || !vlm.GroupFirst || !vlm.Downloaded || vlm.RuntimeStatus != "active" || !vlm.Loadable {
+	if vlm.Label != "Qwen3-VL-4B-Instruct-4bit" || vlm.GroupLabel != "视觉理解模型" || !vlm.GroupFirst || !vlm.Downloaded || vlm.RuntimeStatus != "active" || !vlm.Loadable {
 		t.Errorf("VLM 视图 = %+v", vlm)
 	}
 	if vlm.Repo != "mlx-community/Qwen3-VL-4B-Instruct-4bit" || vlm.DetailURL != "https://huggingface.co/mlx-community/Qwen3-VL-4B-Instruct-4bit" {

@@ -385,6 +385,44 @@ func TestPeopleManagement(t *testing.T) {
 	}
 }
 
+func TestQueryTimelineOrdersByTimeAndHydratesPeople(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	at := func(year int, month time.Month, day, hour int) *time.Time {
+		ts := time.Date(year, month, day, hour, 0, 0, 0, time.UTC)
+		return &ts
+	}
+	add := func(ts *time.Time, caption string, people ...string) int64 {
+		t.Helper()
+		id, err := st.AddItem(ctx, Item{
+			SourceType: "photo", Caption: caption, TsStart: ts, People: people,
+		}, testMemoryVector())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	start, end := at(2026, time.March, 1, 9), at(2026, time.March, 1, 18)
+	later := add(end, "傍晚")
+	earlier := add(start, "早晨", "妈妈")
+	before := add(at(2026, time.February, 28, 23), "范围外之前")
+	after := add(at(2026, time.March, 2, 0), "范围外之后")
+	noTime := add(nil, "无时间")
+
+	got, err := st.QueryTimeline(ctx, *start, *end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(idsOf(got), []int64{earlier, later}) {
+		t.Fatalf("应按时间升序返回闭区间内的两条记忆，实际 %v", idsOf(got))
+	}
+	if len(got[0].People) != 1 || got[0].People[0] != "妈妈" {
+		t.Fatalf("人物关联应随条目回填，实际 %+v", got[0].People)
+	}
+	if slices.Contains(idsOf(got), before) || slices.Contains(idsOf(got), after) || slices.Contains(idsOf(got), noTime) {
+		t.Fatalf("范围外和无时间的记忆不应命中：%v", idsOf(got))
+	}
+}
+
 func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {

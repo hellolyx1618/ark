@@ -370,7 +370,7 @@ func TestLocalModelCardTextIsCopyable(t *testing.T) {
 	}
 	copied := tt.Clipboard()
 	for _, want := range []string{
-		"照片描述模型",
+		"视觉理解模型",
 		"Qwen3-VL-4B-Instruct-4bit",
 		"mlx-community/Qwen3-VL-4B-Instruct-4bit",
 		"预计内存 常驻 4–6 GB",

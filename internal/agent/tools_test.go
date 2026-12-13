@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"ark/internal/sidecar"
 	"ark/internal/store"
@@ -160,5 +161,47 @@ func TestQueryPeopleFindsNamedMemories(t *testing.T) {
 	}
 	if _, err := tools.QueryPeople(ctx, json.RawMessage(`{"name":""}`)); !errors.Is(err, ErrInvalidArgs) {
 		t.Errorf("空名字应报 ErrInvalidArgs，实际 %v", err)
+	}
+}
+
+func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	at := func(hour int) *time.Time {
+		ts := time.Date(2026, time.March, 1, hour, 0, 0, 0, time.UTC)
+		return &ts
+	}
+	for _, item := range []store.Item{
+		{SourceType: "photo", Caption: "早晨", TsStart: at(9)},
+		{SourceType: "photo", Caption: "中午", TsStart: at(12)},
+		{SourceType: "photo", Caption: "傍晚", TsStart: at(18)},
+	} {
+		if _, err := st.AddItem(ctx, item, axis(0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tools := NewTools(st, keywordEmbedder{})
+	got, err := tools.QueryTimeline(ctx, json.RawMessage(`{"start":"2026-03-01T09:00:00Z","end":"2026-03-01T12:00:00Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Caption != "早晨" || got[1].Caption != "中午" {
+		t.Fatalf("时间范围结果不符：%+v", got)
+	}
+	for _, raw := range []string{
+		`{}`,
+		`not json`,
+		`{"start":"wrong","end":"2026-03-01T12:00:00Z"}`,
+		`{"start":"2026-03-01T09:00:00Z","end":"wrong"}`,
+		`{"start":"2026-03-01T12:00:00Z","end":"2026-03-01T09:00:00Z"}`,
+	} {
+		if _, err := tools.QueryTimeline(ctx, json.RawMessage(raw)); !errors.Is(err, ErrInvalidArgs) {
+			t.Errorf("入参 %s 应报 ErrInvalidArgs，实际 %v", raw, err)
+		}
 	}
 }

@@ -380,7 +380,37 @@ type Place struct {
 
 // QueryTimeline 返回时间范围内的记忆条目，按时间升序。
 func (s *Store) QueryTimeline(ctx context.Context, start, end time.Time) ([]Item, error) {
-	return nil, ErrNotImplemented
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM memory_items
+		WHERE ts_start BETWEEN ? AND ?
+		ORDER BY ts_start, id`, timeArg(&start), timeArg(&end))
+	if err != nil {
+		return nil, fmt.Errorf("ark/store: 按时间查询：%w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	items, err := s.itemsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(items, func(a, b Item) int {
+		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
+	})
+	return items, nil
 }
 
 // QueryPlaces 返回与给定经纬度范围相交的地点聚合。

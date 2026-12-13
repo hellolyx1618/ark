@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"ark/internal/app"
 	"ark/internal/sidecar"
@@ -95,7 +96,22 @@ type QueryTimelineArgs struct {
 
 // QueryTimeline 按时间范围查记忆。
 func (t *Tools) QueryTimeline(ctx context.Context, raw json.RawMessage) ([]store.Item, error) {
-	return nil, ErrNotImplemented
+	var args QueryTimelineArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, ErrInvalidArgs
+	}
+	start, err := time.Parse(time.RFC3339, strings.TrimSpace(args.Start))
+	if err != nil {
+		return nil, fmt.Errorf("%w：start 应为 RFC 3339 时间：%q", ErrInvalidArgs, args.Start)
+	}
+	end, err := time.Parse(time.RFC3339, strings.TrimSpace(args.End))
+	if err != nil {
+		return nil, fmt.Errorf("%w：end 应为 RFC 3339 时间：%q", ErrInvalidArgs, args.End)
+	}
+	if start.After(end) {
+		return nil, fmt.Errorf("%w：start 不能晚于 end", ErrInvalidArgs)
+	}
+	return t.store.QueryTimeline(ctx, start, end)
 }
 
 // QueryPlacesArgs 是 query_places 的入参（WGS84 经纬度包围盒）。
