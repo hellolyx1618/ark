@@ -2125,7 +2125,7 @@ func stepIcon(step app.AgentStep) (*ui.SVG, string) {
 		return stepIcons["search"], "检索图标"
 	case "write_file":
 		return stepIcons["write"], "写文件图标"
-	case "copy_file", "load_artifacts":
+	case "load_artifacts":
 		return stepIcons["file"], "文件图标"
 	case "create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task":
 		return stepIcons["task"], "任务图标"
@@ -2158,7 +2158,12 @@ func artifactCard(sh *Shell, m Msg, a app.AgentArtifact) {
 				return
 			}
 			if bitmap == nil {
-				ui.Text("预览加载中…").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Width(96))
+				// 文本等非图片生成物没有缩略图：直接显示文件图标，避免“预览加载中”永久停留。
+				ui.Row().Label("生成物文件图标："+a.FileName).Style(
+					s.Width(96), s.Height(64), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				).Children(func() {
+					ui.Icon(stepIcons["file"]).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.TextMuted))
+				})
 				return
 			}
 			ui.Image(bitmap).Fit(ui.Cover).Label("生成物缩略图").Style(
@@ -2179,19 +2184,11 @@ func artifactCard(sh *Shell, m Msg, a app.AgentArtifact) {
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 			ui.Text(a.FileName).Style(s.FontSize(13), s.FontWeight(s.Medium))
-			ui.Text(strings.TrimSpace(a.MimeType+" · "+formatSize(a.Size))).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			full := shortPath(a.Path)
+			ui.Text(truncate(full, 40)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).
+				Label("生成物路径：" + a.FileName).Tooltip(full)
 		})
 	})
-}
-
-func formatSize(n int64) string {
-	if n < 1024 {
-		return strconv.FormatInt(n, 10) + " B"
-	}
-	if n < 1024*1024 {
-		return strconv.FormatInt(n/1024, 10) + " KB"
-	}
-	return strconv.FormatInt(n/(1024*1024), 10) + " MB"
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

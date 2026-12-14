@@ -37,6 +37,7 @@ type ArtifactMeta struct {
 	FileName    string
 	Version     int64
 	StoragePath string
+	Path        string // 生成物真实文件在磁盘上的绝对路径
 	MimeType    string
 	Size        int64
 	CreateTime  time.Time
@@ -320,6 +321,7 @@ func (s *Store) ArtifactMeta(ctx context.Context, sessionID, fileName string, ve
 	if err != nil {
 		return meta, nil
 	}
+	meta.Path = path
 	if _, err := os.Stat(path); err != nil {
 		return meta, nil
 	}

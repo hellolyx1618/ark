@@ -306,6 +306,7 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 		Kind: app.StepArtifact,
 		Artifact: &app.AgentArtifact{
 			FileName: "report.md", Version: 2, MimeType: "text/markdown", Size: 42,
+			Path: "/Users/tester/MyArk/notes/report.md",
 		},
 		At: at.Add(2 * time.Second),
 	}, &evidence, &artifacts, "conv-1")
@@ -323,8 +324,17 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 	if got := m.Artifacts.Peek(); len(got) != 1 || got[0].FileName != "report.md" || got[0].Version != 2 {
 		t.Fatalf("生成物信号不正确：%+v", got)
 	}
-	if !tt.HasText("生成物") || !tt.HasText("report.md") || !tt.HasText("text/markdown · 42 B") {
-		t.Error("生成物卡片没有显示文件名、MIME 或大小")
+	if !tt.HasText("生成物") || !tt.HasText("report.md") || !tt.HasText("/Users/tester/MyArk/notes/report.md") {
+		t.Error("生成物卡片没有显示文件名或路径")
+	}
+	if tt.HasText("text/markdown") || tt.HasText("42 B") {
+		t.Error("生成物卡片不应显示文件类型或大小")
+	}
+	if tt.HasText("预览加载中") {
+		t.Error("非图片生成物不应显示“预览加载中”")
+	}
+	if _, ok := tt.Find("生成物文件图标：report.md"); !ok {
+		t.Error("非图片生成物应显示文件图标")
 	}
 	if tt.HasText("另存为") || tt.HasText("导出") || tt.HasText("打开") {
 		t.Error("生成物卡片不应出现导出或打开按钮")

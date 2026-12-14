@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
+	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/plugin"
 	"google.golang.org/adk/v2/plugin/loggingplugin"
@@ -58,21 +59,23 @@ const systemInstruction = `你是基于本机照片库回答私人问题的助�
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
 type Runner struct {
-	store    *store.Store
-	sessions session.Service
-	tools    *Tools
-	registry *llm.Registry
-	model    model.LLM // 非空时覆盖注册表配置，主要给测试注入替身
-	personal *personal.Store
+	store     *store.Store
+	sessions  session.Service
+	artifacts artifact.Service
+	tools     *Tools
+	registry  *llm.Registry
+	model     model.LLM // 非空时覆盖注册表配置，主要给测试注入替身
+	personal  *personal.Store
 }
 
 // NewRunner 创建对话运行器。提供方与密钥从本机设置读取，默认 DeepSeek。
 func NewRunner(st *store.Store, emb Embedder, registry *llm.Registry) *Runner {
 	return &Runner{
-		store:    st,
-		sessions: st.SessionService(),
-		tools:    NewTools(st, emb),
-		registry: registry,
+		store:     st,
+		sessions:  st.SessionService(),
+		artifacts: st.ArtifactService(),
+		tools:     NewTools(st, emb),
+		registry:  registry,
 	}
 }
 
@@ -408,6 +411,12 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, svc *app.Service, s
 	}, nil
 }
 
+// availableArtifactName 为交付文件选一个不冲突的生成物名。
+//
+// base 取文件名的基名，非法或为空时回退到 artifact.txt；以 "user:" 开头会加
+// "file-" 前缀，避免与 ADK 内部命名空间冲突。overwrite 为 true 直接返回原名；
+// 否则用 arts.Load 探测是否已存在，重名时按 report.md → report-2.md 递增后缀，
+// 直到找到空位。调用方据此把同一内容存成会话 artifact 快照。
 func availableArtifactName(ctx context.Context, arts agent.Artifacts, base string, overwrite bool) (string, error) {
 	base = strings.TrimSpace(filepath.Base(base))
 	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, "\x00/\\") {
@@ -434,12 +443,6 @@ func availableArtifactName(ctx context.Context, arts agent.Artifacts, base strin
 			return "", err
 		}
 	}
-}
-
-type copyFileArgs struct {
-	SourcePath string `json:"source_path"`
-	TargetPath string `json:"target_path"`
-	Overwrite  bool   `json:"overwrite,omitempty"`
 }
 
 // memoryHit 是工具返回给模型看的精简记忆字段；避免把整条记录和时间指针都塞进 prompt。
@@ -540,23 +543,6 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	//copyFile, err := functiontool.New(functiontool.Config{
-	//	Name:        "copy_file",
-	//	Description: "在当前会话目录内复制已有真实文件。源路径必须来自用户原话；目标未给时按源文件名生成不冲突名称；默认不覆盖。",
-	//}, func(ctx agent.Context, args copyFileArgs) (app.UserFileResult, error) {
-	//	if strings.TrimSpace(args.SourcePath) == "" || strings.TrimSpace(args.TargetPath) == "" {
-	//		return app.UserFileResult{}, ErrInvalidArgs
-	//	}
-	//	if r.tools.svc == nil {
-	//		return app.UserFileResult{}, app.ErrNotImplemented
-	//	}
-	//	sessionID := ctx.SessionID()
-	//	return r.tools.svc.CopyUserFile(ctx, sessionID, args.SourcePath, args.TargetPath, args.Overwrite)
-	//})
-	//if err != nil {
-	//	return nil, err
-	//}
 
 	importTaskTools, err := r.buildImportTaskTools()
 	if err != nil {
@@ -680,7 +666,7 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 		instruction := r.instruction()
 		log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", sessionID, instruction)
 		a, err := llmagent.New(llmagent.Config{
-			Name:        "ark_memory_agent",
+			Name:        "ark_agent",
 			Description: "基于本机照片库回答私人问题的助理。",
 			Model:       mdl,
 			// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
@@ -700,13 +686,14 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
 			return
 		}
+		plugins := []*plugin.Plugin{loggingPlugin}
 		ar, err := adkrunner.New(adkrunner.Config{
 			AppName:         store.AgentAppName,
 			Agent:           a,
 			SessionService:  r.sessions,
-			ArtifactService: r.store.ArtifactService(),
+			ArtifactService: r.artifacts,
 			PluginConfig: adkrunner.PluginConfig{
-				Plugins: []*plugin.Plugin{loggingPlugin},
+				Plugins: plugins,
 			},
 		})
 		if err != nil {

@@ -355,7 +355,7 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		descriptions[tl.Name()] = tl.Description()
 	}
 	wantOrder := []string{
-		"search_photos", "query_people", "read_file", "edit_file", "write_file", "copy_file",
+		"search_photos", "query_people", "read_file", "edit_file", "write_file",
 		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
 		"load_artifacts",
 	}
@@ -388,7 +388,7 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		}
 	}
 	edit := descriptions["edit_file"]
-	for _, want := range []string{"先调用 read_file", "唯一命中", "replace_all", "不产生生成物"} {
+	for _, want := range []string{"先 read_file", "唯一命中", "replace_all", "不产生生成物"} {
 		if !strings.Contains(edit, want) {
 			t.Errorf("edit_file 描述应包含 %q：%q", want, edit)
 		}
@@ -397,13 +397,10 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		t.Error("edit_memory 不应注册为专用工具")
 	}
 	d := descriptions["write_file"]
-	for _, want := range []string{"可回读的生成物", "不产生生成物", "相对路径按当前会话目录解析", "绝对路径", "主目录", "字符上限", "默认不覆盖"} {
+	for _, want := range []string{"可回读生成物", "不产生生成物", "相对路径按当前会话目录解析", "绝对路径", "主目录", "字符上限", "默认不覆盖"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("write_file 描述应包含 %q：%q", want, d)
 		}
-	}
-	if d := descriptions["copy_file"]; !strings.Contains(d, "源路径必须来自用户原话") {
-		t.Errorf("copy_file 描述应限定源路径：%q", d)
 	}
 }
 

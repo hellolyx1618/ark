@@ -287,6 +287,7 @@ func (s *Service) ArtifactMetaLookup(ctx context.Context, convID string) Artifac
 			Version:  meta.Version,
 			MimeType: meta.MimeType,
 			Size:     meta.Size,
+			Path:     meta.Path,
 			Missing:  meta.Missing,
 		}, nil
 	}

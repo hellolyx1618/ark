@@ -35,7 +35,8 @@ type AgentArtifact struct {
 	Version  int64
 	MimeType string
 	Size     int64
-	Missing  bool // 用户改名/删除后为 true，卡片显示“文件已丢失”
+	Path     string // 磁盘上的真实路径，卡片用于截断展示与悬浮提示
+	Missing  bool   // 用户改名/删除后为 true，卡片显示“文件已丢失”
 }
 
 // ArtifactMetaLookup 按文件名与版本补生成物元数据。
@@ -144,7 +145,6 @@ var presenters = map[string]presenter{
 	"retry_import_task":  {title: "重试导入任务", args: summarizeTaskArgs, result: summarizeTaskResult},
 	"load_artifacts":     {title: "读取生成物", args: summarizeArgs, result: summarizeResult},
 	"write_file":         {title: "写文件", args: summarizeArtifactArgs, result: summarizeArtifactResult},
-	"copy_file":          {title: "复制文件", args: summarizeArgs, result: summarizeResult},
 }
 
 var defaultPresenter = presenter{
