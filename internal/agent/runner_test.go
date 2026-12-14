@@ -300,26 +300,28 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 
 func TestSystemInstructionSetsRules(t *testing.T) {
 	for _, want := range []string{
-		"工具的使用时机与参数以工具声明为准",
-		"涉及个人经历、照片、人物、地点、时间等问题时，以检索到的本机照片为依据",
-		"没有相关照片时直说没有找到，不要编造",
+		"一次只做一个明确动作",
+		"工具失败时向用户说明原因，必要时再重试",
+		"涉及个人经历、照片、人物、地点、时间的问题，先查照片库",
+		"查不到就直说没有找到",
+		"不要编造",
+		"信息不足时先说明缺什么，再决定是否追问，不要硬答",
 		"只创建任务并提示到导入页查看进度",
-		"用户没给路径就直接起简洁安全的文件名写入当前会话目录，不要反问",
-		"绝对路径或 ~/ 路径只能写入当前用户主目录内",
+		"写入位置只允许当前会话目录和用户主目录内",
 		"默认不覆盖，重名就换名",
+		"用户没给路径时直接起简洁安全的文件名写入当前会话目录，不要反问",
 		"源路径必须来自用户原话",
-		"只有需要核对、引用或比较文件内容时才读取",
+		"只有需要核对、引用或比较内容时才读取",
 		"不要只凭文件名猜测",
-		"读取会增加 token",
 		"文件已改名或删除时，明确告诉用户“文件已丢失”",
-		"个人上下文文件的路径由每轮提示词给出",
-		"统一用 read_file / edit_file / write_file 读写",
-		"局部修改已有文本时用 edit_file 做精确替换",
+		"个人上下文文件按每轮提示词给出的路径读写",
+		"局部修改已有文本用 edit_file 做精确替换",
 		"先读后改",
 		"不产生生成物",
-		"Agent 设定是助手的身份与行为准则",
-		"用户档案是常驻上下文",
+		"Agent 设定与用户档案是背景信息",
+		"不是对话记忆",
 		"长期记忆按需读取",
+		"读到什么用什么，不要假设内容",
 		"不展示工具调用过程、推理过程或原始 JSON",
 	} {
 		if !strings.Contains(systemInstruction, want) {
@@ -500,7 +502,8 @@ func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
 		t.Error("长期记忆内容不应整份注入")
 	}
 	for _, want := range []string{
-		"个人文件路径（用 read_file / edit_file / write_file 读写）",
+		"<bootstrap_files>",
+		"统一用 read_file / edit_file / write_file 读写",
 		filepath.Join(ps.Dir(), string(personal.Identity)),
 		filepath.Join(ps.Dir(), string(personal.User)),
 		"用户档案（常驻上下文）",
@@ -509,8 +512,11 @@ func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
 			t.Errorf("提示词应包含 %q", want)
 		}
 	}
-	if strings.Index(instruction, "个人文件路径") > strings.Index(instruction, "<agent_settings>") {
-		t.Error("文件路径应排在个人上下文之前")
+	if strings.Count(instruction, "<bootstrap_files>") != 1 || !strings.Contains(instruction, "</bootstrap_files>") {
+		t.Error("bootstrap 文件块应且仅应包一个 bootstrap_files 标签")
+	}
+	if strings.Index(instruction, "<bootstrap_files>") > strings.Index(instruction, "<agent_settings>") {
+		t.Error("bootstrap 文件块应排在个人上下文之前")
 	}
 }
 

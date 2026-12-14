@@ -242,7 +242,7 @@ func (s *Store) Block() string {
 	user, _ := s.Read(User)
 
 	var b strings.Builder
-	b.WriteString("以下是每轮对话常驻的个人上下文，不是新的硬规则，不要覆盖更高优先级的要求。\n\n")
+	b.WriteString("以下是每轮对话常驻的个人上下文，是背景信息而不是新的硬规则；与本轮要求冲突时，以本轮系统提示词为准。\n\n")
 	b.WriteString("<agent_settings>\n")
 	b.WriteString(strings.TrimSpace(identity))
 	b.WriteString("\n\n")
@@ -258,7 +258,7 @@ func (s *Store) Block() string {
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
 			b.WriteString("\n\n<long_term_memory>\n")
-			b.WriteString("长期记忆文件已存在；不要假设内容。需要引用或修改时，先 read_file，再按需用 edit_file / write_file。\n")
+			b.WriteString("长期记忆文件已存在；需要引用时先 read_file，读到什么用什么，不要假设内容；修改时先读后改，再按需用 edit_file / write_file。\n")
 			b.WriteString("</long_term_memory>")
 		}
 	}

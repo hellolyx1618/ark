@@ -31,28 +31,30 @@ import (
 	"ark/internal/store"
 )
 
-const systemInstruction = `工具的使用时机与参数以工具声明为准；下面只约定回答原则和跨工具行为。
+const systemInstruction = `你是基于本机照片库回答私人问题的助理。下面是回答原则与跨工具约定。
 
-## 回答依据
-- 涉及个人经历、照片、人物、地点、时间等问题时，以检索到的本机照片为依据。
-- 没有相关照片时直说没有找到，不要编造。
+## 回答原则
+- 涉及个人经历、照片、人物、地点、时间的问题，先查照片库，以检索结果为依据；查不到就直说没有找到，再决定是否向用户确认，不要编造。
 - 区分事实与推测：照片记录没有明说的内容，不要用肯定语气补完。
+- 信息不足时先说明缺什么，再决定是否追问，不要硬答。
 - 只输出最终回答本身，不展示工具调用过程、推理过程或原始 JSON。
 
-## 本地任务
-- 用户要求导入照片或文件夹时，只创建任务并提示到导入页查看进度；不要等待完成或声称已入库。
-- 查询、取消、重试任务只按用户明确意图处理。
+## 跨工具约定
+- 一次只做一个明确动作；工具失败时向用户说明原因，必要时再重试。
+- 导入照片或文件夹时只创建任务并提示到导入页查看进度，不要等待完成或声称已入库；查询、取消、重试任务只按用户明确意图处理。
 
 ## 文件与生成物
-- 生成或写入文本文件时，用户没给路径就直接起简洁安全的文件名写入当前会话目录，不要反问；默认不覆盖，重名就换名。
-- 用户给出路径时按路径写：相对路径基于当前会话目录，绝对路径或 ~/ 路径只能写入当前用户主目录内；默认不覆盖。
+- 写入位置只允许当前会话目录和用户主目录内；默认不覆盖，重名就换名。
+- 用户没给路径时直接起简洁安全的文件名写入当前会话目录，不要反问。
 - 复制已有文件时，源路径必须来自用户原话。
-- 只有需要核对、引用或比较文件内容时才读取；不要只凭文件名猜测。读取会增加 token。
+- 只有需要核对、引用或比较内容时才读取，不要只凭文件名猜测。
 - 文件已改名或删除时，明确告诉用户“文件已丢失”。
-- 个人上下文文件的路径由每轮提示词给出，统一用 read_file / edit_file / write_file 读写；它们是宿主状态更新，不是交付文件，不产生生成物。
-- 局部修改已有文本时用 edit_file 做精确替换，先读后改；整份重写或新建文件才用 write_file。
-- Agent 设定是助手的身份与行为准则，不是对话记忆；只在用户明确要求调整身份或行为时修改。
-- 用户档案是常驻上下文；长期记忆按需读取，不要假设内容。用户明确要求记住或修改时，先读后改，并在回答里说明。`
+- 局部修改已有文本用 edit_file 做精确替换，先读后改；整份重写或新建文件才用 write_file。
+
+## 个人上下文
+- 个人上下文文件按每轮提示词给出的路径读写；它们是宿主状态更新，不是交付文件，不产生生成物。
+- Agent 设定与用户档案是背景信息，不是对话记忆；只在用户明确要求调整时修改。
+- 长期记忆按需读取：需要引用时先 read_file，读到什么用什么，不要假设内容。用户明确要求记住或修改时，先读后改，并在回答里说明。`
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
 type Runner struct {
@@ -101,10 +103,12 @@ func (r *Runner) instruction() string {
 		return systemInstruction
 	}
 	dir := r.personal.Dir()
-	paths := "个人文件路径（用 read_file / edit_file / write_file 读写）：\n" +
+	paths := "<bootstrap_files>\n" +
+		"统一用 read_file / edit_file / write_file 读写：\n" +
 		"- Agent 设定：" + filepath.Join(dir, string(personal.Identity)) + "、" + filepath.Join(dir, string(personal.Soul)) + "\n" +
 		"- 用户档案（常驻上下文）：" + filepath.Join(dir, string(personal.User)) + "\n" +
-		"- 长期记忆：" + filepath.Join(dir, string(personal.Memory))
+		"- 长期记忆：" + filepath.Join(dir, string(personal.Memory)) + "\n" +
+		"</bootstrap_files>"
 	return systemInstruction + "\n\n" + paths + "\n\n" + r.personal.Block()
 }
 
@@ -509,7 +513,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	}
 	readFile, err := functiontool.New(functiontool.Config{
 		Name:        "read_file",
-		Description: "读取文本内容。path 可以是当前会话目录内的相对路径，也可以是绝对路径或 ~/ 路径；个人上下文文件的路径由每轮提示词提供。只在需要核对、引用或比较内容时调用。",
+		Description: "读取文本文件内容。path 支持当前会话目录内的相对路径，也支持用户主目录内的绝对路径或 ~/ 路径；个人上下文文件的路径由每轮提示词提供。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
 	}, func(ctx agent.Context, args readFileArgs) (readFileResult, error) {
 		return readUserFile(ctx, r.tools.svc, ctx.SessionID(), r.tools.personal, args)
 	})
@@ -518,7 +522,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	}
 	editFile, err := functiontool.New(functiontool.Config{
 		Name:        "edit_file",
-		Description: "对已有文本文件做局部精确替换。先调用 read_file 获取原文；edits 中每个 old 默认必须唯一命中，设置 replace_all 才替换全部。个人上下文文件按提示词给出的路径更新，只改真实文件、不产生生成物；其他文件会保存生成物快照。绝对路径或 ~/ 路径只能编辑当前用户主目录内的文件。",
+		Description: "对已有文本文件做局部精确替换。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。个人上下文文件按提示词给出的路径更新，只改真实文件、不产生生成物；其他文件会保存生成物快照。绝对路径或 ~/ 路径只能编辑当前用户主目录内的文件。",
 	}, func(ctx agent.Context, args editFileArgs) (editFileResult, error) {
 		return editUserFile(ctx, ctx.Artifacts(), r.tools.svc, ctx.SessionID(), r.tools.personal, args)
 	})
@@ -528,7 +532,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 
 	writeFile, err := functiontool.New(functiontool.Config{
 		Name:        "write_file",
-		Description: "把文本内容写到文件。交付文件会另存一份可回读的生成物；个人上下文文件按每轮提示词给出的路径更新，只改真实文件、不产生生成物，内容受字符上限约束。相对路径按当前会话目录解析；绝对路径或 ~/ 路径只能写入当前用户主目录内。用户未给路径时根据内容起一个简洁安全的文件名；默认不覆盖，更新已有文件时设 overwrite=true。",
+		Description: "写入文本文件。默认不覆盖；更新已有文件需显式设 overwrite=true。相对路径按当前会话目录解析；绝对路径或 ~/ 路径只能落在当前用户主目录内。未给路径时根据内容起简洁安全的文件名。交付文件另存可回读生成物；个人上下文文件按其路径只改真实文件、不产生生成物，内容受字符上限约束。",
 	}, func(ctx agent.Context, args writeFileArgs) (writeFileResult, error) {
 		// adk-go v2.9.1 起工具上下文的 Session() 返回 nil，只有 SessionID() 会转发到 invocation context。
 		return writeGeneratedFile(ctx, ctx.Artifacts(), r.tools.svc, ctx.SessionID(), r.tools.personal, args)
@@ -537,28 +541,28 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 		return nil, err
 	}
 
-	copyFile, err := functiontool.New(functiontool.Config{
-		Name:        "copy_file",
-		Description: "在当前会话目录内复制已有真实文件。源路径必须来自用户原话；目标未给时按源文件名生成不冲突名称；默认不覆盖。",
-	}, func(ctx agent.Context, args copyFileArgs) (app.UserFileResult, error) {
-		if strings.TrimSpace(args.SourcePath) == "" || strings.TrimSpace(args.TargetPath) == "" {
-			return app.UserFileResult{}, ErrInvalidArgs
-		}
-		if r.tools.svc == nil {
-			return app.UserFileResult{}, app.ErrNotImplemented
-		}
-		sessionID := ctx.SessionID()
-		return r.tools.svc.CopyUserFile(ctx, sessionID, args.SourcePath, args.TargetPath, args.Overwrite)
-	})
-	if err != nil {
-		return nil, err
-	}
+	//copyFile, err := functiontool.New(functiontool.Config{
+	//	Name:        "copy_file",
+	//	Description: "在当前会话目录内复制已有真实文件。源路径必须来自用户原话；目标未给时按源文件名生成不冲突名称；默认不覆盖。",
+	//}, func(ctx agent.Context, args copyFileArgs) (app.UserFileResult, error) {
+	//	if strings.TrimSpace(args.SourcePath) == "" || strings.TrimSpace(args.TargetPath) == "" {
+	//		return app.UserFileResult{}, ErrInvalidArgs
+	//	}
+	//	if r.tools.svc == nil {
+	//		return app.UserFileResult{}, app.ErrNotImplemented
+	//	}
+	//	sessionID := ctx.SessionID()
+	//	return r.tools.svc.CopyUserFile(ctx, sessionID, args.SourcePath, args.TargetPath, args.Overwrite)
+	//})
+	//if err != nil {
+	//	return nil, err
+	//}
 
 	importTaskTools, err := r.buildImportTaskTools()
 	if err != nil {
 		return nil, err
 	}
-	allTools := []tool.Tool{search, people, readFile, editFile, writeFile, copyFile}
+	allTools := []tool.Tool{search, people, readFile, editFile, writeFile}
 	allTools = append(allTools, importTaskTools...)
 	allTools = append(allTools, loadartifactstool.New())
 	return allTools, nil
