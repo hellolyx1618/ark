@@ -66,6 +66,9 @@ type Runner struct {
 	registry  *llm.Registry
 	model     model.LLM // 非空时覆盖注册表配置，主要给测试注入替身
 	personal  *personal.Store
+
+	langfusePlugins  []*plugin.Plugin // Langfuse 追踪插件，未接入时为空
+	langfuseShutdown func(context.Context) error
 }
 
 // NewRunner 创建对话运行器。提供方与密钥从本机设置读取，默认 DeepSeek。
@@ -687,6 +690,7 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 			return
 		}
 		plugins := []*plugin.Plugin{loggingPlugin}
+		plugins = append(plugins, r.langfusePlugins...)
 		ar, err := adkrunner.New(adkrunner.Config{
 			AppName:         store.AgentAppName,
 			Agent:           a,

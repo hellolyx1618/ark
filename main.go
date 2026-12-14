@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -31,6 +32,14 @@ func main() {
 			log.Printf("初始化失败：%v", err)
 			mygo.Dialog.Error("Ark 无法启动", err.Error())
 			return
+		}
+		// ~/.myark/langfuse.json 提供凭据时接入追踪；退出时刷新剩余 span。
+		if err := runner.EnableLangfuse(); err != nil {
+			log.Printf("接入 Langfuse 失败：%v", err)
+		} else {
+			mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+				_ = runner.Shutdown(context.Background())
+			})
 		}
 		// 应用启动时不自动拉起 sidecar；用户在设置 → 本地模型中显式启动或关闭。
 		mygo.NewWindow(mygo.WindowOptions{
