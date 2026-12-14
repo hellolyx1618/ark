@@ -1,7 +1,6 @@
 package store
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -24,42 +23,6 @@ func TestSessionServiceConformance(t *testing.T) {
 		t.Cleanup(func() { st.Close() })
 		return st.SessionService()
 	})
-}
-
-func TestDropsLegacyChatTables(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ark.db")
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, stmt := range []string{
-		`CREATE TABLE conversations(id INTEGER PRIMARY KEY, title TEXT, created_at TIMESTAMP)`,
-		`CREATE TABLE messages(id INTEGER PRIMARY KEY, conv_id INTEGER REFERENCES conversations(id), role TEXT, content TEXT)`,
-	} {
-		if _, err := st.db.Exec(stmt); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	for _, name := range []string{"conversations", "messages"} {
-		var count int
-		if err := st.db.QueryRow(
-			`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name,
-		).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		if count != 0 {
-			t.Errorf("旧表 %s 应被删除，实际仍存在", name)
-		}
-	}
 }
 
 func tableColumns(t *testing.T, st *Store, table string) map[string]bool {
@@ -177,38 +140,6 @@ func TestAgentIndexes(t *testing.T) {
 	assertAgentIndexes(t, st)
 }
 
-func TestAgentIndexesReplaceLegacyOnOpen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ark.db")
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.db.Exec(`DROP INDEX IF EXISTS idx_agent_events_lookup`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.db.Exec(
-		`CREATE INDEX idx_agent_events_lookup ON agent_events(app_name, user_id, session_id, timestamp, id)`,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.db.Exec(
-		`CREATE INDEX idx_agent_sessions_update ON agent_sessions(app_name, user_id, update_time)`,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	assertAgentIndexes(t, st)
-}
-
 func TestADKSessionTablesAlignWithADK(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {
@@ -216,7 +147,7 @@ func TestADKSessionTablesAlignWithADK(t *testing.T) {
 	}
 	defer st.Close()
 
-	// AutoMigrate 的四张表：sessions / events / app_states / user_states。
+	// schema 中的四张表：sessions / events / app_states / user_states。
 	cases := []struct {
 		table string
 		want  []string

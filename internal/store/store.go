@@ -106,10 +106,6 @@ func openStore(path, root string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("ark/store: 应用 schema：%w", err)
 	}
-	if err := migrate(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("ark/store: 迁移数据库：%w", err)
-	}
 	return &Store{db: db, workspaceRoot: root}, nil
 }
 
@@ -132,73 +128,17 @@ func (s *Store) ArtifactService() artifact.Service {
 	return &diskArtifactService{store: s}
 }
 
-// migrate 给旧版本建库补上后来新增的列。CREATE TABLE IF NOT EXISTS 只建新表，
-// 不会修改已经存在的 person_profiles 表，所以人物页的 ignored 等字段必须单独迁移。
-func migrate(db *sql.DB) error {
-	// 旧的对话表已被 agent_* 表取代；先删外键子表，再删父表。
-	for _, stmt := range []string{
-		"DROP TABLE IF EXISTS messages",
-		"DROP TABLE IF EXISTS conversations",
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			return fmt.Errorf("删除旧表失败：%w", err)
-		}
-	}
-	for _, col := range []struct{ name, alter string }{
-		{"ignored", "ALTER TABLE person_profiles ADD COLUMN ignored INTEGER DEFAULT 0"},
-		{"created_at", "ALTER TABLE person_profiles ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"},
-		{"updated_at", "ALTER TABLE person_profiles ADD COLUMN updated_at TIMESTAMP"},
-	} {
-		var count int
-		if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('person_profiles') WHERE name=?", col.name).Scan(&count); err != nil {
-			return fmt.Errorf("检查列 %s：%w", col.name, err)
-		}
-		if count > 0 {
-			continue
-		}
-		if _, err := db.Exec(col.alter); err != nil {
-			return fmt.Errorf("新增列 %s：%w", col.name, err)
-		}
-	}
-	var fromFaces int
-	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('memory_item_people') WHERE name='from_faces'").Scan(&fromFaces); err != nil {
-		return fmt.Errorf("检查列 from_faces：%w", err)
-	}
-	if fromFaces == 0 {
-		if _, err := db.Exec("ALTER TABLE memory_item_people ADD COLUMN from_faces INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return fmt.Errorf("新增列 from_faces：%w", err)
-		}
-	}
-	// 旧库没有任务来源字段；补空列即可，已有记忆保持无来源。
-	for _, col := range []struct{ name, alter string }{
-		{"import_task_id", "ALTER TABLE memory_items ADD COLUMN import_task_id TEXT"},
-		{"import_item_id", "ALTER TABLE memory_items ADD COLUMN import_item_id INTEGER"},
-	} {
-		var count int
-		if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('memory_items') WHERE name=?", col.name).Scan(&count); err != nil {
-			return fmt.Errorf("检查列 %s：%w", col.name, err)
-		}
-		if count > 0 {
-			continue
-		}
-		if _, err := db.Exec(col.alter); err != nil {
-			return fmt.Errorf("新增列 %s：%w", col.name, err)
-		}
-	}
-	return nil
-}
-
 // Close 关闭连接。
 func (s *Store) Close() error { return s.db.Close() }
 
-// AddItem 写入一条记忆及其向量，返回新条目的 ID。向量维度必须等于 EmbeddingDim。
-func (s *Store) AddItem(ctx context.Context, item Item, vector []float32) (int64, error) {
-	return s.AddItemWithFaces(ctx, item, vector, nil)
+// AddPhoto 写入一张照片及其向量，返回新照片的 ID。向量维度必须等于 EmbeddingDim。
+func (s *Store) AddPhoto(ctx context.Context, photo Photo, vector []float32) (int64, error) {
+	return s.AddPhotoWithFaces(ctx, photo, vector, nil)
 }
 
-// AddItemWithFaces 与 AddItem 相同，同时保存这张照片里检测到的人脸向量。
-// 人脸也要么和记忆一起写成功，要么一起失败，不留下半条记录。
-func (s *Store) AddItemWithFaces(ctx context.Context, item Item, vector []float32, faces []Face) (int64, error) {
+// AddPhotoWithFaces 与 AddPhoto 相同，同时保存这张照片里检测到的人脸向量。
+// 人脸也要么和照片一起写成功，要么一起失败，不留下半条记录。
+func (s *Store) AddPhotoWithFaces(ctx context.Context, photo Photo, vector []float32, faces []Face) (int64, error) {
 	if len(vector) != EmbeddingDim {
 		return 0, ErrBadVector
 	}
@@ -212,43 +152,42 @@ func (s *Store) AddItemWithFaces(ctx context.Context, item Item, vector []float3
 			return 0, err
 		}
 	}
-	tags, err := json.Marshal(item.Tags)
+	tags, err := json.Marshal(photo.Tags)
 	if err != nil {
 		return 0, err
 	}
 	var importItemID any
-	if item.ImportItemID > 0 {
-		importItemID = item.ImportItemID
+	if photo.ImportItemID > 0 {
+		importItemID = photo.ImportItemID
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT INTO memory_items
-		(source_type, origin_path, ts_start, ts_end, latitude, longitude, place_name,
-		 caption, transcript, text_content, ocr_text, tags, caption_model,
+	res, err := tx.ExecContext(ctx, `INSERT INTO source_photos
+		(origin_path, ts_start, latitude, longitude, place_name,
+		 caption, ocr_text, tags, caption_model,
 		 import_task_id, import_item_id, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-		item.SourceType, nullable(item.OriginPath), timeArg(item.TsStart), timeArg(item.TsEnd),
-		floatArg(item.Latitude), floatArg(item.Longitude), nullable(item.PlaceName),
-		nullable(item.Caption), nullable(item.Transcript), nullable(item.TextContent),
-		nullable(item.OCRText), string(tags), nullable(item.CaptionModel),
-		nullable(item.ImportTaskID), importItemID)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+		nullable(photo.OriginPath), timeArg(photo.TsStart),
+		floatArg(photo.Latitude), floatArg(photo.Longitude), nullable(photo.PlaceName),
+		nullable(photo.Caption), nullable(photo.OCRText), string(tags), nullable(photo.CaptionModel),
+		nullable(photo.ImportTaskID), importItemID)
 	if err != nil {
-		return 0, fmt.Errorf("ark/store: 写入记忆：%w", err)
+		return 0, fmt.Errorf("ark/store: 写入照片：%w", err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO memory_vec(item_id, embedding) VALUES (?, ?)", id, vecText(vector)); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO source_photo_vec(photo_id, embedding) VALUES (?, ?)", id, vecText(vector)); err != nil {
 		return 0, fmt.Errorf("ark/store: 写入向量：%w", err)
 	}
-	if err := setItemPeopleTx(ctx, tx, id, item.People); err != nil {
+	if err := setPhotoPeopleTx(ctx, tx, id, photo.People); err != nil {
 		return 0, err
 	}
-	if err := insertFacesTx(ctx, tx, id, faces); err != nil {
+	if err := insertPhotoFacesTx(ctx, tx, id, faces); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
@@ -256,25 +195,25 @@ func (s *Store) AddItemWithFaces(ctx context.Context, item Item, vector []float3
 
 // SearchMemory 按查询向量做 KNN 语义检索，并回填对应的记忆条目。
 // 这是不带相关性阈值的基础查询，供端到端测试核对排序使用；limit 小于 1 时按 1 处理。
-func (s *Store) SearchMemory(ctx context.Context, queryVec []float32, limit int) ([]Item, error) {
+func (s *Store) SearchMemory(ctx context.Context, queryVec []float32, limit int) ([]Photo, error) {
 	return s.searchMemory(ctx, queryVec, limit, math.Inf(1))
 }
 
 // SearchMemoryRelevant 与 SearchMemory 相同，但会丢弃距离超过 MaxRelevantDistance 的结果。
 // 面向用户的检索应使用这个方法，避免问候之类无关问句也命中最近的一条记忆。
-func (s *Store) SearchMemoryRelevant(ctx context.Context, queryVec []float32, limit int) ([]Item, error) {
+func (s *Store) SearchMemoryRelevant(ctx context.Context, queryVec []float32, limit int) ([]Photo, error) {
 	return s.searchMemory(ctx, queryVec, limit, MaxRelevantDistance)
 }
 
 // searchMemory 是先取最近邻再按 ID 回填条目的两阶段查询。
-func (s *Store) searchMemory(ctx context.Context, queryVec []float32, limit int, maxDistance float64) ([]Item, error) {
+func (s *Store) searchMemory(ctx context.Context, queryVec []float32, limit int, maxDistance float64) ([]Photo, error) {
 	if len(queryVec) != EmbeddingDim {
 		return nil, ErrBadVector
 	}
 	limit = max(limit, 1)
 	// 分两步查：先在向量表里找最近邻，再按 ID 取条目。vec0 的 KNN 查询只支持最简单的形式。
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT item_id, distance FROM memory_vec WHERE embedding MATCH ? ORDER BY distance LIMIT ?", vecText(queryVec), limit)
+		"SELECT photo_id, distance FROM source_photo_vec WHERE embedding MATCH ? ORDER BY distance LIMIT ?", vecText(queryVec), limit)
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 向量检索：%w", err)
 	}
@@ -299,30 +238,26 @@ func (s *Store) searchMemory(ctx context.Context, queryVec []float32, limit int,
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	items, err := s.itemsByIDs(ctx, ids)
+	items, err := s.photosByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	// itemsByIDs 不保证顺序，这里按检索得到的相似度顺序重排。
-	slices.SortFunc(items, func(a, b Item) int {
+	// photosByIDs 不保证顺序，这里按检索得到的相似度顺序重排。
+	slices.SortFunc(items, func(a, b Photo) int {
 		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
 	})
 	return items, nil
 }
 
-// Item 是一条记忆条目（对应 memory_items 表）。
-type Item struct {
+// Photo 是一张照片（对应 source_photos 表）。
+type Photo struct {
 	ID           int64      `json:"id"`
-	SourceType   string     `json:"sourceType"`
 	OriginPath   string     `json:"originPath,omitempty"`
 	TsStart      *time.Time `json:"tsStart,omitempty"`
-	TsEnd        *time.Time `json:"tsEnd,omitempty"`
 	Latitude     *float64   `json:"latitude,omitempty"`
 	Longitude    *float64   `json:"longitude,omitempty"`
 	PlaceName    string     `json:"placeName,omitempty"`
 	Caption      string     `json:"caption,omitempty"`
-	Transcript   string     `json:"transcript,omitempty"`
-	TextContent  string     `json:"textContent,omitempty"`
 	OCRText      string     `json:"ocrText,omitempty"`
 	Tags         []string   `json:"tags,omitempty"`
 	People       []string   `json:"people,omitempty"`
@@ -333,12 +268,12 @@ type Item struct {
 
 // Person 是人物页展示的一位人物。
 type Person struct {
-	ID                   int64  `json:"id"`
-	Name                 string `json:"name"`
-	Count                int64  `json:"count"`
-	RepresentativeItemID int64  `json:"representativeItemId"`
-	RepresentativePath   string `json:"representativePath"`
-	Ignored              bool   `json:"ignored,omitempty"`
+	ID                    int64  `json:"id"`
+	Name                  string `json:"name"`
+	Count                 int64  `json:"count"`
+	RepresentativePhotoID int64  `json:"representativePhotoId"`
+	RepresentativePath    string `json:"representativePath"`
+	Ignored               bool   `json:"ignored,omitempty"`
 }
 
 // Face 是一张照片里检测到的人脸，保存向量、原始检测框与模型版本。
@@ -351,7 +286,7 @@ type Face struct {
 // FaceEmbedding 是聚类时从库里读出的人脸向量及其 ID。
 type FaceEmbedding struct {
 	ID           int64
-	ItemID       int64
+	PhotoID      int64
 	PersonID     sql.NullInt64
 	Embedding    []float32
 	ModelVersion string
@@ -378,9 +313,9 @@ type Place struct {
 	Count     int64   `json:"count"`
 }
 
-// QueryTimeline 返回时间范围内的记忆条目，按时间升序。
-func (s *Store) QueryTimeline(ctx context.Context, start, end time.Time) ([]Item, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM memory_items
+// QueryPhotoTimeline 返回时间范围内的记忆条目，按时间升序。
+func (s *Store) QueryPhotoTimeline(ctx context.Context, start, end time.Time) ([]Photo, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM source_photos
 		WHERE ts_start BETWEEN ? AND ?
 		ORDER BY ts_start, id`, timeArg(&start), timeArg(&end))
 	if err != nil {
@@ -403,11 +338,11 @@ func (s *Store) QueryTimeline(ctx context.Context, start, end time.Time) ([]Item
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	items, err := s.itemsByIDs(ctx, ids)
+	items, err := s.photosByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(items, func(a, b Item) int {
+	slices.SortFunc(items, func(a, b Photo) int {
 		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
 	})
 	return items, nil
@@ -418,11 +353,11 @@ func (s *Store) QueryPlaces(ctx context.Context, minLat, minLng, maxLat, maxLng 
 	return nil, ErrNotImplemented
 }
 
-// QueryPeople 返回与指定人物关联的记忆条目，按时间倒序。
-func (s *Store) QueryPeople(ctx context.Context, person string) ([]Item, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT mi.id FROM memory_items mi
-		JOIN memory_item_people mp ON mp.item_id = mi.id
-		JOIN person_profiles p ON p.id = mp.person_id
+// QueryPhotosByPerson 返回与指定人物关联的记忆条目，按时间倒序。
+func (s *Store) QueryPhotosByPerson(ctx context.Context, person string) ([]Photo, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT mi.id FROM source_photos mi
+		JOIN source_people mp ON mp.photo_id = mi.id
+		JOIN people p ON p.id = mp.person_id
 		WHERE p.name = ? AND p.ignored = 0
 		ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC`, person)
 	if err != nil {
@@ -445,30 +380,30 @@ func (s *Store) QueryPeople(ctx context.Context, person string) ([]Item, error) 
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	items, err := s.itemsByIDs(ctx, ids)
+	items, err := s.photosByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(items, func(a, b Item) int {
+	slices.SortFunc(items, func(a, b Photo) int {
 		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
 	})
 	return items, nil
 }
 
-// Count 返回记忆条目总数。
-func (s *Store) Count(ctx context.Context) (int64, error) {
+// CountPhotos 返回照片总数。
+func (s *Store) CountPhotos(ctx context.Context) (int64, error) {
 	var n int64
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM memory_items").Scan(&n); err != nil {
-		return 0, fmt.Errorf("ark/store: 统计记忆：%w", err)
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM source_photos").Scan(&n); err != nil {
+		return 0, fmt.Errorf("ark/store: 统计照片：%w", err)
 	}
 	return n, nil
 }
 
-// ListItems 按拍摄时间倒序列出全部记忆；没有时间的排在后面，同时间的按 ID 倒序。
+// ListPhotos 按拍摄时间倒序列出全部记忆；没有时间的排在后面，同时间的按 ID 倒序。
 // 时间轴等浏览视图在这里取原始数据，再按界面需要的维度分组和筛选。
-func (s *Store) ListItems(ctx context.Context) ([]Item, error) {
+func (s *Store) ListPhotos(ctx context.Context) ([]Photo, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT id FROM memory_items ORDER BY ts_start IS NULL, ts_start DESC, id DESC")
+		"SELECT id FROM source_photos ORDER BY ts_start IS NULL, ts_start DESC, id DESC")
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 列出记忆：%w", err)
 	}
@@ -489,70 +424,69 @@ func (s *Store) ListItems(ctx context.Context) ([]Item, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	items, err := s.itemsByIDs(ctx, ids)
+	items, err := s.photosByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(items, func(a, b Item) int {
+	slices.SortFunc(items, func(a, b Photo) int {
 		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
 	})
 	return items, nil
 }
 
-// HasOriginPath 报告某个源文件是否已经入库。导入前用它跳过处理过的文件，
+// HasPhotoOriginPath 报告某个源文件是否已经入库。导入前用它跳过处理过的文件，
 // 同一张照片导入两次时不会产生两条记忆。
-func (s *Store) HasOriginPath(ctx context.Context, originPath string) (bool, error) {
+func (s *Store) HasPhotoOriginPath(ctx context.Context, originPath string) (bool, error) {
 	var exists bool
-	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM memory_items WHERE origin_path = ?)", originPath).Scan(&exists)
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM source_photos WHERE origin_path = ?)", originPath).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("ark/store: 查询源文件 %s：%w", originPath, err)
 	}
 	return exists, nil
 }
 
-// itemsByIDs 按 ID 取记忆条目，并带上关联的人物名称。
-func (s *Store) itemsByIDs(ctx context.Context, ids []int64) ([]Item, error) {
+// photosByIDs 按 ID 取照片，并带上关联的人物名称。
+func (s *Store) photosByIDs(ctx context.Context, ids []int64) ([]Photo, error) {
 	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, source_type, origin_path, ts_start, ts_end, latitude, longitude,
-		place_name, caption, transcript, text_content, ocr_text, tags, caption_model,
+	rows, err := s.db.QueryContext(ctx, `SELECT id, origin_path, ts_start, latitude, longitude,
+		place_name, caption, ocr_text, tags, caption_model,
 		import_task_id, import_item_id
-		FROM memory_items WHERE id IN (`+ph+`)`, args...)
+		FROM source_photos WHERE id IN (`+ph+`)`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("ark/store: 读取记忆：%w", err)
+		return nil, fmt.Errorf("ark/store: 读取照片：%w", err)
 	}
-	items := make([]Item, 0, len(ids))
+	photos := make([]Photo, 0, len(ids))
 	byID := map[int64]int{}
 	for rows.Next() {
-		var it Item
-		var sourceType string
-		var originPath, placeName, caption, transcript, textContent, ocrText, tags, captionModel sql.NullString
+		var photo Photo
+		var originPath, placeName, caption, ocrText, tags, captionModel sql.NullString
 		var importTaskID sql.NullString
 		var importItemID sql.NullInt64
-		var tsStart, tsEnd sql.NullTime
+		var tsStart sql.NullTime
 		var lat, lng sql.NullFloat64
-		dest := []any{&it.ID, &sourceType, &originPath, &tsStart, &tsEnd, &lat, &lng, &placeName,
-			&caption, &transcript, &textContent, &ocrText, &tags, &captionModel,
+		dest := []any{&photo.ID, &originPath, &tsStart, &lat, &lng, &placeName,
+			&caption, &ocrText, &tags, &captionModel,
 			&importTaskID, &importItemID}
 		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		it.SourceType, it.OriginPath, it.PlaceName = sourceType, originPath.String, placeName.String
-		it.Caption, it.Transcript, it.TextContent, it.OCRText = caption.String, transcript.String, textContent.String, ocrText.String
-		it.CaptionModel = captionModel.String
-		it.ImportTaskID, it.ImportItemID = importTaskID.String, importItemID.Int64
-		it.TsStart, it.TsEnd = nullTime(tsStart), nullTime(tsEnd)
-		it.Latitude, it.Longitude = floatPtr(lat), floatPtr(lng)
-		if err := json.Unmarshal([]byte(tags.String), &it.Tags); err != nil {
+		photo.OriginPath, photo.PlaceName = originPath.String, placeName.String
+		photo.Caption, photo.OCRText = caption.String, ocrText.String
+		photo.CaptionModel = captionModel.String
+		photo.ImportTaskID, photo.ImportItemID = importTaskID.String, importItemID.Int64
+		photo.TsStart = nullTime(tsStart)
+		photo.Latitude, photo.Longitude = floatPtr(lat), floatPtr(lng)
+		if err := json.Unmarshal([]byte(tags.String), &photo.Tags); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("ark/store: 条目 %d 的 tags 不是 JSON 数组：%w", it.ID, err)
+			return nil, fmt.Errorf("ark/store: 照片 %d 的 tags 不是 JSON 数组：%w", photo.ID, err)
 		}
-		byID[it.ID] = len(items)
-		items = append(items, it)
+		byID[photo.ID] = len(photos)
+		photos = append(photos, photo)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -564,12 +498,12 @@ func (s *Store) itemsByIDs(ctx context.Context, ids []int64) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	for itemID, names := range people {
-		if i, ok := byID[itemID]; ok {
-			items[i].People = names
+	for photoID, names := range people {
+		if i, ok := byID[photoID]; ok {
+			photos[i].People = names
 		}
 	}
-	return items, nil
+	return photos, nil
 }
 
 // peopleFor 返回各记忆条目关联的人物名称。
@@ -579,9 +513,9 @@ func (s *Store) peopleFor(ctx context.Context, ids []int64) (map[int64][]string,
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT mp.item_id, p.name FROM memory_item_people mp
-		JOIN person_profiles p ON p.id = mp.person_id
-		WHERE mp.item_id IN (`+ph+`) AND p.ignored = 0 ORDER BY mp.item_id, p.id`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT mp.photo_id, p.name FROM source_people mp
+		JOIN people p ON p.id = mp.person_id
+		WHERE mp.photo_id IN (`+ph+`) AND p.ignored = 0 ORDER BY mp.photo_id, p.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 读取人物：%w", err)
 	}
@@ -602,20 +536,20 @@ func (s *Store) peopleFor(ctx context.Context, ids []int64) (map[int64][]string,
 
 // ListPeople 返回人物页可见的人物，按关联记忆数倒序。被忽略的人物不返回。
 func (s *Store) ListPeople(ctx context.Context) ([]Person, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.name, COUNT(mp.item_id),
-		COALESCE((SELECT mi.id FROM memory_item_people m2
-			JOIN memory_items mi ON mi.id = m2.item_id
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.name, COUNT(mp.photo_id),
+		COALESCE((SELECT mi.id FROM source_people m2
+			JOIN source_photos mi ON mi.id = m2.photo_id
 			WHERE m2.person_id = p.id
 			ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC LIMIT 1), 0),
-		COALESCE((SELECT mi.origin_path FROM memory_item_people m2
-			JOIN memory_items mi ON mi.id = m2.item_id
+		COALESCE((SELECT mi.origin_path FROM source_people m2
+			JOIN source_photos mi ON mi.id = m2.photo_id
 			WHERE m2.person_id = p.id
 			ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC LIMIT 1), '')
-		FROM person_profiles p
-		LEFT JOIN memory_item_people mp ON mp.person_id = p.id
+		FROM people p
+		LEFT JOIN source_people mp ON mp.person_id = p.id
 		WHERE p.ignored = 0
 		GROUP BY p.id
-		ORDER BY COUNT(mp.item_id) DESC, p.id`)
+		ORDER BY COUNT(mp.photo_id) DESC, p.id`)
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 列出人物：%w", err)
 	}
@@ -628,7 +562,7 @@ func (s *Store) ListPeople(ctx context.Context) ([]Person, error) {
 		if err := rows.Scan(&p.ID, &p.Name, &p.Count, &repID, &repPath); err != nil {
 			return nil, err
 		}
-		p.RepresentativeItemID, p.RepresentativePath = repID.Int64, repPath.String
+		p.RepresentativePhotoID, p.RepresentativePath = repID.Int64, repPath.String
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -640,7 +574,7 @@ func (s *Store) AddPerson(ctx context.Context, name string) (int64, error) {
 	if name == "" {
 		return 0, errors.New("ark/store: 人物名称不能为空")
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO person_profiles(name, face_count, ignored, created_at, updated_at)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO people(name, face_count, ignored, created_at, updated_at)
 		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
 	if err != nil {
 		return 0, fmt.Errorf("ark/store: 新增人物：%w", err)
@@ -654,7 +588,7 @@ func (s *Store) RenamePerson(ctx context.Context, id int64, name string) error {
 	if name == "" {
 		return errors.New("ark/store: 人物名称不能为空")
 	}
-	res, err := s.db.ExecContext(ctx, "UPDATE person_profiles SET name=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND ignored=0", name, id)
+	res, err := s.db.ExecContext(ctx, "UPDATE people SET name=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND ignored=0", name, id)
 	if err != nil {
 		return fmt.Errorf("ark/store: 改名人物：%w", err)
 	}
@@ -663,7 +597,7 @@ func (s *Store) RenamePerson(ctx context.Context, id int64, name string) error {
 
 // IgnorePerson 忽略或恢复一位人物。忽略后不再出现在人物页与记忆的人物字段里。
 func (s *Store) IgnorePerson(ctx context.Context, id int64, ignored bool) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE person_profiles SET ignored=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", boolArg(ignored), id)
+	res, err := s.db.ExecContext(ctx, "UPDATE people SET ignored=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", boolArg(ignored), id)
 	if err != nil {
 		return fmt.Errorf("ark/store: 忽略人物：%w", err)
 	}
@@ -684,46 +618,46 @@ func (s *Store) MergePeople(ctx context.Context, fromIDs []int64, toID int64) er
 		if from == toID || from <= 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO memory_item_people(item_id, person_id, from_faces)
-			SELECT item_id, ?, from_faces FROM memory_item_people WHERE person_id=?`, toID, from); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO source_people(photo_id, person_id, from_faces)
+			SELECT photo_id, ?, from_faces FROM source_people WHERE person_id=?`, toID, from); err != nil {
 			return fmt.Errorf("ark/store: 合并人物关联：%w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE person_faces SET person_id=? WHERE person_id=?", toID, from); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE people_faces SET person_id=? WHERE person_id=?", toID, from); err != nil {
 			return fmt.Errorf("ark/store: 合并人脸：%w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM memory_item_people WHERE person_id=?", from); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM source_people WHERE person_id=?", from); err != nil {
 			return fmt.Errorf("ark/store: 删除源人物关联：%w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM person_profiles WHERE id=?", from); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM people WHERE id=?", from); err != nil {
 			return fmt.Errorf("ark/store: 删除源人物：%w", err)
 		}
 	}
 	if err := rebuildFacePeopleTx(ctx, tx, nil); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE person_profiles SET face_count=(SELECT COUNT(*) FROM person_faces WHERE person_id=person_profiles.id),
+	if _, err := tx.ExecContext(ctx, `UPDATE people SET face_count=(SELECT COUNT(*) FROM people_faces WHERE person_id=people.id),
 		updated_at=CURRENT_TIMESTAMP`); err != nil {
 		return fmt.Errorf("ark/store: 更新人物计数：%w", err)
 	}
 	return tx.Commit()
 }
 
-// SetItemPeople 替换一条记忆关联的人物；名字不存在时自动创建，空名字忽略。
-func (s *Store) SetItemPeople(ctx context.Context, itemID int64, names []string) error {
+// SetPhotoPeople 替换一条记忆关联的人物；名字不存在时自动创建，空名字忽略。
+func (s *Store) SetPhotoPeople(ctx context.Context, itemID int64, names []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := setItemPeopleTx(ctx, tx, itemID, names); err != nil {
+	if err := setPhotoPeopleTx(ctx, tx, itemID, names); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// setItemPeopleTx 在事务内替换记忆的人物关联。
-func setItemPeopleTx(ctx context.Context, tx *sql.Tx, itemID int64, names []string) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM memory_item_people WHERE item_id=?", itemID); err != nil {
+// setPhotoPeopleTx 在事务内替换记忆的人物关联。
+func setPhotoPeopleTx(ctx context.Context, tx *sql.Tx, itemID int64, names []string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM source_people WHERE photo_id=?", itemID); err != nil {
 		return fmt.Errorf("ark/store: 清除人物关联：%w", err)
 	}
 	seen := map[string]bool{}
@@ -737,15 +671,15 @@ func setItemPeopleTx(ctx context.Context, tx *sql.Tx, itemID int64, names []stri
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO memory_item_people(item_id, person_id, from_faces) VALUES (?, ?, 0)", itemID, personID); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO source_people(photo_id, person_id, from_faces) VALUES (?, ?, 0)", itemID, personID); err != nil {
 			return fmt.Errorf("ark/store: 关联人物：%w", err)
 		}
 	}
 	return nil
 }
 
-// insertFacesTx 在事务里保存一张照片的人脸向量与检测框。
-func insertFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []Face) error {
+// insertPhotoFacesTx 在事务里保存一张照片的人脸向量与检测框。
+func insertPhotoFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []Face) error {
 	for _, face := range faces {
 		if strings.TrimSpace(face.ModelVersion) == "" {
 			return errors.New("ark/store: 人脸向量版本不能为空")
@@ -754,7 +688,7 @@ func insertFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []Face) 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO person_faces(item_id, embedding, embedding_model_version, box_x, box_y, box_w, box_h)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO people_faces(photo_id, embedding, embedding_model_version, box_x, box_y, box_w, box_h)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`, itemID, blob, face.ModelVersion, face.Box[0], face.Box[1], face.Box[2], face.Box[3]); err != nil {
 			return fmt.Errorf("ark/store: 写入人脸：%w", err)
 		}
@@ -764,7 +698,7 @@ func insertFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []Face) 
 
 // ListFaceEmbeddings 返回全库人脸向量，顺序稳定（按 ID 升序），供聚类使用。
 func (s *Store) ListFaceEmbeddings(ctx context.Context) ([]FaceEmbedding, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, item_id, person_id, embedding, embedding_model_version FROM person_faces ORDER BY id")
+	rows, err := s.db.QueryContext(ctx, "SELECT id, photo_id, person_id, embedding, embedding_model_version FROM people_faces ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 读取人脸向量：%w", err)
 	}
@@ -773,7 +707,7 @@ func (s *Store) ListFaceEmbeddings(ctx context.Context) ([]FaceEmbedding, error)
 	for rows.Next() {
 		var face FaceEmbedding
 		var blob []byte
-		if err := rows.Scan(&face.ID, &face.ItemID, &face.PersonID, &blob, &face.ModelVersion); err != nil {
+		if err := rows.Scan(&face.ID, &face.PhotoID, &face.PersonID, &blob, &face.ModelVersion); err != nil {
 			return nil, err
 		}
 		vector, err := decodeFaceBlob(blob)
@@ -806,7 +740,7 @@ func (s *Store) ApplyFaceClusters(ctx context.Context, assignments []FaceAssignm
 	defer tx.Rollback()
 
 	// 全表读取旧归属，避免按 assignment 拼 IN 时的变量数限制。
-	rows, err := tx.QueryContext(ctx, "SELECT id, person_id FROM person_faces")
+	rows, err := tx.QueryContext(ctx, "SELECT id, person_id FROM people_faces")
 	if err != nil {
 		return result, fmt.Errorf("ark/store: 读取人脸归属：%w", err)
 	}
@@ -869,7 +803,7 @@ func (s *Store) ApplyFaceClusters(ctx context.Context, assignments []FaceAssignm
 		if !ok {
 			continue
 		}
-		res, err := tx.ExecContext(ctx, "UPDATE person_faces SET person_id=? WHERE id=?", personID, assignment.FaceID)
+		res, err := tx.ExecContext(ctx, "UPDATE people_faces SET person_id=? WHERE id=?", personID, assignment.FaceID)
 		if err != nil {
 			return result, fmt.Errorf("ark/store: 回填人脸人物：%w", err)
 		}
@@ -881,7 +815,7 @@ func (s *Store) ApplyFaceClusters(ctx context.Context, assignments []FaceAssignm
 	if err := rebuildFacePeopleTx(ctx, tx, nil); err != nil {
 		return result, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE person_profiles SET face_count=(SELECT COUNT(*) FROM person_faces WHERE person_id=person_profiles.id),
+	if _, err := tx.ExecContext(ctx, `UPDATE people SET face_count=(SELECT COUNT(*) FROM people_faces WHERE person_id=people.id),
 		updated_at=CURRENT_TIMESTAMP`); err != nil {
 		return result, fmt.Errorf("ark/store: 更新人物计数：%w", err)
 	}
@@ -897,7 +831,7 @@ func createAutoPersonTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO person_profiles(name, face_count, ignored, created_at, updated_at)
+	res, err := tx.ExecContext(ctx, `INSERT INTO people(name, face_count, ignored, created_at, updated_at)
 		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
 	if err != nil {
 		return 0, fmt.Errorf("ark/store: 创建自动人物：%w", err)
@@ -911,7 +845,7 @@ func createAutoPersonTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 
 // nextAutoPersonNameTx 取一个还没有被占用的"人物 X"名字。
 func nextAutoPersonNameTx(ctx context.Context, tx *sql.Tx) (string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT name FROM person_profiles WHERE name LIKE '人物 %'")
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM people WHERE name LIKE '人物 %'")
 	if err != nil {
 		return "", fmt.Errorf("ark/store: 查询人物名字：%w", err)
 	}
@@ -944,10 +878,10 @@ func nextAutoPersonNameTx(ctx context.Context, tx *sql.Tx) (string, error) {
 // rebuildFacePeopleTx 从人脸的 person_id 重建自动关联；人工关联不被动。
 // itemIDs 为空时重建全库。
 func rebuildFacePeopleTx(ctx context.Context, tx *sql.Tx, itemIDs []int64) error {
-	query := "SELECT DISTINCT f.item_id, f.person_id FROM person_faces f WHERE f.person_id IS NOT NULL"
+	query := "SELECT DISTINCT f.photo_id, f.person_id FROM people_faces f WHERE f.person_id IS NOT NULL"
 	args := make([]any, 0, len(itemIDs))
 	if len(itemIDs) > 0 {
-		query += " AND f.item_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + ")"
+		query += " AND f.photo_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + ")"
 		for _, id := range itemIDs {
 			args = append(args, id)
 		}
@@ -969,15 +903,15 @@ func rebuildFacePeopleTx(ctx context.Context, tx *sql.Tx, itemIDs []int64) error
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	del := "DELETE FROM memory_item_people WHERE from_faces=1"
+	del := "DELETE FROM source_people WHERE from_faces=1"
 	if len(itemIDs) > 0 {
-		del += " AND item_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + ")"
+		del += " AND photo_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + ")"
 	}
 	if _, err := tx.ExecContext(ctx, del, args...); err != nil {
 		return fmt.Errorf("ark/store: 清除自动人物关联：%w", err)
 	}
 	for _, p := range pairs {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO memory_item_people(item_id, person_id, from_faces)
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO source_people(photo_id, person_id, from_faces)
 			VALUES (?, ?, 1)`, p.itemID, p.personID); err != nil {
 			return fmt.Errorf("ark/store: 关联人脸人物：%w", err)
 		}
@@ -1017,14 +951,14 @@ func decodeFaceBlob(blob []byte) ([]float32, error) {
 // ensurePersonTx 返回名字对应的人物 ID，必要时创建。
 func ensurePersonTx(ctx context.Context, tx *sql.Tx, name string) (int64, error) {
 	var id int64
-	err := tx.QueryRowContext(ctx, "SELECT id FROM person_profiles WHERE name=? LIMIT 1", name).Scan(&id)
+	err := tx.QueryRowContext(ctx, "SELECT id FROM people WHERE name=? LIMIT 1", name).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("ark/store: 查找人物：%w", err)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO person_profiles(name, face_count, ignored, created_at, updated_at)
+	res, err := tx.ExecContext(ctx, `INSERT INTO people(name, face_count, ignored, created_at, updated_at)
 		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
 	if err != nil {
 		return 0, fmt.Errorf("ark/store: 创建人物：%w", err)
@@ -1157,7 +1091,7 @@ func (s *Store) ListConversations(ctx context.Context) ([]Conversation, error) {
 }
 
 // EnsureConversation 确保给定 ID 的会话已落库，并把空标题替换为首问。
-// 新会话由 Runner.CreateSession 显式创建；这里只作为兼容旧调用方的兜底。
+// 新会话由 Runner.CreateSession 显式创建；这里供已有会话 ID 的补齐场景使用。
 func (s *Store) EnsureConversation(ctx context.Context, id, title string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {

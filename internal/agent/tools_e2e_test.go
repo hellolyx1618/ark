@@ -49,7 +49,7 @@ func TestSearchMemoryWithRealSidecar(t *testing.T) {
 		t.Fatalf("记忆描述向量化失败：%v", err)
 	}
 	for i, caption := range captions {
-		if _, err := st.AddItem(ctx, store.Item{SourceType: "photo", Caption: caption}, vectors[i]); err != nil {
+		if _, err := st.AddPhoto(ctx, store.Photo{Caption: caption}, vectors[i]); err != nil {
 			t.Fatalf("写入第 %d 条记忆：%v", i, err)
 		}
 	}
@@ -59,11 +59,11 @@ func TestSearchMemoryWithRealSidecar(t *testing.T) {
 		"找找和妈妈的合照":   "青岛栈桥上和妈妈的合影，一共二十四张",
 		"我在办公室熬夜的经历": "深夜在办公室加班改方案，桌上放着咖啡",
 	} {
-		raw, err := json.Marshal(SearchMemoryArgs{Query: query})
+		raw, err := json.Marshal(SearchPhotosArgs{Query: query})
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := tools.SearchMemory(ctx, raw)
+		got, err := tools.SearchPhotos(ctx, raw)
 		if err != nil {
 			t.Fatalf("检索 %q：%v", query, err)
 		}
@@ -75,11 +75,11 @@ func TestSearchMemoryWithRealSidecar(t *testing.T) {
 		}
 	}
 
-	raw, err := json.Marshal(SearchMemoryArgs{Query: "hi"})
+	raw, err := json.Marshal(SearchPhotosArgs{Query: "hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := tools.SearchMemory(ctx, raw)
+	got, err := tools.SearchPhotos(ctx, raw)
 	if err != nil {
 		t.Fatalf("检索弱相关问句：%v", err)
 	}

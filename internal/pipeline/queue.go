@@ -35,8 +35,8 @@ const (
 type Task struct {
 	ID        int64     `json:"id"`
 	Kind      Kind      `json:"kind"`
-	Path      string    `json:"path"`   // 源文件路径
-	ItemID    int64     `json:"itemId"` // 对应的 memory_items.id
+	Path      string    `json:"path"`    // 源文件路径
+	PhotoID   int64     `json:"photoId"` // 对应的 source_photos.id
 	State     State     `json:"state"`
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`

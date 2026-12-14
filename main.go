@@ -17,6 +17,7 @@ import (
 	"ark/internal/app"
 	"ark/internal/gui"
 	"ark/internal/llm"
+	"ark/internal/personal"
 	"ark/internal/sidecar"
 	"ark/internal/store"
 )
@@ -25,7 +26,7 @@ func main() {
 	mygo.App.WhenReady(func() {
 		// 有副作用的初始化（打开数据库、拉起 sidecar）放在 WhenReady 里：
 		// 应用就绪之前，窗口还没有创建。
-		svc, runner, err := openService()
+		svc, runner, personalStore, err := openService()
 		if err != nil {
 			log.Printf("初始化失败：%v", err)
 			mygo.Dialog.Error("Ark 无法启动", err.Error())
@@ -41,7 +42,7 @@ func main() {
 			BackgroundColor: "light-dark(#f6f7f9, #0f1115)", // 需与 gui.Theme 的页面底色保持一致
 			StateKey:        "main",                         // 在上次关闭的位置打开
 			TitleBarStyle:   mygo.TitleBarHiddenInset,       // 自绘标题栏，右上角放进程资源指标
-			Content:         ui.View(func() { gui.View(svc, runner) }),
+			Content:         ui.View(func() { gui.View(svc, runner, personalStore) }),
 		})
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -51,22 +52,27 @@ func main() {
 
 // openService 打开记忆库，并创建指向本地模型服务（127.0.0.1:8970）的应用服务。
 // 记忆库在数据目录 ~/.myark 下；模型权重在同级的 ~/.myark/models，不放在记忆库里。
-func openService() (*app.Service, *agent.Runner, error) {
+func openService() (*app.Service, *agent.Runner, *personal.Store, error) {
 	dir, err := sidecar.DataDir()
 	if err != nil {
-		return nil, nil, fmt.Errorf("找不到数据目录：%w", err)
+		return nil, nil, nil, fmt.Errorf("找不到数据目录：%w", err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, nil, fmt.Errorf("创建数据目录 %s：%w", dir, err)
+		return nil, nil, nil, fmt.Errorf("创建数据目录 %s：%w", dir, err)
 	}
 	st, err := store.Open(filepath.Join(dir, "ark.db"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("打不开记忆库：%w", err)
+		return nil, nil, nil, fmt.Errorf("打不开记忆库：%w", err)
 	}
 	modelsDir, err := sidecar.ModelsDir()
 	if err != nil {
-		return nil, nil, fmt.Errorf("找不到模型目录：%w", err)
+		return nil, nil, nil, fmt.Errorf("找不到模型目录：%w", err)
 	}
+	personalDir, err := personal.Dir()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("找不到个人记忆目录：%w", err)
+	}
+	personalStore := personal.New(personalDir)
 	manager := sidecar.NewManager(sidecar.Config{
 		BinaryPath: sidecar.DefaultBinaryPath(),
 		DataDir:    dir,
@@ -77,5 +83,6 @@ func openService() (*app.Service, *agent.Runner, error) {
 	client := manager.Client()
 	svc := app.NewServiceWithManager(st, client, manager)
 	runner := agent.NewRunnerWithService(st, agent.QueryEmbedder{Client: client}, svc, llm.NewRegistry())
-	return svc, runner, nil
+	runner.SetPersonal(personalStore)
+	return svc, runner, personalStore, nil
 }

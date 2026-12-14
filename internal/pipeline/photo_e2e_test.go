@@ -73,7 +73,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 		t.Fatalf("记忆描述向量化失败：%v", err)
 	}
 	for i, caption := range distractors {
-		if _, err := st.AddItem(ctx, store.Item{SourceType: "diary", Caption: caption}, vectors[i]); err != nil {
+		if _, err := st.AddPhoto(ctx, store.Photo{Caption: caption}, vectors[i]); err != nil {
 			t.Fatalf("写入第 %d 条记忆：%v", i, err)
 		}
 	}
@@ -84,12 +84,12 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 	}
 	t.Logf("生成的记忆：%+v", mustFind(t, st, photo.ID))
 
-	raw, err := json.Marshal(agent.SearchMemoryArgs{Query: query})
+	raw, err := json.Marshal(agent.SearchPhotosArgs{Query: query})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tools := agent.NewTools(st, agent.QueryEmbedder{Client: client})
-	got, err := tools.SearchMemory(ctx, raw)
+	got, err := tools.SearchPhotos(ctx, raw)
 	if err != nil {
 		t.Fatalf("检索 %q：%v", query, err)
 	}
@@ -103,7 +103,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 }
 
 // mustFind 按 ID 取回条目，取不到时让测试失败。
-func mustFind(t *testing.T, st *store.Store, id int64) store.Item {
+func mustFind(t *testing.T, st *store.Store, id int64) store.Photo {
 	t.Helper()
 	rows, err := st.SearchMemory(context.Background(), sidecartest.Vector(0), 100)
 	if err != nil {
@@ -115,7 +115,7 @@ func mustFind(t *testing.T, st *store.Store, id int64) store.Item {
 		}
 	}
 	t.Fatalf("没有取回条目 %d", id)
-	return store.Item{}
+	return store.Photo{}
 }
 
 // writeDrawing 生成一张简单的画：浅蓝天空、绿色地面、红色圆形、棕色方块和三角形屋顶。

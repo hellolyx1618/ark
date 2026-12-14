@@ -18,7 +18,7 @@ import (
 )
 
 // memoryItem 让 Shell 的状态声明不必在 gui.go 里再引入一次 store 包。
-type memoryItem = store.Item
+type memoryItem = store.Photo
 
 type memoryDayGroup struct {
 	Date  time.Time
@@ -40,7 +40,7 @@ func sameMemoryItems(a, b []memoryItem) bool {
 	}
 	for i := range a {
 		if a[i].ID != b[i].ID || a[i].Caption != b[i].Caption || a[i].PlaceName != b[i].PlaceName ||
-			a[i].SourceType != b[i].SourceType || !sameTime(a[i].TsStart, b[i].TsStart) {
+			!sameTime(a[i].TsStart, b[i].TsStart) {
 			return false
 		}
 	}
@@ -187,7 +187,6 @@ func memoryPage(sh *Shell) {
 			filter("年份", "year", sh.MemoryYear, func() []string { return memoryOptions(sh, "year") })
 			filter("地点", "place", sh.MemoryPlace, func() []string { return memoryOptions(sh, "place") })
 			filter("人物", "person", sh.MemoryPerson, func() []string { return memoryOptions(sh, "person") })
-			filter("类型", "type", sh.MemoryType, func() []string { return memoryOptions(sh, "type") })
 		})
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(s.Pad(0, 20, 20))).Children(func() {
 			ui.Dynamic(func() {
@@ -262,7 +261,7 @@ func dayCard(sh *Shell, d memoryDayGroup) {
 }
 
 func visibleGroups(sh *Shell) []memoryYearGroup {
-	year, place, person, kind := sh.MemoryYear.Get(), sh.MemoryPlace.Get(), sh.MemoryPerson.Get(), sh.MemoryType.Get()
+	year, place, person := sh.MemoryYear.Get(), sh.MemoryPlace.Get(), sh.MemoryPerson.Get()
 	query := strings.ToLower(strings.TrimSpace(sh.MemoryQuery.Get()))
 	byYear := map[int]*memoryYearGroup{}
 	var order []int
@@ -274,9 +273,6 @@ func visibleGroups(sh *Shell) []memoryYearGroup {
 			continue
 		}
 		if person != "全部" && !contains(item.People, person) {
-			continue
-		}
-		if kind != "全部" && sourceLabel(item.SourceType) != kind {
 			continue
 		}
 		if query != "" && !strings.Contains(strings.ToLower(item.Caption), query) {
@@ -342,8 +338,6 @@ func memoryOptions(sh *Shell, kind string) []string {
 			for _, p := range item.People {
 				seen[p] = true
 			}
-		case "type":
-			seen[sourceLabel(item.SourceType)] = true
 		}
 	}
 	values := make([]string, 0, len(seen))
@@ -354,22 +348,6 @@ func memoryOptions(sh *Shell, kind string) []string {
 	}
 	sort.Strings(values)
 	return append([]string{"全部"}, values...)
-}
-
-func sourceLabel(source string) string {
-	switch source {
-	case "photo":
-		return "照片"
-	case "video":
-		return "视频"
-	case "diary":
-		return "日记"
-	default:
-		if source == "" {
-			return "其他"
-		}
-		return source
-	}
 }
 
 func contains(values []string, want string) bool {
@@ -408,16 +386,7 @@ func joinedPeople(items []memoryItem) string {
 }
 
 func dayCount(items []memoryItem) string {
-	photos := 0
-	for _, item := range items {
-		if item.SourceType == "photo" {
-			photos++
-		}
-	}
-	if photos == len(items) {
-		return fmt.Sprintf("共 %d 张", len(items))
-	}
-	return fmt.Sprintf("共 %d 条", len(items))
+	return fmt.Sprintf("共 %d 张", len(items))
 }
 
 func dayLabel(day time.Time) string {

@@ -1,30 +1,64 @@
 -- Ark 记忆库 schema（设计见 docs/design.md §4）。
--- 全部语句可重复执行，Open 时整体执行一次；索引先 DROP 再 CREATE 以应用最新定义。
+-- 全部语句可重复执行，Open 时整体执行一次；开发阶段不做旧库迁移，表结构变化直接重建本地库。
 
--- 记忆条目：所有数据源加工后的统一沉淀
-CREATE TABLE IF NOT EXISTS memory_items (
-  id            INTEGER PRIMARY KEY,
-  source_type   TEXT NOT NULL,        -- photo | video | diary | trajectory | wechat_post | chat | bill
-  origin_path   TEXT,                 -- 原始文件路径（照片/视频/日记文件）
-  ts_start      TIMESTAMP,            -- 记忆发生时间（EXIF / 文件 mtime / 日记日期）
-  ts_end        TIMESTAMP,            -- 视频类有时长；单点记忆可空
-  latitude      REAL, longitude REAL,
-  place_name    TEXT,                 -- 逆地理编码结果（带本地缓存）
-  caption       TEXT,                 -- VLM 画面摘要 / 日记摘要
-  transcript    TEXT,                 -- 视频音轨转写（带时间戳分段）
-  text_content  TEXT,                 -- 日记/朋友圈/聊天原文
-  ocr_text      TEXT,                 -- 照片内文字（票据、路牌）
-  tags          TEXT,                 -- JSON 数组：场景标签
-  caption_model TEXT,                 -- 记录生成描述的模型（换模型后可选重跑）
-  import_task_id  TEXT,               -- 来源导入任务（任务化导入后填写）
-  import_item_id  INTEGER,            -- 来源导入任务明细（任务化导入后填写）
-  created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at    TIMESTAMP
+-- ---------------------------------------------------------------------------
+-- 来源主表与向量
+-- ---------------------------------------------------------------------------
+
+-- 照片来源主表：一张照片一条记录
+CREATE TABLE IF NOT EXISTS source_photos (
+  id              INTEGER PRIMARY KEY,
+  origin_path     TEXT,                 -- 原始文件路径
+  ts_start        TIMESTAMP,            -- 拍摄时间（EXIF / 文件 mtime）
+  latitude        REAL,
+  longitude       REAL,
+  place_name      TEXT,                 -- 逆地理编码结果（带本地缓存）
+  caption         TEXT,                 -- VLM 画面摘要
+  ocr_text        TEXT,                 -- 照片内文字（票据、路牌）
+  tags            TEXT,                 -- JSON 数组：场景标签
+  caption_model   TEXT,                 -- 生成描述的模型
+  import_task_id  TEXT,                 -- 来源导入任务
+  import_item_id  INTEGER,              -- 来源导入任务明细
+  created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS idx_source_photos_ts ON source_photos(ts_start);
+CREATE INDEX IF NOT EXISTS idx_source_photos_geo ON source_photos(latitude, longitude);
 
-CREATE INDEX IF NOT EXISTS idx_memory_items_ts ON memory_items(ts_start);
-CREATE INDEX IF NOT EXISTS idx_memory_items_source ON memory_items(source_type);
-CREATE INDEX IF NOT EXISTS idx_memory_items_geo ON memory_items(latitude, longitude);
+-- 视频来源主表：一个视频一条记录，关键帧与音轨转写落在同一行。
+CREATE TABLE IF NOT EXISTS source_videos (
+  id              INTEGER PRIMARY KEY,
+  origin_path     TEXT,                 -- 原始文件路径
+  ts_start        TIMESTAMP,            -- 拍摄时间（EXIF / 文件 mtime）
+  duration        REAL,                 -- 时长（秒）
+  latitude        REAL,
+  longitude       REAL,
+  place_name      TEXT,                 -- 逆地理编码结果（带本地缓存）
+  caption         TEXT,                 -- 关键帧画面摘要合并
+  frames_json     TEXT,                 -- JSON 数组：{ts, caption}
+  ocr_text        TEXT,                 -- 关键帧 OCR 合并
+  transcript      TEXT,                 -- 音轨转写（带时间戳）
+  tags            TEXT,                 -- JSON 数组：场景标签
+  caption_model   TEXT,                 -- 视觉理解模型
+  asr_model       TEXT,                 -- 语音识别模型
+  import_task_id  TEXT,                 -- 来源导入任务
+  import_item_id  INTEGER,              -- 来源导入任务明细
+  created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_source_videos_ts ON source_videos(ts_start);
+CREATE INDEX IF NOT EXISTS idx_source_videos_geo ON source_videos(latitude, longitude);
+
+-- 向量表（sqlite-vec 虚表）。维度 1024 对应锁定的 Qwen3-Embedding-0.6B-4bit-DWQ。
+-- 【扩展位，P1/P2】多模态向量 source_photo_vec_mm / source_video_vec_mm 的说明见 docs/design.md §4。
+CREATE VIRTUAL TABLE IF NOT EXISTS source_photo_vec USING vec0(
+  photo_id   INTEGER PRIMARY KEY,
+  embedding FLOAT[1024]
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS source_video_vec USING vec0(
+  video_id   INTEGER PRIMARY KEY,
+  embedding FLOAT[1024]
+);
 
 -- 导入任务：一次手动或 Agent 创建的可追踪导入。
 CREATE TABLE IF NOT EXISTS import_tasks (
@@ -60,15 +94,20 @@ CREATE TABLE IF NOT EXISTS import_task_items (
   stage          TEXT,
   error          TEXT,
   retry_count    INTEGER NOT NULL DEFAULT 0,
-  memory_item_id INTEGER REFERENCES memory_items(id),
+  photo_id       INTEGER REFERENCES source_photos(id),
+  video_id       INTEGER REFERENCES source_videos(id),
   created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (task_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_import_task_items_task ON import_task_items(task_id, state);
 
--- 人物（insightface 聚类自动生成，用户改名）
-CREATE TABLE IF NOT EXISTS person_profiles (
+-- ---------------------------------------------------------------------------
+-- 人物与人脸
+-- ---------------------------------------------------------------------------
+
+-- 人物：insightface 聚类自动生成，用户改名。
+CREATE TABLE IF NOT EXISTS people (
   id           INTEGER PRIMARY KEY,
   name         TEXT,                  -- 默认 "人物 A"，用户可改 "妈妈"
   face_count   INTEGER DEFAULT 0,
@@ -77,36 +116,45 @@ CREATE TABLE IF NOT EXISTS person_profiles (
   updated_at   TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS memory_item_people (
-  item_id    INTEGER REFERENCES memory_items(id),
-  person_id  INTEGER REFERENCES person_profiles(id),
-  from_faces INTEGER NOT NULL DEFAULT 0, -- 1 表示由人脸聚类自动关联，重聚类时可重建
-  PRIMARY KEY (item_id, person_id)
-);
-
--- 人脸：每张脸保存 insightface 的 512 维向量，聚类后回填 person_id。
-CREATE TABLE IF NOT EXISTS person_faces (
-  id         INTEGER PRIMARY KEY,
-  item_id    INTEGER NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,
-  person_id  INTEGER REFERENCES person_profiles(id) ON DELETE SET NULL,
-  embedding  BLOB NOT NULL,       -- 512 个 float32，小端序
+-- 人脸：保存 insightface 的 512 维向量，聚类后回填 person_id。
+-- photo_id / video_id 二选一：同一条人脸记录只来自照片或视频。
+CREATE TABLE IF NOT EXISTS people_faces (
+  id           INTEGER PRIMARY KEY,
+  photo_id     INTEGER REFERENCES source_photos(id) ON DELETE CASCADE,
+  video_id     INTEGER REFERENCES source_videos(id) ON DELETE CASCADE,
+  frame_ts     REAL,                  -- 视频帧时间戳（秒）；照片为 NULL
+  person_id    INTEGER REFERENCES people(id) ON DELETE SET NULL,
+  embedding    BLOB NOT NULL,         -- 512 个 float32，小端序
   embedding_model_version TEXT NOT NULL, -- 人脸模型版本；聚类时禁止混用
-  box_x      INTEGER NOT NULL,
-  box_y      INTEGER NOT NULL,
-  box_w      INTEGER NOT NULL,
-  box_h      INTEGER NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  box_x        INTEGER NOT NULL,
+  box_y        INTEGER NOT NULL,
+  box_w        INTEGER NOT NULL,
+  box_h        INTEGER NOT NULL,
+  created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CHECK ((photo_id IS NOT NULL) <> (video_id IS NOT NULL))
 );
+CREATE INDEX IF NOT EXISTS idx_people_faces_photo ON people_faces(photo_id);
+CREATE INDEX IF NOT EXISTS idx_people_faces_video ON people_faces(video_id);
+CREATE INDEX IF NOT EXISTS idx_people_faces_person ON people_faces(person_id);
 
-CREATE INDEX IF NOT EXISTS idx_person_faces_item ON person_faces(item_id);
-CREATE INDEX IF NOT EXISTS idx_person_faces_person ON person_faces(person_id);
-
--- 向量表（sqlite-vec 虚表）。维度 1024 对应锁定的 Qwen3-Embedding-0.6B-4bit-DWQ。
--- 【扩展位，P1/P2】多模态向量 memory_vec_mm 的说明见 docs/design.md §4。
-CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(
-  item_id   INTEGER PRIMARY KEY,
-  embedding FLOAT[1024]
+-- 来源与人物关联：photo_id / video_id 二选一，当前代码只写照片关系。
+CREATE TABLE IF NOT EXISTS source_people (
+  id          INTEGER PRIMARY KEY,
+  photo_id    INTEGER REFERENCES source_photos(id) ON DELETE CASCADE,
+  video_id    INTEGER REFERENCES source_videos(id) ON DELETE CASCADE,
+  person_id   INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  from_faces  INTEGER NOT NULL DEFAULT 0, -- 1 表示由人脸聚类自动关联，重聚类时可重建
+  CHECK ((photo_id IS NOT NULL) <> (video_id IS NOT NULL)),
+  UNIQUE (photo_id, person_id),
+  UNIQUE (video_id, person_id)
 );
+CREATE INDEX IF NOT EXISTS idx_source_people_photo ON source_people(photo_id);
+CREATE INDEX IF NOT EXISTS idx_source_people_video ON source_people(video_id);
+CREATE INDEX IF NOT EXISTS idx_source_people_person ON source_people(person_id);
+
+-- ---------------------------------------------------------------------------
+-- Agent 会话、事件与生成物
+-- ---------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS agent_sessions (
   id          TEXT PRIMARY KEY,
@@ -151,9 +199,6 @@ CREATE TABLE IF NOT EXISTS agent_events (
   interrupted                NUMERIC NOT NULL DEFAULT 0,
   content_text               TEXT NOT NULL DEFAULT ''
 );
--- 索引定义可更新：旧库同名索引先删再建，避免 IF NOT EXISTS 保留旧定义。
-DROP INDEX IF EXISTS idx_agent_sessions_update;
-DROP INDEX IF EXISTS idx_agent_events_lookup;
 -- Ark 是本地单用户助手，app_name/user_id 固定；事件索引只保留有区分度的列。
 CREATE INDEX IF NOT EXISTS idx_agent_events_lookup ON agent_events(session_id, timestamp DESC, id DESC);
 
@@ -194,7 +239,10 @@ CREATE TABLE IF NOT EXISTS agent_artifacts (
   UNIQUE (session_id, file_name)
 );
 
+-- ---------------------------------------------------------------------------
 -- 设置与密钥（仅存本机）
+-- ---------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT

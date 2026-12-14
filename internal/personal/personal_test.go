@@ -1,0 +1,186 @@
+package personal
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestStoreReadWriteAndLimits(t *testing.T) {
+	s := New(t.TempDir())
+	if content, err := s.Read(User); err != nil || content != "" {
+		t.Fatalf("缺失文件应返回空串：%q, %v", content, err)
+	}
+	content := "# USER.md - 关于用户\n\n- **Name:** 老李\n"
+	if err := s.Write(User, content); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Read(User)
+	if err != nil || got != content {
+		t.Fatalf("读回内容不符：%q, %v", got, err)
+	}
+	info, err := os.Stat(filepath.Join(s.Dir(), string(User)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		t.Errorf("个人文件不应开放组/其他权限：%v", info.Mode().Perm())
+	}
+	if err := s.Write(User, strings.Repeat("字", UserLimit+1)); !errors.Is(err, ErrTooLong) {
+		t.Fatalf("超过字符上限应报 ErrTooLong，实际 %v", err)
+	}
+}
+
+func TestReadCreatesDefaultIdentityAndSoul(t *testing.T) {
+	s := New(t.TempDir())
+	for _, tc := range []struct {
+		file File
+		want string
+	}{
+		{Identity, DefaultIdentity},
+		{Soul, DefaultSoul},
+	} {
+		got, err := s.Read(tc.file)
+		if err != nil || got != tc.want {
+			t.Fatalf("首次读取 %s = %q, %v，期望默认值", tc.file, got, err)
+		}
+		content, err := os.ReadFile(filepath.Join(s.Dir(), string(tc.file)))
+		if err != nil || string(content) != tc.want {
+			t.Fatalf("%s 未落盘默认值：%q, %v", tc.file, content, err)
+		}
+	}
+	if err := s.Write(Identity, "   "); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Read(Identity); err != nil || got != DefaultIdentity {
+		t.Fatalf("空白身份文件应恢复默认值：%q, %v", got, err)
+	}
+}
+
+func TestStoreRejectsInvalidFilesAndSymlinks(t *testing.T) {
+	s := New(t.TempDir())
+	for _, name := range []string{"", "../USER.md", "/tmp/USER.md", "user.md", "notes/USER.md"} {
+		if _, err := ParseFile(name); !errors.Is(err, ErrInvalidFile) {
+			t.Errorf("文件名 %q 应被拒绝，实际 %v", name, err)
+		}
+	}
+	if _, err := s.Read(File("../USER.md")); !errors.Is(err, ErrInvalidFile) {
+		t.Errorf("Read 应拒绝越界文件名，实际 %v", err)
+	}
+	if err := s.Write(File("/tmp/USER.md"), "x"); !errors.Is(err, ErrInvalidFile) {
+		t.Errorf("Write 应拒绝绝对路径，实际 %v", err)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("外部内容"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(s.Dir(), string(Identity))); err != nil {
+		t.Skipf("当前环境不支持符号链接：%v", err)
+	}
+	if _, err := s.Read(Identity); err == nil {
+		t.Error("符号链接文件不应被读取")
+	}
+	if err := s.Write(Identity, "替换"); err == nil {
+		t.Error("符号链接文件不应被写入")
+	}
+}
+
+func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
+	s := New(t.TempDir())
+	block := s.Block()
+	if !strings.Contains(block, DefaultIdentity) || !strings.Contains(block, DefaultSoul) {
+		t.Errorf("缺失文件时应使用内置身份与行为准则：%q", block)
+	}
+	if !strings.Contains(block, "<agent_settings>") || !strings.Contains(block, "</agent_settings>") {
+		t.Errorf("身份与行为准则应合并为 agent 设定块：%q", block)
+	}
+	for _, unwanted := range []string{"<personal_context>", "<identity>", "<behavior_guidelines>", "<user_profile>", "<long_term_memory>"} {
+		if strings.Contains(block, unwanted) {
+			t.Errorf("空文件或旧标签不应出现在注入块里：%q", unwanted)
+		}
+	}
+	if strings.Contains(block, "IDENTITY.md") || strings.Contains(block, "SOUL.md") ||
+		strings.Contains(block, "USER.md") || strings.Contains(block, "MEMORY.md") {
+		t.Errorf("注入块不应出现文件名：%q", block)
+	}
+
+	if err := s.Write(User, "- **Name:** 老李\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(Memory, "   \n"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.Block(), "<long_term_memory>") {
+		t.Error("空白长期记忆不应注入入口块")
+	}
+	if err := s.Write(Memory, "## 技术偏好\n- 编程主语言：Go\n"); err != nil {
+		t.Fatal(err)
+	}
+	block = s.Block()
+	if !strings.Contains(block, "<user_profile>") || !strings.Contains(block, "用户档案（常驻上下文）：") ||
+		!strings.Contains(block, "老李") ||
+		!strings.Contains(block, "<long_term_memory>") || !strings.Contains(block, "先 read_file") {
+		t.Errorf("长期记忆应注入按需读取入口块：%q", block)
+	}
+	if strings.Count(block, "<user_profile>") != 1 || !strings.Contains(block, "</user_profile>") {
+		t.Errorf("用户档案应且仅应包一个 user_profile 块：%q", block)
+	}
+	if strings.Contains(block, "编程主语言：Go") {
+		t.Errorf("长期记忆内容不应整份注入：%q", block)
+	}
+	if strings.Index(block, "<agent_settings>") > strings.Index(block, "<long_term_memory>") {
+		t.Error("agent 设定应排在长期记忆之前")
+	}
+}
+
+func TestOwnerPersonIDAndSetOwner(t *testing.T) {
+	s := New(t.TempDir())
+	if _, ok := s.OwnerPersonID(); ok {
+		t.Fatal("没有 USER.md 时不应有本人绑定")
+	}
+	base := "# USER.md - 关于用户\n\n- **Name:** 老李\n- **Notes:** 喜欢简洁回答\n"
+	if err := s.Write(User, SetOwner(base, 12, "妈妈")); err != nil {
+		t.Fatal(err)
+	}
+	id, ok := s.OwnerPersonID()
+	if !ok || id != 12 {
+		t.Fatalf("本人 ID = %d, %v，期望 12, true", id, ok)
+	}
+	content, err := s.Read(User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(content, "- **Name:** 老李") || !strings.Contains(content, "- **Notes:** 喜欢简洁回答") {
+		t.Errorf("设置本人不应覆盖用户档案：%q", content)
+	}
+
+	if err := s.Write(User, SetOwner(content, 13, "爸爸")); err != nil {
+		t.Fatal(err)
+	}
+	content, err = s.Read(User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(content, "Owner person_id") != 1 || !strings.Contains(content, "Owner person_id:** 13") {
+		t.Errorf("重复设置应只保留一条本人绑定：%q", content)
+	}
+	id, ok = s.OwnerPersonID()
+	if !ok || id != 13 {
+		t.Fatalf("更新后的本人 ID = %d, %v，期望 13, true", id, ok)
+	}
+}
+
+func TestDirUsesDataDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ARK_DATA_DIR", dir)
+	got, err := Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "personal"); got != want {
+		t.Fatalf("Dir() = %q，期望 %q", got, want)
+	}
+}

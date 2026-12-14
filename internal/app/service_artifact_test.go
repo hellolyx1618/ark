@@ -80,6 +80,80 @@ func TestWriteUserFileSessionBoundaryAndOverwrite(t *testing.T) {
 	}
 }
 
+func TestWriteUserFileInHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	svc, _ := newArtifactAppService(t)
+	ctx := context.Background()
+	target := filepath.Join(home, "nested", "note.md")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedDir, err := filepath.EvalSymlinks(filepath.Dir(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target = filepath.Join(resolvedDir, filepath.Base(target))
+
+	res, err := svc.WriteUserFileInHome(ctx, target, strings.NewReader("hello"), false)
+	if err != nil {
+		t.Fatalf("写入绝对路径：%v", err)
+	}
+	if res.Path != target || res.Size != 5 || len(res.SHA256) != 64 {
+		t.Fatalf("写入结果不正确：%+v", res)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "hello" {
+		t.Fatalf("文件内容不正确：%q / %v", got, err)
+	}
+
+	if _, err := svc.WriteUserFileInHome(ctx, target, strings.NewReader("again"), false); err == nil {
+		t.Fatal("默认不应覆盖已有文件")
+	}
+	if _, err := svc.WriteUserFileInHome(ctx, target, strings.NewReader("again"), true); err != nil {
+		t.Fatalf("允许覆盖时失败：%v", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "again" {
+		t.Fatalf("覆盖后内容不正确：%q", got)
+	}
+
+	link := filepath.Join(home, "link.md")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.WriteUserFileInHome(ctx, link, strings.NewReader("bad"), true); err == nil {
+		t.Fatal("符号链接目标应拒绝")
+	}
+	if got, _ := os.ReadFile(target); string(got) != "again" {
+		t.Fatalf("符号链接目标被改动：%q", got)
+	}
+
+	outside := t.TempDir()
+	if _, err := svc.WriteUserFileInHome(ctx, filepath.Join(outside, "x.md"), strings.NewReader("bad"), false); err == nil {
+		t.Fatal("主目录之外的绝对路径应拒绝")
+	}
+	escaped := filepath.Join(home, "escape")
+	if err := os.Symlink(outside, escaped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.WriteUserFileInHome(ctx, filepath.Join(escaped, "x.md"), strings.NewReader("bad"), false); err == nil {
+		t.Fatal("主目录内符号链接指向主目录外应拒绝")
+	}
+}
+
+func TestEnsureUserPathInHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := EnsureUserPathInHome(filepath.Join(home, "nested", "a.md")); err != nil {
+		t.Fatalf("主目录内绝对路径应通过：%v", err)
+	}
+	if err := EnsureUserPathInHome("~/a.md"); err != nil {
+		t.Fatalf("~/ 路径应通过：%v", err)
+	}
+	if err := EnsureUserPathInHome(t.TempDir() + "/a.md"); err == nil {
+		t.Fatal("主目录外绝对路径应拒绝")
+	}
+}
+
 func TestCopyUserFile(t *testing.T) {
 	svc, st := newArtifactAppService(t)
 	ctx := context.Background()
@@ -138,5 +212,44 @@ func TestLoadArtifactAndSessionEvents(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("删除会话后工作目录应消失：%v", err)
+	}
+}
+
+func TestReadUserFileSessionBoundaryAndAnywhere(t *testing.T) {
+	svc, st := newArtifactAppService(t)
+	ctx := context.Background()
+	if _, err := svc.WriteUserFile(ctx, "s1", "notes/a.md", strings.NewReader("hello"), false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.ReadUserFile(ctx, "s1", "notes/a.md")
+	if err != nil || got.Content != "hello" || got.Size != 5 {
+		t.Fatalf("读取会话文件失败：%+v / %v", got, err)
+	}
+	if _, err := svc.ReadUserFile(ctx, "s1", "missing.md"); err == nil {
+		t.Error("缺失文件应报错")
+	}
+	if _, err := svc.ReadUserFile(ctx, "s1", "../outside.md"); err == nil {
+		t.Error("会话目录外的相对路径应拒绝")
+	}
+
+	dir, _ := st.WorkspaceDir("s1")
+	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(outsideDir, "outside.md")
+	if err := os.WriteFile(outside, []byte("external"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	any, err := svc.ReadUserFileAnywhere(ctx, outside)
+	if err != nil || any.Content != "external" || any.Path != outside {
+		t.Fatalf("读取绝对路径失败：%+v / %v", any, err)
+	}
+	link := filepath.Join(dir, "link.md")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("当前环境不支持符号链接：%v", err)
+	}
+	if _, err := svc.ReadUserFile(ctx, "s1", "link.md"); err == nil {
+		t.Error("符号链接文件不应被读取")
 	}
 }

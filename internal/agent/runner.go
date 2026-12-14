@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io/fs"
 	"iter"
+	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,17 +27,16 @@ import (
 
 	"ark/internal/app"
 	"ark/internal/llm"
+	"ark/internal/personal"
 	"ark/internal/store"
 )
 
-const systemInstruction = `你是 Ark，一个基于本机记忆库工作的私人助理。
-用中文回答，语气自然、克制，像在帮主人回忆往事，不说套话。
-工具的使用时机与参数以工具声明为准；下面只约定回答原则和跨工具行为。
+const systemInstruction = `工具的使用时机与参数以工具声明为准；下面只约定回答原则和跨工具行为。
 
 ## 回答依据
-- 涉及个人经历、照片、人物、地点、时间等问题时，以检索到的本机记忆为依据。
-- 没有相关记忆时直说没有找到，不要编造。
-- 区分事实与推测：记忆没有明说的内容，不要用肯定语气补完。
+- 涉及个人经历、照片、人物、地点、时间等问题时，以检索到的本机照片为依据。
+- 没有相关照片时直说没有找到，不要编造。
+- 区分事实与推测：照片记录没有明说的内容，不要用肯定语气补完。
 - 只输出最终回答本身，不展示工具调用过程、推理过程或原始 JSON。
 
 ## 本地任务
@@ -42,14 +44,15 @@ const systemInstruction = `你是 Ark，一个基于本机记忆库工作的私�
 - 查询、取消、重试任务只按用户明确意图处理。
 
 ## 文件与生成物
-- 生成或写入文本文件时，用户没给文件名就直接起简洁安全的名字并保存，不要反问；默认不覆盖，重名就换名。
+- 生成或写入文本文件时，用户没给路径就直接起简洁安全的文件名写入当前会话目录，不要反问；默认不覆盖，重名就换名。
+- 用户给出路径时按路径写：相对路径基于当前会话目录，绝对路径或 ~/ 路径只能写入当前用户主目录内；默认不覆盖。
 - 复制已有文件时，源路径必须来自用户原话。
-- 只有需要核对、引用或比较生成物内容时才读取；不要只凭文件名猜测。读取会增加 token。
+- 只有需要核对、引用或比较文件内容时才读取；不要只凭文件名猜测。读取会增加 token。
 - 文件已改名或删除时，明确告诉用户“文件已丢失”。
-
-## 风格
-- 回答要直接、简短，先给结论，必要时再补依据。
-- 不要重复用户的问题，不要罗列工具过程，不要输出空泛客套。`
+- 个人上下文文件的路径由每轮提示词给出，统一用 read_file / edit_file / write_file 读写；它们是宿主状态更新，不是交付文件，不产生生成物。
+- 局部修改已有文本时用 edit_file 做精确替换，先读后改；整份重写或新建文件才用 write_file。
+- Agent 设定是助手的身份与行为准则，不是对话记忆；只在用户明确要求调整身份或行为时修改。
+- 用户档案是常驻上下文；长期记忆按需读取，不要假设内容。用户明确要求记住或修改时，先读后改，并在回答里说明。`
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
 type Runner struct {
@@ -58,6 +61,7 @@ type Runner struct {
 	tools    *Tools
 	registry *llm.Registry
 	model    model.LLM // 非空时覆盖注册表配置，主要给测试注入替身
+	personal *personal.Store
 }
 
 // NewRunner 创建对话运行器。提供方与密钥从本机设置读取，默认 DeepSeek。
@@ -82,6 +86,26 @@ func NewRunnerWithModel(st *store.Store, emb Embedder, mdl model.LLM) *Runner {
 	r := NewRunner(st, emb, nil)
 	r.model = mdl
 	return r
+}
+
+// SetPersonal 注入个人记忆文件存储；未注入时行为与文件全不存在相同。
+func (r *Runner) SetPersonal(ps *personal.Store) {
+	r.personal = ps
+	if r.tools != nil {
+		r.tools.SetPersonal(ps)
+	}
+}
+
+func (r *Runner) instruction() string {
+	if r.personal == nil {
+		return systemInstruction
+	}
+	dir := r.personal.Dir()
+	paths := "个人文件路径（用 read_file / edit_file / write_file 读写）：\n" +
+		"- Agent 设定：" + filepath.Join(dir, string(personal.Identity)) + "、" + filepath.Join(dir, string(personal.Soul)) + "\n" +
+		"- 用户档案（常驻上下文）：" + filepath.Join(dir, string(personal.User)) + "\n" +
+		"- 长期记忆：" + filepath.Join(dir, string(personal.Memory))
+	return systemInstruction + "\n\n" + paths + "\n\n" + r.personal.Block()
 }
 
 // buildModel 按本机设置构造模型；没有保存过设置时用默认的 DeepSeek。
@@ -113,7 +137,7 @@ func (r *Runner) buildModel(ctx context.Context) (model.LLM, error) {
 	return r.registry.Build(ctx, provider, apiKey, baseURL, modelName)
 }
 
-type searchMemoryArgs struct {
+type searchPhotosArgs struct {
 	Query string `json:"query"`
 	Limit int    `json:"limit,omitempty"`
 }
@@ -129,9 +153,283 @@ type writeFileArgs struct {
 }
 
 type writeFileResult struct {
+	Path         string `json:"path"`
+	ArtifactName string `json:"artifactName,omitempty"`
+	Version      int64  `json:"version"`
+	Size         int64  `json:"size"`
+}
+
+type readFileArgs struct {
+	Path string `json:"path"`
+}
+
+type readFileResult struct {
 	Path    string `json:"path"`
-	Version int64  `json:"version"`
+	Content string `json:"content"`
 	Size    int64  `json:"size"`
+}
+
+func personalFileForPath(ps *personal.Store, raw string) (personal.File, string, bool) {
+	if ps == nil {
+		return "", "", false
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !filepath.IsAbs(raw) {
+		return "", "", false
+	}
+	path := filepath.Clean(raw)
+	for _, file := range []personal.File{personal.Identity, personal.Soul, personal.User, personal.Memory} {
+		personalPath := filepath.Join(ps.Dir(), string(file))
+		if path == personalPath {
+			return file, personalPath, true
+		}
+	}
+	return "", "", false
+}
+
+func readUserFile(ctx context.Context, svc *app.Service, sessionID string, ps *personal.Store, args readFileArgs) (readFileResult, error) {
+	rawPath := strings.TrimSpace(args.Path)
+	if rawPath == "" {
+		return readFileResult{}, ErrInvalidArgs
+	}
+	if file, path, ok := personalFileForPath(ps, rawPath); ok {
+		content, err := ps.Read(file)
+		if err != nil {
+			return readFileResult{}, err
+		}
+		return readFileResult{Path: path, Content: content, Size: int64(len(content))}, nil
+	}
+	if svc == nil {
+		return readFileResult{}, app.ErrNotImplemented
+	}
+
+	var data app.UserFileData
+	var err error
+	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
+		data, err = svc.ReadUserFileAnywhere(ctx, rawPath)
+	} else {
+		data, err = svc.ReadUserFile(ctx, sessionID, rawPath)
+	}
+	if err != nil {
+		return readFileResult{}, err
+	}
+	return readFileResult{Path: data.Path, Content: data.Content, Size: data.Size}, nil
+}
+
+// writeGeneratedFile 是 write_file 工具的落盘逻辑，按目标路径分两条路径处理：
+//
+//  1. 个人上下文文件（IDENTITY/SOUL/USER/MEMORY）：属于宿主状态而非交付物，
+//     仅通过 personal.Store 写真实文件（含白名单校验与原子替换），不留生成物快照。
+//     默认不覆盖已有文件（返回错误），args.Overwrite 为 true 时才整份替换。
+//
+//  2. 普通文件：先经 app.Service 写盘——绝对路径或 ~/ 前缀只能写到用户主目录内，
+//     相对路径写入当前会话目录；同样默认不覆盖。写盘成功后再按文件名把内容存为
+//     会话生成物（重名时由 availableArtifactName 换名，如 report-2.md），
+//     返回真实路径、生成物名、版本号与字节数，供 UI 展示交付物。
+//
+// 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
+func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, svc *app.Service, sessionID string, ps *personal.Store, args writeFileArgs) (writeFileResult, error) {
+	rawPath := strings.TrimSpace(args.Path)
+	if rawPath == "" || strings.TrimSpace(args.Content) == "" {
+		return writeFileResult{}, ErrInvalidArgs
+	}
+
+	// 个人上下文是宿主状态，不是本轮交付物：只写真实文件，不留生成物快照。
+	if file, path, ok := personalFileForPath(ps, rawPath); ok {
+		if !args.Overwrite {
+			if _, err := os.Lstat(path); err == nil {
+				return writeFileResult{}, fmt.Errorf("ark/agent: 文件已存在，未覆盖：%s", rawPath)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return writeFileResult{}, err
+			}
+		}
+		if err := ps.Write(file, args.Content); err != nil {
+			return writeFileResult{}, err
+		}
+		return writeFileResult{Path: path, Size: int64(len(args.Content))}, nil
+	}
+
+	if arts == nil || svc == nil {
+		return writeFileResult{}, app.ErrNotImplemented
+	}
+	var userFile app.UserFileResult
+	var err error
+	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
+		userFile, err = svc.WriteUserFileInHome(ctx, rawPath, strings.NewReader(args.Content), args.Overwrite)
+	} else {
+		userFile, err = svc.WriteUserFile(ctx, sessionID, rawPath, strings.NewReader(args.Content), args.Overwrite)
+	}
+	if err != nil {
+		return writeFileResult{}, err
+	}
+
+	name, err := availableArtifactName(ctx, arts, filepath.Base(userFile.Path), args.Overwrite)
+	if err != nil {
+		return writeFileResult{}, err
+	}
+	resp, err := arts.Save(ctx, name, genai.NewPartFromText(args.Content))
+	if err != nil {
+		return writeFileResult{}, err
+	}
+	if resp == nil {
+		return writeFileResult{}, errors.New("ark/agent: 保存生成物未返回版本")
+	}
+	return writeFileResult{
+		Path:         userFile.Path,
+		ArtifactName: name,
+		Version:      resp.Version,
+		Size:         userFile.Size,
+	}, nil
+}
+
+type fileEdit struct {
+	Old        string `json:"old"`
+	New        string `json:"new"`
+	ReplaceAll bool   `json:"replace_all,omitempty"`
+}
+
+type editFileArgs struct {
+	Path  string     `json:"path"`
+	Edits []fileEdit `json:"edits"`
+}
+
+type editFileResult struct {
+	Path         string `json:"path"`
+	Replacements int    `json:"replacements"`
+	Size         int64  `json:"size"`
+	ArtifactName string `json:"artifactName,omitempty"`
+	Version      int64  `json:"version,omitempty"`
+}
+
+func previewEditText(s string) string {
+	s = strings.ReplaceAll(s, "\n", "\\n")
+	runes := []rune(s)
+	if len(runes) > 40 {
+		return string(runes[:40]) + "..."
+	}
+	return s
+}
+
+func applyFileEdits(content string, edits []fileEdit) (string, int, error) {
+	if len(edits) == 0 {
+		return "", 0, ErrInvalidArgs
+	}
+	next := content
+	replacements := 0
+	for i, edit := range edits {
+		if edit.Old == "" {
+			return "", 0, fmt.Errorf("%w：edits[%d].old 不能为空", ErrInvalidArgs, i)
+		}
+		count := strings.Count(next, edit.Old)
+		if count == 0 {
+			return "", 0, fmt.Errorf("%w：edits[%d] 原文本未找到：%q", ErrInvalidArgs, i, previewEditText(edit.Old))
+		}
+		if !edit.ReplaceAll && count != 1 {
+			return "", 0, fmt.Errorf("%w：edits[%d] 原文本命中 %d 次，需要唯一或设置 replace_all：%q", ErrInvalidArgs, i, count, previewEditText(edit.Old))
+		}
+		if edit.ReplaceAll {
+			next = strings.ReplaceAll(next, edit.Old, edit.New)
+			replacements += count
+			continue
+		}
+		next = strings.Replace(next, edit.Old, edit.New, 1)
+		replacements++
+	}
+	return next, replacements, nil
+}
+
+func editUserFile(ctx context.Context, arts agent.Artifacts, svc *app.Service, sessionID string, ps *personal.Store, args editFileArgs) (editFileResult, error) {
+	rawPath := strings.TrimSpace(args.Path)
+	if rawPath == "" || len(args.Edits) == 0 {
+		return editFileResult{}, ErrInvalidArgs
+	}
+	// 编辑是先读后写：非个人文件的绝对路径或 ~/ 路径在读之前就要求落在用户
+	// 主目录内，与写回时的 WriteUserFileInHome 约束一致；个人文件由
+	// personal.Store 的路径白名单管理，不走主目录校验。
+	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal &&
+		(filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/")) {
+		if err := app.EnsureUserPathInHome(rawPath); err != nil {
+			return editFileResult{}, err
+		}
+	}
+	current, err := readUserFile(ctx, svc, sessionID, ps, readFileArgs{Path: rawPath})
+	if err != nil {
+		return editFileResult{}, err
+	}
+	next, replacements, err := applyFileEdits(current.Content, args.Edits)
+	if err != nil {
+		return editFileResult{}, err
+	}
+	if next == current.Content {
+		return editFileResult{}, fmt.Errorf("%w：编辑后内容没有变化", ErrInvalidArgs)
+	}
+
+	// 个人上下文是宿主状态：原地更新真实文件，不产生生成物快照。
+	if file, path, ok := personalFileForPath(ps, rawPath); ok {
+		if err := ps.Write(file, next); err != nil {
+			return editFileResult{}, err
+		}
+		return editFileResult{Path: path, Replacements: replacements, Size: int64(len(next))}, nil
+	}
+	if arts == nil || svc == nil {
+		return editFileResult{}, app.ErrNotImplemented
+	}
+
+	var userFile app.UserFileResult
+	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
+		userFile, err = svc.WriteUserFileInHome(ctx, rawPath, strings.NewReader(next), true)
+	} else {
+		userFile, err = svc.WriteUserFile(ctx, sessionID, rawPath, strings.NewReader(next), true)
+	}
+	if err != nil {
+		return editFileResult{}, err
+	}
+	name, err := availableArtifactName(ctx, arts, filepath.Base(userFile.Path), true)
+	if err != nil {
+		return editFileResult{}, err
+	}
+	resp, err := arts.Save(ctx, name, genai.NewPartFromText(next))
+	if err != nil {
+		return editFileResult{}, err
+	}
+	if resp == nil {
+		return editFileResult{}, errors.New("ark/agent: 保存生成物未返回版本")
+	}
+	return editFileResult{
+		Path:         userFile.Path,
+		Replacements: replacements,
+		Size:         userFile.Size,
+		ArtifactName: name,
+		Version:      resp.Version,
+	}, nil
+}
+
+func availableArtifactName(ctx context.Context, arts agent.Artifacts, base string, overwrite bool) (string, error) {
+	base = strings.TrimSpace(filepath.Base(base))
+	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, "\x00/\\") {
+		base = "artifact.txt"
+	}
+	if strings.HasPrefix(base, "user:") {
+		base = "file-" + base
+	}
+	if overwrite {
+		return base, nil
+	}
+	if _, err := arts.Load(ctx, base); errors.Is(err, fs.ErrNotExist) {
+		return base, nil
+	} else if err != nil {
+		return "", err
+	}
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s-%d%s", stem, i, ext)
+		if _, err := arts.Load(ctx, candidate); errors.Is(err, fs.ErrNotExist) {
+			return candidate, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
 }
 
 type copyFileArgs struct {
@@ -150,7 +448,7 @@ type memoryHit struct {
 	OriginPath string   `json:"originPath,omitempty"`
 }
 
-func memoryHits(items []store.Item) []memoryHit {
+func memoryHits(items []store.Photo) []memoryHit {
 	out := make([]memoryHit, 0, len(items))
 	for _, it := range items {
 		hit := memoryHit{
@@ -170,9 +468,9 @@ func memoryHits(items []store.Item) []memoryHit {
 
 func (r *Runner) buildTools() ([]tool.Tool, error) {
 	search, err := functiontool.New(functiontool.Config{
-		Name:        "search_memory",
-		Description: "按语义检索本机记忆。用户问过去的事、照片、地点或时间时优先调用。",
-	}, func(ctx agent.Context, args searchMemoryArgs) ([]memoryHit, error) {
+		Name:        "search_photos",
+		Description: "按语义检索本机照片库。用户问过去的事、照片、地点或时间时优先调用。",
+	}, func(ctx agent.Context, args searchPhotosArgs) ([]memoryHit, error) {
 		if strings.TrimSpace(args.Query) == "" {
 			return nil, ErrInvalidArgs
 		}
@@ -180,7 +478,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 		if err != nil {
 			return nil, err
 		}
-		items, err := r.tools.SearchMemory(ctx, raw)
+		items, err := r.tools.SearchPhotos(ctx, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -191,7 +489,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	}
 	people, err := functiontool.New(functiontool.Config{
 		Name:        "query_people",
-		Description: "按人物名称查与该人相关的记忆。用户提到某个人的名字时调用。",
+		Description: "按人物名称查与该人相关的照片。用户提到某个人的名字时调用。",
 	}, func(ctx agent.Context, args queryPeopleArgs) ([]memoryHit, error) {
 		if strings.TrimSpace(args.Name) == "" {
 			return nil, ErrInvalidArgs
@@ -200,7 +498,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 		if err != nil {
 			return nil, err
 		}
-		items, err := r.tools.QueryPeople(ctx, raw)
+		items, err := r.tools.QueryPhotosByPerson(ctx, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -209,110 +507,31 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	create, err := functiontool.New(functiontool.Config{
-		Name:        "create_import_task",
-		Description: "用户明确要求导入本地照片文件或文件夹时调用。单张照片也创建只含 1 个文件的任务。只创建任务并立即返回 task_id，不等待导入完成。paths 可以是用户明确说出的单张图片文件，也可以是用户确认或明确说出的文件夹。",
-	}, func(ctx agent.Context, args createImportTaskArgs) (importTaskSummary, error) {
-		if len(args.Paths) == 0 {
-			return importTaskSummary{}, ErrInvalidArgs
-		}
-		raw, err := json.Marshal(args)
-		if err != nil {
-			return importTaskSummary{}, err
-		}
-		sessionID := ""
-		if s := ctx.Session(); s != nil {
-			sessionID = s.ID()
-		}
-		return r.tools.CreateImportTask(ctx, sessionID, ctx.FunctionCallID(), raw)
+	readFile, err := functiontool.New(functiontool.Config{
+		Name:        "read_file",
+		Description: "读取文本内容。path 可以是当前会话目录内的相对路径，也可以是绝对路径或 ~/ 路径；个人上下文文件的路径由每轮提示词提供。只在需要核对、引用或比较内容时调用。",
+	}, func(ctx agent.Context, args readFileArgs) (readFileResult, error) {
+		return readUserFile(ctx, r.tools.svc, ctx.SessionID(), r.tools.personal, args)
+	})
+	if err != nil {
+		return nil, err
+	}
+	editFile, err := functiontool.New(functiontool.Config{
+		Name:        "edit_file",
+		Description: "对已有文本文件做局部精确替换。先调用 read_file 获取原文；edits 中每个 old 默认必须唯一命中，设置 replace_all 才替换全部。个人上下文文件按提示词给出的路径更新，只改真实文件、不产生生成物；其他文件会保存生成物快照。绝对路径或 ~/ 路径只能编辑当前用户主目录内的文件。",
+	}, func(ctx agent.Context, args editFileArgs) (editFileResult, error) {
+		return editUserFile(ctx, ctx.Artifacts(), r.tools.svc, ctx.SessionID(), r.tools.personal, args)
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	getTask, err := functiontool.New(functiontool.Config{
-		Name:        "get_import_task",
-		Description: "按 task_id 查询导入任务的状态、进度、统计和最近失败项。",
-	}, func(ctx agent.Context, args getImportTaskArgs) (importTaskDetail, error) {
-		raw, err := json.Marshal(args)
-		if err != nil {
-			return importTaskDetail{}, err
-		}
-		return r.tools.GetImportTask(ctx, raw)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	listTasks, err := functiontool.New(functiontool.Config{
-		Name:        "list_import_tasks",
-		Description: "列出最近的导入任务。用户问“我之前的导入怎么样了”时调用。",
-	}, func(ctx agent.Context, args listImportTasksArgs) ([]importTaskSummary, error) {
-		raw, err := json.Marshal(args)
-		if err != nil {
-			return nil, err
-		}
-		return r.tools.ListImportTasks(ctx, raw)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	cancelTask, err := functiontool.New(functiontool.Config{
-		Name:        "cancel_import_task",
-		Description: "取消排队、运行或暂停中的导入任务；已入库的记忆不会被删除。只在用户明确要求取消时调用。",
-	}, func(ctx agent.Context, args cancelImportTaskArgs) (importTaskOp, error) {
-		raw, err := json.Marshal(args)
-		if err != nil {
-			return importTaskOp{}, err
-		}
-		return r.tools.CancelImportTask(ctx, raw)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	retryTask, err := functiontool.New(functiontool.Config{
-		Name:        "retry_import_task",
-		Description: "重试导入任务的失败项；item_ids 为空表示重试全部失败项。",
-	}, func(ctx agent.Context, args retryImportTaskArgs) (importTaskSummary, error) {
-		raw, err := json.Marshal(args)
-		if err != nil {
-			return importTaskSummary{}, err
-		}
-		return r.tools.RetryImportTask(ctx, raw)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	write, err := functiontool.New(functiontool.Config{
+	writeFile, err := functiontool.New(functiontool.Config{
 		Name:        "write_file",
-		Description: "把文本内容写到当前会话目录，并保存为可回读的生成物；用户未给文件名时根据内容起一个简洁安全的文件名，默认不覆盖。路径不得越出当前会话目录，文件名不能包含路径分隔符。",
+		Description: "把文本内容写到文件。交付文件会另存一份可回读的生成物；个人上下文文件按每轮提示词给出的路径更新，只改真实文件、不产生生成物，内容受字符上限约束。相对路径按当前会话目录解析；绝对路径或 ~/ 路径只能写入当前用户主目录内。用户未给路径时根据内容起一个简洁安全的文件名；默认不覆盖，更新已有文件时设 overwrite=true。",
 	}, func(ctx agent.Context, args writeFileArgs) (writeFileResult, error) {
-		name := strings.TrimSpace(args.Path)
-		if name == "" || strings.TrimSpace(args.Content) == "" {
-			return writeFileResult{}, ErrInvalidArgs
-		}
-		arts := ctx.Artifacts()
-		if arts == nil {
-			return writeFileResult{}, app.ErrNotImplemented
-		}
-		if !args.Overwrite {
-			if _, err := arts.Load(ctx, name); err == nil {
-				return writeFileResult{}, fmt.Errorf("ark/agent: 生成物已存在，未覆盖：%s", name)
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return writeFileResult{}, err
-			}
-		}
-		resp, err := arts.Save(ctx, name, genai.NewPartFromText(args.Content))
-		if err != nil {
-			return writeFileResult{}, err
-		}
-		if resp == nil {
-			return writeFileResult{}, errors.New("ark/agent: 保存生成物未返回版本")
-		}
-		return writeFileResult{Path: name, Version: resp.Version, Size: int64(len(args.Content))}, nil
+		// adk-go v2.9.1 起工具上下文的 Session() 返回 nil，只有 SessionID() 会转发到 invocation context。
+		return writeGeneratedFile(ctx, ctx.Artifacts(), r.tools.svc, ctx.SessionID(), r.tools.personal, args)
 	})
 	if err != nil {
 		return nil, err
@@ -328,20 +547,21 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 		if r.tools.svc == nil {
 			return app.UserFileResult{}, app.ErrNotImplemented
 		}
-		sessionID := ""
-		if s := ctx.Session(); s != nil {
-			sessionID = s.ID()
-		}
+		sessionID := ctx.SessionID()
 		return r.tools.svc.CopyUserFile(ctx, sessionID, args.SourcePath, args.TargetPath, args.Overwrite)
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return []tool.Tool{
-		search, people, create, getTask, listTasks, cancelTask, retryTask,
-		write, copyFile, loadartifactstool.New(),
-	}, nil
+	importTaskTools, err := r.buildImportTaskTools()
+	if err != nil {
+		return nil, err
+	}
+	allTools := []tool.Tool{search, people, readFile, editFile, writeFile, copyFile}
+	allTools = append(allTools, importTaskTools...)
+	allTools = append(allTools, loadartifactstool.New())
+	return allTools, nil
 }
 
 // CreateSession 在 run 之前显式创建 ADK session，返回真实 session ID。
@@ -453,12 +673,17 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
 			return
 		}
+		instruction := r.instruction()
+		log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", sessionID, instruction)
 		a, err := llmagent.New(llmagent.Config{
 			Name:        "ark_memory_agent",
-			Description: "基于本机记忆库回答私人问题的助理。",
+			Description: "基于本机照片库回答私人问题的助理。",
 			Model:       mdl,
-			Instruction: systemInstruction,
-			Tools:       tools,
+			// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
+			InstructionProvider: func(_ agent.ReadonlyContext) (string, error) {
+				return instruction, nil
+			},
+			Tools: tools,
 		})
 		if err != nil {
 			err = fmt.Errorf("构造 Agent 失败：%w", err)

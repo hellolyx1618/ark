@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ark/internal/app"
+	"ark/internal/personal"
 	"ark/internal/sidecar"
 	"ark/internal/store"
 )
@@ -40,14 +41,15 @@ func (q QueryEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 	return q.Client.Embed(ctx, texts, sidecar.PriorityQuery)
 }
 
-// searchMemoryLimit 是 search_memory 单次返回条数的上限。
-const searchMemoryLimit = 50
+// searchPhotosLimit 是 search_photos 单次返回条数的上限。
+const searchPhotosLimit = 50
 
-// Tools 是暴露给对话模型的四个检索工具。它们的 Go 侧依赖是记忆库与嵌入服务。
+// Tools 是暴露给对话模型的工具集合，Go 侧依赖记忆库、嵌入服务与应用服务。
 type Tools struct {
-	store   *store.Store
-	embeder Embedder
-	svc     *app.Service // 非空时才暴露导入任务工具
+	store    *store.Store
+	embeder  Embedder
+	svc      *app.Service    // 非空时才暴露导入任务工具
+	personal *personal.Store // 非空时才暴露个人上下文文件工具
 }
 
 // NewTools 创建工具集。
@@ -58,16 +60,23 @@ func NewToolsWithService(st *store.Store, emb Embedder, svc *app.Service) *Tools
 	return &Tools{store: st, embeder: emb, svc: svc}
 }
 
-// SearchMemoryArgs 是 search_memory 的入参。
-type SearchMemoryArgs struct {
+// SetPersonal 注入个人上下文文件存储。
+func (t *Tools) SetPersonal(ps *personal.Store) {
+	if t != nil {
+		t.personal = ps
+	}
+}
+
+// SearchPhotosArgs 是 search_photos 的入参。
+type SearchPhotosArgs struct {
 	Query string `json:"query"`           // 用户的检索意图，自然语言
 	Limit int    `json:"limit,omitempty"` // 返回条数上限，缺省 10
 }
 
-// SearchMemory 做一次语义向量检索：问句 → /embed → sqlite-vec KNN → 记忆条目。
+// SearchPhotos 做一次语义向量检索：问句 → /embed → sqlite-vec KNN → 照片。
 // 入参以原始 JSON 传入，由本方法负责解析与校验。
-func (t *Tools) SearchMemory(ctx context.Context, raw json.RawMessage) ([]store.Item, error) {
-	var args SearchMemoryArgs
+func (t *Tools) SearchPhotos(ctx context.Context, raw json.RawMessage) ([]store.Photo, error) {
+	var args SearchPhotosArgs
 	if err := json.Unmarshal(raw, &args); err != nil || args.Query == "" {
 		return nil, ErrInvalidArgs
 	}
@@ -75,8 +84,8 @@ func (t *Tools) SearchMemory(ctx context.Context, raw json.RawMessage) ([]store.
 	if limit == 0 {
 		limit = 10
 	}
-	if limit < 0 || limit > searchMemoryLimit {
-		return nil, fmt.Errorf("%w：limit 应在 1 到 %d 之间，实际 %d", ErrInvalidArgs, searchMemoryLimit, args.Limit)
+	if limit < 0 || limit > searchPhotosLimit {
+		return nil, fmt.Errorf("%w：limit 应在 1 到 %d 之间，实际 %d", ErrInvalidArgs, searchPhotosLimit, args.Limit)
 	}
 	vectors, err := t.embeder.Embed(ctx, []string{args.Query})
 	if err != nil {
@@ -94,8 +103,8 @@ type QueryTimelineArgs struct {
 	End   string `json:"end"`
 }
 
-// QueryTimeline 按时间范围查记忆。
-func (t *Tools) QueryTimeline(ctx context.Context, raw json.RawMessage) ([]store.Item, error) {
+// QueryPhotoTimeline 按时间范围查照片。
+func (t *Tools) QueryPhotoTimeline(ctx context.Context, raw json.RawMessage) ([]store.Photo, error) {
 	var args QueryTimelineArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, ErrInvalidArgs
@@ -111,7 +120,7 @@ func (t *Tools) QueryTimeline(ctx context.Context, raw json.RawMessage) ([]store
 	if start.After(end) {
 		return nil, fmt.Errorf("%w：start 不能晚于 end", ErrInvalidArgs)
 	}
-	return t.store.QueryTimeline(ctx, start, end)
+	return t.store.QueryPhotoTimeline(ctx, start, end)
 }
 
 // QueryPlacesArgs 是 query_places 的入参（WGS84 经纬度包围盒）。
@@ -132,208 +141,39 @@ type QueryPeopleArgs struct {
 	Name string `json:"name"` // 人物名称，如 "妈妈"
 }
 
-// QueryPeople 按人物查关联记忆。
-func (t *Tools) QueryPeople(ctx context.Context, raw json.RawMessage) ([]store.Item, error) {
+// QueryPhotosByPerson 按人物查关联照片；"我" 会解析成 USER.md 绑定的 person_id。
+func (t *Tools) QueryPhotosByPerson(ctx context.Context, raw json.RawMessage) ([]store.Photo, error) {
 	var args QueryPeopleArgs
 	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.Name) == "" {
 		return nil, ErrInvalidArgs
 	}
-	return t.store.QueryPeople(ctx, strings.TrimSpace(args.Name))
-}
-
-// ---------- 导入任务工具 ----------
-
-type createImportTaskArgs struct {
-	Paths []string `json:"paths"`
-	Title string   `json:"title,omitempty"`
-}
-
-type getImportTaskArgs struct {
-	TaskID string `json:"task_id"`
-}
-
-type listImportTasksArgs struct {
-	Limit int `json:"limit,omitempty"`
-}
-
-type cancelImportTaskArgs struct {
-	TaskID string `json:"task_id"`
-}
-
-type retryImportTaskArgs struct {
-	TaskID  string  `json:"task_id"`
-	ItemIDs []int64 `json:"item_ids,omitempty"`
-}
-
-type importTaskSummary struct {
-	TaskID  string `json:"taskId"`
-	Title   string `json:"title"`
-	Status  string `json:"status"`
-	Total   int    `json:"total"`
-	Done    int    `json:"done"`
-	Success int    `json:"success"`
-	Failed  int    `json:"failed"`
-	Message string `json:"message,omitempty"`
-}
-
-type importItemSummary struct {
-	ID    int64  `json:"id"`
-	Path  string `json:"path"`
-	State string `json:"state"`
-	Error string `json:"error,omitempty"`
-}
-
-type importTaskDetail struct {
-	importTaskSummary
-	SourceKind    string              `json:"sourceKind"`
-	SourceRef     string              `json:"sourceRef,omitempty"`
-	Skipped       int                 `json:"skipped"`
-	CurrentPath   string              `json:"currentPath,omitempty"`
-	Error         string              `json:"error,omitempty"`
-	RecentFailure []importItemSummary `json:"recentFailures,omitempty"`
-}
-
-type importTaskOp struct {
-	TaskID string `json:"taskId"`
-	OK     bool   `json:"ok"`
-	Status string `json:"status,omitempty"`
-}
-
-func importSummary(task app.ImportTask) importTaskSummary {
-	return importTaskSummary{
-		TaskID: task.ID, Title: task.Title, Status: task.Status,
-		Total: task.Total, Done: task.Done, Success: task.Success, Failed: task.Failed,
+	name := strings.TrimSpace(args.Name)
+	if name == "我" {
+		resolved, err := t.resolveOwnerName(ctx)
+		if err != nil {
+			return nil, err
+		}
+		name = resolved
 	}
+	return t.store.QueryPhotosByPerson(ctx, name)
 }
 
-func (t *Tools) requireService() error {
-	if t == nil || t.svc == nil {
-		return fmt.Errorf("%w：导入任务工具需要 Service", ErrNotImplemented)
+func (t *Tools) resolveOwnerName(ctx context.Context) (string, error) {
+	if t == nil || t.personal == nil {
+		return "", errors.New("ark/agent: 尚未配置个人记忆文件，无法解析“我”")
 	}
-	return nil
-}
-
-// CreateImportTask 创建任务后立即返回，不等待加工完成；sessionID 与 toolCallID 用于 GUI 回跳。
-func (t *Tools) CreateImportTask(ctx context.Context, sessionID, toolCallID string, raw json.RawMessage) (importTaskSummary, error) {
-	if err := t.requireService(); err != nil {
-		return importTaskSummary{}, err
+	id, ok := t.personal.OwnerPersonID()
+	if !ok {
+		return "", errors.New("ark/agent: USER.md 还没有设置本人，请在人物卡点“设为我”")
 	}
-	var args createImportTaskArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return importTaskSummary{}, ErrInvalidArgs
+	people, err := t.store.ListPeople(ctx)
+	if err != nil {
+		return "", err
 	}
-	paths := make([]string, 0, len(args.Paths))
-	for _, p := range args.Paths {
-		if strings.TrimSpace(p) != "" {
-			paths = append(paths, strings.TrimSpace(p))
+	for _, p := range people {
+		if p.ID == id {
+			return p.Name, nil
 		}
 	}
-	if len(paths) == 0 {
-		return importTaskSummary{}, fmt.Errorf("%w：paths 不能为空", ErrInvalidArgs)
-	}
-	task, err := t.svc.CreateImportTask(ctx, paths, app.ImportSource{
-		Kind: "agent", SessionID: sessionID, ToolCallID: toolCallID,
-	}, app.ImportOptions{})
-	if err != nil {
-		return importTaskSummary{}, err
-	}
-	summary := importSummary(task)
-	summary.Message = "任务已创建，可在导入页查看进度和失败项。"
-	return summary, nil
-}
-
-// GetImportTask 返回任务状态、统计和最近失败项。
-func (t *Tools) GetImportTask(ctx context.Context, raw json.RawMessage) (importTaskDetail, error) {
-	if err := t.requireService(); err != nil {
-		return importTaskDetail{}, err
-	}
-	var args getImportTaskArgs
-	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.TaskID) == "" {
-		return importTaskDetail{}, ErrInvalidArgs
-	}
-	task, items, err := t.svc.GetImportTask(ctx, strings.TrimSpace(args.TaskID))
-	if err != nil {
-		return importTaskDetail{}, err
-	}
-	detail := importTaskDetail{
-		importTaskSummary: importSummary(task),
-		SourceKind:        task.SourceKind,
-		SourceRef:         task.SourceRef,
-		Skipped:           task.Skipped,
-		CurrentPath:       task.CurrentPath,
-		Error:             task.Error,
-	}
-	for _, item := range items {
-		if item.State == store.ImportItemFailed && len(detail.RecentFailure) < 5 {
-			detail.RecentFailure = append(detail.RecentFailure, importItemSummary{
-				ID: item.ID, Path: item.Path, State: item.State, Error: item.Error,
-			})
-		}
-	}
-	return detail, nil
-}
-
-// ListImportTasks 返回最近的任务列表。
-func (t *Tools) ListImportTasks(ctx context.Context, raw json.RawMessage) ([]importTaskSummary, error) {
-	if err := t.requireService(); err != nil {
-		return nil, err
-	}
-	var args listImportTasksArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, ErrInvalidArgs
-	}
-	limit := args.Limit
-	if limit == 0 {
-		limit = 10
-	}
-	if limit < 0 || limit > 50 {
-		return nil, fmt.Errorf("%w：limit 应在 1 到 50 之间", ErrInvalidArgs)
-	}
-	tasks, err := t.svc.ListImportTasks(ctx, limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]importTaskSummary, 0, len(tasks))
-	for _, task := range tasks {
-		out = append(out, importSummary(task))
-	}
-	return out, nil
-}
-
-// CancelImportTask 取消任务；已入库记忆保留。
-func (t *Tools) CancelImportTask(ctx context.Context, raw json.RawMessage) (importTaskOp, error) {
-	if err := t.requireService(); err != nil {
-		return importTaskOp{}, err
-	}
-	var args cancelImportTaskArgs
-	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.TaskID) == "" {
-		return importTaskOp{}, ErrInvalidArgs
-	}
-	id := strings.TrimSpace(args.TaskID)
-	if err := t.svc.CancelImportTask(ctx, id); err != nil {
-		return importTaskOp{}, err
-	}
-	return importTaskOp{TaskID: id, OK: true, Status: store.ImportTaskCanceled}, nil
-}
-
-// RetryImportTask 重试失败项；itemIDs 为空表示重试全部失败项。
-func (t *Tools) RetryImportTask(ctx context.Context, raw json.RawMessage) (importTaskSummary, error) {
-	if err := t.requireService(); err != nil {
-		return importTaskSummary{}, err
-	}
-	var args retryImportTaskArgs
-	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.TaskID) == "" {
-		return importTaskSummary{}, ErrInvalidArgs
-	}
-	id := strings.TrimSpace(args.TaskID)
-	if err := t.svc.RetryImportTask(ctx, id, args.ItemIDs); err != nil {
-		return importTaskSummary{}, err
-	}
-	task, _, err := t.svc.GetImportTask(ctx, id)
-	if err != nil {
-		return importTaskSummary{}, err
-	}
-	summary := importSummary(task)
-	summary.Message = "失败项已重新排队，可在导入页查看进度。"
-	return summary, nil
+	return "", fmt.Errorf("ark/agent: USER.md 绑定的本人 person_id=%d 已失效，请在人物页重新“设为我”", id)
 }

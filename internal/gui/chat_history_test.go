@@ -415,7 +415,7 @@ func TestConversationStepsRestoreOnStartupAndReopen(t *testing.T) {
 			InvocationID: invocationID,
 			Timestamp:    time.Unix(1000, 0),
 			Content: &genai.Content{Parts: []*genai.Part{
-				{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_memory", Args: map[string]any{"query": answer}}},
+				{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_photos", Args: map[string]any{"query": answer}}},
 			}},
 		}
 		response := &session.Event{
@@ -423,7 +423,7 @@ func TestConversationStepsRestoreOnStartupAndReopen(t *testing.T) {
 			Timestamp:    time.Unix(1001, 0),
 			Content: &genai.Content{Parts: []*genai.Part{
 				{FunctionResponse: &genai.FunctionResponse{
-					ID: "c1", Name: "search_memory",
+					ID: "c1", Name: "search_photos",
 					Response: map[string]any{"result": []any{
 						map[string]any{"id": float64(7), "caption": answer, "originPath": "/photos/a.jpg"},
 					}},

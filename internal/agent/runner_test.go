@@ -3,14 +3,20 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"iter"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 
 	"ark/internal/app"
+	"ark/internal/personal"
 	"ark/internal/store"
 )
 
@@ -23,6 +29,40 @@ func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error
 		out[i][0] = 1
 	}
 	return out, nil
+}
+
+type fakeArtifactStore struct {
+	files   map[string]string
+	version int64
+}
+
+func (f *fakeArtifactStore) Save(_ context.Context, name string, data *genai.Part) (*artifact.SaveResponse, error) {
+	if f.files == nil {
+		f.files = make(map[string]string)
+	}
+	f.version++
+	f.files[name] = data.Text
+	return &artifact.SaveResponse{Version: f.version}, nil
+}
+
+func (f *fakeArtifactStore) List(context.Context) (*artifact.ListResponse, error) {
+	names := make([]string, 0, len(f.files))
+	for name := range f.files {
+		names = append(names, name)
+	}
+	return &artifact.ListResponse{FileNames: names}, nil
+}
+
+func (f *fakeArtifactStore) Load(_ context.Context, name string) (*artifact.LoadResponse, error) {
+	text, ok := f.files[name]
+	if !ok {
+		return nil, fmt.Errorf("生成物不存在：%s：%w", name, fs.ErrNotExist)
+	}
+	return &artifact.LoadResponse{Part: genai.NewPartFromText(text)}, nil
+}
+
+func (f *fakeArtifactStore) LoadVersion(ctx context.Context, name string, _ *int64) (*artifact.LoadResponse, error) {
+	return f.Load(ctx, name)
 }
 
 type streamingModel struct{ chunks []string }
@@ -258,19 +298,28 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 	}
 }
 
-func TestSystemInstructionSetsPolicy(t *testing.T) {
+func TestSystemInstructionSetsRules(t *testing.T) {
 	for _, want := range []string{
 		"工具的使用时机与参数以工具声明为准",
-		"涉及个人经历、照片、人物、地点、时间等问题时，以检索到的本机记忆为依据",
-		"没有相关记忆时直说没有找到，不要编造",
+		"涉及个人经历、照片、人物、地点、时间等问题时，以检索到的本机照片为依据",
+		"没有相关照片时直说没有找到，不要编造",
 		"只创建任务并提示到导入页查看进度",
-		"用户没给文件名就直接起简洁安全的名字并保存，不要反问",
+		"用户没给路径就直接起简洁安全的文件名写入当前会话目录，不要反问",
+		"绝对路径或 ~/ 路径只能写入当前用户主目录内",
 		"默认不覆盖，重名就换名",
 		"源路径必须来自用户原话",
-		"只有需要核对、引用或比较生成物内容时才读取",
+		"只有需要核对、引用或比较文件内容时才读取",
 		"不要只凭文件名猜测",
 		"读取会增加 token",
 		"文件已改名或删除时，明确告诉用户“文件已丢失”",
+		"个人上下文文件的路径由每轮提示词给出",
+		"统一用 read_file / edit_file / write_file 读写",
+		"局部修改已有文本时用 edit_file 做精确替换",
+		"先读后改",
+		"不产生生成物",
+		"Agent 设定是助手的身份与行为准则",
+		"用户档案是常驻上下文",
+		"长期记忆按需读取",
 		"不展示工具调用过程、推理过程或原始 JSON",
 	} {
 		if !strings.Contains(systemInstruction, want) {
@@ -278,13 +327,16 @@ func TestSystemInstructionSetsPolicy(t *testing.T) {
 		}
 	}
 	for _, unwanted := range []string{
+		"<policy>",
 		"save_artifact",
-		"search_memory 做语义检索",
+		"search_memory",
+		"read_memory",
+		"write_memory",
 		"query_people 按人物查",
 		"create_import_task",
 	} {
 		if strings.Contains(systemInstruction, unwanted) {
-			t.Errorf("systemInstruction 不应重复工具声明或旧工具：%q", unwanted)
+			t.Errorf("systemInstruction 不应包含整体标签、旧工具或重复工具声明：%q", unwanted)
 		}
 	}
 }
@@ -295,19 +347,402 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	descriptions := make(map[string]string, len(tools))
+	names := make([]string, 0, len(tools))
 	for _, tl := range tools {
+		names = append(names, tl.Name())
 		descriptions[tl.Name()] = tl.Description()
+	}
+	wantOrder := []string{
+		"search_photos", "query_people", "read_file", "edit_file", "write_file", "copy_file",
+		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
+		"load_artifacts",
+	}
+	if got := strings.Join(names, ","); got != strings.Join(wantOrder, ",") {
+		t.Errorf("工具顺序应为 %v，实际 %v", wantOrder, names)
 	}
 	if _, ok := descriptions["save_artifact"]; ok {
 		t.Error("save_artifact 不应再注册为独立工具")
 	}
+	if _, ok := descriptions["load_artifacts"]; !ok {
+		t.Error("load_artifacts 应注册为内置工具")
+	}
+	if d, ok := descriptions["search_photos"]; !ok {
+		t.Error("search_photos 应注册为照片检索工具")
+	} else if !strings.Contains(d, "照片库") {
+		t.Errorf("search_photos 描述应明确照片库：%q", d)
+	}
+	if _, ok := descriptions["search_memory"]; ok {
+		t.Error("search_memory 不应再注册为旧工具名")
+	}
+	for _, name := range []string{"read_memory", "write_memory"} {
+		if _, ok := descriptions[name]; ok {
+			t.Errorf("%s 不应再注册为专用工具", name)
+		}
+	}
+	read := descriptions["read_file"]
+	for _, want := range []string{"当前会话目录内的相对路径", "绝对路径", "个人上下文文件的路径由每轮提示词提供"} {
+		if !strings.Contains(read, want) {
+			t.Errorf("read_file 描述应包含 %q：%q", want, read)
+		}
+	}
+	edit := descriptions["edit_file"]
+	for _, want := range []string{"先调用 read_file", "唯一命中", "replace_all", "不产生生成物"} {
+		if !strings.Contains(edit, want) {
+			t.Errorf("edit_file 描述应包含 %q：%q", want, edit)
+		}
+	}
+	if _, ok := descriptions["edit_memory"]; ok {
+		t.Error("edit_memory 不应注册为专用工具")
+	}
 	d := descriptions["write_file"]
-	for _, want := range []string{"可回读的生成物", "用户未给文件名时", "默认不覆盖", "不能包含路径分隔符"} {
+	for _, want := range []string{"可回读的生成物", "不产生生成物", "相对路径按当前会话目录解析", "绝对路径", "主目录", "字符上限", "默认不覆盖"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("write_file 描述应包含 %q：%q", want, d)
 		}
 	}
 	if d := descriptions["copy_file"]; !strings.Contains(d, "源路径必须来自用户原话") {
 		t.Errorf("copy_file 描述应限定源路径：%q", d)
+	}
+}
+
+func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := app.NewService(st, nil)
+	arts := &fakeArtifactStore{}
+	ctx := context.Background()
+
+	target := filepath.Join(root, "notes", "report.md")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedDir, err := filepath.EvalSymlinks(filepath.Dir(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target = filepath.Join(resolvedDir, filepath.Base(target))
+	res, err := writeGeneratedFile(ctx, arts, svc, "s1", nil, writeFileArgs{Path: target, Content: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Path != target || res.ArtifactName != "report.md" || res.Version != 1 || res.Size != 5 {
+		t.Fatalf("写入结果不正确：%+v", res)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "hello" {
+		t.Fatalf("指定路径内容不正确：%q / %v", got, err)
+	}
+	if arts.files[res.ArtifactName] != "hello" {
+		t.Fatalf("生成物快照不正确：%+v", arts.files)
+	}
+
+	other := filepath.Join(root, "other", "report.md")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := writeGeneratedFile(ctx, arts, svc, "s1", nil, writeFileArgs{Path: other, Content: "world"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.ArtifactName != "report-2.md" {
+		t.Fatalf("同名生成物应换名，实际 %q", res2.ArtifactName)
+	}
+
+	outside := t.TempDir()
+	if _, err := writeGeneratedFile(ctx, arts, svc, "s1", nil, writeFileArgs{
+		Path: filepath.Join(outside, "report.md"), Content: "bad",
+	}); err == nil {
+		t.Error("主目录之外的绝对路径应拒绝")
+	}
+	if _, err := editUserFile(ctx, arts, svc, "s1", nil, editFileArgs{
+		Path:  filepath.Join(outside, "report.md"),
+		Edits: []fileEdit{{Old: "a", New: "b"}},
+	}); err == nil {
+		t.Error("主目录之外的编辑路径应拒绝")
+	}
+}
+
+func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
+	ps := personal.New(t.TempDir())
+	if err := ps.Write(personal.User, "# 用户档案\n\n- **Name:** 老李\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.Write(personal.Memory, "- 测试长期记忆"); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{personal: ps}
+	instruction := r.instruction()
+	if !strings.Contains(instruction, systemInstruction) {
+		t.Fatal("硬规则应完整保留")
+	}
+	for _, unwanted := range []string{"<policy>", "<personal_context>", "<identity>", "<behavior_guidelines>"} {
+		if strings.Contains(instruction, unwanted) {
+			t.Errorf("不应使用旧的整体或分项标签：%q", unwanted)
+		}
+	}
+	if !strings.Contains(instruction, personal.DefaultIdentity) || !strings.Contains(instruction, personal.DefaultSoul) {
+		t.Error("缺失的身份与行为文件应使用内置默认值")
+	}
+	if !strings.Contains(instruction, "<agent_settings>") || !strings.Contains(instruction, "</agent_settings>") {
+		t.Error("身份与行为准则应合并为 agent 设定块")
+	}
+	if !strings.Contains(instruction, "<long_term_memory>") || !strings.Contains(instruction, "先 read_file") {
+		t.Error("长期记忆应注入按需读取入口块")
+	}
+	if !strings.Contains(instruction, "<user_profile>") || !strings.Contains(instruction, "</user_profile>") {
+		t.Error("用户档案应包在 user_profile 块内")
+	}
+	if strings.Contains(instruction, "测试长期记忆") {
+		t.Error("长期记忆内容不应整份注入")
+	}
+	for _, want := range []string{
+		"个人文件路径（用 read_file / edit_file / write_file 读写）",
+		filepath.Join(ps.Dir(), string(personal.Identity)),
+		filepath.Join(ps.Dir(), string(personal.User)),
+		"用户档案（常驻上下文）",
+	} {
+		if !strings.Contains(instruction, want) {
+			t.Errorf("提示词应包含 %q", want)
+		}
+	}
+	if strings.Index(instruction, "个人文件路径") > strings.Index(instruction, "<agent_settings>") {
+		t.Error("文件路径应排在个人上下文之前")
+	}
+}
+
+func TestInstructionProviderKeepsLiteralBraces(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	mdl := &recordingModel{}
+	r := NewRunnerWithModel(st, fakeEmbedder{}, mdl)
+	ps := personal.New(t.TempDir())
+	r.SetPersonal(ps)
+	if err := ps.Write(personal.Memory, "{memory_value}"); err != nil {
+		t.Fatal(err)
+	}
+
+	convID, err := r.CreateSession(ctx, "花括号")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Send(ctx, convID, "你好"); err != nil {
+		t.Fatalf("InstructionProvider 不应把个人内容中的 {...} 当模板解析：%v", err)
+	}
+}
+
+func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := app.NewService(st, nil)
+	arts := &fakeArtifactStore{}
+	ps := personal.New(filepath.Join(root, "personal"))
+	ctx := context.Background()
+	path := filepath.Join(ps.Dir(), string(personal.Memory))
+	content := "- 回答先给结论\n"
+
+	res, err := writeGeneratedFile(ctx, arts, svc, "s1", ps, writeFileArgs{
+		Path: path, Content: content, Overwrite: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Path != path || res.ArtifactName != "" || res.Version != 0 {
+		t.Fatalf("个人状态更新不应产生生成物：%+v", res)
+	}
+	if len(arts.files) != 0 {
+		t.Fatalf("个人状态更新不应写入生成物仓库：%+v", arts.files)
+	}
+	read, err := readUserFile(ctx, svc, "s1", ps, readFileArgs{Path: path})
+	if err != nil || read.Content != content || read.Path != path {
+		t.Fatalf("通用工具读取个人文件失败：%+v, %v", read, err)
+	}
+	edited, err := editUserFile(ctx, arts, svc, "s1", ps, editFileArgs{
+		Path:  path,
+		Edits: []fileEdit{{Old: "回答先给结论", New: "回答先给结论，再补依据"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Replacements != 1 || edited.ArtifactName != "" || edited.Version != 0 {
+		t.Fatalf("个人文件局部编辑结果不正确：%+v", edited)
+	}
+	read, err = readUserFile(ctx, svc, "s1", ps, readFileArgs{Path: path})
+	if err != nil || read.Content != "- 回答先给结论，再补依据\n" {
+		t.Fatalf("个人文件局部编辑未生效：%+v, %v", read, err)
+	}
+	if len(arts.files) != 0 {
+		t.Fatalf("个人状态局部编辑不应产生生成物：%+v", arts.files)
+	}
+	if _, err := writeGeneratedFile(ctx, arts, svc, "s1", ps, writeFileArgs{Path: path, Content: "新内容"}); err == nil {
+		t.Error("默认不应覆盖已有个人文件")
+	}
+	long := strings.Repeat("字", personal.MemoryLimit+1)
+	if _, err := writeGeneratedFile(ctx, arts, svc, "s1", ps, writeFileArgs{
+		Path: path, Content: long, Overwrite: true,
+	}); !errors.Is(err, personal.ErrTooLong) {
+		t.Errorf("超限内容应报 ErrTooLong，实际 %v", err)
+	}
+}
+
+func TestEditFileExactReplacementRules(t *testing.T) {
+	ps := personal.New(t.TempDir())
+	ctx := context.Background()
+	path := filepath.Join(ps.Dir(), string(personal.Memory))
+	if err := ps.Write(personal.Memory, "- Go\n- Go\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, edits := range [][]fileEdit{
+		{{Old: "Go", New: "Rust"}},
+		{{Old: "缺失", New: "Rust"}},
+		{{Old: "Go", New: "Go"}},
+		{{Old: "", New: "Rust"}},
+	} {
+		if _, err := editUserFile(ctx, nil, nil, "", ps, editFileArgs{Path: path, Edits: edits}); !errors.Is(err, ErrInvalidArgs) {
+			t.Errorf("精确替换规则应拒绝 %+v，实际 %v", edits, err)
+		}
+	}
+
+	edited, err := editUserFile(ctx, nil, nil, "", ps, editFileArgs{
+		Path:  path,
+		Edits: []fileEdit{{Old: "Go", New: "Rust", ReplaceAll: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Replacements != 2 {
+		t.Fatalf("replace_all 应命中 2 处，实际 %+v", edited)
+	}
+	content, err := ps.Read(personal.Memory)
+	if err != nil || content != "- Rust\n- Rust\n" {
+		t.Fatalf("replace_all 未正确写回：%q, %v", content, err)
+	}
+}
+
+func TestEditGeneratedFileCreatesArtifactVersion(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := app.NewService(st, nil)
+	arts := &fakeArtifactStore{}
+	ctx := context.Background()
+
+	if _, err := writeGeneratedFile(ctx, arts, svc, "s1", nil, writeFileArgs{
+		Path: "notes/a.md", Content: "alpha\nbeta\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := editUserFile(ctx, arts, svc, "s1", nil, editFileArgs{
+		Path:  "notes/a.md",
+		Edits: []fileEdit{{Old: "beta", New: "gamma"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Replacements != 1 || edited.ArtifactName != "a.md" || edited.Version != 2 {
+		t.Fatalf("交付文件局部编辑结果不正确：%+v", edited)
+	}
+	dir, err := st.WorkspaceDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "notes", "a.md"))
+	if err != nil || string(content) != "alpha\ngamma\n" {
+		t.Fatalf("交付文件未更新：%q, %v", content, err)
+	}
+	if arts.files["a.md"] != "alpha\ngamma\n" {
+		t.Fatalf("生成物快照未更新：%+v", arts.files)
+	}
+}
+
+// writeToolCallModel 第一轮返回 write_file 函数调用，第二轮返回最终文本。
+type writeToolCallModel struct{}
+
+func (*writeToolCallModel) Name() string { return "fake-write-tool" }
+
+func (*writeToolCallModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (*writeToolCallModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		for _, c := range req.Contents {
+			for _, p := range c.Parts {
+				if p.FunctionResponse != nil && p.FunctionResponse.Name == "write_file" {
+					yield(&model.LLMResponse{
+						Content:      genai.NewContentFromText("已写入日记", genai.RoleModel),
+						TurnComplete: true,
+					}, nil)
+					return
+				}
+			}
+		}
+		yield(&model.LLMResponse{
+			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
+				FunctionCall: &genai.FunctionCall{
+					Name: "write_file",
+					Args: map[string]any{"path": "日记.md", "content": "今天天气不错"},
+				},
+			}}},
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+func TestStreamWriteRelativePathUsesSession(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunnerWithService(st, fakeEmbedder{}, app.NewService(st, nil), nil)
+	r.model = &writeToolCallModel{}
+	convID, err := r.CreateSession(ctx, "写日记")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var toolErr string
+	var wrote bool
+	for payload, err := range r.Stream(ctx, convID, "帮我写一篇日记") {
+		if err != nil {
+			t.Fatalf("流式错误：%v", err)
+		}
+		if payload.Step != nil && payload.Step.Err != "" {
+			toolErr = payload.Step.ResultText + payload.Step.Err
+		}
+		if payload.Step != nil && payload.Step.Err == "" && strings.Contains(payload.Step.Title, "写文件") && payload.Step.ResultText != "" {
+			wrote = true
+		}
+	}
+	if toolErr != "" {
+		t.Fatalf("write_file 工具报错：%s", toolErr)
+	}
+	if !wrote {
+		t.Fatal("write_file 工具没有成功执行")
+	}
+	dir, err := st.WorkspaceDir(convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "日记.md"))
+	if err != nil || string(data) != "今天天气不错" {
+		t.Fatalf("会话目录内文件未写入：%q / %v", data, err)
 	}
 }

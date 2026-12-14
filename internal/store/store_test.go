@@ -37,7 +37,7 @@ func TestSchemaAppliesWithVec0(t *testing.T) {
 	}
 	t.Logf("sqlite-vec %s", version)
 
-	insert, err := db.Prepare("INSERT INTO memory_vec(item_id, embedding) VALUES (?, ?)")
+	insert, err := db.Prepare("INSERT INTO source_photo_vec(photo_id, embedding) VALUES (?, ?)")
 	if err != nil {
 		t.Fatalf("prepare insert: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestSchemaAppliesWithVec0(t *testing.T) {
 	}
 
 	rows, err := db.QueryContext(context.Background(),
-		"SELECT item_id FROM memory_vec WHERE embedding MATCH ? AND k = 2 ORDER BY distance", vec(0.9))
+		"SELECT photo_id FROM source_photo_vec WHERE embedding MATCH ? AND k = 2 ORDER BY distance", vec(0.9))
 	if err != nil {
 		t.Fatalf("knn query: %v", err)
 	}
@@ -75,8 +75,8 @@ func TestSchemaAppliesWithVec0(t *testing.T) {
 	}
 }
 
-// TestAddItemAndSearchMemory 覆盖 M1 需要的存储链路：写入记忆与向量，再按查询向量检索。
-func TestAddItemAndSearchMemory(t *testing.T) {
+// TestAddPhotoAndSearchMemory 覆盖 M1 需要的存储链路：写入照片与向量，再按查询向量检索。
+func TestAddPhotoAndSearchMemory(t *testing.T) {
 	st, err := Open(testutil.DBPath(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -93,8 +93,8 @@ func TestAddItemAndSearchMemory(t *testing.T) {
 		t.Helper()
 		when := time.Date(2023, 7, 14, 18, 30, 0, 0, time.FixedZone("CST", 8*3600))
 		lat, lng := 36.06, 120.32
-		id, err := st.AddItem(ctx, Item{
-			SourceType: "photo", OriginPath: "/photos/a.jpg", TsStart: &when,
+		id, err := st.AddPhoto(ctx, Photo{
+			OriginPath: "/photos/a.jpg", TsStart: &when,
 			Latitude: &lat, Longitude: &lng, PlaceName: "青岛栈桥",
 			Caption: caption, OCRText: "栈桥", Tags: []string{"海边", "日落"},
 			CaptionModel: "Qwen3-VL-4B-Instruct-4bit",
@@ -108,11 +108,11 @@ func TestAddItemAndSearchMemory(t *testing.T) {
 	second := add(1, "青岛栈桥上和妈妈的合影")
 	add(2, "深夜在办公室加班改方案")
 
-	if _, err := st.db.Exec(`INSERT INTO person_profiles(id, name, face_count) VALUES (1, '妈妈', 1),
+	if _, err := st.db.Exec(`INSERT INTO people(id, name, face_count) VALUES (1, '妈妈', 1),
 		(2, NULL, 0)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.Exec(`INSERT INTO memory_item_people(item_id, person_id) VALUES (?, 1), (?, 2)`, second, second); err != nil {
+	if _, err := st.db.Exec(`INSERT INTO source_people(photo_id, person_id) VALUES (?, 1), (?, 2)`, second, second); err != nil {
 		t.Fatal(err)
 	}
 
@@ -130,7 +130,7 @@ func TestAddItemAndSearchMemory(t *testing.T) {
 	switch {
 	case top.Caption != "青岛栈桥上和妈妈的合影":
 		t.Errorf("caption = %q", top.Caption)
-	case top.SourceType != "photo" || top.OriginPath != "/photos/a.jpg":
+	case top.OriginPath != "/photos/a.jpg":
 		t.Errorf("来源字段不符：%+v", top)
 	case top.TsStart == nil || !top.TsStart.Equal(time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)):
 		// 写入的是东八区 18:30，读回应是同一时刻（UTC 10:30）。
@@ -157,7 +157,7 @@ func TestAddItemAndSearchMemory(t *testing.T) {
 		t.Fatalf("limit = 2 时应返回 2 条： %+v %v", idsOf(limited), err)
 	}
 
-	if _, err := st.AddItem(ctx, Item{SourceType: "photo"}, make([]float32, 8)); err != ErrBadVector {
+	if _, err := st.AddPhoto(ctx, Photo{}, make([]float32, 8)); err != ErrBadVector {
 		t.Errorf("维度不符的向量应报 ErrBadVector，实际 %v", err)
 	}
 	if _, err := st.SearchMemory(ctx, make([]float32, 8), 5); err != ErrBadVector {
@@ -165,7 +165,7 @@ func TestAddItemAndSearchMemory(t *testing.T) {
 	}
 	nan := axis(0)
 	nan[3] = float32(math.NaN())
-	if _, err := st.AddItem(ctx, Item{SourceType: "photo"}, nan); err == nil {
+	if _, err := st.AddPhoto(ctx, Photo{}, nan); err == nil {
 		t.Error("含 NaN 的向量应被拒绝")
 	}
 }
@@ -182,10 +182,10 @@ func TestSearchMemoryRelevantFiltersWeakMatches(t *testing.T) {
 		v[i] = 1
 		return v
 	}
-	if _, err := st.AddItem(ctx, Item{SourceType: "photo", Caption: "相关内容"}, axis(0)); err != nil {
+	if _, err := st.AddPhoto(ctx, Photo{Caption: "相关内容"}, axis(0)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AddItem(ctx, Item{SourceType: "photo", Caption: "无关内容"}, axis(10)); err != nil {
+	if _, err := st.AddPhoto(ctx, Photo{Caption: "无关内容"}, axis(10)); err != nil {
 		t.Fatal(err)
 	}
 	all, err := st.SearchMemory(ctx, axis(0), 10)
@@ -198,7 +198,7 @@ func TestSearchMemoryRelevantFiltersWeakMatches(t *testing.T) {
 	}
 }
 
-func TestListItemsOrdersByShootingTime(t *testing.T) {
+func TestListPhotosOrdersByShootingTime(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -212,16 +212,16 @@ func TestListItemsOrdersByShootingTime(t *testing.T) {
 	}
 	newer := time.Date(2024, 1, 2, 9, 0, 0, 0, time.UTC)
 	older := time.Date(2023, 7, 14, 18, 30, 0, 0, time.UTC)
-	for _, item := range []Item{
-		{SourceType: "photo", Caption: "没有时间", OriginPath: "/photos/none.jpg"},
-		{SourceType: "photo", Caption: "较早", TsStart: &older},
-		{SourceType: "photo", Caption: "较新", TsStart: &newer},
+	for _, item := range []Photo{
+		{Caption: "没有时间", OriginPath: "/photos/none.jpg"},
+		{Caption: "较早", TsStart: &older},
+		{Caption: "较新", TsStart: &newer},
 	} {
-		if _, err := st.AddItem(ctx, item, vector()); err != nil {
+		if _, err := st.AddPhoto(ctx, item, vector()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, err := st.ListItems(ctx)
+	got, err := st.ListPhotos(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestListItemsOrdersByShootingTime(t *testing.T) {
 	}
 }
 
-func TestCountAndHasOriginPath(t *testing.T) {
+func TestCountPhotosAndHasOriginPath(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -243,55 +243,24 @@ func TestCountAndHasOriginPath(t *testing.T) {
 		v[0] = 1
 		return v
 	}
-	if n, err := st.Count(ctx); err != nil || n != 0 {
+	if n, err := st.CountPhotos(ctx); err != nil || n != 0 {
 		t.Fatalf("空库的条目数应为 0，实际 %d, %v", n, err)
 	}
-	if has, err := st.HasOriginPath(ctx, "/photos/a.jpg"); err != nil || has {
+	if has, err := st.HasPhotoOriginPath(ctx, "/photos/a.jpg"); err != nil || has {
 		t.Fatalf("空库里不应有 /photos/a.jpg，实际 %v, %v", has, err)
 	}
 
-	if _, err := st.AddItem(ctx, Item{SourceType: "photo", OriginPath: "/photos/a.jpg"}, axis()); err != nil {
+	if _, err := st.AddPhoto(ctx, Photo{OriginPath: "/photos/a.jpg"}, axis()); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := st.Count(ctx); err != nil || n != 1 {
+	if n, err := st.CountPhotos(ctx); err != nil || n != 1 {
 		t.Errorf("条目数应为 1，实际 %d, %v", n, err)
 	}
-	if has, err := st.HasOriginPath(ctx, "/photos/a.jpg"); err != nil || !has {
-		t.Errorf("/photos/a.jpg 已入库，HasOriginPath = %v, %v", has, err)
+	if has, err := st.HasPhotoOriginPath(ctx, "/photos/a.jpg"); err != nil || !has {
+		t.Errorf("/photos/a.jpg 已入库，HasPhotoOriginPath = %v, %v", has, err)
 	}
-	if has, err := st.HasOriginPath(ctx, "/photos/b.jpg"); err != nil || has {
-		t.Errorf("/photos/b.jpg 没有入库，HasOriginPath = %v, %v", has, err)
-	}
-}
-
-func TestOpenMigratesOldPersonProfilesTable(t *testing.T) {
-	path := testutil.DBPath(t)
-	old, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := old.Exec(`CREATE TABLE person_profiles (
-		id INTEGER PRIMARY KEY,
-		name TEXT,
-		face_count INTEGER DEFAULT 0
-	)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := Open(path)
-	if err != nil {
-		t.Fatalf("打开旧库：%v", err)
-	}
-	defer st.Close()
-	if _, err := st.AddPerson(context.Background(), "妈妈"); err != nil {
-		t.Fatalf("迁移后应能新增人物：%v", err)
-	}
-	people, err := st.ListPeople(context.Background())
-	if err != nil || len(people) != 1 || people[0].Name != "妈妈" {
-		t.Fatalf("迁移后人物列表不符：%+v, %v", people, err)
+	if has, err := st.HasPhotoOriginPath(ctx, "/photos/b.jpg"); err != nil || has {
+		t.Errorf("/photos/b.jpg 没有入库，HasPhotoOriginPath = %v, %v", has, err)
 	}
 }
 
@@ -309,7 +278,7 @@ func TestPeopleManagement(t *testing.T) {
 	}
 	add := func(path string, people ...string) int64 {
 		t.Helper()
-		id, err := st.AddItem(ctx, Item{SourceType: "photo", OriginPath: path, People: people}, axis())
+		id, err := st.AddPhoto(ctx, Photo{OriginPath: path, People: people}, axis())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,13 +293,13 @@ func TestPeopleManagement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(people) != 2 || people[0].Name != "妈妈" || people[0].Count != 2 ||
-		people[0].RepresentativeItemID != newer || people[0].RepresentativePath != "/photos/b.jpg" ||
+		people[0].RepresentativePhotoID != newer || people[0].RepresentativePath != "/photos/b.jpg" ||
 		people[1].Name != "爸爸" || people[1].Count != 1 {
 		t.Fatalf("人物列表不符：%+v", people)
 	}
 	mom, dad := people[0].ID, people[1].ID
 
-	got, err := st.QueryPeople(ctx, "妈妈")
+	got, err := st.QueryPhotosByPerson(ctx, "妈妈")
 	if err != nil || !slices.Equal(idsOf(got), []int64{newer, older}) {
 		t.Fatalf("按人物查询不符：%v, %v", idsOf(got), err)
 	}
@@ -338,11 +307,11 @@ func TestPeopleManagement(t *testing.T) {
 	if err := st.RenamePerson(ctx, mom, "母亲"); err != nil {
 		t.Fatal(err)
 	}
-	got, err = st.QueryPeople(ctx, "母亲")
+	got, err = st.QueryPhotosByPerson(ctx, "母亲")
 	if err != nil || len(got) != 2 {
 		t.Fatalf("改名后查询不符：%v, %v", idsOf(got), err)
 	}
-	got, err = st.QueryPeople(ctx, "妈妈")
+	got, err = st.QueryPhotosByPerson(ctx, "妈妈")
 	if err != nil || len(got) != 0 {
 		t.Fatalf("旧名字不应再命中：%v, %v", idsOf(got), err)
 	}
@@ -354,7 +323,7 @@ func TestPeopleManagement(t *testing.T) {
 	if err := st.IgnorePerson(ctx, passerby, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetItemPeople(ctx, third, []string{"路人", "母亲", "母亲"}); err != nil {
+	if err := st.SetPhotoPeople(ctx, third, []string{"路人", "母亲", "母亲"}); err != nil {
 		t.Fatal(err)
 	}
 	people, err = st.ListPeople(ctx)
@@ -364,7 +333,7 @@ func TestPeopleManagement(t *testing.T) {
 	if len(people) != 2 {
 		t.Fatalf("被忽略的人物不应出现在列表，实际 %+v", people)
 	}
-	items, err := st.itemsByIDs(ctx, []int64{third})
+	items, err := st.photosByIDs(ctx, []int64{third})
 	if err != nil || len(items) != 1 || len(items[0].People) != 1 || items[0].People[0] != "母亲" {
 		t.Fatalf("忽略的人物不应回填，实际 %+v, %v", items, err)
 	}
@@ -379,7 +348,7 @@ func TestPeopleManagement(t *testing.T) {
 	if len(people) != 1 || people[0].ID != mom || people[0].Count != 3 {
 		t.Fatalf("合并后的人物列表不符：%+v", people)
 	}
-	got, err = st.QueryPeople(ctx, "母亲")
+	got, err = st.QueryPhotosByPerson(ctx, "母亲")
 	if err != nil || len(got) != 3 {
 		t.Fatalf("合并后应按新名字查到 3 条，实际 %v, %v", idsOf(got), err)
 	}
@@ -393,8 +362,8 @@ func TestQueryTimelineOrdersByTimeAndHydratesPeople(t *testing.T) {
 	}
 	add := func(ts *time.Time, caption string, people ...string) int64 {
 		t.Helper()
-		id, err := st.AddItem(ctx, Item{
-			SourceType: "photo", Caption: caption, TsStart: ts, People: people,
+		id, err := st.AddPhoto(ctx, Photo{
+			Caption: caption, TsStart: ts, People: people,
 		}, testMemoryVector())
 		if err != nil {
 			t.Fatal(err)
@@ -408,7 +377,7 @@ func TestQueryTimelineOrdersByTimeAndHydratesPeople(t *testing.T) {
 	after := add(at(2026, time.March, 2, 0), "范围外之后")
 	noTime := add(nil, "无时间")
 
-	got, err := st.QueryTimeline(ctx, *start, *end)
+	got, err := st.QueryPhotoTimeline(ctx, *start, *end)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +411,7 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	}
 	add := func(path string, first float32) int64 {
 		t.Helper()
-		id, err := st.AddItemWithFaces(ctx, Item{SourceType: "photo", OriginPath: path},
+		id, err := st.AddPhotoWithFaces(ctx, Photo{OriginPath: path},
 			memoryVector(), []Face{{Embedding: faceVector(first), Box: [4]int{1, 2, 3, 4}, ModelVersion: FaceEmbeddingModelVersion}})
 		if err != nil {
 			t.Fatal(err)
@@ -455,7 +424,7 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	if err != nil || len(faces) != 3 {
 		t.Fatalf("应读出 3 张脸，实际 %+v, %v", faces, err)
 	}
-	if len(faces[0].Embedding) != FaceEmbeddingDim || faces[0].ItemID != first ||
+	if len(faces[0].Embedding) != FaceEmbeddingDim || faces[0].PhotoID != first ||
 		faces[0].ModelVersion != FaceEmbeddingModelVersion {
 		t.Fatalf("人脸向量、条目 ID 或版本不符：%+v", faces[0])
 	}
@@ -474,7 +443,7 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	if people[0].Count != 2 || people[1].Count != 1 {
 		t.Fatalf("人物照片数不符：%+v", people)
 	}
-	items, err := st.itemsByIDs(ctx, []int64{first, second, third})
+	items, err := st.photosByIDs(ctx, []int64{first, second, third})
 	if err != nil || len(items) != 3 || len(items[0].People) != 1 || len(items[2].People) != 1 ||
 		items[0].People[0] != items[1].People[0] || items[0].People[0] == items[2].People[0] {
 		t.Fatalf("人脸关联回填不符：%+v, %v", items, err)
@@ -492,13 +461,13 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	if err != nil || len(people) != 2 {
 		t.Fatalf("重新聚类不应重复建人物：%+v, %v", people, err)
 	}
-	got, err := st.QueryPeople(ctx, "妈妈")
+	got, err := st.QueryPhotosByPerson(ctx, "妈妈")
 	if err != nil || len(got) != 2 {
 		t.Fatalf("改名后的簇应仍关联两张照片：%+v, %v", got, err)
 	}
 }
 
-func idsOf(items []Item) []int64 {
+func idsOf(items []Photo) []int64 {
 	ids := make([]int64, len(items))
 	for i, it := range items {
 		ids[i] = it.ID
@@ -526,8 +495,8 @@ func addTestFace(t *testing.T, st *Store, ctx context.Context, name, version str
 	t.Helper()
 	embedding := make([]float32, FaceEmbeddingDim)
 	embedding[0] = 1
-	item := Item{SourceType: "photo", OriginPath: "/photos/" + name + ".jpg"}
-	if _, err := st.AddItemWithFaces(ctx, item, testMemoryVector(),
+	item := Photo{OriginPath: "/photos/" + name + ".jpg"}
+	if _, err := st.AddPhotoWithFaces(ctx, item, testMemoryVector(),
 		[]Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}, ModelVersion: version}}); err != nil {
 		t.Fatal(err)
 	}
@@ -747,7 +716,7 @@ func TestInsertFacesRejectsEmptyModelVersion(t *testing.T) {
 	st, ctx := newClusterStore(t)
 	embedding := make([]float32, FaceEmbeddingDim)
 	embedding[0] = 1
-	_, err := st.AddItemWithFaces(ctx, Item{SourceType: "photo", OriginPath: "/photos/a.jpg"},
+	_, err := st.AddPhotoWithFaces(ctx, Photo{OriginPath: "/photos/a.jpg"},
 		testMemoryVector(), []Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}}})
 	if err == nil || !strings.Contains(err.Error(), "版本") {
 		t.Fatalf("空模型版本应报错，实际 %v", err)

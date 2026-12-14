@@ -24,3 +24,6 @@ __pycache__/
 ark.db
 ark.db-wal
 ark.db-shm
+
+# macOS
+.DS_Store

@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ark/internal/app"
+	"ark/internal/personal"
 	"ark/internal/sidecar"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
@@ -93,6 +94,13 @@ func TestSettingsLocalModelsTab(t *testing.T) {
 	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
+
+	if !sh.Sidecar.Peek() {
+		t.Error("守护器报告已就绪时，侧栏状态也应同步为已就绪")
+	}
+	if tt.HasText("本地服务未启动") {
+		t.Error("守护器已就绪时，侧栏不应显示“本地服务未启动”")
+	}
 
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
@@ -220,6 +228,9 @@ func TestSettingsLocalModelsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, func() bool { return sh.LocalServiceState.Peek() == sidecar.StateReady })
+	if !sh.Sidecar.Peek() || tt.HasText("本地服务未启动") {
+		t.Error("设置页启动本地服务后，侧栏状态应立即更新为已就绪")
+	}
 	checkClean(t, tt)
 }
 
@@ -738,5 +749,81 @@ func TestLocalModelLinkStaysSingleLineWhenNarrow(t *testing.T) {
 	if link.Y+link.H > memory.Y+1 {
 		t.Errorf("仓库链接与内存说明重叠：链接 %v，内存 %v", link, memory)
 	}
+	checkClean(t, tt)
+}
+
+func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ps := personal.New(t.TempDir())
+	sh := NewWithPersonal(app.NewService(st, (&sidecartest.Fake{}).Start(t)), ps)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("个性化"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return sh.PersonalIdentity.Peek() != "" })
+	if sh.PersonalStatus.Peek() != "" || tt.HasText("已读取本地文件") {
+		t.Fatalf("初始不应显示读取状态：%q", sh.PersonalStatus.Peek())
+	}
+	if sh.SettingsTab.Peek() != 2 {
+		t.Fatalf("点击个性化后标签 = %d，期望 2", sh.SettingsTab.Peek())
+	}
+	if !tt.HasText("个性化") || !tt.HasText("身份（≤200 字符）") || !tt.HasText("长期记忆") ||
+		!tt.HasText("≤200 字符") || !tt.HasText("≤4000 字符") ||
+		!tt.HasText("性格与表达风格") || !tt.HasText("对所有回复生效") ||
+		!tt.HasText("跨会话保存的重要信息与结论") ||
+		!tt.HasText("保存身份") || !tt.HasText("保存行为准则") || !tt.HasText("保存长期记忆") {
+		t.Fatal("个性化页应显示三个语义字段、字符上限、字段说明与独立保存按钮")
+	}
+	if tt.HasText("Ark 的身份") || tt.HasText("设定 Ark 的回答原则") {
+		t.Fatal("个性化页不应出现 Ark 前缀")
+	}
+	if tt.HasText("用户档案") || tt.HasText("IDENTITY.md") || tt.HasText("SOUL.md") ||
+		tt.HasText("USER.md") || tt.HasText("MEMORY.md") {
+		t.Fatal("个性化页不应显示用户档案或文件名")
+	}
+
+	if err := tt.Click("identity-input"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("- 身份更新")
+	if !strings.Contains(sh.PersonalIdentity.Peek(), "- 身份更新") {
+		t.Fatalf("身份输入 = %q", sh.PersonalIdentity.Peek())
+	}
+	if err := tt.Click("保存身份"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		content, err := ps.Read(personal.Identity)
+		return err == nil && strings.Contains(content, "- 身份更新") &&
+			strings.Contains(sh.PersonalStatus.Peek(), "身份已保存")
+	})
+	if content, err := ps.Read(personal.Memory); err != nil || strings.Contains(content, "- 身份更新") {
+		t.Fatalf("保存身份不应写入长期记忆：%q, %v", content, err)
+	}
+
+	if err := tt.Click("memory-input"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("- 回答先给结论")
+	if sh.PersonalMemory.Peek() != "- 回答先给结论" {
+		t.Fatalf("长期记忆输入 = %q", sh.PersonalMemory.Peek())
+	}
+	if err := tt.Click("保存长期记忆"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		content, err := ps.Read(personal.Memory)
+		return err == nil && content == "- 回答先给结论" &&
+			strings.Contains(sh.PersonalStatus.Peek(), "长期记忆已保存")
+	})
 	checkClean(t, tt)
 }

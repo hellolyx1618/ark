@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/adk/v2/session"
 )
@@ -132,8 +133,10 @@ type presenter struct {
 }
 
 var presenters = map[string]presenter{
-	"search_memory":      {title: "语义检索", args: summarizeQueryArgs, result: summarizeMemoryResult, evidence: decodeEvidence},
-	"query_people":       {title: "查询人物", args: summarizeQueryArgs, result: summarizeMemoryResult, evidence: decodeEvidence},
+	"search_photos":      {title: "照片检索", args: summarizeQueryArgs, result: summarizePhotoResult, evidence: decodeEvidence},
+	"query_people":       {title: "查询人物", args: summarizeQueryArgs, result: summarizePhotoResult, evidence: decodeEvidence},
+	"read_file":          {title: "读文件", args: summarizeArtifactArgs, result: summarizeReadFileResult},
+	"edit_file":          {title: "编辑文件", args: summarizeArtifactArgs, result: summarizeEditFileResult},
 	"create_import_task": {title: "创建导入任务", args: summarizeImportPathsArgs, result: summarizeTaskResult},
 	"get_import_task":    {title: "查询导入任务", args: summarizeTaskArgs, result: summarizeTaskResult},
 	"list_import_tasks":  {title: "导入任务列表", args: summarizeLimitArgs, result: summarizeTaskResult},
@@ -166,14 +169,52 @@ func summarizeQueryArgs(args map[string]any) string {
 	return summarizeArgs(args)
 }
 
-func summarizeMemoryResult(response any) string {
+func summarizePhotoResult(response any) string {
 	if errText := errorText(response); errText != "" {
 		return "错误：" + errText
 	}
 	if items, ok := resultItems(response); ok {
-		return "返回 " + strconv.Itoa(len(items)) + " 条记忆"
+		return "返回 " + strconv.Itoa(len(items)) + " 张照片"
 	}
 	return summarizeResult(response)
+}
+
+func summarizeReadFileResult(response any) string {
+	if errText := errorText(response); errText != "" {
+		return "错误：" + errText
+	}
+	m, ok := response.(map[string]any)
+	if !ok {
+		return summarizeResult(response)
+	}
+	path := stringField(m, "path", "file_name", "filename")
+	if path == "" {
+		return summarizeResult(response)
+	}
+	return "已读取 " + briefText(path, 32) + "（" + strconv.Itoa(utf8.RuneCountInString(stringField(m, "content"))) + " 字符）"
+}
+
+func summarizeEditFileResult(response any) string {
+	if errText := errorText(response); errText != "" {
+		return "错误：" + errText
+	}
+	m, ok := response.(map[string]any)
+	if !ok {
+		return summarizeResult(response)
+	}
+	path := stringField(m, "path", "file_name", "filename")
+	if path == "" {
+		return summarizeResult(response)
+	}
+	detail := "已编辑 " + briefText(path, 32)
+	if count, ok := intField(m, "replacements"); ok {
+		detail += "（" + strconv.Itoa(count) + " 处"
+		if version, ok := intField(m, "version"); ok && version > 0 {
+			detail += "，v" + strconv.Itoa(version)
+		}
+		return detail + "）"
+	}
+	return detail
 }
 
 func summarizeArtifactArgs(args map[string]any) string {

@@ -101,7 +101,7 @@ func TestConversationMessagesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assistantID, err := st.AppendMessage(ctx, id, "assistant", "你好呀", `["search_memory"]`)
+	assistantID, err := st.AppendMessage(ctx, id, "assistant", "你好呀", `["search_photos"]`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestConversationMessagesRoundTrip(t *testing.T) {
 	if msgs[0].ConvID != id || msgs[1].ConvID != id {
 		t.Fatalf("消息没有关联到 ADK 会话 ID：%+v", msgs)
 	}
-	if msgs[1].ToolCalls != `["search_memory"]` {
+	if msgs[1].ToolCalls != `["search_photos"]` {
 		t.Fatalf("工具调用没有落库：%q", msgs[1].ToolCalls)
 	}
 	convs, err := st.ListConversations(ctx)

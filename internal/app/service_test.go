@@ -150,7 +150,7 @@ func TestSearchUsesQueryPriorityAndReturnsMemories(t *testing.T) {
 	svc, st := newService(t, fake)
 	ctx := context.Background()
 	for _, caption := range []string{"海边日落，两人并肩坐在礁石上", "深夜在办公室加班"} {
-		if _, err := st.AddItem(ctx, store.Item{SourceType: "photo", Caption: caption}, sidecartest.Vector(3)); err != nil {
+		if _, err := st.AddPhoto(ctx, store.Photo{Caption: caption}, sidecartest.Vector(3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -180,7 +180,7 @@ func TestSearchFiltersWeakMatches(t *testing.T) {
 	fake := &sidecartest.Fake{EmbedVector: sidecartest.Vector(9)}
 	svc, st := newService(t, fake)
 	ctx := context.Background()
-	if _, err := st.AddItem(ctx, store.Item{SourceType: "photo", Caption: "婚纱照"}, sidecartest.Vector(3)); err != nil {
+	if _, err := st.AddPhoto(ctx, store.Photo{Caption: "婚纱照"}, sidecartest.Vector(3)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := svc.Search(ctx, "hi", 5)
@@ -213,7 +213,7 @@ func TestStatusCountsMemories(t *testing.T) {
 func addFaceForService(t *testing.T, st *store.Store, path, version string) store.FaceEmbedding {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := st.AddItemWithFaces(ctx, store.Item{SourceType: "photo", OriginPath: path},
+	if _, err := st.AddPhotoWithFaces(ctx, store.Photo{OriginPath: path},
 		sidecartest.Vector(3), []store.Face{{
 			Embedding: sidecartest.FaceVector(1), Box: [4]int{1, 2, 3, 4}, ModelVersion: version,
 		}}); err != nil {

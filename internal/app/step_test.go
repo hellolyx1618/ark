@@ -18,7 +18,7 @@ func TestFromADKEventCallResponseParallel(t *testing.T) {
 		InvocationID: "inv-1",
 		Timestamp:    at,
 		Content: &genai.Content{Parts: []*genai.Part{
-			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_memory", Args: map[string]any{"query": "北京"}}},
+			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_photos", Args: map[string]any{"query": "北京"}}},
 			{FunctionCall: &genai.FunctionCall{ID: "c2", Name: "query_people", Args: map[string]any{"name": "小明"}}},
 		}},
 	}
@@ -26,7 +26,7 @@ func TestFromADKEventCallResponseParallel(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("期望 2 个 Call 事件，得到 %d", len(got))
 	}
-	if got[0].Kind != StepCall || got[0].Key() != "inv-1:c1" || got[0].Title != "语义检索" {
+	if got[0].Kind != StepCall || got[0].Key() != "inv-1:c1" || got[0].Title != "照片检索" {
 		t.Fatalf("第一个 Call 事件不正确：%+v", got[0])
 	}
 	if got[0].ArgsText != "“北京”" {
@@ -46,7 +46,7 @@ func TestFromADKEventCallResponseParallel(t *testing.T) {
 		Content: &genai.Content{Parts: []*genai.Part{
 			{FunctionResponse: &genai.FunctionResponse{
 				ID:   "c1",
-				Name: "search_memory",
+				Name: "search_photos",
 				Response: map[string]any{"result": []any{
 					map[string]any{"id": float64(7), "originPath": "/photos/a.jpg", "caption": "海边"},
 				}},
@@ -71,7 +71,7 @@ func TestFromADKEventCallResponseParallel(t *testing.T) {
 	if got[0].Err != "" {
 		t.Fatalf("成功响应不应有错误：%q", got[0].Err)
 	}
-	if got[0].ResultText != "返回 1 条记忆" {
+	if got[0].ResultText != "返回 1 张照片" {
 		t.Fatalf("检索结果摘要不正确：%q", got[0].ResultText)
 	}
 	if got[1].Err != "boom" {
@@ -85,7 +85,7 @@ func TestFromADKEventIgnoresPartialAndUsesLookup(t *testing.T) {
 		InvocationID: "inv-1",
 		Partial:      true,
 		Content: &genai.Content{Parts: []*genai.Part{
-			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_memory"}},
+			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_photos"}},
 		}},
 	}
 	if got := FromADKEvent(partial, nil); len(got) != 0 {
@@ -122,7 +122,7 @@ func TestFromADKEventIgnoresPartialAndUsesLookup(t *testing.T) {
 
 func TestApplyBranches(t *testing.T) {
 	base := time.Unix(3_000, 0)
-	running := AgentStep{ID: "inv-1:c1", Name: "search_memory", Title: "语义检索", Status: "running", StartedAt: base}
+	running := AgentStep{ID: "inv-1:c1", Name: "search_photos", Title: "照片检索", Status: "running", StartedAt: base}
 
 	tests := []struct {
 		name  string
@@ -132,7 +132,7 @@ func TestApplyBranches(t *testing.T) {
 	}{
 		{
 			name:  "call creates running step",
-			event: StepEvent{Kind: StepCall, InvocationID: "inv-1", CallID: "c1", Name: "search_memory", Title: "语义检索", ArgsText: "query=北京", At: base},
+			event: StepEvent{Kind: StepCall, InvocationID: "inv-1", CallID: "c1", Name: "search_photos", Title: "照片检索", ArgsText: "query=北京", At: base},
 			check: func(t *testing.T, res ApplyResult) {
 				if len(res.Steps) != 1 || res.Steps[0].Status != "running" || res.Steps[0].ID != "inv-1:c1" {
 					t.Fatalf("Call 建行不正确：%+v", res.Steps)
@@ -142,7 +142,7 @@ func TestApplyBranches(t *testing.T) {
 		{
 			name:  "response updates same row",
 			steps: []AgentStep{running},
-			event: StepEvent{Kind: StepResponse, InvocationID: "inv-1", CallID: "c1", Name: "search_memory", ResultText: "找到 1 条", Evidence: []AgentEvidence{{ID: 7}}, At: base.Add(2 * time.Second)},
+			event: StepEvent{Kind: StepResponse, InvocationID: "inv-1", CallID: "c1", Name: "search_photos", ResultText: "找到 1 张照片", Evidence: []AgentEvidence{{ID: 7}}, At: base.Add(2 * time.Second)},
 			check: func(t *testing.T, res ApplyResult) {
 				if len(res.Steps) != 1 || res.Steps[0].Status != "ok" || res.Steps[0].Duration != 2*time.Second {
 					t.Fatalf("Response 回填不正确：%+v", res.Steps)
@@ -222,7 +222,7 @@ func TestStepsGroupsByInvocationAndClosesRunning(t *testing.T) {
 		InvocationID: "inv-1",
 		Timestamp:    base,
 		Content: &genai.Content{Parts: []*genai.Part{
-			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_memory"}},
+			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_photos"}},
 		}},
 	}
 	call2 := &session.Event{
@@ -238,7 +238,7 @@ func TestStepsGroupsByInvocationAndClosesRunning(t *testing.T) {
 		InvocationID: "inv-1",
 		Timestamp:    base.Add(2 * time.Second),
 		Content: &genai.Content{Parts: []*genai.Part{
-			{FunctionResponse: &genai.FunctionResponse{ID: "c1", Name: "search_memory", Response: map[string]any{"result": []any{
+			{FunctionResponse: &genai.FunctionResponse{ID: "c1", Name: "search_photos", Response: map[string]any{"result": []any{
 				map[string]any{"id": float64(7), "originPath": "/photos/a.jpg", "caption": "海边"},
 			}}}},
 		}},
@@ -330,5 +330,39 @@ func TestWriteFilePresenter(t *testing.T) {
 	}
 	if got := p.result(map[string]any{"path": "结婚照总结.md", "version": float64(2), "size": float64(12)}); got != "已保存 结婚照总结.md（v2）" {
 		t.Fatalf("写文件结果摘要不正确：%q", got)
+	}
+}
+
+func TestReadFilePresenter(t *testing.T) {
+	p := presenterFor("read_file")
+	if got := presenterTitle(p, "read_file"); got != "读文件" {
+		t.Fatalf("读文件步骤标题不正确：%q", got)
+	}
+	if got := p.args(map[string]any{"path": "MEMORY.md"}); got != "“MEMORY.md”" {
+		t.Fatalf("读文件参数摘要不正确：%q", got)
+	}
+	if got := p.result(map[string]any{"path": "MEMORY.md", "content": "abc"}); got != "已读取 MEMORY.md（3 字符）" {
+		t.Fatalf("读取结果摘要不正确：%q", got)
+	}
+	for _, name := range []string{"read_memory", "write_memory"} {
+		if _, ok := presenters[name]; ok {
+			t.Errorf("%s 不应再有 presenter", name)
+		}
+	}
+}
+
+func TestEditFilePresenter(t *testing.T) {
+	p := presenterFor("edit_file")
+	if got := presenterTitle(p, "edit_file"); got != "编辑文件" {
+		t.Fatalf("编辑文件步骤标题不正确：%q", got)
+	}
+	if got := p.args(map[string]any{"path": "MEMORY.md"}); got != "“MEMORY.md”" {
+		t.Fatalf("编辑文件参数摘要不正确：%q", got)
+	}
+	if got := p.result(map[string]any{"path": "MEMORY.md", "replacements": float64(2)}); got != "已编辑 MEMORY.md（2 处）" {
+		t.Fatalf("编辑文件结果摘要不正确：%q", got)
+	}
+	if got := p.result(map[string]any{"path": "a.md", "replacements": float64(1), "version": float64(3)}); got != "已编辑 a.md（1 处，v3）" {
+		t.Fatalf("带生成物的编辑结果摘要不正确：%q", got)
 	}
 }

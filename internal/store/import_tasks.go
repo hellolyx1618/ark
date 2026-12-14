@@ -73,16 +73,16 @@ func (t ImportTask) IsActive() bool {
 
 // ImportTaskItem 是导入任务里的一个文件。重试只更新同一行，不新增明细。
 type ImportTaskItem struct {
-	ID           int64     `json:"id"`
-	TaskID       string    `json:"taskId"`
-	Path         string    `json:"path"`
-	State        string    `json:"state"`
-	Stage        string    `json:"stage,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	RetryCount   int       `json:"retryCount"`
-	MemoryItemID int64     `json:"memoryItemId,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID         int64     `json:"id"`
+	TaskID     string    `json:"taskId"`
+	Path       string    `json:"path"`
+	State      string    `json:"state"`
+	Stage      string    `json:"stage,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	RetryCount int       `json:"retryCount"`
+	PhotoID    int64     `json:"photoId,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 const importTaskColumns = `id, title, source_kind, source_ref, paths_json, status,
@@ -189,7 +189,7 @@ func (s *Store) CreateImportTask(ctx context.Context, task ImportTask, items []I
 	}
 	for i := range items {
 		res, err := tx.ExecContext(ctx, `INSERT INTO import_task_items
-			(task_id, path, state, stage, error, retry_count, memory_item_id, created_at, updated_at)
+			(task_id, path, state, stage, error, retry_count, photo_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			task.ID, items[i].Path, ImportItemPending, "", "", 0, nil, now, now)
 		if err != nil {
@@ -239,7 +239,7 @@ func (s *Store) ListImportTasks(ctx context.Context, limit int) ([]ImportTask, e
 // ListImportTaskItems 返回任务的所有明细，按加入顺序排列。
 func (s *Store) ListImportTaskItems(ctx context.Context, taskID string) ([]ImportTaskItem, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, task_id, path, state, stage, error, retry_count,
-		memory_item_id, created_at, updated_at
+		photo_id, created_at, updated_at
 		FROM import_task_items WHERE task_id=? ORDER BY id`, taskID)
 	if err != nil {
 		return nil, err
@@ -249,14 +249,14 @@ func (s *Store) ListImportTaskItems(ctx context.Context, taskID string) ([]Impor
 	for rows.Next() {
 		var it ImportTaskItem
 		var stage, itemErr sql.NullString
-		var memoryID sql.NullInt64
+		var photoID sql.NullInt64
 		var created, updated sql.NullString
 		if err := rows.Scan(&it.ID, &it.TaskID, &it.Path, &it.State, &stage, &itemErr,
-			&it.RetryCount, &memoryID, &created, &updated); err != nil {
+			&it.RetryCount, &photoID, &created, &updated); err != nil {
 			return nil, err
 		}
 		it.Stage, it.Error = stage.String, itemErr.String
-		it.MemoryItemID = memoryID.Int64
+		it.PhotoID = photoID.Int64
 		it.CreatedAt, it.UpdatedAt = parseImportTime(created), parseImportTime(updated)
 		items = append(items, it)
 	}
@@ -266,7 +266,7 @@ func (s *Store) ListImportTaskItems(ctx context.Context, taskID string) ([]Impor
 // ListPendingImportTaskItems 返回任务里还没有处理完的文件，供 worker 顺序执行。
 func (s *Store) ListPendingImportTaskItems(ctx context.Context, taskID string) ([]ImportTaskItem, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, task_id, path, state, stage, error, retry_count,
-		memory_item_id, created_at, updated_at
+		photo_id, created_at, updated_at
 		FROM import_task_items WHERE task_id=? AND state IN (?, ?) ORDER BY id`,
 		taskID, ImportItemPending, ImportItemRunning)
 	if err != nil {
@@ -277,14 +277,14 @@ func (s *Store) ListPendingImportTaskItems(ctx context.Context, taskID string) (
 	for rows.Next() {
 		var it ImportTaskItem
 		var stage, itemErr sql.NullString
-		var memoryID sql.NullInt64
+		var photoID sql.NullInt64
 		var created, updated sql.NullString
 		if err := rows.Scan(&it.ID, &it.TaskID, &it.Path, &it.State, &stage, &itemErr,
-			&it.RetryCount, &memoryID, &created, &updated); err != nil {
+			&it.RetryCount, &photoID, &created, &updated); err != nil {
 			return nil, err
 		}
 		it.Stage, it.Error = stage.String, itemErr.String
-		it.MemoryItemID = memoryID.Int64
+		it.PhotoID = photoID.Int64
 		it.CreatedAt, it.UpdatedAt = parseImportTime(created), parseImportTime(updated)
 		items = append(items, it)
 	}
@@ -307,9 +307,9 @@ func (s *Store) SaveImportTask(ctx context.Context, task ImportTask) error {
 // SaveImportTaskItem 保存一个文件的处理结果。
 func (s *Store) SaveImportTaskItem(ctx context.Context, item ImportTaskItem) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE import_task_items SET state=?, stage=?, error=?,
-		retry_count=?, memory_item_id=?, updated_at=? WHERE id=?`,
+		retry_count=?, photo_id=?, updated_at=? WHERE id=?`,
 		item.State, nullable(item.Stage), nullable(item.Error), item.RetryCount,
-		nullableID(item.MemoryItemID), time.Now().UTC(), item.ID)
+		nullableID(item.PhotoID), time.Now().UTC(), item.ID)
 	return err
 }
 

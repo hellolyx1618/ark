@@ -27,6 +27,7 @@ import (
 	"ark/internal/app"
 	"ark/internal/idutil"
 	"ark/internal/llm"
+	"ark/internal/personal"
 	"ark/internal/sidecar"
 )
 
@@ -229,9 +230,10 @@ type Shell struct {
 	Streaming      *ui.Signal[bool]
 	md             markdown.Options
 
-	Svc           *app.Service  // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
-	Runner        *agent.Runner // 对话运行器；为 nil 时对话页走示例模拟
-	initialConvID string        // New 时的活动会话，供 root 触发一次历史恢复
+	Svc           *app.Service    // 真实服务；为 nil 表示界面没有接入服务，只能浏览示例数据
+	Runner        *agent.Runner   // 对话运行器；为 nil 时对话页走示例模拟
+	Personal      *personal.Store // 个人记忆文件；为 nil 时个性化页显示未接入
+	initialConvID string          // New 时的活动会话，供 root 触发一次历史恢复
 
 	// 设置页状态。密钥只写本机 SQLite，默认供应商为 DeepSeek。
 	LLMProvider       *ui.Signal[string]
@@ -239,7 +241,11 @@ type Shell struct {
 	LLMBaseURL        *ui.Signal[string]
 	LLMModel          *ui.Signal[string]
 	SettingsStatus    *ui.Signal[string]
-	SettingsTab       *ui.Signal[int] // 0 对话模型，1 本地模型
+	SettingsTab       *ui.Signal[int] // 0 对话模型，1 本地模型，2 个性化
+	PersonalIdentity  *ui.Signal[string]
+	PersonalSoul      *ui.Signal[string]
+	PersonalMemory    *ui.Signal[string]
+	PersonalStatus    *ui.Signal[string]
 	LocalModels       *ui.Signal[[]app.LocalModelView]
 	LocalServiceState *ui.Signal[sidecar.State]
 	LocalServiceError *ui.Signal[string]
@@ -256,7 +262,6 @@ type Shell struct {
 	MemoryYear      *ui.Signal[string]
 	MemoryPlace     *ui.Signal[string]
 	MemoryPerson    *ui.Signal[string]
-	MemoryType      *ui.Signal[string]
 	MemoryQuery     *ui.Signal[string]
 	ThumbVersion    *ui.Signal[int] // 照片缩略图加载完成后递增，触发时间轴重画
 	ArtifactVersion *ui.Signal[int] // 生成物缩略图加载完成后递增
@@ -353,7 +358,12 @@ var evidenceIcons = map[string]*ui.SVG{
 // New 创建外壳的状态，并装入示例会话。svc 是应用服务，可以为 nil。
 //
 // 信号应当在创建时就带着初值，不要在视图构建的过程中再写入：MyGo 会在运行时报告这种写法。
-func New(svc *app.Service) *Shell {
+func New(svc *app.Service) *Shell { return newShell(svc, nil) }
+
+// NewWithPersonal 创建外壳并注入个人记忆文件存储。
+func NewWithPersonal(svc *app.Service, ps *personal.Store) *Shell { return newShell(svc, ps) }
+
+func newShell(svc *app.Service, ps *personal.Store) *Shell {
 	// 记忆条数与任务列表在创建信号时就带上初值；之后再按 Service 事件更新。
 	ctx := context.Background()
 	var memories int64
@@ -410,6 +420,7 @@ func New(svc *app.Service) *Shell {
 		Streaming:         ui.NewSignal(false),
 		md:                markdown.Options{Theme: markdown.DefaultTheme(Theme(false))},
 		Svc:               svc,
+		Personal:          ps,
 		initialConvID:     convState.active,
 		LLMProvider:       ui.NewSignal(provider),
 		LLMAPIKey:         ui.NewSignal(apiKey),
@@ -417,6 +428,10 @@ func New(svc *app.Service) *Shell {
 		LLMModel:          ui.NewSignal(model),
 		SettingsStatus:    ui.NewSignal(""),
 		SettingsTab:       ui.NewSignal(0),
+		PersonalIdentity:  ui.NewSignal(""),
+		PersonalSoul:      ui.NewSignal(""),
+		PersonalMemory:    ui.NewSignal(""),
+		PersonalStatus:    ui.NewSignal(""),
 		LocalModels:       ui.NewSignalFunc(localModels, sameLocalModels),
 		LocalServiceState: ui.NewSignal(localState),
 		LocalServiceError: ui.NewSignal(localErrText),
@@ -431,7 +446,6 @@ func New(svc *app.Service) *Shell {
 		MemoryYear:        ui.NewSignal("全部"),
 		MemoryPlace:       ui.NewSignal("全部"),
 		MemoryPerson:      ui.NewSignal("全部"),
-		MemoryType:        ui.NewSignal("全部"),
 		MemoryQuery:       ui.NewSignal(""),
 		ThumbVersion:      ui.NewSignal(0),
 		ArtifactVersion:   ui.NewSignal(0),
@@ -444,7 +458,7 @@ func New(svc *app.Service) *Shell {
 		PeopleClustering:  ui.NewSignal(false),
 		PeopleError:       ui.NewSignal(""),
 		PeopleNotice:      ui.NewSignal(""),
-		Sidecar:           ui.NewSignal(false),
+		Sidecar:           ui.NewSignal(localState == sidecar.StateReady),
 		Memories:          ui.NewSignal(memories),
 		ImportTasks:       ui.NewSignalFunc(tasks, sameImportTasks),
 		ImportItems:       ui.NewSignalFunc([]app.ImportTaskItem(nil), sameImportItems),
@@ -564,8 +578,8 @@ func answerFor(q string) answer {
 }
 
 // View 是主窗口的视图。svc 与 runner 可以为 nil；为 nil 时保留示例数据与模拟回复。
-func View(svc *app.Service, runner *agent.Runner) {
-	sh := New(svc)
+func View(svc *app.Service, runner *agent.Runner, ps *personal.Store) {
+	sh := NewWithPersonal(svc, ps)
 	sh.Runner = runner
 	c := ui.Current()
 	c.SetThemes(Theme(false), Theme(true))
@@ -851,6 +865,13 @@ var (
 		s.FontSize(13),
 		s.FontWeight(s.Semibold),
 	)
+	personalSaveBtn = s.Of(
+		s.Height(26),
+		s.Padding(s.Pad(2, 10)),
+		s.Radius(6),
+		s.FontSize(12),
+		s.FontWeight(s.Medium),
+	)
 	localSecondaryBtn = s.Of(
 		s.Padding(s.Pad(5, 11)),
 		s.Radius(8),
@@ -1122,15 +1143,109 @@ func settingsPage(sh *Shell) {
 			})
 		})
 	}
+	assistantPanel := func() {
+		if sh.Personal != nil {
+			c := ui.Current()
+			go loadPersonalSettings(sh, c)
+		}
+		personalField := func(label, desc, key, name string, file personal.File, value *ui.Signal[string], height float64) {
+			ui.Column().Style(s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+						ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Medium))
+						if desc != "" {
+							ui.Text(desc).Style(localMutedText)
+						}
+					})
+					ui.Button("保存").Key("personal-save-" + key).Label("保存" + name).Style(personalSaveBtn).OnClick(func() {
+						c := ui.Current()
+						savePersonalFile(sh, c, file, value, name)
+					})
+				})
+				ui.TextArea(value).Key("personal-"+key).Label(key+"-input").Style(settingsInput, s.Height(height))
+			})
+		}
+		ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
+			ui.Column().Label("个性化").Style(localCard, s.Width(s.Fill), s.MaxWidth(760),
+				s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(20), s.Gap(14)).Children(func() {
+				ui.Text("个性化").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+				personalField("身份（≤200 字符）", "设定助手的身份、性格与表达风格，对所有回复生效。", "identity", "身份", personal.Identity, sh.PersonalIdentity, 48)
+				personalField("行为准则（≤2000 字符）", "设定回答原则、边界与风格，对所有回复生效。", "soul", "行为准则", personal.Soul, sh.PersonalSoul, 72)
+				personalField("长期记忆（≤4000 字符）", "跨会话保存的重要信息与结论，可随时查看和修改。", "memory", "长期记忆", personal.Memory, sh.PersonalMemory, 72)
+				ui.Show(func() bool { return sh.PersonalStatus.Get() != "" }, func() {
+					ui.Row().Style(s.Width(s.Fill),
+						s.Padding(s.Pad(12, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+						ui.Text(sh.PersonalStatus).Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					})
+				})
+			})
+		})
+	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 			ui.Text("设置").Style(s.FontSize(20), s.FontWeight(s.Medium))
 		})
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(1080), s.Padding(s.Pad(16, 20)), s.Gap(14)).Children(func() {
-			ui.Tabs(sh.SettingsTab, "对话模型", "本地模型")
-			ui.TabPanels(sh.SettingsTab, conversationPanel, localPanel)
+			ui.Tabs(sh.SettingsTab, "对话模型", "本地模型", "个性化")
+			ui.TabPanels(sh.SettingsTab, conversationPanel, localPanel, assistantPanel)
 		})
 	})
+}
+
+func loadPersonalSettings(sh *Shell, c *ui.Context) {
+	if sh.Personal == nil {
+		return
+	}
+	fields := []struct {
+		file personal.File
+		sig  *ui.Signal[string]
+	}{
+		{personal.Identity, sh.PersonalIdentity},
+		{personal.Soul, sh.PersonalSoul},
+		{personal.Memory, sh.PersonalMemory},
+	}
+	type loadedValue struct {
+		sig     *ui.Signal[string]
+		content string
+	}
+	values := make([]loadedValue, 0, len(fields))
+	var readErr error
+	for _, f := range fields {
+		content, err := sh.Personal.Read(f.file)
+		if err != nil {
+			readErr = err
+			break
+		}
+		values = append(values, loadedValue{sig: f.sig, content: content})
+	}
+	c.Post(func() {
+		if readErr != nil {
+			sh.PersonalStatus.Set("读取失败：" + readErr.Error())
+			return
+		}
+		for _, value := range values {
+			value.sig.Set(value.content)
+		}
+		sh.PersonalStatus.Set("")
+	})
+}
+
+func savePersonalFile(sh *Shell, c *ui.Context, file personal.File, value *ui.Signal[string], name string) {
+	if sh.Personal == nil {
+		sh.PersonalStatus.Set("个人记忆目录未接入，设置未保存")
+		return
+	}
+	content := value.Peek()
+	go func() {
+		saveErr := sh.Personal.Write(file, content)
+		c.Post(func() {
+			if saveErr != nil {
+				sh.PersonalStatus.Set("保存失败：" + saveErr.Error())
+				return
+			}
+			sh.PersonalStatus.Set(name + "已保存，下一轮对话生效")
+		})
+	}()
 }
 
 func localModelRow(sh *Shell, m app.LocalModelView) {
@@ -1510,6 +1625,7 @@ func startLocalModelRefresh(sh *Shell) {
 			sh.LocalModels.Set(models)
 			sh.LocalDownloadJobs.Set(jobs)
 			sh.LocalServiceState.Set(state)
+			sh.Sidecar.Set(state == sidecar.StateReady)
 			sh.LocalServiceError.Set(errText)
 			sh.LocalMemoryStats.Set(memory)
 		})
@@ -1580,6 +1696,7 @@ func runLocalAction(sh *Shell, success string, action func(context.Context) erro
 			sh.LocalModels.Set(models)
 			sh.LocalDownloadJobs.Set(jobs)
 			sh.LocalServiceState.Set(state)
+			sh.Sidecar.Set(state == sidecar.StateReady)
 			sh.LocalServiceError.Set(errText)
 			sh.LocalMemoryStats.Set(memory)
 		})
@@ -2004,7 +2121,7 @@ func stepIcon(step app.AgentStep) (*ui.SVG, string) {
 		return stepIcons["stop"], "步骤中断图标"
 	}
 	switch step.Name {
-	case "search_memory", "query_people":
+	case "search_photos", "query_people":
 		return stepIcons["search"], "检索图标"
 	case "write_file":
 		return stepIcons["write"], "写文件图标"

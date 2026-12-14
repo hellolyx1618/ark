@@ -294,12 +294,12 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 	var artifacts app.ArtifactSet
 	at := time.Unix(1000, 0)
 	sh.applyStep(m, app.StepEvent{
-		Kind: app.StepCall, InvocationID: "inv-1", CallID: "c1", Name: "search_memory",
-		Title: "语义检索", ArgsText: "“北京”", At: at,
+		Kind: app.StepCall, InvocationID: "inv-1", CallID: "c1", Name: "search_photos",
+		Title: "照片检索", ArgsText: "“北京”", At: at,
 	}, &evidence, &artifacts, "conv-1")
 	sh.applyStep(m, app.StepEvent{
-		Kind: app.StepResponse, InvocationID: "inv-1", CallID: "c1", Name: "search_memory",
-		Title: "语义检索", ResultText: "找到 1 条", Evidence: []app.AgentEvidence{{ID: 7, Caption: "海边"}},
+		Kind: app.StepResponse, InvocationID: "inv-1", CallID: "c1", Name: "search_photos",
+		Title: "照片检索", ResultText: "找到 1 张照片", Evidence: []app.AgentEvidence{{ID: 7, Caption: "海边"}},
 		At: at.Add(time.Second),
 	}, &evidence, &artifacts, "conv-1")
 	sh.applyStep(m, app.StepEvent{
@@ -341,11 +341,11 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("“北京”") || !tt.HasText("找到 1 条") {
+	if !tt.HasText("“北京”") || !tt.HasText("找到 1 张照片") {
 		t.Error("展开后没有显示步骤摘要")
 	}
 	if _, ok := tt.Find("检索图标"); !ok {
-		t.Error("语义检索步骤没有显示检索图标")
+		t.Error("照片检索步骤没有显示检索图标")
 	}
 	params, okParams := tt.Find("步骤参数")
 	duration, okDuration := tt.Find("步骤耗时")
@@ -372,7 +372,7 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 		t.Fatal("步骤内容应支持全选与复制")
 	}
 	copied := tt.Clipboard()
-	for _, want := range []string{"语义检索", "“北京”", "找到 1 条"} {
+	for _, want := range []string{"照片检索", "“北京”", "找到 1 张照片"} {
 		if !strings.Contains(copied, want) {
 			t.Errorf("复制的步骤内容缺少 %q：%q", want, copied)
 		}

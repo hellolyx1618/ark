@@ -119,7 +119,7 @@ const (
 type Service struct {
 	store     *store.Store
 	client    *sidecar.Client
-	importing atomic.Bool // 兼容旧的 ImportPaths 调用
+	importing atomic.Bool // 标记批量导入是否正在进行
 	tasks     *importTaskManager
 
 	manager LocalServiceManager // 本地模型服务守护器；测试可注入替身
@@ -299,12 +299,57 @@ type UserFileResult struct {
 	SHA256 string `json:"sha256"`
 }
 
+// UserFileData 是读取工具返回给 agent 的文本内容。
+type UserFileData struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Size    int64  `json:"size"`
+}
+
+// ReadUserFile 读取当前会话目录内的文本文件。
+func (s *Service) ReadUserFile(ctx context.Context, sessionID, rawSource string) (UserFileData, error) {
+	dir, err := s.store.WorkspaceDir(sessionID)
+	if err != nil {
+		return UserFileData{}, err
+	}
+	source, err := resolveUserPath(dir, rawSource)
+	if err != nil {
+		return UserFileData{}, err
+	}
+	return readUserFileFromPath(source, rawSource)
+}
+
+// ReadUserFileAnywhere 按用户明确给出的路径读取文本文件。
+// 相对路径按进程工作目录解析；以 ~ 开头的路径按当前用户主目录展开。
+func (s *Service) ReadUserFileAnywhere(_ context.Context, rawSource string) (UserFileData, error) {
+	source, err := resolveAnyUserPath(rawSource)
+	if err != nil {
+		return UserFileData{}, err
+	}
+	return readUserFileFromPath(source, rawSource)
+}
+
+func readUserFileFromPath(source, rawSource string) (UserFileData, error) {
+	info, err := os.Lstat(source)
+	if err != nil {
+		return UserFileData{}, fmt.Errorf("ark/app: 读取文件失败：%w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return UserFileData{}, fmt.Errorf("ark/app: 只能读取普通文件：%s", rawSource)
+	}
+	if info.Size() > int64(store.MaxArtifactSize) {
+		return UserFileData{}, fmt.Errorf("ark/app: 文件超过 %d 字节上限", store.MaxArtifactSize)
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return UserFileData{}, fmt.Errorf("ark/app: 读取文件失败：%w", err)
+	}
+	return UserFileData{Path: source, Content: string(data), Size: int64(len(data))}, nil
+}
+
 // WriteUserFile 是当前会话目录内唯一的用户文件写入门面。
 // rawTarget 可以是相对路径，也可以是落在当前会话目录内的绝对路径。
 func (s *Service) WriteUserFile(ctx context.Context, sessionID, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
-	if src == nil {
-		return UserFileResult{}, errors.New("ark/app: 写入内容不能为空")
-	}
 	dir, err := s.store.WorkspaceDir(sessionID)
 	if err != nil {
 		return UserFileResult{}, err
@@ -313,9 +358,105 @@ func (s *Service) WriteUserFile(ctx context.Context, sessionID, rawTarget string
 	if err != nil {
 		return UserFileResult{}, err
 	}
+	return writeUserFileToTarget(target, rawTarget, src, overwrite)
+}
+
+// WriteUserFileInHome 按用户明确给出的绝对路径或 ~/ 路径写文件，
+// 目标必须落在当前用户主目录内；相对路径按进程工作目录解析，同样受主目录约束。
+func (s *Service) WriteUserFileInHome(_ context.Context, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
+	target, err := resolveAnyUserPath(rawTarget)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	if err := ensureWriteInHome(target); err != nil {
+		return UserFileResult{}, err
+	}
+	return writeUserFileToTarget(target, rawTarget, src, overwrite)
+}
+
+// EnsureUserPathInHome 校验用户给出的绝对路径或 ~/ 路径位于当前用户主目录内，
+// 与 WriteUserFileInHome 同一套解析与边界规则（含符号链接展开）。
+// 供先读后写的操作在读之前就拒绝越界路径，避免读到主目录外内容后写入才失败。
+func EnsureUserPathInHome(raw string) error {
+	target, err := resolveAnyUserPath(raw)
+	if err != nil {
+		return err
+	}
+	return ensureWriteInHome(target)
+}
+
+// ensureWriteInHome 校验写目标位于当前用户主目录内，拒绝主目录之外的路径。
+// resolveAnyUserPath 已把父目录解析为真实路径（展开符号链接），这里对主目录
+// 做同样的展开后再比较，防止 ~/link -> /etc 这类符号链接逃逸出主目录。
+func ensureWriteInHome(target string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("ark/app: 获取用户主目录失败：%w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	home = filepath.Clean(home)
+	dir := filepath.Dir(target)
+	if dir == home || strings.HasPrefix(dir, home+string(filepath.Separator)) {
+		return nil
+	}
+	return fmt.Errorf("ark/app: 只能写入用户主目录内的文件：%s", target)
+}
+
+func resolveAnyUserPath(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.ContainsAny(raw, "\x00") {
+		return "", errors.New("ark/app: 文件路径不能为空或包含 NUL")
+	}
+	expanded, err := expandUserHome(raw)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Clean(expanded)
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	parent, err := resolveExistingDir(filepath.Dir(abs))
+	if err != nil {
+		return "", err
+	}
+	target = filepath.Join(parent, filepath.Base(abs))
+	if info, err := os.Lstat(target); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("ark/app: 目标是符号链接：%s", raw)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return target, nil
+}
+
+func expandUserHome(raw string) (string, error) {
+	if raw != "~" && !strings.HasPrefix(raw, "~/") {
+		return raw, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("ark/app: 展开 ~ 失败：%w", err)
+	}
+	if raw == "~" {
+		return home, nil
+	}
+	return filepath.Join(home, strings.TrimPrefix(raw, "~/")), nil
+}
+
+func writeUserFileToTarget(target, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
+	if src == nil {
+		return UserFileResult{}, errors.New("ark/app: 写入内容不能为空")
+	}
 	if info, err := os.Lstat(target); err == nil {
 		if info.IsDir() {
 			return UserFileResult{}, fmt.Errorf("ark/app: 目标路径是目录：%s", rawTarget)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return UserFileResult{}, fmt.Errorf("ark/app: 目标是符号链接：%s", rawTarget)
 		}
 		if !overwrite {
 			return UserFileResult{}, fmt.Errorf("ark/app: 文件已存在，未覆盖：%s", rawTarget)
@@ -513,15 +654,15 @@ func (s *Service) Status() Status {
 	}
 }
 
-// MemoryCount 返回记忆库里的条目数；读取失败时按 0 处理。
+// MemoryCount 返回记忆库里的照片数；读取失败时按 0 处理。
 func (s *Service) MemoryCount() int64 {
-	n, _ := s.store.Count(context.Background())
+	n, _ := s.store.CountPhotos(context.Background())
 	return n
 }
 
 // ListMemories 返回全部记忆，供记忆页的时间轴等浏览视图使用。
-func (s *Service) ListMemories(ctx context.Context) ([]store.Item, error) {
-	return s.store.ListItems(ctx)
+func (s *Service) ListMemories(ctx context.Context) ([]store.Photo, error) {
+	return s.store.ListPhotos(ctx)
 }
 
 // ListPeople 返回人物页可见的人物。
@@ -549,9 +690,9 @@ func (s *Service) MergePeople(ctx context.Context, fromIDs []int64, toID int64) 
 	return s.store.MergePeople(ctx, fromIDs, toID)
 }
 
-// SetItemPeople 替换一条记忆关联的人物。
-func (s *Service) SetItemPeople(ctx context.Context, itemID int64, names []string) error {
-	return s.store.SetItemPeople(ctx, itemID, names)
+// SetPhotoPeople 替换一条记忆关联的人物。
+func (s *Service) SetPhotoPeople(ctx context.Context, itemID int64, names []string) error {
+	return s.store.SetPhotoPeople(ctx, itemID, names)
 }
 
 // ReclusterFaces 对全库人脸向量重新聚类，并回填人物与记忆关联。
@@ -596,17 +737,17 @@ func (s *Service) ReclusterFaces(ctx context.Context) (store.ReclusterResult, er
 	return result, nil
 }
 
-// MemoriesForPerson 返回某位人物关联的全部记忆。
-func (s *Service) MemoriesForPerson(ctx context.Context, name string) ([]store.Item, error) {
-	return s.store.QueryPeople(ctx, name)
+// MemoriesForPerson 返回某位人物关联的全部照片。
+func (s *Service) MemoriesForPerson(ctx context.Context, name string) ([]store.Photo, error) {
+	return s.store.QueryPhotosByPerson(ctx, name)
 }
 
-// Search 用问句检索记忆：按查询优先级向量化，再做 sqlite-vec KNN。
-// 与 agent.SearchMemory 走的是同一条路径（查询带任务说明，文档不带），
+// Search 用问句检索照片库：按查询优先级向量化，再做 sqlite-vec KNN。
+// 与 agent.SearchPhotos 走的是同一条路径（查询带任务说明，文档不带），
 // 这里不复用 agent 包是因为 agent 依赖 app，反向引用会形成循环。
 //
 // 本地服务没有运行时返回包装了 ErrSidecarUnavailable 的错误。
-func (s *Service) Search(ctx context.Context, query string, limit int) ([]store.Item, error) {
+func (s *Service) Search(ctx context.Context, query string, limit int) ([]store.Photo, error) {
 	if _, err := s.client.Health(ctx); err != nil {
 		return nil, fmt.Errorf("%w：%v", ErrSidecarUnavailable, err)
 	}
@@ -656,7 +797,7 @@ func (s *Service) ImportPaths(ctx context.Context, paths []string, onProgress fu
 			return ctx.Err()
 		}
 		progress := ImportProgressPayload{Path: path, State: ImportFailed}
-		seen, err := s.store.HasOriginPath(ctx, path)
+		seen, err := s.store.HasPhotoOriginPath(ctx, path)
 		switch {
 		case err != nil:
 			progress.Error = err.Error()
@@ -664,7 +805,7 @@ func (s *Service) ImportPaths(ctx context.Context, paths []string, onProgress fu
 			// 已经导入过的文件不再处理，避免同一条记忆出现两次。
 			progress.State = ImportSkipped
 		default:
-			var item store.Item
+			var item store.Photo
 			item, err = pipeline.ProcessPhoto(ctx, s.store, s.client, pipeline.Photo{Path: path})
 			switch {
 			case err == nil:

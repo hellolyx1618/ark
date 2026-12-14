@@ -44,7 +44,7 @@ func TestProcessPhotoStoresOneMemory(t *testing.T) {
 	switch {
 	case item.ID != added.ID:
 		t.Errorf("条目 ID = %d，期望 %d", item.ID, added.ID)
-	case item.SourceType != "photo" || item.OriginPath != "/photos/a.jpg":
+	case item.OriginPath != "/photos/a.jpg":
 		t.Errorf("来源不符：%+v", item)
 	case item.Caption != "青岛栈桥上和妈妈的合影" || item.OCRText != "栈桥":
 		t.Errorf("描述或照片内文字不符：%+v", item)
@@ -73,7 +73,7 @@ func TestProcessPhotoStoresFaceEmbeddings(t *testing.T) {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
 	faces, err := st.ListFaceEmbeddings(ctx)
-	if err != nil || len(faces) != 1 || faces[0].ItemID != added.ID {
+	if err != nil || len(faces) != 1 || faces[0].PhotoID != added.ID {
 		t.Fatalf("应保存 1 张人脸并关联新记忆：%+v, %v", faces, err)
 	}
 	if len(faces[0].Embedding) != sidecar.FaceEmbeddingDim || faces[0].Embedding[1] != 1 {

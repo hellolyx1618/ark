@@ -35,8 +35,7 @@ func TestMemoryTimelineGroupsByDay(t *testing.T) {
 	ctx := context.Background()
 	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
 	for i := 0; i < 10; i++ {
-		item := store.Item{
-			SourceType: "photo",
+		item := store.Photo{
 			OriginPath: fmt.Sprintf("/photos/beach-%02d.jpg", i),
 			Caption:    fmt.Sprintf("海边日落，两人并肩坐在礁石上，第 %d 张", i),
 			TsStart:    &moment,
@@ -45,7 +44,7 @@ func TestMemoryTimelineGroupsByDay(t *testing.T) {
 			item.PlaceName = "青岛"
 			item.People = []string{"妈妈"}
 		}
-		if _, err := st.AddItem(ctx, item, sidecartest.Vector(3)); err != nil {
+		if _, err := st.AddPhoto(ctx, item, sidecartest.Vector(3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -101,8 +100,8 @@ func TestMemoryTimelineLoadsRealThumbnail(t *testing.T) {
 	}
 	defer st.Close()
 	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
-	if _, err := st.AddItem(context.Background(), store.Item{
-		SourceType: "photo", OriginPath: photoPath, Caption: "真实照片", TsStart: &moment,
+	if _, err := st.AddPhoto(context.Background(), store.Photo{
+		OriginPath: photoPath, Caption: "真实照片", TsStart: &moment,
 	}, sidecartest.Vector(3)); err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +128,8 @@ func TestMemoryTimelineLoadsHEICThumbnail(t *testing.T) {
 	}
 	defer st.Close()
 	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
-	if _, err := st.AddItem(context.Background(), store.Item{
-		SourceType: "photo", OriginPath: photoPath, Caption: "HEIC 照片", TsStart: &moment,
+	if _, err := st.AddPhoto(context.Background(), store.Photo{
+		OriginPath: photoPath, Caption: "HEIC 照片", TsStart: &moment,
 	}, sidecartest.Vector(3)); err != nil {
 		t.Fatal(err)
 	}

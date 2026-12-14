@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/personal"
 	"ark/internal/store"
 )
 
@@ -141,7 +142,7 @@ func peoplePage(sh *Shell) {
 
 func personCard(sh *Shell, p personItem) {
 	ui.Column().Style(dayCardStyle, s.Width(320), s.Gap(8)).Children(func() {
-		ui.Image(memoryThumb(sh, memoryItem{ID: p.RepresentativeItemID, OriginPath: p.RepresentativePath})).
+		ui.Image(memoryThumb(sh, memoryItem{ID: p.RepresentativePhotoID, OriginPath: p.RepresentativePath})).
 			Fit(ui.Cover).Key("person-thumb-"+strconv.FormatInt(p.ID, 10)).
 			Style(s.Width(s.Fill), s.Height(120), s.Radius(8))
 		ui.Show(func() bool { return sh.PeopleEditing.Get() == p.ID }, func() {
@@ -163,6 +164,8 @@ func personCard(sh *Shell, p personItem) {
 				sh.PeopleEditing.Set(p.ID)
 				sh.PeopleDraft.Set(p.Name)
 			})
+			ui.Button("设为我").Key("person-owner-" + strconv.FormatInt(p.ID, 10)).
+				Label("设为我：" + p.Name).OnClick(func() { sh.setOwnerPerson(p.ID, p.Name) })
 			ui.Button("忽略").Key("person-ignore-" + strconv.FormatInt(p.ID, 10)).OnClick(func() { sh.ignorePerson(p.ID) })
 			ui.Show(sh.PeopleMerging, func() {
 				ui.Button(func() string {
@@ -174,6 +177,27 @@ func personCard(sh *Shell, p personItem) {
 			})
 		})
 	})
+}
+
+func (sh *Shell) setOwnerPerson(id int64, name string) {
+	if sh.Personal == nil {
+		sh.PeopleNotice.Set("个人记忆目录未接入，无法设置本人")
+		return
+	}
+	c := ui.Current()
+	go func() {
+		content, err := sh.Personal.Read(personal.User)
+		if err == nil {
+			err = sh.Personal.Write(personal.User, personal.SetOwner(content, id, name))
+		}
+		c.Post(func() {
+			if err != nil {
+				sh.PeopleNotice.Set("设置本人失败：" + err.Error())
+				return
+			}
+			sh.PeopleNotice.Set("已将“" + name + "”设为本人")
+		})
+	}()
 }
 
 func containsID(ids []int64, want int64) bool {
@@ -190,7 +214,6 @@ func (sh *Shell) openPerson(name string) {
 	sh.MemoryPerson.Set(name)
 	sh.MemoryYear.Set("全部")
 	sh.MemoryPlace.Set("全部")
-	sh.MemoryType.Set("全部")
 	sh.MemoryQuery.Set("")
 	sh.Page.Set("memories")
 	sh.refreshMemories()

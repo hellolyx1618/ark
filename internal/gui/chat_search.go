@@ -16,7 +16,7 @@ import (
 	"ark/internal/store"
 )
 
-// searchLimit 是一次问句检索最多返回的记忆条数，与 agent 的 search_memory 工具一致。
+// searchLimit 是一次问句检索最多返回的照片数，与 agent 的 search_photos 工具一致。
 const searchLimit = 10
 
 // realAnswer 用 Agent Runner.Stream 生成回复；没有注入 Runner 时退回原始的语义检索展示。
@@ -41,9 +41,9 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 				var evidence app.EvidenceSet
 				found := evidence.Append(evidenceFromItems(items))
 				step := app.AgentStep{
-					ID: "local-search", Name: "search_memory", Title: "语义检索",
+					ID: "local-search", Name: "search_photos", Title: "照片检索",
 					ArgsText: "“" + query + "”", Status: "ok",
-					ResultText: "返回 " + itoa(len(found)) + " 条记忆",
+					ResultText: "返回 " + itoa(len(found)) + " 张照片",
 				}
 				if err != nil {
 					step.Status = "error"
@@ -257,20 +257,20 @@ func scrollFeed(feed *ui.Element) {
 }
 
 // formatSearchAnswer 把检索结果写成可以直接显示的文本。
-// 这一步只展示原始记忆：云端对话模型还没有接入，不会生成新的回答。
-func formatSearchAnswer(items []store.Item, err error) string {
+// 这一步只展示照片库里的原始记录：云端对话模型还没有接入，不会生成新的回答。
+func formatSearchAnswer(items []store.Photo, err error) string {
 	if err != nil {
 		if errors.Is(err, app.ErrSidecarUnavailable) {
-			return "本地模型服务没有运行，暂时不能检索记忆。请先在终端启动它。"
+			return "本地模型服务没有运行，暂时不能检索照片。请先在终端启动它。"
 		}
 		return "检索失败：" + strings.TrimSpace(strings.ReplaceAll(err.Error(), "ark: ", ""))
 	}
 	if len(items) == 0 {
-		return "没有找到足够相关的记忆。可以换一种更具体的说法，或先在“导入”页添加照片。"
+		return "没有找到足够相关的照片。可以换一种更具体的说法，或先在“导入”页添加照片。"
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "我在记忆里找到 %s 条相关记录：\n\n", strconv.Itoa(len(items)))
+	fmt.Fprintf(&b, "我在照片库里找到 %s 张相关照片：\n\n", strconv.Itoa(len(items)))
 	for i, item := range items {
 		fmt.Fprintf(&b, "%d. **%s**\n", i+1, item.Caption)
 		if item.OriginPath != "" {
@@ -286,11 +286,11 @@ func formatSearchAnswer(items []store.Item, err error) string {
 			fmt.Fprintf(&b, "   - 照片里的文字：%s\n", item.OCRText)
 		}
 	}
-	b.WriteString("\n对话模型还没有接入，以上是按语义检索到的原始记忆。")
+	b.WriteString("\n对话模型还没有接入，以上是按语义检索到的原始照片记录。")
 	return b.String()
 }
 
-func evidenceFromItems(items []store.Item) []app.AgentEvidence {
+func evidenceFromItems(items []store.Photo) []app.AgentEvidence {
 	out := make([]app.AgentEvidence, 0, len(items))
 	for _, item := range items {
 		out = append(out, app.AgentEvidence{ID: item.ID, Caption: item.Caption, Path: item.OriginPath})

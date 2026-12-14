@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"ark/internal/testutil"
@@ -81,41 +80,6 @@ func TestImportTaskCRUD(t *testing.T) {
 	}
 	if len(tasks) != 0 {
 		t.Fatalf("隐藏后的任务不应出现在列表里：%+v", tasks)
-	}
-}
-
-func TestOpenMigratesImportSourceColumns(t *testing.T) {
-	path := testutil.DBPath(t)
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 模拟旧库：已有 memory_items，但没有任务来源字段。
-	if _, err := db.Exec(`CREATE TABLE memory_items (
-		id INTEGER PRIMARY KEY, source_type TEXT NOT NULL, origin_path TEXT,
-		ts_start TIMESTAMP, ts_end TIMESTAMP, latitude REAL, longitude REAL,
-		place_name TEXT, caption TEXT, transcript TEXT, text_content TEXT,
-		ocr_text TEXT, tags TEXT, caption_model TEXT,
-		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	for _, col := range []string{"import_task_id", "import_item_id"} {
-		var count int
-		if err := st.db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('memory_items') WHERE name=?", col).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		if count != 1 {
-			t.Errorf("旧库应补上列 %s，实际数量 %d", col, count)
-		}
 	}
 }
 

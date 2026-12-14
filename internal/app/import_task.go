@@ -613,7 +613,7 @@ func (m *importTaskManager) run(taskID string) {
 }
 
 func (m *importTaskManager) processImportItem(ctx context.Context, taskID string, item ImportTaskItem) ImportTaskItem {
-	seen, err := m.store.HasOriginPath(ctx, item.Path)
+	seen, err := m.store.HasPhotoOriginPath(ctx, item.Path)
 	switch {
 	case err != nil:
 		item.State, item.Error = store.ImportItemFailed, err.Error()
@@ -623,12 +623,12 @@ func (m *importTaskManager) processImportItem(ctx context.Context, taskID string
 		item.State, item.Stage = store.ImportItemCanceled, ""
 	default:
 		result, err := pipeline.ProcessPhoto(ctx, m.store, m.client, pipeline.Photo{
-			Path: item.Path, TaskID: taskID, ItemID: item.ID,
+			Path: item.Path, TaskID: taskID, ImportItemID: item.ID,
 		})
 		switch {
 		case err == nil:
 			item.State, item.Stage = store.ImportItemSucceeded, "store"
-			item.MemoryItemID, item.Error = result.ID, ""
+			item.PhotoID, item.Error = result.ID, ""
 		case errors.Is(err, sidecar.ErrUnavailable):
 			item.State, item.Error = store.ImportItemFailed, err.Error()
 			task, taskErr := m.store.GetImportTask(ctx, taskID)

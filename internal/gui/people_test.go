@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ark/internal/app"
+	"ark/internal/personal"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 )
@@ -27,11 +28,11 @@ func seedPeopleStore(t *testing.T) (*store.Store, int64) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for _, item := range []store.Item{
-		{SourceType: "photo", OriginPath: "/photos/a.jpg", Caption: "和妈妈的合影", People: []string{"妈妈"}},
-		{SourceType: "photo", OriginPath: "/photos/b.jpg", Caption: "和爸爸的合影", People: []string{"爸爸"}},
+	for _, item := range []store.Photo{
+		{OriginPath: "/photos/a.jpg", Caption: "和妈妈的合影", People: []string{"妈妈"}},
+		{OriginPath: "/photos/b.jpg", Caption: "和爸爸的合影", People: []string{"爸爸"}},
 	} {
-		if _, err := st.AddItem(ctx, item, sidecartest.Vector(3)); err != nil {
+		if _, err := st.AddPhoto(ctx, item, sidecartest.Vector(3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -58,7 +59,7 @@ func seedFaceStore(t *testing.T) *store.Store {
 	memoryVector := sidecartest.Vector(3)
 	for _, path := range []string{"/photos/a.jpg", "/photos/b.jpg"} {
 		face := store.Face{Embedding: sidecartest.FaceVector(1), Box: [4]int{1, 2, 3, 4}, ModelVersion: store.FaceEmbeddingModelVersion}
-		if _, err := st.AddItemWithFaces(ctx, store.Item{SourceType: "photo", OriginPath: path},
+		if _, err := st.AddPhotoWithFaces(ctx, store.Photo{OriginPath: path},
 			memoryVector, []store.Face{face}); err != nil {
 			t.Fatal(err)
 		}
@@ -173,6 +174,28 @@ func TestPeoplePageShowsConflictNotice(t *testing.T) {
 	}
 	if !tt.HasText(notice) {
 		t.Fatalf("冲突提示应显示在人物页：%q", notice)
+	}
+	checkClean(t, tt)
+}
+
+func TestPeoplePageSetsOwner(t *testing.T) {
+	st, momID := seedPeopleStore(t)
+	defer st.Close()
+	ps := personal.New(t.TempDir())
+	sh := NewWithPersonal(app.NewService(st, (&sidecartest.Fake{}).Start(t)), ps)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openPeoplePage(t, sh, tt)
+
+	if err := tt.Click("设为我：妈妈"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		id, ok := ps.OwnerPersonID()
+		return ok && id == momID && strings.Contains(sh.PeopleNotice.Peek(), "设为本人")
+	})
+	if !strings.Contains(sh.PeopleNotice.Peek(), "设为本人") {
+		t.Fatalf("设置本人后的提示不正确：%q", sh.PeopleNotice.Peek())
 	}
 	checkClean(t, tt)
 }
