@@ -543,3 +543,50 @@ func TestConversationRowClickOutsideTitle(t *testing.T) {
 	}
 	checkClean(t, tt)
 }
+
+// TestApplyTurnSegmentsMergesAdjacentToolPanels 锁住历史恢复的切段规则：
+// 工具段之间没有正文隔开就并成同一段，与实时流 appendSegmentStep 一致。
+// 同一轮的步骤不该被拆成多个「执行过程」面板。
+func TestApplyTurnSegmentsMergesAdjacentToolPanels(t *testing.T) {
+	m := Msg{
+		Segments: ui.NewSignalFunc([]MsgSegment(nil), sameSegments),
+		Body:     newMsgBody(),
+	}
+	turn := app.TurnSteps{
+		InvocationID:   "inv-1",
+		AnchorEventIDs: []string{"e1", "e2", "e3"},
+		Texts: []app.TurnText{
+			{EventID: "e1", Text: "我先查一下相册"},
+			{EventID: "e3", Text: "查到了"},
+		},
+		Steps: []app.AgentStep{
+			{ID: "e1#0", EventID: "e1", Name: "search_photos", Status: "ok"},
+			{ID: "e2#0", EventID: "e2", Name: "search_photos", Status: "error"},
+			{ID: "e3#0", EventID: "e3", Name: "write_file", Status: "ok"},
+		},
+	}
+
+	applyTurnSegments(m, turn)
+	segs := m.Segments.Peek()
+	if len(segs) != 4 {
+		t.Fatalf("期望 4 段（正文 → 工具 → 正文 → 工具），得到 %d：%+v", len(segs), segs)
+	}
+	if segs[0].Kind != SegmentText || segs[1].Kind != SegmentSteps ||
+		segs[2].Kind != SegmentText || segs[3].Kind != SegmentSteps {
+		t.Fatalf("分段顺序不正确：%+v", segs)
+	}
+	if got := m.Body.text(segs[0].Index); got != "我先查一下相册" {
+		t.Fatalf("第一段应是预叙文本，实际 %q", got)
+	}
+	if got := m.Body.text(segs[2].Index); got != "查到了" {
+		t.Fatalf("第三段应是最终回答，实际 %q", got)
+	}
+	// e1 与 e2 的步骤之间没有正文，应并成同一段。
+	merged := m.Body.steps(turn.Steps, segs[1].Index)
+	if len(merged) != 2 {
+		t.Fatalf("相邻工具段应合并，实际 %d 个步骤", len(merged))
+	}
+	if got := m.Body.steps(turn.Steps, segs[3].Index); len(got) != 1 {
+		t.Fatalf("正文之后的工具段应独立，实际 %d 个步骤", len(got))
+	}
+}

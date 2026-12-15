@@ -168,6 +168,8 @@ func (sh *Shell) loadConversationSteps(convID string) {
 // applyTurnSegments 按事件顺序把这一轮重建成分段：正文段与工具卡片段交错。
 // 事件顺序来自 app.TurnSteps 的锚点事件列表，正文与步骤都带事件 ID，靠它对齐，
 // 于是预叙文本在工具卡片之前、最终回答在工具卡片之后，与实时流一致。
+// 工具段之间没有正文隔开就并成同一段（appendStepSegment 的规则），
+// 与实时流 appendSegmentStep 一致：同一轮的步骤不会被拆成多个「执行过程」面板。
 func applyTurnSegments(m Msg, turn app.TurnSteps) {
 	if m.Segments == nil || m.Body == nil {
 		return
@@ -194,8 +196,7 @@ func applyTurnSegments(m Msg, turn app.TurnSteps) {
 			doneText[eventID] = true
 		}
 		if ids := steps[eventID]; len(ids) > 0 {
-			index := m.Body.addSteps(ids...)
-			segs = append(segs, MsgSegment{Index: index, Kind: SegmentSteps})
+			segs = appendStepSegment(m, segs, ids...)
 			doneStep[eventID] = true
 		}
 	}
@@ -208,15 +209,37 @@ func applyTurnSegments(m Msg, turn app.TurnSteps) {
 		segs = append(segs, MsgSegment{Index: index, Kind: SegmentText})
 		doneText[text.EventID] = true
 	}
+	// 步骤按事件聚合后一次挂上：同一事件可能有多个步骤（并行调用），
+	// 逐个处理会漏掉后面的。
+	leftover := map[string][]string{}
+	var order []string
 	for _, step := range turn.Steps {
 		if step.EventID == "" || doneStep[step.EventID] {
 			continue
 		}
-		index := m.Body.addSteps(step.ID)
-		segs = append(segs, MsgSegment{Index: index, Kind: SegmentSteps})
-		doneStep[step.EventID] = true
+		if _, ok := leftover[step.EventID]; !ok {
+			order = append(order, step.EventID)
+		}
+		leftover[step.EventID] = append(leftover[step.EventID], step.ID)
+	}
+	for _, eventID := range order {
+		segs = appendStepSegment(m, segs, leftover[eventID]...)
+		doneStep[eventID] = true
 	}
 	m.Segments.Set(segs)
+}
+
+// appendStepSegment 把步骤挂到工具片段。上一段就是工具片段时并进去，
+// 与实时流 appendSegmentStep 的规则一致：工具段之间没有正文隔开就并成一段。
+func appendStepSegment(m Msg, segs []MsgSegment, stepIDs ...string) []MsgSegment {
+	if n := len(segs); n > 0 && segs[n-1].Kind == SegmentSteps {
+		for _, id := range stepIDs {
+			m.Body.addStepID(segs[n-1].Index, id)
+		}
+		return segs
+	}
+	index := m.Body.addSteps(stepIDs...)
+	return append(segs, MsgSegment{Index: index, Kind: SegmentSteps})
 }
 
 // displayNameFromQuery 生成不超过 20 字的兜底标题：超过 20 字取前 17 字加省略号。
