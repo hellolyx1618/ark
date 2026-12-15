@@ -34,10 +34,6 @@ const (
 	// PayloadKindDelta 表示回答正文的一段增量文本，内容在 Delta 字段。
 	PayloadKindDelta = "delta"
 
-	// PayloadKindEvidence 表示一条检索命中证据，内容在 Evidence 字段。
-	// 目前检索命中主要随 PayloadKindStep 回填，这里保留独立的分发入口。
-	PayloadKindEvidence = "evidence"
-
 	// PayloadKindStep 表示一次归一化的步骤事件，内容在 Step 字段；
 	// 执行过程、证据与生成物都从这里更新。
 	PayloadKindStep = "step"
@@ -59,15 +55,14 @@ type TokenUsage struct {
 
 // AgentTokenPayload 是一次对话流式输出中的一个事件。
 type AgentTokenPayload struct {
-	ConvID   string          `json:"convId"`             // 本轮使用的会话 ID
-	Kind     string          `json:"kind,omitempty"`     // PayloadKind* 之一：载荷类型
-	Delta    string          `json:"delta"`              // 本增量文本
-	Done     bool            `json:"done"`               // 本轮回复是否结束
-	Error    string          `json:"error,omitempty"`    // 出错时的可读信息
-	Evidence []AgentEvidence `json:"evidence,omitempty"` // 检索命中；与文本增量分开推送
-	Step     *StepEvent      `json:"step,omitempty"`     // 归一化步骤事件
-	MsgID    string          `json:"msgId,omitempty"`    // Done 载荷携带保存后的消息 ID
-	Usage    *TokenUsage     `json:"usage,omitempty"`    // Done / Error 载荷携带的本轮模型用量
+	ConvID string      `json:"convId"`          // 本轮使用的会话 ID
+	Kind   string      `json:"kind,omitempty"`  // PayloadKind* 之一：载荷类型
+	Delta  string      `json:"delta"`           // 本增量文本
+	Done   bool        `json:"done"`            // 本轮回复是否结束
+	Error  string      `json:"error,omitempty"` // 出错时的可读信息
+	Step   *StepEvent  `json:"step,omitempty"`  // 归一化步骤事件
+	MsgID  string      `json:"msgId,omitempty"` // Done 载荷携带保存后的消息 ID
+	Usage  *TokenUsage `json:"usage,omitempty"` // Done / Error 载荷携带的本轮模型用量
 }
 
 // PipelineProgressPayload 描述建库队列的整体进度。

@@ -86,26 +86,24 @@ var (
 // Msg 是对话中的一条消息。AI 的回复由 Text 逐步追加而成。
 // AI 消息的过程、依据和生成物分别放在独立信号里，共用 app 层的归一化事件。
 type Msg struct {
-	ID            string
-	ConvID        string // 历史消息所属会话，用于生成物缩略图缓存
-	User          bool
-	Text          *ui.Signal[string]
-	Found         *ui.Signal[bool] // 检索完成，可以显示检索过程
-	Done          *ui.Signal[bool] // 回复不再变化：完整生成，或被用户停止
-	Complete      *ui.Signal[bool] // 完整生成，可以显示依据
-	Steps         *ui.Signal[[]app.AgentStep]
-	EvidenceSig   *ui.Signal[int]                 // 整轮依据条数；保留给兼容读取
-	EvidenceItems *ui.Signal[[]app.AgentEvidence] // 整轮依据汇总；不再单独渲染
-	StepEvidence  *ui.Signal[[]stepEvidenceGroup] // 按步骤 ID 归属的依据，放回对应检索步骤
-	Artifacts     *ui.Signal[[]app.AgentArtifact] // 生成物元数据；Done 后整区显示
-	Segments      *ui.Signal[[]MsgSegment]        // 正文分段：文本段与工具卡片段的顺序
-	Body          *MsgBody                        // 各段的内容，按段下标取
-	Real          bool                            // true 表示真实检索的结果，不是模拟回答
-	StartedAt     time.Time                       // 本轮回复开始时间，用于计算用时
-	Elapsed       *ui.Signal[time.Duration]       // 回复完成的实际用时
-	Usage         *ui.Signal[app.TokenUsage]      // 本轮 token 用量与模型
-	FinishedAt    *ui.Signal[time.Time]           // 本轮完成时间，用于回复信息栏
-	CreatedAt     time.Time                       // 用户提问时间；回复消息不用
+	ID           string
+	ConvID       string // 历史消息所属会话，用于生成物缩略图缓存
+	User         bool
+	Text         *ui.Signal[string]
+	Found        *ui.Signal[bool] // 检索完成，可以显示检索过程
+	Done         *ui.Signal[bool] // 回复不再变化：完整生成，或被用户停止
+	Complete     *ui.Signal[bool] // 完整生成，可以显示依据
+	Steps        *ui.Signal[[]app.AgentStep]
+	StepEvidence *ui.Signal[[]stepEvidenceGroup] // 按步骤 ID 归属的依据，放回对应检索步骤
+	Artifacts    *ui.Signal[[]app.AgentArtifact] // 生成物元数据；Done 后整区显示
+	Segments     *ui.Signal[[]MsgSegment]        // 正文分段：文本段与工具卡片段的顺序
+	Body         *MsgBody                        // 各段的内容，按段下标取
+	Real         bool                            // true 表示真实检索的结果，不是模拟回答
+	StartedAt    time.Time                       // 本轮回复开始时间，用于计算用时
+	Elapsed      *ui.Signal[time.Duration]       // 回复完成的实际用时
+	Usage        *ui.Signal[app.TokenUsage]      // 本轮 token 用量与模型
+	FinishedAt   *ui.Signal[time.Time]           // 本轮完成时间，用于回复信息栏
+	CreatedAt    time.Time                       // 用户提问时间；回复消息不用
 }
 
 // MsgSegmentKind 区分正文分段是正文还是工具卡片。
@@ -242,18 +240,6 @@ func stepEvidenceItems(m Msg, stepID string) []app.AgentEvidence {
 		}
 	}
 	return nil
-}
-
-// lastStepID 返回最近一步的 ID；独立证据载荷没有步骤 ID 时归到最近一步。
-func lastStepID(m Msg) string {
-	if m.Steps == nil {
-		return ""
-	}
-	steps := m.Steps.Peek()
-	if len(steps) == 0 {
-		return ""
-	}
-	return steps[len(steps)-1].ID
 }
 
 // setStepEvidence 把新证据合并到对应步骤，保留首次出现顺序并按 ID/Path 去重。
@@ -609,21 +595,19 @@ func sampleConversations() []Conv {
 				CreatedAt: time.Unix(1_700_000_000+int64(i)*60, 0),
 			})
 			msgs = append(msgs, Msg{
-				ID:            id + "-assistant-" + strconv.Itoa(i),
-				Text:          ui.NewSignal(a.Text),
-				Found:         ui.NewSignal(true),
-				Done:          ui.NewSignal(true),
-				Complete:      ui.NewSignal(true),
-				Steps:         ui.NewSignalFunc(a.Steps, sameSteps),
-				EvidenceSig:   ui.NewSignal(a.Evidence),
-				EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
-				StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
-				Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
-				Segments:      ui.NewSignalFunc([]MsgSegment(nil), sameSegments),
-				Body:          newMsgBody(),
-				Elapsed:       ui.NewSignal(time.Duration(0)),
-				Usage:         ui.NewSignal(app.TokenUsage{}),
-				FinishedAt:    ui.NewSignal(time.Time{}),
+				ID:           id + "-assistant-" + strconv.Itoa(i),
+				Text:         ui.NewSignal(a.Text),
+				Found:        ui.NewSignal(true),
+				Done:         ui.NewSignal(true),
+				Complete:     ui.NewSignal(true),
+				Steps:        ui.NewSignalFunc(a.Steps, sameSteps),
+				StepEvidence: ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
+				Artifacts:    ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+				Segments:     ui.NewSignalFunc([]MsgSegment(nil), sameSegments),
+				Body:         newMsgBody(),
+				Elapsed:      ui.NewSignal(time.Duration(0)),
+				Usage:        ui.NewSignal(app.TokenUsage{}),
+				FinishedAt:   ui.NewSignal(time.Time{}),
 			})
 		}
 		return Conv{ID: id, Title: title, Group: group, Msgs: ui.NewSignalFunc(msgs, nil)}
@@ -638,9 +622,8 @@ func sampleConversations() []Conv {
 }
 
 type answer struct {
-	Text     string
-	Steps    []app.AgentStep
-	Evidence int
+	Text  string
+	Steps []app.AgentStep
 }
 
 func sampleSteps(titles ...string) []app.AgentStep {
@@ -661,11 +644,11 @@ var answers = []struct {
 	test string
 	answer
 }{
-	{"去过", answer{"你一共去过 8 个城市。最难忘的应该是 **2023 年 7 月的青岛**，你和妈妈在海边看了日落，第二天还一起去了栈桥。", sampleSteps("地点", "时间线", "人物"), 12}},
-	{"妈妈", answer{"你和妈妈的合照共有 347 张。最近的一组是 2023 年 7 月 14 日在青岛栈桥拍的，一共 24 张。", sampleSteps("人物", "类型"), 6}},
-	{"吃了什么", answer{"那天你们在栈桥附近的一家小馆吃了海鲜饺子和辣炒蛤蜊，日记里写着这是这次旅行最好吃的一顿。", sampleSteps("语义检索", "时间线"), 3}},
+	{"去过", answer{"你一共去过 8 个城市。最难忘的应该是 **2023 年 7 月的青岛**，你和妈妈在海边看了日落，第二天还一起去了栈桥。", sampleSteps("地点", "时间线", "人物")}},
+	{"妈妈", answer{"你和妈妈的合照共有 347 张。最近的一组是 2023 年 7 月 14 日在青岛栈桥拍的，一共 24 张。", sampleSteps("人物", "类型")}},
+	{"吃了什么", answer{"那天你们在栈桥附近的一家小馆吃了海鲜饺子和辣炒蛤蜊，日记里写着这是这次旅行最好吃的一顿。", sampleSteps("语义检索", "时间线")}},
 }
-var fallback = answer{"我在你的记忆里找到了一些相关的内容，整理在下方。点开任意一张缩略图可以查看这条记忆的详情。", sampleSteps("语义检索", "时间线"), 4}
+var fallback = answer{"我在你的记忆里找到了一些相关的内容，整理在下方。点开任意一张缩略图可以查看这条记忆的详情。", sampleSteps("语义检索", "时间线")}
 
 func answerFor(q string) answer {
 	for _, a := range answers {
@@ -2499,14 +2482,11 @@ func (sh *Shell) Send(feed *ui.Element) {
 		Segments: ui.NewSignalFunc([]MsgSegment(nil), sameSegments), Body: newMsgBody(),
 		StartedAt: time.Now(), Elapsed: ui.NewSignal(time.Duration(0)),
 	}
-	evidence := 0
 	steps := []app.AgentStep(nil)
 	if !real {
-		steps, evidence = a.Steps, a.Evidence
+		steps = a.Steps
 	}
 	reply.Steps = ui.NewSignalFunc(steps, sameSteps)
-	reply.EvidenceSig = ui.NewSignal(evidence)
-	reply.EvidenceItems = ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence)
 	reply.StepEvidence = ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence)
 	reply.Artifacts = ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts)
 	reply.Usage = ui.NewSignal(app.TokenUsage{Model: sh.LLMModel.Peek()})

@@ -462,7 +462,7 @@ func TestConversationStepsRestoreOnStartupAndReopen(t *testing.T) {
 			}
 			for _, m := range conv.Msgs.Peek() {
 				usage := m.Usage.Peek()
-				if m.ID == answerID && len(m.Steps.Peek()) == 1 && m.EvidenceSig.Peek() == 1 &&
+				if m.ID == answerID && len(m.Steps.Peek()) == 1 &&
 					len(m.StepEvidence.Peek()) == 1 && usage.Total == 42 && usage.Model == sh.LLMModel.Peek() {
 					return true
 				}
@@ -493,9 +493,7 @@ func TestConversationStepsRestoreOnStartupAndReopen(t *testing.T) {
 	for _, m := range current(sh).Msgs.Peek() {
 		if m.ID == answerByID[targetID] {
 			m.Steps.Set(nil)
-			m.EvidenceItems.Set(nil)
 			m.StepEvidence.Set(nil)
-			m.EvidenceSig.Set(0)
 		}
 	}
 	if loaded(targetID, answerByID[targetID]) {

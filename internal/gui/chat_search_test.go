@@ -101,7 +101,7 @@ func TestChatSearchesRealMemories(t *testing.T) {
 	tt.Frame()
 	reply := ask(t, sh, tt, "我拍过的照片")
 
-	if !reply.Real || reply.EvidenceSig.Peek() != 2 {
+	if !reply.Real || len(stepEvidenceAll(reply)) != 2 {
 		t.Errorf("应显示真实检索的依据，实际 %+v", reply)
 	}
 	text := reply.Text.Peek()
@@ -139,12 +139,9 @@ func TestChatShowsEvidenceThumbnails(t *testing.T) {
 	tt.Frame()
 	reply := ask(t, sh, tt, "婚礼那天的照片")
 
-	items := reply.EvidenceItems.Peek()
+	items := stepEvidenceAll(reply)
 	if len(items) != 1 || items[0].ID == 0 || items[0].Caption != caption || items[0].Path != photoPath {
 		t.Fatalf("检索命中应带出照片描述与路径：%+v", items)
-	}
-	if reply.EvidenceSig.Peek() != 1 {
-		t.Fatalf("依据条数应为 1，实际 %d", reply.EvidenceSig.Peek())
 	}
 	if !tt.HasText("已完成 ") {
 		t.Error("完成状态行没有显示用时")
@@ -206,7 +203,7 @@ func TestChatSaysWhenSidecarIsDown(t *testing.T) {
 	sh, tt := searchShell(t, &sidecartest.Fake{HealthStatus: http.StatusServiceUnavailable})
 	tt.Frame()
 	reply := ask(t, sh, tt, "找找照片")
-	if reply.EvidenceSig.Peek() != 0 || !strings.Contains(reply.Text.Peek(), "本地模型服务没有运行") {
+	if len(stepEvidenceAll(reply)) != 0 || !strings.Contains(reply.Text.Peek(), "本地模型服务没有运行") {
 		t.Errorf("本地服务没运行时应给出明确提示，实际 %q", reply.Text.Peek())
 	}
 	checkClean(t, tt)
@@ -227,7 +224,7 @@ func TestChatIgnoresWeakMatches(t *testing.T) {
 		"一对男女站在中式宫殿前，这是一张婚纱照")
 	tt.Frame()
 	reply := ask(t, sh, tt, "hi")
-	if reply.EvidenceSig.Peek() != 0 || !strings.Contains(reply.Text.Peek(), "没有找到足够相关的照片") {
+	if len(stepEvidenceAll(reply)) != 0 || !strings.Contains(reply.Text.Peek(), "没有找到足够相关的照片") {
 		t.Errorf("弱相关问句应提示没有足够相关的记忆，实际 %q", reply.Text.Peek())
 	}
 	if tt.HasText("这是一张婚纱照") {

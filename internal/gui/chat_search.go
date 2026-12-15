@@ -50,8 +50,6 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 					step.ResultText = "检索失败"
 				}
 				m.Steps.Set([]app.AgentStep{step})
-				m.EvidenceItems.Set(found)
-				m.EvidenceSig.Set(len(found))
 				setStepEvidence(m, step.ID, found)
 				for _, hit := range found {
 					sh.loadThumb(hit.Path)
@@ -101,7 +99,6 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 			}
 		}
 
-		var evidenceSet app.EvidenceSet
 		var artifactSet app.ArtifactSet
 		var streamErr error
 		for payload, err := range sh.Runner.Stream(ctx, sessionID, query) {
@@ -110,7 +107,7 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 			}
 			p := payload
 			c.Post(func() {
-				sh.applyStreamPayload(m, p, feed, &evidenceSet, &artifactSet)
+				sh.applyStreamPayload(m, p, feed, &artifactSet)
 			})
 		}
 		finalErr := streamErr
@@ -119,14 +116,12 @@ func (sh *Shell) realAnswer(c *ui.Context, m Msg, query string, feed *ui.Element
 }
 
 // applyStreamPayload 在主线程分发一条 Stream 载荷。
-func (sh *Shell) applyStreamPayload(m Msg, p app.AgentTokenPayload, feed *ui.Element, evidence *app.EvidenceSet, artifacts *app.ArtifactSet) {
+func (sh *Shell) applyStreamPayload(m Msg, p app.AgentTokenPayload, feed *ui.Element, artifacts *app.ArtifactSet) {
 	switch p.Kind {
 	case app.PayloadKindStep:
 		if p.Step != nil {
-			sh.applyStep(m, *p.Step, evidence, artifacts, p.ConvID)
+			sh.applyStep(m, *p.Step, artifacts, p.ConvID)
 		}
-	case app.PayloadKindEvidence:
-		sh.setEvidence(m, evidence.Append(p.Evidence), feed)
 	case app.PayloadKindDelta:
 		if m.Done.Peek() || p.Delta == "" {
 			break
@@ -164,8 +159,8 @@ func (sh *Shell) applyPayloadUsage(m Msg, usage *app.TokenUsage) {
 	m.Usage.Set(u)
 }
 
-// applyStep 调用 app.Apply，并把三路输出分别写入消息信号。
-func (sh *Shell) applyStep(m Msg, se app.StepEvent, evidence *app.EvidenceSet, artifacts *app.ArtifactSet, convID string) {
+// applyStep 调用 app.Apply，把步骤与生成物分别写入消息信号。
+func (sh *Shell) applyStep(m Msg, se app.StepEvent, artifacts *app.ArtifactSet, convID string) {
 	result := app.Apply(m.Steps.Peek(), se)
 	if se.Kind == app.StepCall {
 		// 工具卡片出现在正文之后：新调用开一段工具卡片，同一段里的后续调用挂上去。
@@ -173,9 +168,6 @@ func (sh *Shell) applyStep(m Msg, se app.StepEvent, evidence *app.EvidenceSet, a
 	}
 	m.Steps.Set(result.Steps)
 	if len(result.Evidence) > 0 {
-		items := evidence.Append(result.Evidence)
-		m.EvidenceItems.Set(items)
-		m.EvidenceSig.Set(len(items))
 		setStepEvidence(m, se.Key(), result.Evidence)
 		for _, hit := range result.Evidence {
 			sh.loadThumb(hit.Path)
@@ -218,16 +210,6 @@ func (sh *Shell) appendSegmentStep(m Msg, stepID string) {
 	}
 	index := m.Body.addSteps(stepID)
 	m.Segments.Set(append(slices.Clone(segs), MsgSegment{Index: index, Kind: SegmentSteps}))
-}
-
-func (sh *Shell) setEvidence(m Msg, items []app.AgentEvidence, feed *ui.Element) {
-	m.EvidenceItems.Set(items)
-	m.EvidenceSig.Set(len(items))
-	setStepEvidence(m, lastStepID(m), items)
-	for _, hit := range items {
-		sh.loadThumb(hit.Path)
-	}
-	scrollFeed(feed)
 }
 
 // finishStreamReply 收口一轮真实回复；停止后的迟到载荷不能再改正文或显示已完成。

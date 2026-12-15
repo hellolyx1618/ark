@@ -279,29 +279,26 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 	m := Msg{
 		ID: "m-1", ConvID: "conv-1", Text: ui.NewSignal("回答"), Found: ui.NewSignal(true),
 		Done: ui.NewSignal(false), Complete: ui.NewSignal(false), Real: true,
-		Steps:         ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
-		EvidenceSig:   ui.NewSignal(0),
-		EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
-		StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
-		Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
-		Elapsed:       ui.NewSignal(time.Duration(0)),
-		Usage:         ui.NewSignal(app.TokenUsage{Model: "deepseek-test"}),
-		FinishedAt:    ui.NewSignal(time.Time{}),
+		Steps:        ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
+		StepEvidence: ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
+		Artifacts:    ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+		Elapsed:      ui.NewSignal(time.Duration(0)),
+		Usage:        ui.NewSignal(app.TokenUsage{Model: "deepseek-test"}),
+		FinishedAt:   ui.NewSignal(time.Time{}),
 	}
 	conv := current(sh)
 	conv.Msgs.Set([]Msg{m})
-	var evidence app.EvidenceSet
 	var artifacts app.ArtifactSet
 	at := time.Unix(1000, 0)
 	sh.applyStep(m, app.StepEvent{
 		Kind: app.StepCall, InvocationID: "inv-1", CallID: "c1", Name: "search_photos",
 		Title: "照片检索", ArgsText: "“北京”", At: at,
-	}, &evidence, &artifacts, "conv-1")
+	}, &artifacts, "conv-1")
 	sh.applyStep(m, app.StepEvent{
 		Kind: app.StepResponse, InvocationID: "inv-1", CallID: "c1", Name: "search_photos",
 		Title: "照片检索", ResultText: "找到 1 张照片", Evidence: []app.AgentEvidence{{ID: 7, Caption: "海边"}},
 		At: at.Add(time.Second),
-	}, &evidence, &artifacts, "conv-1")
+	}, &artifacts, "conv-1")
 	sh.applyStep(m, app.StepEvent{
 		Kind: app.StepArtifact,
 		Artifact: &app.AgentArtifact{
@@ -309,7 +306,7 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 			Path: "/Users/tester/MyArk/notes/report.md",
 		},
 		At: at.Add(2 * time.Second),
-	}, &evidence, &artifacts, "conv-1")
+	}, &artifacts, "conv-1")
 	m.Done.Set(true)
 	m.Complete.Set(true)
 	tt.Frame()
@@ -318,8 +315,8 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 	if len(steps) != 1 || steps[0].Status != "ok" || steps[0].Duration != time.Second {
 		t.Fatalf("调用与响应应合成一行已完成步骤：%+v", steps)
 	}
-	if got := m.EvidenceItems.Peek(); len(got) != 1 || got[0].ID != 7 || m.EvidenceSig.Peek() != 1 {
-		t.Fatalf("证据信号不正确：%+v / %d", got, m.EvidenceSig.Peek())
+	if got := stepEvidenceAll(m); len(got) != 1 || got[0].ID != 7 {
+		t.Fatalf("依据应挂到对应步骤：%+v", got)
 	}
 	if got := m.Artifacts.Peek(); len(got) != 1 || got[0].FileName != "report.md" || got[0].Version != 2 {
 		t.Fatalf("生成物信号不正确：%+v", got)

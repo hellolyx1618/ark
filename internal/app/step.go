@@ -116,7 +116,6 @@ type TurnSteps struct {
 	AnchorEventIDs []string
 	Steps          []AgentStep
 	Texts          []TurnText                 // 这一轮的正文片段，按事件顺序
-	Evidence       []AgentEvidence            // 整轮汇总，供兼容读取
 	EvidenceByStep map[string][]AgentEvidence // 按 AgentStep.ID 归属，供界面放回对应步骤
 	Artifacts      []AgentArtifact
 	Usage          TokenUsage // 本轮模型用量
@@ -733,7 +732,6 @@ func Apply(steps []AgentStep, e StepEvent) ApplyResult {
 func Steps(events []*session.Event, lookup ArtifactMetaLookup) []TurnSteps {
 	turns := make([]TurnSteps, 0)
 	byInvocation := make(map[string]int)
-	evidenceSets := make(map[int]*EvidenceSet)
 	evidenceByStep := make(map[int]map[string]*EvidenceSet)
 	artifactSets := make(map[int]*ArtifactSet)
 	usageByTurn := make(map[int]TokenUsage)
@@ -744,7 +742,6 @@ func Steps(events []*session.Event, lookup ArtifactMetaLookup) []TurnSteps {
 		turns = append(turns, TurnSteps{InvocationID: inv, EvidenceByStep: make(map[string][]AgentEvidence)})
 		idx := len(turns) - 1
 		byInvocation[inv] = idx
-		evidenceSets[idx] = &EvidenceSet{}
 		evidenceByStep[idx] = make(map[string]*EvidenceSet)
 		artifactSets[idx] = &ArtifactSet{}
 		return idx
@@ -775,7 +772,6 @@ func Steps(events []*session.Event, lookup ArtifactMetaLookup) []TurnSteps {
 					turn.Texts = append(turn.Texts, TurnText{EventID: se.EventID, Text: ar.Text, At: se.At})
 				}
 			}
-			turn.Evidence = evidenceSets[idx].Append(ar.Evidence)
 			if len(ar.Evidence) > 0 {
 				key := se.Key()
 				set := evidenceByStep[idx][key]

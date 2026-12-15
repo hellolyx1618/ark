@@ -34,6 +34,19 @@ func checkClean(t *testing.T, tt *ui.Tester) {
 	}
 }
 
+// stepEvidenceAll 汇总一条消息所有步骤的依据。界面渲染的依据就是这份数据，
+// 断言也应当看它，而不是另存一份整轮汇总。
+func stepEvidenceAll(m Msg) []app.AgentEvidence {
+	if m.StepEvidence == nil {
+		return nil
+	}
+	var out []app.AgentEvidence
+	for _, group := range m.StepEvidence.Peek() {
+		out = append(out, group.Items...)
+	}
+	return out
+}
+
 func TestFormatElapsed(t *testing.T) {
 	cases := []struct {
 		in   time.Duration
@@ -332,14 +345,12 @@ func TestReplyFooterCopiesAndShowsUsage(t *testing.T) {
 	m := Msg{
 		ID: "m-footer", Text: ui.NewSignal("回答正文"), Found: ui.NewSignal(true),
 		Done: ui.NewSignal(true), Complete: ui.NewSignal(true), Real: true,
-		Steps:         ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
-		EvidenceSig:   ui.NewSignal(0),
-		EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
-		StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
-		Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
-		Elapsed:       ui.NewSignal(2 * time.Second),
-		Usage:         ui.NewSignal(app.TokenUsage{Prompt: 1200, Candidates: 34, Total: 1234, Model: "deepseek-test"}),
-		FinishedAt:    ui.NewSignal(finished),
+		Steps:        ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
+		StepEvidence: ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
+		Artifacts:    ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+		Elapsed:      ui.NewSignal(2 * time.Second),
+		Usage:        ui.NewSignal(app.TokenUsage{Prompt: 1200, Candidates: 34, Total: 1234, Model: "deepseek-test"}),
+		FinishedAt:   ui.NewSignal(finished),
 	}
 	current(sh).Msgs.Set([]Msg{m})
 	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})

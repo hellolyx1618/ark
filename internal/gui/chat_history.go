@@ -133,8 +133,6 @@ func (sh *Shell) loadConversationSteps(convID string) {
 				turn := turns[turnIdx]
 				items[i].Steps.Set(turn.Steps)
 				applyTurnSegments(items[i], turn)
-				items[i].EvidenceItems.Set(turn.Evidence)
-				items[i].EvidenceSig.Set(len(turn.Evidence))
 				groups := make([]stepEvidenceGroup, 0, len(turn.Steps))
 				for _, step := range turn.Steps {
 					if evidence := turn.EvidenceByStep[step.ID]; len(evidence) > 0 {
@@ -148,8 +146,10 @@ func (sh *Shell) loadConversationSteps(convID string) {
 					usage.Model = sh.LLMModel.Peek()
 				}
 				items[i].Usage.Set(usage)
-				for _, hit := range turn.Evidence {
-					sh.loadThumb(hit.Path)
+				for _, step := range turn.Steps {
+					for _, hit := range turn.EvidenceByStep[step.ID] {
+						sh.loadThumb(hit.Path)
+					}
 				}
 				for _, artifact := range turn.Artifacts {
 					if !artifact.Missing && strings.HasPrefix(artifact.MimeType, "image/") {
@@ -406,23 +406,21 @@ func messagesFromStore(msgs []store.Message) []Msg {
 			elapsed = m.CreatedAt.Sub(lastUserAt)
 		}
 		out = append(out, Msg{
-			ID:            m.ID,
-			ConvID:        m.ConvID,
-			Text:          ui.NewSignal(m.Content),
-			Found:         ui.NewSignal(true),
-			Done:          ui.NewSignal(true),
-			Complete:      ui.NewSignal(true),
-			Steps:         ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
-			EvidenceSig:   ui.NewSignal(0),
-			EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
-			StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
-			Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
-			Segments:      ui.NewSignalFunc([]MsgSegment(nil), sameSegments),
-			Body:          newMsgBody(),
-			Real:          true,
-			Elapsed:       ui.NewSignal(elapsed),
-			Usage:         ui.NewSignal(app.TokenUsage{}),
-			FinishedAt:    ui.NewSignal(m.CreatedAt),
+			ID:           m.ID,
+			ConvID:       m.ConvID,
+			Text:         ui.NewSignal(m.Content),
+			Found:        ui.NewSignal(true),
+			Done:         ui.NewSignal(true),
+			Complete:     ui.NewSignal(true),
+			Steps:        ui.NewSignalFunc([]app.AgentStep(nil), sameSteps),
+			StepEvidence: ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
+			Artifacts:    ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+			Segments:     ui.NewSignalFunc([]MsgSegment(nil), sameSegments),
+			Body:         newMsgBody(),
+			Real:         true,
+			Elapsed:      ui.NewSignal(elapsed),
+			Usage:        ui.NewSignal(app.TokenUsage{}),
+			FinishedAt:   ui.NewSignal(m.CreatedAt),
 		})
 	}
 	return out
