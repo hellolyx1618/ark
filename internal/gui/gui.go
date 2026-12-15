@@ -1957,12 +1957,15 @@ func aiMessage(sh *Shell, m Msg) {
 // bodySegments 按分段渲染正文：正文段是回答文字，工具片段是「执行过程」折叠面板。
 // 分段顺序即生成顺序，所以预叙文本在工具卡片之前、最终回答在工具卡片之后。
 // 还没有分段时退回旧渲染（面板在上、正文在下）：示例回答、本地检索与刚起头的回复走这条路。
+//
+// 条件用 Get 读分段：Peek 不订阅，条件不会随分段重算，流进行中就永远停在旧渲染，
+// 预叙文本被压在工具面板下面；对话结束换消息重建后才会切回来。
 func bodySegments(sh *Shell, m Msg) {
 	if m.Segments == nil {
 		legacyBody(sh, m)
 		return
 	}
-	ui.Show(func() bool { return len(m.Segments.Peek()) > 0 }, func() {
+	ui.Show(func() bool { return len(m.Segments.Get()) > 0 }, func() {
 		ui.For(m.Segments, func(sg MsgSegment) int { return sg.Index }, func(sg MsgSegment) {
 			switch sg.Kind {
 			case SegmentSteps:

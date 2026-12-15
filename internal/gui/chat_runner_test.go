@@ -445,6 +445,57 @@ func (m *mixedRunnerModel) GenerateContent(_ context.Context, req *model.LLMRequ
 	}
 }
 
+// blockingMixedModel 在预叙与工具调用之后停住，让测试能在「流进行中」断言渲染顺序。
+type blockingMixedModel struct {
+	calls   atomic.Int64
+	release chan struct{}
+}
+
+func (*blockingMixedModel) Name() string { return "fake-blocking-mixed-runner" }
+
+func (*blockingMixedModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (m *blockingMixedModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		var prompt strings.Builder
+		for _, content := range req.Contents {
+			for _, part := range content.Parts {
+				if part != nil {
+					prompt.WriteString(part.Text)
+				}
+			}
+		}
+		if strings.Contains(prompt.String(), "请给下面这段用户问题起一个会话标题") {
+			yield(&model.LLMResponse{Content: genai.NewContentFromText("相册标题", genai.RoleModel)}, nil)
+			return
+		}
+		if m.calls.Add(1) == 1 {
+			for _, chunk := range []string{"我先查一下", "相册"} {
+				if !yield(&model.LLMResponse{
+					Content: genai.NewContentFromText(chunk, genai.RoleModel),
+					Partial: true,
+				}, nil) {
+					return
+				}
+			}
+			mixed := genai.NewContentFromText("我先查一下相册", genai.RoleModel)
+			mixed.Parts = append(mixed.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{
+				ID:   "call_block_1",
+				Name: "search_photos",
+				Args: map[string]any{"query": "相册"},
+			}})
+			yield(&model.LLMResponse{Content: mixed}, nil)
+			return
+		}
+		// 第二轮停住：这一段里回复还在生成中。
+		<-m.release
+		yield(&model.LLMResponse{
+			Content:      genai.NewContentFromText("查到了", genai.RoleModel),
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
 // TestChatSegmentsPutPreambleBeforeToolCard 锁定 C4-seg 的目标形态：
 // 预叙文本在工具卡片上方、最终回答在下方；实时流与历史恢复的分段结构一致。
 func TestChatSegmentsPutPreambleBeforeToolCard(t *testing.T) {
@@ -518,6 +569,71 @@ func TestChatSegmentsPutPreambleBeforeToolCard(t *testing.T) {
 		t.Error("历史恢复后正文应照常显示")
 	}
 	checkClean(t, tt2)
+}
+
+// TestChatSegmentsDuringStreamShowPreambleAbovePanel 锁定「流进行中」的渲染顺序：
+// 预叙文本要立刻出现在工具面板上方，不能等到对话结束、消息重建之后才归位。
+func TestChatSegmentsDuringStreamShowPreambleAbovePanel(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &sidecartest.Fake{Caption: "unused"}
+	svc := app.NewService(st, fake.Start(t))
+	sh := New(svc)
+	blocker := &blockingMixedModel{release: make(chan struct{})}
+	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, blocker)
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	before := len(current(sh).Msgs.Peek())
+	if err := tt.Focus("问点什么"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("查一下相册")
+	tt.Frame()
+	if err := tt.Click("发送"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 等到预叙文本与工具卡片都到场，而回复还在生成中。
+	waitUntil(t, tt, func() bool {
+		conv := current(sh)
+		if conv == nil || len(conv.Msgs.Peek()) != before+2 {
+			return false
+		}
+		reply := conv.Msgs.Peek()[before+1]
+		return len(reply.Steps.Peek()) > 0 && len(reply.Segments.Peek()) >= 2 && !reply.Done.Peek()
+	})
+	waitUntil(t, tt, func() bool { return tt.HasText("我先查一下相册") })
+	tt.Frame()
+
+	preamble, okPre := tt.Find("我先查一下相册")
+	panel, okPanel := tt.Find("执行过程")
+	if !okPre || !okPanel {
+		t.Fatalf("流进行中应显示预叙文本与工具面板：preamble=%v panel=%v", okPre, okPanel)
+	}
+	if preamble.Y >= panel.Y {
+		t.Errorf("流进行中预叙文本应在工具面板上方：preambleY=%.1f panelY=%.1f", preamble.Y, panel.Y)
+	}
+
+	// 放开模型让这一轮结束，最终回答仍要落在工具面板下方。
+	close(blocker.release)
+	waitUntil(t, tt, func() bool {
+		conv := current(sh)
+		return conv != nil && len(conv.Msgs.Peek()) == before+2 && conv.Msgs.Peek()[before+1].Done.Peek()
+	})
+	tt.Frame()
+	answer, okAnswer := tt.Find("查到了")
+	if !okAnswer {
+		t.Fatal("最终回答应显示")
+	}
+	if answer.Y <= panel.Y {
+		t.Errorf("最终回答应在工具面板下方：answerY=%.1f panelY=%.1f", answer.Y, panel.Y)
+	}
+	checkClean(t, tt)
 }
 
 // TestChatSegmentsKeepToolCardWithoutPreamble 锁定降级分支：
