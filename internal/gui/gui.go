@@ -98,12 +98,106 @@ type Msg struct {
 	EvidenceItems *ui.Signal[[]app.AgentEvidence] // 整轮依据汇总；不再单独渲染
 	StepEvidence  *ui.Signal[[]stepEvidenceGroup] // 按步骤 ID 归属的依据，放回对应检索步骤
 	Artifacts     *ui.Signal[[]app.AgentArtifact] // 生成物元数据；Done 后整区显示
+	Segments      *ui.Signal[[]MsgSegment]        // 正文分段：文本段与工具卡片段的顺序
+	Body          *MsgBody                        // 各段的内容，按段下标取
 	Real          bool                            // true 表示真实检索的结果，不是模拟回答
 	StartedAt     time.Time                       // 本轮回复开始时间，用于计算用时
 	Elapsed       *ui.Signal[time.Duration]       // 回复完成的实际用时
 	Usage         *ui.Signal[app.TokenUsage]      // 本轮 token 用量与模型
 	FinishedAt    *ui.Signal[time.Time]           // 本轮完成时间，用于回复信息栏
 	CreatedAt     time.Time                       // 用户提问时间；回复消息不用
+}
+
+// MsgSegmentKind 区分正文分段是正文还是工具卡片。
+type MsgSegmentKind int
+
+const (
+	// SegmentText 是正文文本段。
+	SegmentText MsgSegmentKind = iota
+	// SegmentSteps 是工具卡片段，渲染成「执行过程」折叠面板。
+	SegmentSteps
+)
+
+// MsgSegment 是正文里的一段。它只带稳定的下标与类型：每段的内容放在 MsgBody 里
+// 按下标取，这样 ui.For 的行不会因为正文增长而重建，markdown 的流式渲染才能保持连续。
+type MsgSegment struct {
+	Index int
+	Kind  MsgSegmentKind
+}
+
+// MsgBody 是一条消息正文各段的内容。分段顺序在 Msg.Segments 里，这里按下标存内容。
+type MsgBody struct {
+	texts   []*ui.Signal[string]
+	stepIDs [][]string
+}
+
+// newMsgBody 建一条空的正文分段容器。
+func newMsgBody() *MsgBody { return &MsgBody{} }
+
+// reset 清空所有分段内容，历史重建前先调用。
+func (b *MsgBody) reset() {
+	b.texts = nil
+	b.stepIDs = nil
+}
+
+// addText 追加一段正文，返回它的段下标。
+func (b *MsgBody) addText(text string) int {
+	b.texts = append(b.texts, ui.NewSignal(text))
+	b.stepIDs = append(b.stepIDs, nil)
+	return len(b.texts) - 1
+}
+
+// appendText 往已有的正文段追加内容。
+func (b *MsgBody) appendText(index int, text string) {
+	if index < 0 || index >= len(b.texts) || b.texts[index] == nil {
+		return
+	}
+	b.texts[index].Update(func(s string) string { return s + text })
+}
+
+// addSteps 追加一段工具卡片，返回它的段下标。
+func (b *MsgBody) addSteps(stepIDs ...string) int {
+	b.texts = append(b.texts, nil)
+	b.stepIDs = append(b.stepIDs, append([]string(nil), stepIDs...))
+	return len(b.stepIDs) - 1
+}
+
+// addStepID 往已有的工具片段追加一个步骤；同一个步骤只挂一次。
+func (b *MsgBody) addStepID(index int, stepID string) {
+	if index < 0 || index >= len(b.stepIDs) || stepID == "" {
+		return
+	}
+	for _, id := range b.stepIDs[index] {
+		if id == stepID {
+			return
+		}
+	}
+	b.stepIDs[index] = append(b.stepIDs[index], stepID)
+}
+
+// text 取一段正文的内容。
+func (b *MsgBody) text(index int) string {
+	if index < 0 || index >= len(b.texts) || b.texts[index] == nil {
+		return ""
+	}
+	return b.texts[index].Peek()
+}
+
+// steps 取一段工具卡片的步骤：按段里的步骤 ID 从消息的步骤列表取，拿到的是最新状态。
+func (b *MsgBody) steps(all []app.AgentStep, index int) []app.AgentStep {
+	if index < 0 || index >= len(b.stepIDs) || len(b.stepIDs[index]) == 0 {
+		return nil
+	}
+	out := make([]app.AgentStep, 0, len(b.stepIDs[index]))
+	for _, step := range all {
+		for _, id := range b.stepIDs[index] {
+			if step.ID == id {
+				out = append(out, step)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // stepEvidenceGroup 把一个步骤ID和它产生的证据绑在一起，供 ui.For 使用稳定 key。
@@ -115,6 +209,9 @@ type stepEvidenceGroup struct {
 func sameEvidence(a, b []app.AgentEvidence) bool { return slices.Equal(a, b) }
 
 func sameSteps(a, b []app.AgentStep) bool { return slices.Equal(a, b) }
+
+// sameSegments 比较正文分段；分段只在下标与类型上有差别，顺序变了就是变了。
+func sameSegments(a, b []MsgSegment) bool { return slices.Equal(a, b) }
 
 func sameStepEvidence(a, b []stepEvidenceGroup) bool {
 	if len(a) != len(b) {
@@ -522,6 +619,8 @@ func sampleConversations() []Conv {
 				EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
 				StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
 				Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+				Segments:      ui.NewSignalFunc([]MsgSegment(nil), sameSegments),
+				Body:          newMsgBody(),
 				Elapsed:       ui.NewSignal(time.Duration(0)),
 				Usage:         ui.NewSignal(app.TokenUsage{}),
 				FinishedAt:    ui.NewSignal(time.Time{}),
@@ -1849,15 +1948,126 @@ func aiMessage(sh *Shell, m Msg) {
 				s.Radius(7), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).Label("Ark 头像")
 			ui.Text("Ark").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).Label("回复作者 Ark")
 		})
-		stepPanel(sh, m)
-		ui.Show(func() bool { return m.Found.Get() }, func() {
-			markdown.Stream(m.Text, m.Done, &sh.md).Style(s.FontSize(16))
-		}, func() {
-			ui.Text("正在查找相关记忆……").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
-		})
+		bodySegments(sh, m)
 		artifactCards(sh, m)
 		replyFooter(sh, m)
 	})
+}
+
+// bodySegments 按分段渲染正文：正文段是回答文字，工具片段是「执行过程」折叠面板。
+// 分段顺序即生成顺序，所以预叙文本在工具卡片之前、最终回答在工具卡片之后。
+// 还没有分段时退回旧渲染（面板在上、正文在下）：示例回答、本地检索与刚起头的回复走这条路。
+func bodySegments(sh *Shell, m Msg) {
+	if m.Segments == nil {
+		legacyBody(sh, m)
+		return
+	}
+	ui.Show(func() bool { return len(m.Segments.Peek()) > 0 }, func() {
+		ui.For(m.Segments, func(sg MsgSegment) int { return sg.Index }, func(sg MsgSegment) {
+			switch sg.Kind {
+			case SegmentSteps:
+				stepPanelAt(sh, m, sg.Index)
+			default:
+				segmentText(sh, m, sg.Index)
+			}
+		})
+	}, func() {
+		legacyBody(sh, m)
+	})
+}
+
+// legacyBody 是分段出现之前的正文渲染：执行过程面板在上，正文在下。
+func legacyBody(sh *Shell, m Msg) {
+	stepPanel(sh, m)
+	ui.Show(func() bool { return m.Found.Get() }, func() {
+		markdown.Stream(m.Text, m.Done, &sh.md).Style(s.FontSize(16))
+	}, func() {
+		ui.Text("正在查找相关记忆……").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
+	})
+}
+
+// segmentText 渲染一段正文。封段后的正文直接显示，还在生成的段走流式动画。
+func segmentText(sh *Shell, m Msg, index int) {
+	if m.Body == nil {
+		return
+	}
+	ui.Show(func() bool { return m.Found.Get() }, func() {
+		markdown.Stream(func() string { return m.Body.text(index) }, func() bool {
+			return m.Done.Peek() || m.segmentSealed(index)
+		}, &sh.md).Style(s.FontSize(16))
+	}, func() {
+		ui.Text("正在查找相关记忆……").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
+	})
+}
+
+// segmentSealed 判断这一段是否已经封段：后面还有别的段就是封段了。
+func (m Msg) segmentSealed(index int) bool {
+	if m.Segments == nil {
+		return false
+	}
+	segs := m.Segments.Peek()
+	for i, sg := range segs {
+		if sg.Index == index {
+			return i < len(segs)-1
+		}
+	}
+	return false
+}
+
+// stepPanelAt 渲染某一段工具卡片：折叠面板里是这一段的步骤。
+func stepPanelAt(sh *Shell, m Msg, index int) {
+	steps := func() []app.AgentStep {
+		if m.Body == nil || m.Steps == nil {
+			return nil
+		}
+		return m.Body.steps(m.Steps.Peek(), index)
+	}
+	ui.Show(func() bool { return len(steps()) > 0 || m.Complete.Get() }, func() {
+		open := ui.NewSignal(false)
+		co := ui.CollapsibleBase(open)
+		co.Trigger.Label("执行过程").Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0)),
+			s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+			ui.Text(func() string { return segmentProcessTitle(m, steps()) }).Label("完成状态文案").
+				Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			ui.Icon(func() *ui.SVG {
+				if open.Get() {
+					return chevronDownIcon
+				}
+				return chevronRightIcon
+			}).Label("展开图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+		})
+		co.Panel(func(panel ui.Element) {
+			panel.Style(s.Gap(8), s.Padding(s.Pad(4, 0, 2, 0)), s.Margin(s.Pad(4, 0, 0, 0)))
+			ui.For(steps, func(step app.AgentStep) string { return step.ID }, func(step app.AgentStep) {
+				stepRow(sh, m, step)
+			})
+		})
+	})
+}
+
+// segmentProcessTitle 是分段面板的标题：用这一段自己的步骤与耗时，不掺整轮的用时。
+func segmentProcessTitle(m Msg, steps []app.AgentStep) string {
+	if len(steps) == 0 {
+		return "执行过程"
+	}
+	running := false
+	for _, step := range steps {
+		if step.Status == "running" {
+			running = true
+			break
+		}
+	}
+	if running {
+		return stepPanelTitle(steps)
+	}
+	title := "执行过程 · " + itoa(len(steps)) + " 步"
+	if m.Complete.Get() {
+		title = "已完成 · " + itoa(len(steps)) + " 步"
+	}
+	if d := stepsDuration(steps); d > 0 {
+		title += " · 用时 " + formatStepDuration(d)
+	}
+	return title
 }
 
 // replyFooter 在一轮回答完成后显示复制、token、模型与时间；示例回答没有真实完成时隐藏。
@@ -2283,6 +2493,7 @@ func (sh *Shell) Send(feed *ui.Element) {
 	reply := Msg{
 		ID: newMsgID(), ConvID: conv.ID, Text: ui.NewSignal(""), Found: ui.NewSignal(false),
 		Done: ui.NewSignal(false), Complete: ui.NewSignal(false), Real: real,
+		Segments: ui.NewSignalFunc([]MsgSegment(nil), sameSegments), Body: newMsgBody(),
 		StartedAt: time.Now(), Elapsed: ui.NewSignal(time.Duration(0)),
 	}
 	evidence := 0

@@ -543,12 +543,16 @@ func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.
 	if !ok {
 		return fmt.Errorf("unexpected session type %T", curSession)
 	}
-	// 事件表用 id 做全局主键；服务端统一分配 UUIDv7，不信任调用方给的 ID。
-	eventID, err := idutil.NewUUIDv7()
-	if err != nil {
-		return err
+	// 事件表用 id 做全局主键。沿用框架给的 ID：adk-go 官方的 session service
+	// 同样保留调用方的 ID（只在为空时补 UUID），而框架内 partial 事件与完成
+	// 它的那次响应共享同一 ID——改写会破坏这个配对关系。
+	if event.ID == "" {
+		eventID, err := idutil.NewUUIDv7()
+		if err != nil {
+			return err
+		}
+		event.ID = eventID
 	}
-	event.ID = eventID
 	if event.Timestamp.IsZero() {
 		event.Timestamp = platform.Now(ctx)
 	}

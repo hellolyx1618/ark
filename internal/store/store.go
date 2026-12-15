@@ -1050,6 +1050,10 @@ type Message struct {
 	Content   string
 	ToolCalls string
 	CreatedAt time.Time
+
+	// invocationID 是这条消息所属的一轮对话。同一轮的 assistant 事件会被归并成
+	// 一条消息，用它判断两条事件是否属于同一轮。
+	invocationID string
 }
 
 // SetConversationTitle 写入或更新会话标题。
@@ -1177,17 +1181,21 @@ func appendToolCalls(event *session.Event, eventID, raw string) error {
 	return nil
 }
 
-// RecentMessages 返回会话最近 limit 条有正文的消息，按时间从早到晚排列。
+// RecentMessages 返回会话最近 limit 条消息，按时间从早到晚排列。
+//
+// 一个 invocation 可能留下多条有正文的事件：模型先说一句再调工具时，中间文本与
+// 最终答案是两条事件。它们同属一轮回答，这里归并成一条消息。
 func (s *Store) RecentMessages(ctx context.Context, convID string, limit int) ([]Message, error) {
 	convID = strings.TrimSpace(convID)
 	if convID == "" || limit <= 0 {
 		return nil, nil
 	}
+	// 归并在 Go 里做：limit 作用在归并后的消息数上，所以先按时间正序取全部事件。
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, author, content, content_text, timestamp FROM agent_events
+		`SELECT id, invocation_id, author, content, content_text, timestamp FROM agent_events
 		 WHERE app_name=? AND user_id=? AND session_id=? AND content_text <> ''
-		 ORDER BY timestamp DESC, id DESC LIMIT ?`,
-		AgentAppName, AgentUserID, convID, limit)
+		 ORDER BY timestamp ASC, id ASC`,
+		AgentAppName, AgentUserID, convID)
 	if err != nil {
 		return nil, err
 	}
@@ -1195,21 +1203,47 @@ func (s *Store) RecentMessages(ctx context.Context, convID string, limit int) ([
 	out := make([]Message, 0, limit)
 	for rows.Next() {
 		var m Message
-		var author string
+		var invocationID, author string
 		var content sql.NullString
-		if err := rows.Scan(&m.ID, &author, &content, &m.Content, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &invocationID, &author, &content, &m.Content, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		m.ConvID = convID
 		m.Role = roleFromAuthor(author)
 		m.ToolCalls = toolCallsFromContent(content.String)
-		out = append(out, m)
+		m.invocationID = invocationID
+		out = appendMessage(out, m, invocationID)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	slices.Reverse(out)
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
 	return out, nil
+}
+
+// appendMessage 把一条事件并进消息列表。
+//
+// 归并键是 invocation_id，但有例外：用户消息与该轮 assistant 的 invocation 相同
+// （adk-go: runner/runner.go:1384-1387），并进去会把提问和回答合成一条；Ark 自己
+// 写入的消息用 "store" 作 invocation_id，多轮兜底消息也不该被合并。
+func appendMessage(out []Message, m Message, invocationID string) []Message {
+	if len(out) == 0 || invocationID == "" || invocationID == "store" || m.Role == "user" {
+		return append(out, m)
+	}
+	prev := &out[len(out)-1]
+	if prev.Role == "user" || prev.invocationID != invocationID {
+		return append(out, m)
+	}
+	// 正文按时间顺序拼接；ToolCalls 取组内第一个非空；ID 取组内第一个事件。
+	prev.Content += m.Content
+	if prev.ToolCalls == "" {
+		prev.ToolCalls = m.ToolCalls
+	}
+	// CreatedAt 取组内最后一个事件时间，让会话列表按最近活动排序。
+	prev.CreatedAt = m.CreatedAt
+	return out
 }
 
 func roleFromAuthor(author string) string {

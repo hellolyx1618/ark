@@ -251,6 +251,79 @@ func TestAgentEventsCascadeDelete(t *testing.T) {
 	}
 }
 
+func TestAppendEventKeepsCallerIDAndFillsMissingOne(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := testUUIDContext()
+
+	created, err := st.SessionService().Create(ctx, &session.CreateRequest{
+		AppName: AgentAppName,
+		UserID:  AgentUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 框架内 partial 事件与完成它的那次响应共享同一个 ID；保留它，配对才成立。
+	// partial 不落库，所以库里只会留下 final 那一条，主键不会冲突。
+	shared := "shared-event-id"
+	partial := &session.Event{
+		ID:           shared,
+		Timestamp:    time.Now().UTC(),
+		InvocationID: "inv-shared",
+		Author:       "ark_agent",
+		LLMResponse: model.LLMResponse{
+			Content: genai.NewContentFromText("增量", genai.RoleModel),
+			Partial: true,
+		},
+	}
+	if err := st.SessionService().AppendEvent(ctx, created.Session, partial); err != nil {
+		t.Fatal(err)
+	}
+	final := &session.Event{
+		ID:           shared,
+		Timestamp:    time.Now().UTC(),
+		InvocationID: "inv-shared",
+		Author:       "ark_agent",
+		LLMResponse: model.LLMResponse{
+			Content: genai.NewContentFromText("共享 ID 的事件", genai.RoleModel),
+		},
+	}
+	if err := st.SessionService().AppendEvent(ctx, created.Session, final); err != nil {
+		t.Fatal(err)
+	}
+	if final.ID != shared {
+		t.Fatalf("事件 ID 应原样保留，实际 %q", final.ID)
+	}
+	var sharedCount int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM agent_events WHERE id=?`, shared).Scan(&sharedCount); err != nil {
+		t.Fatal(err)
+	}
+	if sharedCount != 1 {
+		t.Fatalf("partial 不应落库，同一 ID 应只留一行，实际 %d 行", sharedCount)
+	}
+
+	// 事件没有 ID 时才补一个 UUIDv7。
+	empty := &session.Event{
+		Timestamp:    time.Now().UTC(),
+		InvocationID: "inv-empty",
+		Author:       "ark_agent",
+		LLMResponse: model.LLMResponse{
+			Content: genai.NewContentFromText("没有 ID 的事件", genai.RoleModel),
+		},
+	}
+	if err := st.SessionService().AppendEvent(ctx, created.Session, empty); err != nil {
+		t.Fatal(err)
+	}
+	if empty.ID == "" {
+		t.Fatal("没有 ID 的事件应补一个 ID")
+	}
+	assertUUIDv7(t, empty.ID)
+}
+
 func TestAppendEventFillsADKColumns(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {
@@ -294,7 +367,11 @@ func TestAppendEventFillsADKColumns(t *testing.T) {
 	if err := st.SessionService().AppendEvent(ctx, created.Session, event); err != nil {
 		t.Fatal(err)
 	}
-	assertUUIDv7(t, event.ID)
+	// 沿用框架给的 ID：adk-go 官方的 session service 同样保留调用方的 ID，
+	// 而框架内 partial 与完成它的那次响应共享同一 ID，改写会破坏配对。
+	if event.ID != "event-standard-columns" {
+		t.Fatalf("事件 ID 应保留调用方给的值，实际 %q", event.ID)
+	}
 
 	var invocationID, author, branch, isolationScope string
 	var actions []byte

@@ -390,6 +390,201 @@ func TestChatAppliesStepEvidenceAndArtifact(t *testing.T) {
 	checkClean(t, tt)
 }
 
+// mixedRunnerModel 造混合响应：第一轮先说一句再调工具，第二轮给最终回答。
+type mixedRunnerModel struct{ calls atomic.Int64 }
+
+func (*mixedRunnerModel) Name() string { return "fake-mixed-runner" }
+
+func (*mixedRunnerModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (m *mixedRunnerModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		var prompt strings.Builder
+		for _, content := range req.Contents {
+			for _, part := range content.Parts {
+				if part != nil {
+					prompt.WriteString(part.Text)
+				}
+			}
+		}
+		if strings.Contains(prompt.String(), "请给下面这段用户问题起一个会话标题") {
+			yield(&model.LLMResponse{Content: genai.NewContentFromText("相册标题", genai.RoleModel)}, nil)
+			return
+		}
+		if m.calls.Add(1) == 1 {
+			// 预叙文本先以增量到达，再和工具调用合成同一个响应。
+			for _, chunk := range []string{"我先查一下", "相册"} {
+				if !yield(&model.LLMResponse{
+					Content: genai.NewContentFromText(chunk, genai.RoleModel),
+					Partial: true,
+				}, nil) {
+					return
+				}
+			}
+			mixed := genai.NewContentFromText("我先查一下相册", genai.RoleModel)
+			mixed.Parts = append(mixed.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{
+				ID:   "call_mixed_1",
+				Name: "search_photos",
+				Args: map[string]any{"query": "相册"},
+			}})
+			yield(&model.LLMResponse{Content: mixed}, nil)
+			return
+		}
+		for _, chunk := range []string{"查到", "了"} {
+			if !yield(&model.LLMResponse{
+				Content: genai.NewContentFromText(chunk, genai.RoleModel),
+				Partial: true,
+			}, nil) {
+				return
+			}
+		}
+		yield(&model.LLMResponse{
+			Content:      genai.NewContentFromText("查到了", genai.RoleModel),
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+// TestChatSegmentsPutPreambleBeforeToolCard 锁定 C4-seg 的目标形态：
+// 预叙文本在工具卡片上方、最终回答在下方；实时流与历史恢复的分段结构一致。
+func TestChatSegmentsPutPreambleBeforeToolCard(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &sidecartest.Fake{Caption: "unused"}
+	svc := app.NewService(st, fake.Start(t))
+	sh := New(svc)
+	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &mixedRunnerModel{})
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	reply := ask(t, sh, tt, "查一下相册")
+	segs := reply.Segments.Peek()
+	if len(segs) != 3 {
+		t.Fatalf("期望 3 段（正文 → 工具卡片 → 正文），得到 %d：%+v", len(segs), segs)
+	}
+	if segs[0].Kind != SegmentText || segs[1].Kind != SegmentSteps || segs[2].Kind != SegmentText {
+		t.Fatalf("分段顺序不正确：%+v", segs)
+	}
+	if got := reply.Body.text(segs[0].Index); got != "我先查一下相册" {
+		t.Fatalf("第一段应是预叙文本，实际 %q", got)
+	}
+	if got := reply.Body.text(segs[2].Index); got != "查到了" {
+		t.Fatalf("第三段应是最终回答，实际 %q", got)
+	}
+	if got := len(reply.Body.steps(reply.Steps.Peek(), segs[1].Index)); got != 1 {
+		t.Fatalf("工具片段应有 1 个步骤，实际 %d", got)
+	}
+
+	// 渲染顺序：预叙文本在面板上方，最终回答在面板下方。
+	preamble, okPre := tt.Find("我先查一下相册")
+	panel, okPanel := tt.Find("执行过程")
+	answer, okAnswer := tt.Find("查到了")
+	if !okPre || !okPanel || !okAnswer {
+		t.Fatalf("预叙文本、工具面板或最终回答没有显示：preamble=%v panel=%v answer=%v", okPre, okPanel, okAnswer)
+	}
+	if preamble.Y >= panel.Y {
+		t.Errorf("预叙文本应在工具面板上方：preambleY=%.1f panelY=%.1f", preamble.Y, panel.Y)
+	}
+	if answer.Y <= panel.Y {
+		t.Errorf("最终回答应在工具面板下方：answerY=%.1f panelY=%.1f", answer.Y, panel.Y)
+	}
+
+	// 历史恢复：重开会话后分段结构与实时流一致。
+	tt.Close()
+	sh2 := New(svc)
+	tt2 := ui.NewTesterWith(mount(sh2), 1180, 760, ui.TesterOptions{})
+	defer tt2.Close()
+	tt2.Frame()
+	waitUntil(t, tt2, func() bool {
+		items := sh2.Convs.Peek()[0].Msgs.Peek()
+		return len(items) >= 2 && len(items[1].Segments.Peek()) == 3
+	})
+	restored := sh2.Convs.Peek()[0].Msgs.Peek()[1]
+	restoredSegs := restored.Segments.Peek()
+	if restoredSegs[0].Kind != SegmentText || restoredSegs[1].Kind != SegmentSteps || restoredSegs[2].Kind != SegmentText {
+		t.Fatalf("历史恢复的分段顺序不正确：%+v", restoredSegs)
+	}
+	if got := restored.Body.text(restoredSegs[0].Index); got != "我先查一下相册" {
+		t.Fatalf("历史恢复的第一段应是预叙文本，实际 %q", got)
+	}
+	if got := restored.Body.text(restoredSegs[2].Index); got != "查到了" {
+		t.Fatalf("历史恢复的第三段应是最终回答，实际 %q", got)
+	}
+	if !tt2.HasText("我先查一下相册") || !tt2.HasText("查到了") {
+		t.Error("历史恢复后正文应照常显示")
+	}
+	checkClean(t, tt2)
+}
+
+// TestChatSegmentsKeepToolCardWithoutPreamble 锁定降级分支：
+// 模型不预叙、直接调工具时，工具卡片仍然可见、排在最终回答之前。
+func TestChatSegmentsKeepToolCardWithoutPreamble(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &sidecartest.Fake{Caption: "unused"}
+	svc := app.NewService(st, fake.Start(t))
+	sh := New(svc)
+	sh.Runner = agent.NewRunnerWithModel(st, runnerEmbedder{}, &noPreambleModel{})
+	tt := ui.NewTesterWith(mount(sh), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	reply := ask(t, sh, tt, "查一下相册")
+	segs := reply.Segments.Peek()
+	if len(segs) != 2 || segs[0].Kind != SegmentSteps || segs[1].Kind != SegmentText {
+		t.Fatalf("期望「工具卡片 → 正文」两段，得到 %+v", segs)
+	}
+	if _, ok := tt.Find("执行过程"); !ok {
+		t.Error("模型不预叙时工具卡片仍应可见")
+	}
+	checkClean(t, tt)
+}
+
+// noPreambleModel 不预叙，直接调工具再给最终回答。
+type noPreambleModel struct{ calls atomic.Int64 }
+
+func (*noPreambleModel) Name() string { return "fake-no-preamble" }
+
+func (*noPreambleModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (m *noPreambleModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		var prompt strings.Builder
+		for _, content := range req.Contents {
+			for _, part := range content.Parts {
+				if part != nil {
+					prompt.WriteString(part.Text)
+				}
+			}
+		}
+		if strings.Contains(prompt.String(), "请给下面这段用户问题起一个会话标题") {
+			yield(&model.LLMResponse{Content: genai.NewContentFromText("相册标题", genai.RoleModel)}, nil)
+			return
+		}
+		if m.calls.Add(1) == 1 {
+			mixed := genai.NewContentFromText("", genai.RoleModel)
+			mixed.Parts = append(mixed.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{
+				ID:   "call_no_preamble_1",
+				Name: "search_photos",
+				Args: map[string]any{"query": "相册"},
+			}})
+			yield(&model.LLMResponse{Content: mixed}, nil)
+			return
+		}
+		yield(&model.LLMResponse{
+			Content:      genai.NewContentFromText("查到了", genai.RoleModel),
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
 func TestChatUserMessageIsCopyable(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {

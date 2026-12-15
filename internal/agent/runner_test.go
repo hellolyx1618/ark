@@ -8,11 +8,15 @@ import (
 	"iter"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
 	"ark/internal/app"
@@ -322,7 +326,11 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"不是对话记忆",
 		"长期记忆按需读取",
 		"读到什么用什么，不要假设内容",
-		"不展示工具调用过程、推理过程或原始 JSON",
+		"只输出面向用户的回答本身，不展示推理过程或原始 JSON",
+		"先用一句话说明你要做什么，再调用工具",
+		"拿到结果后再给出完整回答",
+		"简短自然，一句话以内",
+		"最终回答里不要重复开场白已经说过的话",
 	} {
 		if !strings.Contains(systemInstruction, want) {
 			t.Errorf("systemInstruction 缺少 %q", want)
@@ -747,5 +755,350 @@ func TestStreamWriteRelativePathUsesSession(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "日记.md"))
 	if err != nil || string(data) != "今天天气不错" {
 		t.Fatalf("会话目录内文件未写入：%q / %v", data, err)
+	}
+}
+
+// mixedResponseModel 第一轮先说一句再调工具（混合响应），第二轮给出最终回答。
+type mixedResponseModel struct{ calls int }
+
+func (*mixedResponseModel) Name() string { return "fake-mixed" }
+
+func (*mixedResponseModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (m *mixedResponseModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		m.calls++
+		if m.calls == 1 {
+			for _, chunk := range []string{"我先查一下", "相册"} {
+				if !yield(&model.LLMResponse{
+					Content: genai.NewContentFromText(chunk, genai.RoleModel),
+					Partial: true,
+				}, nil) {
+					return
+				}
+			}
+			mixed := genai.NewContentFromText("我先查一下相册", genai.RoleModel)
+			mixed.Parts = append(mixed.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{
+				ID:   "call_mixed_1",
+				Name: "search_photos",
+				Args: map[string]any{"query": "相册"},
+			}})
+			if !yield(&model.LLMResponse{Content: mixed}, nil) {
+				return
+			}
+			return
+		}
+		for _, chunk := range []string{"查到", "了"} {
+			if !yield(&model.LLMResponse{
+				Content: genai.NewContentFromText(chunk, genai.RoleModel),
+				Partial: true,
+			}, nil) {
+				return
+			}
+		}
+		yield(&model.LLMResponse{
+			Content:      genai.NewContentFromText("查到了", genai.RoleModel),
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+// blockingModel 不流式，直接给出两条完整响应：中间文本与最终回答。
+type blockingModel struct{}
+
+func (*blockingModel) Name() string { return "fake-blocking" }
+
+func (*blockingModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (*blockingModel) GenerateContent(_ context.Context, _ *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		if !yield(&model.LLMResponse{
+			Content: genai.NewContentFromText("先说一句", genai.RoleModel),
+		}, nil) {
+			return
+		}
+		yield(&model.LLMResponse{
+			Content:      genai.NewContentFromText("最终回答", genai.RoleModel),
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+// blockingMixedModel 不流式：第一条完整响应里同时有正文与工具调用（混合响应），
+// 第二条给最终回答。
+type blockingMixedModel struct{ calls atomic.Int64 }
+
+func (*blockingMixedModel) Name() string { return "fake-blocking-mixed" }
+
+func (*blockingMixedModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (m *blockingMixedModel) GenerateContent(_ context.Context, _ *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		if m.calls.Add(1) > 1 {
+			yield(&model.LLMResponse{
+				Content:      genai.NewContentFromText("查到了", genai.RoleModel),
+				TurnComplete: true,
+			}, nil)
+			return
+		}
+		mixed := genai.NewContentFromText("我先查一下相册", genai.RoleModel)
+		mixed.Parts = append(mixed.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{
+			ID:   "call_blocking_mixed_1",
+			Name: "search_photos",
+			Args: map[string]any{"query": "相册"},
+		}})
+		if !yield(&model.LLMResponse{Content: mixed}, nil) {
+			return
+		}
+		yield(&model.LLMResponse{
+			Content:      genai.NewContentFromText("查到了", genai.RoleModel),
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+// stepKindName 给步骤事件种类起个短名，便于断言载荷序列。
+func stepKindName(kind app.StepEventKind) string {
+	switch kind {
+	case app.StepCall:
+		return "Call"
+	case app.StepResponse:
+		return "Response"
+	case app.StepError:
+		return "Error"
+	case app.StepFinish:
+		return "Finish"
+	case app.StepArtifact:
+		return "Artifact"
+	case app.StepText:
+		return "Text"
+	}
+	return "Unknown"
+}
+
+// TestStreamPayloadOrderPutsTextBeforeToolCard 锁住载荷顺序：
+// 同一条事件里正文增量必须先于工具卡片下发，界面才能按
+// 「预叙文本 → 工具卡片 → 最终回答」分段渲染（docs/mixed-response-plan.md §5.7.0）。
+// 阻塞（非流式）模型下正文与调用在同一条完整事件里，最能暴露顺序问题。
+func TestStreamPayloadOrderPutsTextBeforeToolCard(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &blockingMixedModel{})
+	convID, err := r.CreateSession(ctx, "查相册")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	for payload, err := range r.Stream(ctx, convID, "查一下相册") {
+		if err != nil {
+			t.Fatalf("流式错误：%v", err)
+		}
+		switch {
+		case payload.Kind == app.PayloadKindDelta:
+			got = append(got, "delta:"+payload.Delta)
+		case payload.Kind == app.PayloadKindStep && payload.Step != nil:
+			got = append(got, "step:"+stepKindName(payload.Step.Kind))
+		case payload.Kind == app.PayloadKindDone:
+			got = append(got, "done")
+		default:
+			got = append(got, payload.Kind)
+		}
+	}
+	want := []string{
+		"delta:我先查一下相册",
+		"step:Text",
+		"step:Call",
+		"step:Response",
+		"delta:查到了",
+		"step:Text",
+		"done",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("载荷顺序不正确：\n得到 %v\n期望 %v", got, want)
+	}
+}
+
+func TestStreamMixedResponseDeduplicatesAndKeepsFinalAnswer(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &mixedResponseModel{})
+	convID, err := r.CreateSession(ctx, "查相册")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var deltas strings.Builder
+	var msgID string
+	for payload, err := range r.Stream(ctx, convID, "查一下相册") {
+		if err != nil {
+			t.Fatalf("流式错误：%v", err)
+		}
+		deltas.WriteString(payload.Delta)
+		if payload.Done {
+			msgID = payload.MsgID
+		}
+	}
+
+	// 增量文本与完整响应会重复到达，最终正文只应出现一次。
+	if got := deltas.String(); got != "我先查一下相册查到了" {
+		t.Fatalf("正文应去重后为“我先查一下相册查到了”，实际 %q", got)
+	}
+	if msgID == "" {
+		t.Fatal("Done 应带回回复消息 ID")
+	}
+
+	// MsgID 免回查：它必须就是库内那条 assistant 消息的主键。
+	msgs, err := st.RecentMessages(ctx, convID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assistantIDs []string
+	for _, m := range msgs {
+		if m.Role == "assistant" {
+			assistantIDs = append(assistantIDs, m.ID)
+		}
+	}
+	found := false
+	for _, id := range assistantIDs {
+		if id == msgID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("MsgID %q 应是库内 assistant 消息的主键，实际库内为 %v", msgID, assistantIDs)
+	}
+}
+
+func TestStreamBlockingModelKeepsFinalAnswer(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &blockingModel{})
+	convID, err := r.CreateSession(ctx, "阻塞")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var deltas strings.Builder
+	for payload, err := range r.Stream(ctx, convID, "说两句") {
+		if err != nil {
+			t.Fatalf("流式错误：%v", err)
+		}
+		deltas.WriteString(payload.Delta)
+	}
+
+	// 非流式路径下两条完整响应都要下发，最终回答不能被吞。
+	if got := deltas.String(); got != "先说一句最终回答" {
+		t.Fatalf("阻塞路径下正文应为“先说一句最终回答”，实际 %q", got)
+	}
+}
+
+// TestStreamGeneratesUUIDv7EventIDs 锁定 UUID provider 的效果：
+// 框架用 platform.NewUUID 生成事件 ID，Ark 装上 provider 后这些 ID 是 UUIDv7，
+// 字典序即生成序，库内 ORDER BY timestamp, id 才能保住同一轮事件的先后顺序。
+func TestStreamGeneratesUUIDv7EventIDs(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &mixedResponseModel{})
+	convID, err := r.CreateSession(ctx, "查相册")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range r.Stream(ctx, convID, "查一下相册") {
+		if err != nil {
+			t.Fatalf("流式错误：%v", err)
+		}
+	}
+
+	snap, err := st.SessionService().Get(ctx, &session.GetRequest{
+		AppName: store.AgentAppName, UserID: store.AgentUserID, SessionID: convID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for ev := range snap.Session.Events().All() {
+		ids = append(ids, ev.ID)
+	}
+	if len(ids) == 0 {
+		t.Fatal("会话里应有事件")
+	}
+	for _, id := range ids {
+		parsed, perr := uuid.Parse(id)
+		if perr != nil || parsed.Version() != 7 {
+			t.Fatalf("框架生成的事件 ID 应为 UUIDv7：%q, %v", id, perr)
+		}
+	}
+	// 生成序即字典序。
+	if !slices.IsSorted(ids) {
+		t.Fatalf("事件 ID 的字典序应与生成序一致：%v", ids)
+	}
+}
+
+// TestStreamMixedResponseMergesIntoOneMessage 锁定 C2 归并在真实链路上的效果：
+// 混合响应那一轮在消息列表里是一条 assistant 消息，正文是预叙文本加最终回答，
+// MsgID 就是这条消息的主键。
+func TestStreamMixedResponseMergesIntoOneMessage(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &mixedResponseModel{})
+	convID, err := r.CreateSession(ctx, "查相册")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msgID string
+	for payload, err := range r.Stream(ctx, convID, "查一下相册") {
+		if err != nil {
+			t.Fatalf("流式错误：%v", err)
+		}
+		if payload.Done {
+			msgID = payload.MsgID
+		}
+	}
+
+	msgs, err := st.RecentMessages(ctx, convID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("一轮回答应归并成 1 条 assistant 消息，实际 %d 条：%+v", len(msgs), msgs)
+	}
+	if msgs[0].Role != "user" {
+		t.Fatalf("第一条应是用户提问：%+v", msgs[0])
+	}
+	assistant := msgs[1]
+	if assistant.Content != "我先查一下相册查到了" {
+		t.Fatalf("归并后的正文应是预叙文本加最终回答，实际 %q", assistant.Content)
+	}
+	if assistant.ToolCalls != `["search_photos"]` {
+		t.Fatalf("归并消息应带上工具调用，实际 %q", assistant.ToolCalls)
+	}
+	if assistant.ID != msgID {
+		t.Fatalf("MsgID %q 应等于归并后消息的主键 %q", msgID, assistant.ID)
 	}
 }

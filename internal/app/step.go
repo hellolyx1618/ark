@@ -27,6 +27,8 @@ const (
 	StepFinish
 	// StepArtifact 是生成物元数据增量，不产生步骤行。
 	StepArtifact
+	// StepText 是模型在同一响应里给出的正文片段。
+	StepText
 )
 
 // AgentArtifact 是一条生成物元数据。
@@ -53,6 +55,8 @@ type StepEvent struct {
 	Title        string
 	ArgsText     string
 	ResultText   string
+	// Text 在 StepText 时是正文片段，在 StepCall 时是同一响应里排在调用之前的预叙文本。
+	Text         string
 	Err          string
 	Evidence     []AgentEvidence // FromADKEvent 新建，不与 ADK 事件共享 map/slice
 	Artifact     *AgentArtifact  // Kind=StepArtifact 时非空
@@ -76,21 +80,34 @@ func (e StepEvent) Key() string {
 
 // AgentStep 是一行步骤展示数据，保持可比较，便于 ui.For 与切片相等比较。
 type AgentStep struct {
-	ID         string // InvocationID + ":" + CallID，或 EventID + "#" + PartIndex 回退
-	Name       string
-	Title      string
-	Status     string // running | ok | error | interrupted
+	ID      string // InvocationID + ":" + CallID，或 EventID + "#" + PartIndex 回退
+	EventID string // 产生这一步的事件 ID，用来把正文和步骤按事件对齐
+	Name    string
+	Title   string
+	Status  string // running | ok | error | interrupted
+	// Preview 是同一响应里排在这次调用之前的预叙文本。它是兜底信息：
+	// 正文流才是预叙文本该出现的位置（见 docs/mixed-response-plan.md §5.7.0）。
+	Preview    string
 	ArgsText   string
 	ResultText string
 	Duration   time.Duration
 	StartedAt  time.Time
 }
 
-// ApplyResult 是一次 Apply 的三路输出。
+// ApplyResult 是一次 Apply 的四路输出。
 type ApplyResult struct {
 	Steps     []AgentStep
 	Evidence  []AgentEvidence
 	Artifacts []AgentArtifact
+	Text      string // 本次 Apply 收到的正文；StepText 不建步骤行，只把文本交出来
+}
+
+// TurnText 是这一轮里的一段正文，按事件顺序排列。
+// EventID 用来和步骤对齐：同一事件里的正文排在该事件的工具卡片之前。
+type TurnText struct {
+	EventID string
+	Text    string
+	At      time.Time
 }
 
 // TurnSteps 是一轮 invocation 的步骤、依据与生成物。
@@ -98,6 +115,7 @@ type TurnSteps struct {
 	InvocationID   string
 	AnchorEventIDs []string
 	Steps          []AgentStep
+	Texts          []TurnText                 // 这一轮的正文片段，按事件顺序
 	Evidence       []AgentEvidence            // 整轮汇总，供兼容读取
 	EvidenceByStep map[string][]AgentEvidence // 按 AgentStep.ID 归属，供界面放回对应步骤
 	Artifacts      []AgentArtifact
@@ -507,6 +525,9 @@ func FromADKEvent(ev *session.Event, lookup ArtifactMetaLookup) []StepEvent {
 	}
 
 	if ev.Content != nil {
+		// pendingText 收集同一事件里排在工具调用之前的正文，也就是预叙文本。
+		// 它只挂到这一响应的第一个调用上，避免同一个响应里有多个调用时重复出现。
+		var pendingText string
 		for i, part := range ev.Content.Parts {
 			if part == nil {
 				continue
@@ -524,8 +545,10 @@ func FromADKEvent(ev *session.Event, lookup ArtifactMetaLookup) []StepEvent {
 					Name:         call.Name,
 					Title:        presenterTitle(p, call.Name),
 					ArgsText:     presenterArgs(p, call.Args),
+					Text:         pendingText,
 					At:           ev.Timestamp,
 				})
+				pendingText = ""
 			case part.FunctionResponse != nil:
 				resp := part.FunctionResponse
 				p := presenterFor(resp.Name)
@@ -550,6 +573,18 @@ func FromADKEvent(ev *session.Event, lookup ArtifactMetaLookup) []StepEvent {
 					Evidence:     evidence,
 					At:           ev.Timestamp,
 				})
+			case part.Text != "" && !part.Thought && ev.Author != "user":
+				// 用户提问也是一条正文非空的事件（adk-go runner/runner.go:1384-1400），
+				// 靠作者判断把它排除掉，不然提问会被当成模型正文。
+				out = append(out, StepEvent{
+					Kind:         StepText,
+					InvocationID: ev.InvocationID,
+					EventID:      ev.ID,
+					PartIndex:    i,
+					Text:         part.Text,
+					At:           ev.Timestamp,
+				})
+				pendingText += part.Text
 			}
 		}
 	}
@@ -588,16 +623,22 @@ func Apply(steps []AgentStep, e StepEvent) ApplyResult {
 	res := ApplyResult{Steps: out}
 
 	switch e.Kind {
+	case StepText:
+		// 正文片段不建步骤行，只把文本交出去，由调用方决定放在正文的哪个位置。
+		res.Text += e.Text
+
 	case StepCall:
 		if findStep(out, e.Key()) >= 0 {
 			return res
 		}
 		out = append(out, AgentStep{
 			ID:        e.Key(),
+			EventID:   e.EventID,
 			Name:      e.Name,
 			Title:     e.Title,
 			Status:    "running",
 			ArgsText:  e.ArgsText,
+			Preview:   e.Text,
 			StartedAt: e.At,
 		})
 
@@ -616,6 +657,7 @@ func Apply(steps []AgentStep, e StepEvent) ApplyResult {
 		if idx < 0 {
 			out = append(out, AgentStep{
 				ID:         e.Key(),
+				EventID:    e.EventID,
 				Name:       e.Name,
 				Title:      e.Title,
 				Status:     status,
@@ -659,6 +701,7 @@ func Apply(steps []AgentStep, e StepEvent) ApplyResult {
 		if !marked {
 			out = append(out, AgentStep{
 				ID:         e.Key(),
+				EventID:    e.EventID,
 				Name:       e.Name,
 				Title:      e.Title,
 				Status:     "error",
@@ -723,6 +766,15 @@ func Steps(events []*session.Event, lookup ArtifactMetaLookup) []TurnSteps {
 			}
 			ar := Apply(turn.Steps, se)
 			turn.Steps = ar.Steps
+			if ar.Text != "" {
+				// 同一事件的多个文本片段合成一段；不同事件各占一段，
+				// 顺序就是事件顺序，也就是「预叙文本 → 工具卡片 → 最终回答」的顺序依据。
+				if n := len(turn.Texts); n > 0 && turn.Texts[n-1].EventID == se.EventID {
+					turn.Texts[n-1].Text += ar.Text
+				} else {
+					turn.Texts = append(turn.Texts, TurnText{EventID: se.EventID, Text: ar.Text, At: se.At})
+				}
+			}
 			turn.Evidence = evidenceSets[idx].Append(ar.Evidence)
 			if len(ar.Evidence) > 0 {
 				key := se.Key()

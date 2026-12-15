@@ -133,6 +133,7 @@ func (sh *Shell) applyStreamPayload(m Msg, p app.AgentTokenPayload, feed *ui.Ele
 		}
 		m.Found.Set(true)
 		m.Text.Update(func(s string) string { return s + p.Delta })
+		sh.appendSegmentText(m, p.Delta)
 	case app.PayloadKindError:
 		if text := streamErrorText(errors.New(p.Error)); p.Error != "" && text != "" && !strings.Contains(m.Text.Peek(), "对话失败：") {
 			m.Text.Set("对话失败：" + text)
@@ -166,6 +167,10 @@ func (sh *Shell) applyPayloadUsage(m Msg, usage *app.TokenUsage) {
 // applyStep 调用 app.Apply，并把三路输出分别写入消息信号。
 func (sh *Shell) applyStep(m Msg, se app.StepEvent, evidence *app.EvidenceSet, artifacts *app.ArtifactSet, convID string) {
 	result := app.Apply(m.Steps.Peek(), se)
+	if se.Kind == app.StepCall {
+		// 工具卡片出现在正文之后：新调用开一段工具卡片，同一段里的后续调用挂上去。
+		sh.appendSegmentStep(m, se.Key())
+	}
 	m.Steps.Set(result.Steps)
 	if len(result.Evidence) > 0 {
 		items := evidence.Append(result.Evidence)
@@ -184,6 +189,35 @@ func (sh *Shell) applyStep(m Msg, se app.StepEvent, evidence *app.EvidenceSet, a
 			}
 		}
 	}
+}
+
+// appendSegmentText 把流式正文追加到当前正文段；当前段不是正文段就新开一段。
+// 工具卡片到达时正文段自然封段，下一段正文会落在卡片之后。
+func (sh *Shell) appendSegmentText(m Msg, text string) {
+	if text == "" || m.Segments == nil || m.Body == nil {
+		return
+	}
+	segs := m.Segments.Peek()
+	if n := len(segs); n > 0 && segs[n-1].Kind == SegmentText {
+		m.Body.appendText(segs[n-1].Index, text)
+		return
+	}
+	index := m.Body.addText(text)
+	m.Segments.Set(append(slices.Clone(segs), MsgSegment{Index: index, Kind: SegmentText}))
+}
+
+// appendSegmentStep 把工具调用挂到当前工具片段；当前段不是工具段就新开一段。
+func (sh *Shell) appendSegmentStep(m Msg, stepID string) {
+	if stepID == "" || m.Segments == nil || m.Body == nil {
+		return
+	}
+	segs := m.Segments.Peek()
+	if n := len(segs); n > 0 && segs[n-1].Kind == SegmentSteps {
+		m.Body.addStepID(segs[n-1].Index, stepID)
+		return
+	}
+	index := m.Body.addSteps(stepID)
+	m.Segments.Set(append(slices.Clone(segs), MsgSegment{Index: index, Kind: SegmentSteps}))
 }
 
 func (sh *Shell) setEvidence(m Msg, items []app.AgentEvidence, feed *ui.Element) {

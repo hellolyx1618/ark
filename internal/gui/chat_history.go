@@ -132,6 +132,7 @@ func (sh *Shell) loadConversationSteps(convID string) {
 				}
 				turn := turns[turnIdx]
 				items[i].Steps.Set(turn.Steps)
+				applyTurnSegments(items[i], turn)
 				items[i].EvidenceItems.Set(turn.Evidence)
 				items[i].EvidenceSig.Set(len(turn.Evidence))
 				groups := make([]stepEvidenceGroup, 0, len(turn.Steps))
@@ -162,6 +163,60 @@ func (sh *Shell) loadConversationSteps(convID string) {
 			}
 		})
 	}()
+}
+
+// applyTurnSegments 按事件顺序把这一轮重建成分段：正文段与工具卡片段交错。
+// 事件顺序来自 app.TurnSteps 的锚点事件列表，正文与步骤都带事件 ID，靠它对齐，
+// 于是预叙文本在工具卡片之前、最终回答在工具卡片之后，与实时流一致。
+func applyTurnSegments(m Msg, turn app.TurnSteps) {
+	if m.Segments == nil || m.Body == nil {
+		return
+	}
+	m.Body.reset()
+	texts := map[string][]string{}
+	for _, text := range turn.Texts {
+		texts[text.EventID] = append(texts[text.EventID], text.Text)
+	}
+	steps := map[string][]string{}
+	for _, step := range turn.Steps {
+		if step.EventID == "" {
+			continue
+		}
+		steps[step.EventID] = append(steps[step.EventID], step.ID)
+	}
+	segs := make([]MsgSegment, 0, len(texts)+len(steps))
+	doneText := map[string]bool{}
+	doneStep := map[string]bool{}
+	for _, eventID := range turn.AnchorEventIDs {
+		if items := texts[eventID]; len(items) > 0 {
+			index := m.Body.addText(strings.Join(items, ""))
+			segs = append(segs, MsgSegment{Index: index, Kind: SegmentText})
+			doneText[eventID] = true
+		}
+		if ids := steps[eventID]; len(ids) > 0 {
+			index := m.Body.addSteps(ids...)
+			segs = append(segs, MsgSegment{Index: index, Kind: SegmentSteps})
+			doneStep[eventID] = true
+		}
+	}
+	// 兜底：没有锚点事件的正文与步骤按原顺序补在末尾，别把内容丢了。
+	for _, text := range turn.Texts {
+		if doneText[text.EventID] {
+			continue
+		}
+		index := m.Body.addText(text.Text)
+		segs = append(segs, MsgSegment{Index: index, Kind: SegmentText})
+		doneText[text.EventID] = true
+	}
+	for _, step := range turn.Steps {
+		if step.EventID == "" || doneStep[step.EventID] {
+			continue
+		}
+		index := m.Body.addSteps(step.ID)
+		segs = append(segs, MsgSegment{Index: index, Kind: SegmentSteps})
+		doneStep[step.EventID] = true
+	}
+	m.Segments.Set(segs)
 }
 
 // displayNameFromQuery 生成不超过 20 字的兜底标题：超过 20 字取前 17 字加省略号。
@@ -339,6 +394,8 @@ func messagesFromStore(msgs []store.Message) []Msg {
 			EvidenceItems: ui.NewSignalFunc([]app.AgentEvidence(nil), sameEvidence),
 			StepEvidence:  ui.NewSignalFunc([]stepEvidenceGroup(nil), sameStepEvidence),
 			Artifacts:     ui.NewSignalFunc([]app.AgentArtifact(nil), sameArtifacts),
+			Segments:      ui.NewSignalFunc([]MsgSegment(nil), sameSegments),
+			Body:          newMsgBody(),
 			Real:          true,
 			Elapsed:       ui.NewSignal(elapsed),
 			Usage:         ui.NewSignal(app.TokenUsage{}),

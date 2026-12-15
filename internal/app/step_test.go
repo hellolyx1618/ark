@@ -265,6 +265,165 @@ func TestStepsGroupsByInvocationAndClosesRunning(t *testing.T) {
 	}
 }
 
+func TestFromADKEventMixedResponseKeepsPreambleText(t *testing.T) {
+	at := time.Unix(5_000, 0)
+	mixed := &session.Event{
+		ID:           "e-mixed",
+		InvocationID: "inv-1",
+		Author:       "ark",
+		Timestamp:    at,
+		Content: &genai.Content{Parts: []*genai.Part{
+			{Text: "我先查一下相册"},
+			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_photos", Args: map[string]any{"query": "海边"}}},
+		}},
+	}
+	got := FromADKEvent(mixed, nil)
+	if len(got) != 2 {
+		t.Fatalf("混合响应期望 2 个事件，得到 %d：%+v", len(got), got)
+	}
+	if got[0].Kind != StepText || got[0].Text != "我先查一下相册" {
+		t.Fatalf("正文片段不正确：%+v", got[0])
+	}
+	if got[0].EventID != "e-mixed" || got[0].InvocationID != "inv-1" {
+		t.Fatalf("正文片段的事件锚点不正确：%+v", got[0])
+	}
+	if got[1].Kind != StepCall || got[1].CallID != "c1" {
+		t.Fatalf("工具调用不正确：%+v", got[1])
+	}
+	if got[1].Text != "我先查一下相册" {
+		t.Fatalf("预叙文本应挂到同一响应的调用上：%q", got[1].Text)
+	}
+
+	// 多个调用时预叙文本只挂第一个，避免重复显示。
+	multi := &session.Event{
+		ID:           "e-multi",
+		InvocationID: "inv-1",
+		Author:       "ark",
+		Timestamp:    at,
+		Content: &genai.Content{Parts: []*genai.Part{
+			{Text: "我先查一下相册"},
+			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_photos"}},
+			{FunctionCall: &genai.FunctionCall{ID: "c2", Name: "query_people"}},
+		}},
+	}
+	got = FromADKEvent(multi, nil)
+	if len(got) != 3 {
+		t.Fatalf("期望 3 个事件，得到 %d", len(got))
+	}
+	if got[1].Text != "我先查一下相册" || got[2].Text != "" {
+		t.Fatalf("预叙文本只应挂第一个调用：%q / %q", got[1].Text, got[2].Text)
+	}
+}
+
+func TestFromADKEventSkipsUserText(t *testing.T) {
+	user := &session.Event{
+		ID:           "e-user",
+		InvocationID: "inv-1",
+		Author:       "user",
+		Timestamp:    time.Unix(5_500, 0),
+		Content: &genai.Content{Parts: []*genai.Part{
+			{Text: "帮我查一下海边的照片"},
+		}},
+	}
+	if got := FromADKEvent(user, nil); len(got) != 0 {
+		t.Fatalf("用户提问不应产出正文片段：%+v", got)
+	}
+
+	// 思考内容不计入正文。
+	thought := &session.Event{
+		ID:           "e-thought",
+		InvocationID: "inv-1",
+		Author:       "ark",
+		Timestamp:    time.Unix(5_600, 0),
+		Content: &genai.Content{Parts: []*genai.Part{
+			{Text: "先想一下", Thought: true},
+		}},
+	}
+	if got := FromADKEvent(thought, nil); len(got) != 0 {
+		t.Fatalf("思考内容不应产出正文片段：%+v", got)
+	}
+}
+
+func TestApplyStepTextDoesNotCreateStep(t *testing.T) {
+	base := time.Unix(6_000, 0)
+	res := Apply(nil, StepEvent{
+		Kind: StepText, InvocationID: "inv-1", EventID: "e1", Text: "我先查一下相册", At: base,
+	})
+	if res.Text != "我先查一下相册" {
+		t.Fatalf("正文应从 Apply 原样交出：%q", res.Text)
+	}
+	if len(res.Steps) != 0 {
+		t.Fatalf("正文片段不应建步骤行：%+v", res.Steps)
+	}
+
+	res = Apply(nil, StepEvent{
+		Kind: StepCall, InvocationID: "inv-1", EventID: "e1", CallID: "c1", Name: "search_photos",
+		Title: "照片检索", ArgsText: "“海边”", Text: "我先查一下相册", At: base,
+	})
+	if len(res.Steps) != 1 {
+		t.Fatalf("工具调用应建一行：%+v", res.Steps)
+	}
+	if res.Steps[0].Preview != "我先查一下相册" {
+		t.Fatalf("步骤行应保留预叙文本：%q", res.Steps[0].Preview)
+	}
+	if res.Steps[0].EventID != "e1" {
+		t.Fatalf("步骤行应带事件 ID 以便和正文对齐：%q", res.Steps[0].EventID)
+	}
+}
+
+func TestStepsCollectsTextsInEventOrder(t *testing.T) {
+	base := time.Unix(7_000, 0)
+	mixed := &session.Event{
+		ID:           "e1",
+		InvocationID: "inv-1",
+		Author:       "ark",
+		Timestamp:    base,
+		Content: &genai.Content{Parts: []*genai.Part{
+			{Text: "我先查一下相册"},
+			{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search_photos"}},
+		}},
+	}
+	response := &session.Event{
+		ID:           "e2",
+		InvocationID: "inv-1",
+		Author:       "ark",
+		Timestamp:    base.Add(time.Second),
+		Content: &genai.Content{Parts: []*genai.Part{
+			{FunctionResponse: &genai.FunctionResponse{ID: "c1", Name: "search_photos", Response: map[string]any{"result": []any{}}}},
+		}},
+	}
+	final := &session.Event{
+		ID:           "e3",
+		InvocationID: "inv-1",
+		Author:       "ark",
+		Timestamp:    base.Add(2 * time.Second),
+		Content: &genai.Content{Parts: []*genai.Part{
+			{Text: "查到了 3 张照片。"},
+		}},
+	}
+
+	turns := Steps([]*session.Event{mixed, response, final}, nil)
+	if len(turns) != 1 {
+		t.Fatalf("期望 1 轮，得到 %d", len(turns))
+	}
+	turn := turns[0]
+	if len(turn.Texts) != 2 {
+		t.Fatalf("期望 2 段正文，得到 %d：%+v", len(turn.Texts), turn.Texts)
+	}
+	if turn.Texts[0].EventID != "e1" || turn.Texts[0].Text != "我先查一下相册" {
+		t.Fatalf("第一段正文不正确：%+v", turn.Texts[0])
+	}
+	if turn.Texts[1].EventID != "e3" || turn.Texts[1].Text != "查到了 3 张照片。" {
+		t.Fatalf("第二段正文不正确：%+v", turn.Texts[1])
+	}
+	if len(turn.Steps) != 1 || turn.Steps[0].EventID != "e1" {
+		t.Fatalf("步骤应带事件 ID 以便和正文对齐：%+v", turn.Steps)
+	}
+	if turn.Steps[0].Preview != "我先查一下相册" {
+		t.Fatalf("步骤应保留预叙文本：%+v", turn.Steps[0])
+	}
+}
+
 func TestEvidenceSetDedupe(t *testing.T) {
 	var set EvidenceSet
 	got := set.Append([]AgentEvidence{

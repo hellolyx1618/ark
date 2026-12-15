@@ -11,12 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/platform"
 	"google.golang.org/adk/v2/plugin"
 	"google.golang.org/adk/v2/plugin/loggingplugin"
 	adkrunner "google.golang.org/adk/v2/runner"
@@ -27,6 +27,7 @@ import (
 	"google.golang.org/genai"
 
 	"ark/internal/app"
+	"ark/internal/idutil"
 	"ark/internal/llm"
 	"ark/internal/personal"
 	"ark/internal/store"
@@ -38,7 +39,12 @@ const systemInstruction = `你是基于本机照片库回答私人问题的助�
 - 涉及个人经历、照片、人物、地点、时间的问题，先查照片库，以检索结果为依据；查不到就直说没有找到，再决定是否向用户确认，不要编造。
 - 区分事实与推测：照片记录没有明说的内容，不要用肯定语气补完。
 - 信息不足时先说明缺什么，再决定是否追问，不要硬答。
-- 只输出最终回答本身，不展示工具调用过程、推理过程或原始 JSON。
+- 只输出面向用户的回答本身，不展示推理过程或原始 JSON。
+
+## 工具调用前的开场白
+- 需要调用工具时，先用一句话说明你要做什么，再调用工具；拿到结果后再给出完整回答。
+- 这句话只说一次，简短自然，一句话以内；不要复述工具名、参数或 JSON。
+- 工具执行完后的最终回答里不要重复开场白已经说过的话。
 
 ## 跨工具约定
 - 一次只做一个明确动作；工具失败时向用户说明原因，必要时再重试。
@@ -642,6 +648,11 @@ func cleanSessionTitle(raw string) string {
 // Stream 产出本轮对话的归一化载荷。消费者提前停止时不再继续写库或产出后续载荷。
 // convID 必须是已经由 CreateSession 创建的真实 session ID。
 func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.AgentTokenPayload, error] {
+	// 覆盖框架默认的随机 UUIDv4：框架生成模型事件 ID 的地方用的就是
+	// platform.NewUUID(ctx)，装上 provider 后事件 ID 变成 UUIDv7。UUIDv7 的字典序
+	// 就是生成序，库内 ORDER BY timestamp, id 在时间戳并列时才能保住同一轮事件的
+	// 先后顺序；随机 v4 会让同一轮里的顺序随机。
+	ctx = platform.WithUUIDProvider(ctx, idutil.UUIDv7Provider())
 	return func(yield func(app.AgentTokenPayload, error) bool) {
 		text = strings.TrimSpace(text)
 		if text == "" {
@@ -654,16 +665,17 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 			yield(app.AgentTokenPayload{Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
 			return
 		}
+		// 所有载荷都从这里出去：正常载荷受取消检查约束，错误载荷必须送达。
+		out := &emitter{ctx: ctx, convID: sessionID, yield: yield}
 
 		mdl, err := r.buildModel(ctx)
 		if err != nil {
-			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			out.fail(err, nil)
 			return
 		}
 		tools, err := r.buildTools()
 		if err != nil {
-			err = fmt.Errorf("构造工具失败：%w", err)
-			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			out.fail(fmt.Errorf("构造工具失败：%w", err), nil)
 			return
 		}
 		instruction := r.instruction()
@@ -679,14 +691,12 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 			Tools: tools,
 		})
 		if err != nil {
-			err = fmt.Errorf("构造 Agent 失败：%w", err)
-			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			out.fail(fmt.Errorf("构造 Agent 失败：%w", err), nil)
 			return
 		}
 		loggingPlugin, err := loggingplugin.New("ark")
 		if err != nil {
-			err = fmt.Errorf("构造日志插件失败：%w", err)
-			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			out.fail(fmt.Errorf("构造日志插件失败：%w", err), nil)
 			return
 		}
 		plugins := []*plugin.Plugin{loggingPlugin}
@@ -701,8 +711,7 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 			},
 		})
 		if err != nil {
-			err = fmt.Errorf("构造 Runner 失败：%w", err)
-			yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindError, Error: err.Error(), Done: true}, err)
+			out.fail(fmt.Errorf("构造 Runner 失败：%w", err), nil)
 			return
 		}
 
@@ -719,39 +728,8 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 				Missing:  meta.Missing,
 			}, nil
 		}
-		emit := func(payload app.AgentTokenPayload) bool {
-			if ctx.Err() != nil {
-				return false
-			}
-			return yield(payload, nil)
-		}
-		emitFinish := func() bool {
-			return emit(app.AgentTokenPayload{
-				ConvID: sessionID,
-				Kind:   app.PayloadKindStep,
-				Step: &app.StepEvent{
-					Kind:         app.StepFinish,
-					FinishReason: "interrupted",
-					At:           time.Now(),
-				},
-			})
-		}
-		var usage app.TokenUsage
-		emitError := func(err error) bool {
-			if err == nil {
-				return true
-			}
-			u := usage
-			return yield(app.AgentTokenPayload{
-				ConvID: sessionID,
-				Kind:   app.PayloadKindError,
-				Error:  err.Error(),
-				Done:   true,
-				Usage:  &u,
-			}, err)
-		}
+		t := newTurn(sessionID, lookup)
 
-		var answer strings.Builder
 		var runErr error
 		for event, err := range ar.Run(
 			ctx, store.AgentUserID, sessionID,
@@ -760,84 +738,65 @@ func (r *Runner) Stream(ctx context.Context, convID, text string) iter.Seq2[app.
 		) {
 			if err != nil {
 				runErr = err
-				emitFinish()
+				out.emit(t.finish())
 				break
 			}
 			if ctx.Err() != nil {
-				emitFinish()
+				out.emit(t.finish())
 				return
 			}
 			if event == nil {
 				continue
 			}
-			usage = app.AddEventUsage(usage, event)
-			if event.Interrupted {
-				emitFinish()
+			payloads, eventErr := t.consume(event)
+			for _, payload := range payloads {
+				if !out.emit(payload) {
+					return
+				}
+			}
+			if eventErr != nil {
+				// 中断不是错误：只是这一轮到此为止，正常收尾。
+				if !errors.Is(eventErr, errInterrupted) {
+					runErr = eventErr
+				}
 				break
-			}
-			for _, se := range app.FromADKEvent(event, lookup) {
-				step := se
-				if !emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindStep, Step: &step}) {
-					return
-				}
-			}
-			if event.ErrorMessage != "" || event.ErrorCode != "" {
-				message := event.ErrorMessage
-				if message == "" {
-					message = event.ErrorCode
-				}
-				runErr = errors.New(message)
-				break
-			}
-			delta := textParts(event.Content)
-			if delta == "" {
-				continue
-			}
-			if event.Partial {
-				answer.WriteString(delta)
-				if !emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDelta, Delta: delta}) {
-					return
-				}
-				continue
-			}
-			// 非流式模型只有这条完整文本；流式模型这里通常与已推送的增量重复。
-			if answer.Len() == 0 {
-				answer.WriteString(delta)
-				if !emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDelta, Delta: delta}) {
-					return
-				}
 			}
 		}
 		if ctx.Err() != nil {
-			emitFinish()
+			out.emit(t.finish())
 			return
 		}
 		if runErr != nil {
-			emitError(runErr)
+			usage := t.usage
+			out.fail(runErr, &usage)
 			return
 		}
 
-		if answer.Len() == 0 {
+		if !t.hasText {
 			fallback := "（模型没有返回文本）"
-			answer.WriteString(fallback)
-			if !emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDelta, Delta: fallback}) {
+			if !out.emit(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDelta, Delta: fallback}) {
 				return
 			}
 			if _, err := r.store.AppendMessage(ctx, sessionID, "assistant", fallback, ""); err != nil {
-				emitError(fmt.Errorf("保存回复失败：%w", err))
+				usage := t.usage
+				out.fail(fmt.Errorf("保存回复失败：%w", err), &usage)
 				return
 			}
 		}
-		msgs, err := r.store.RecentMessages(ctx, sessionID, 1)
-		if err != nil {
-			emitError(fmt.Errorf("读取回复失败：%w", err))
-			return
+		msgID := t.anchorID
+		if msgID == "" {
+			// 没有完整事件（例如模型只回工具调用）：回退到查库取最后一条。
+			msgs, err := r.store.RecentMessages(ctx, sessionID, 1)
+			if err != nil {
+				usage := t.usage
+				out.fail(fmt.Errorf("读取回复失败：%w", err), &usage)
+				return
+			}
+			if len(msgs) > 0 {
+				msgID = msgs[len(msgs)-1].ID
+			}
 		}
-		msgID := ""
-		if len(msgs) > 0 {
-			msgID = msgs[len(msgs)-1].ID
-		}
-		u := usage
+		u := t.usage
 		yield(app.AgentTokenPayload{ConvID: sessionID, Kind: app.PayloadKindDone, Done: true, MsgID: msgID, Usage: &u}, nil)
 	}
 }
@@ -859,19 +818,6 @@ func (r *Runner) Send(ctx context.Context, convID string, text string) (string, 
 		}
 	}
 	return msgID, runErr
-}
-
-func textParts(content *genai.Content) string {
-	if content == nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, part := range content.Parts {
-		if part != nil && !part.Thought {
-			b.WriteString(part.Text)
-		}
-	}
-	return b.String()
 }
 
 // RecentMessages 暴露最近几轮对话，供界面或测试检查历史；历史由 ADK session.Service 持久化。
