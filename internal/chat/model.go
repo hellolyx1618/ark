@@ -45,21 +45,25 @@ type Model struct {
 
 	md     markdown.Options
 	loaded map[string]bool
+
+	// artifactMetaAttempted 防止同一版本重复发起元信息查询。
+	artifactMetaAttempted map[string]bool
 }
 
 // NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
 func NewModel(svc *service.Service, runner Runner, cache *thumbs.Cache) *Model {
 	m := &Model{
-		State:       NewState(),
-		svc:         svc,
-		runner:      runner,
-		thumbs:      cache,
-		Draft:       ui.NewSignal(""),
-		showAll:     ui.NewSignal(false),
-		renamingID:  ui.NewSignal(""),
-		renameDraft: ui.NewSignal(""),
-		md:          markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
-		loaded:      make(map[string]bool),
+		State:                 NewState(),
+		svc:                   svc,
+		runner:                runner,
+		thumbs:                cache,
+		Draft:                 ui.NewSignal(""),
+		showAll:               ui.NewSignal(false),
+		renamingID:            ui.NewSignal(""),
+		renameDraft:           ui.NewSignal(""),
+		md:                    markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
+		loaded:                make(map[string]bool),
+		artifactMetaAttempted: make(map[string]bool),
 	}
 	m.visible = ui.NewMemoFunc(func() []*Session {
 		sessions := m.Sessions.Get()
@@ -303,6 +307,26 @@ func (m *Model) commitSessionRename(id string) {
 	}()
 }
 
+// useRunID 把实时轮次的临时 ID 替换成 AG-UI runId（即 ADK invocation_id），
+// 与历史恢复时使用的 InvocationID 对齐。
+func (m *Model) useRunID(s *Session, turn *Turn, runID string) {
+	if s == nil || turn == nil || runID == "" || turn.ID == runID {
+		return
+	}
+	rt := m.runtimeFor(s)
+	oldID := turn.ID
+	trt := rt.turnRt[oldID]
+	delete(rt.turns, oldID)
+	delete(rt.turnRt, oldID)
+	turn.ID = runID
+	rt.turns[runID] = turn
+	if trt != nil {
+		rt.turnRt[runID] = trt
+	}
+	// Turn.ID 是列表 key，改变后唤醒一次轮次列表。
+	s.Turns.Set(slices.Clone(s.Turns.Peek()))
+}
+
 // Send 发送输入框里的文字。接入 Runner 时走真实 Agent；否则走本地检索或示例回答。
 func (m *Model) Send(feed *chatFeed) {
 	q := strings.TrimSpace(m.Draft.Peek())
@@ -355,6 +379,7 @@ func (m *Model) Stop() {
 	for _, t := range s.Turns.Peek() {
 		if t.Status.Peek() == TurnRunning {
 			t.Status.Set(TurnCancelled)
+			m.logTurnIfDone(s, t)
 		}
 	}
 }

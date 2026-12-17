@@ -33,7 +33,9 @@ State
                                  ├─ Done *ui.Signal[bool]
                                  └─ ArtifactIDs []string      // 该活动产生的生成物引用
                                      └─ Artifact
-                                         ├─ Kind / Name / MimeType（不可变）
+                                         ├─ Name / Version（不可变）
+                                         ├─ Kind *ui.Signal[ArtifactKind]  // 元信息加载前为 Unknown
+                                         ├─ MimeType *ui.Signal[string]    // 元信息加载前为空
                                          ├─ Path *ui.Signal[string]
                                          ├─ Content *ui.Signal[string]
                                          ├─ Status *ui.Signal[ArtifactStatus]
@@ -81,7 +83,9 @@ const (
 type ArtifactKind int
 
 const (
-	ArtifactFile ArtifactKind = iota
+	// ArtifactUnknown 必须是零值：事件里只有 name/version，元信息加载前先用未知占位。
+	ArtifactUnknown ArtifactKind = iota
+	ArtifactFile
 	ArtifactImage
 	ArtifactCode
 	ArtifactDiff
@@ -142,21 +146,21 @@ func NewStep(id string, kind StepKind, title string) *StepState {
 
 // TurnError 是一轮运行失败时的错误信息和错误码；零值表示没有错误。
 type TurnError struct {
-	Message string
-	Code    string
+	Message string `json:"message"`
+	Code    string `json:"code,omitempty"`
 }
 
 type Turn struct {
-	ID      string
-	Prompt  string
-	Started time.Time
+	ID          string
+	Prompt      string
+	Started     time.Time
+	ArtifactIDs []string // 最终输出附带的生成物引用
 
-	Final       *ui.Signal[string]    // 最终文本
-	Error       *ui.Signal[TurnError] // 本轮运行错误；零值表示没有错误
-	Steps       *ui.Signal[[]*StepState]
-	Status      *ui.Signal[TurnStatus]
-	ArtifactIDs []string                        // 最终输出附带的生成物引用
-	Usage       *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
+	Final  *ui.Signal[string]    // 最终文本
+	Error  *ui.Signal[TurnError] // 本轮运行错误；零值表示没有错误
+	Steps  *ui.Signal[[]*StepState]
+	Status *ui.Signal[TurnStatus]
+	Usage  *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
 }
 
 func NewTurn(id, prompt string) *Turn {
@@ -175,10 +179,12 @@ func NewTurn(id, prompt string) *Turn {
 // ---------- Artifact 模型：内部字段各自成信号 ----------
 
 type Artifact struct {
-	ID       string
-	Kind     ArtifactKind
-	Name     string
-	MimeType string
+	ID      string
+	Version int64 // 同一文件的历史版本号；由 artifact.Service.Save 返回
+	Name    string
+
+	Kind     *ui.Signal[ArtifactKind] // 元信息加载前为 ArtifactUnknown
+	MimeType *ui.Signal[string]       // 元信息加载前为空
 
 	Path    *ui.Signal[string]
 	Content *ui.Signal[string]
@@ -189,9 +195,9 @@ type Artifact struct {
 func NewArtifact(id string, kind ArtifactKind, name, mime string) *Artifact {
 	return &Artifact{
 		ID:       id,
-		Kind:     kind,
+		Kind:     ui.NewSignal(kind),
 		Name:     name,
-		MimeType: mime,
+		MimeType: ui.NewSignal(mime),
 		Path:     ui.NewSignal(""),
 		Content:  ui.NewSignal(""),
 		Status:   ui.NewSignal(ArtifactGenerating),
@@ -204,9 +210,9 @@ func NewArtifact(id string, kind ArtifactKind, name, mime string) *Artifact {
 type Session struct {
 	ID        string
 	Title     *ui.Signal[string]
-	Turns     *ui.Signal[[]*Turn] // 只管理增删和顺序
+	Turns     *ui.Signal[[]*Turn]
 	Running   *ui.Signal[bool]
-	Artifacts *ui.Signal[[]*Artifact] // 只管理增删和顺序
+	Artifacts *ui.Signal[[]*Artifact]
 	cancel    context.CancelFunc
 }
 
@@ -253,7 +259,8 @@ func NewState() *State {
 		if s == nil {
 			return nil
 		}
-		return s.Artifacts.Get()
+		// 会话侧栏展示当前文件：按名称取最新版本；Session.Artifacts 仍保留全部历史。
+		return latestArtifacts(s.Artifacts.Get())
 	}, nil)
 	return m
 }
@@ -314,6 +321,8 @@ type turnRuntime struct {
 	actByID map[string]*ActivityState
 	// textMessageID 是当前正在流式接收的助手正文消息 ID。
 	textMessageID string
+	// logged 表示本轮结束快照是否已写入 sessions 目录，避免重复写。
+	logged bool
 }
 
 func newTurnRuntime(t *Turn) *turnRuntime {

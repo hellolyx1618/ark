@@ -15,6 +15,7 @@ import (
 	"ark/internal/agent"
 	"ark/internal/app"
 	"ark/internal/chat"
+	"ark/internal/config"
 	"ark/internal/importer"
 	"ark/internal/llm"
 	"ark/internal/media"
@@ -66,14 +67,14 @@ type runtime struct {
 // initRuntime 按顺序完成初始化：解析路径、打开数据库、创建服务与 Runner。
 // 可能失败的步骤都放在打开数据库之前，避免中途失败留下半开的资源。
 func initRuntime() (*runtime, error) {
-	dir, err := sidecar.DataDir()
+	dir, err := config.DataDir()
 	if err != nil {
 		return nil, fmt.Errorf("找不到数据目录：%w", err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("创建数据目录 %s：%w", dir, err)
 	}
-	modelsDir, err := sidecar.ModelsDir()
+	modelsDir, err := config.ModelsDir()
 	if err != nil {
 		return nil, fmt.Errorf("找不到模型目录：%w", err)
 	}

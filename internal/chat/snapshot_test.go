@@ -1,0 +1,74 @@
+package chat
+
+import (
+	"testing"
+
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+)
+
+func TestToSnapshotCopiesNestedState(t *testing.T) {
+	session := NewSession("s1", "原标题")
+	turn := NewTurn("t1", "问题")
+	step := NewStep("step-1", StepTools, "执行过程")
+	act := NewActivity("call-1", "search_photos")
+	act.ActionName = "照片检索"
+	act.Detail.Set("找到 3 张照片")
+	act.Status.Set(ActivityCompleted)
+	step.Activities.Set([]*ActivityState{act})
+	turn.Steps.Set([]*StepState{step})
+	turn.Final.Set("最终回答")
+	turn.Error.Set(TurnError{Message: "出错了", Code: "E1"})
+	turn.Status.Set(TurnCompleted)
+	total := int64(12)
+	turn.Usage.Set([]events.TokenUsage{{TotalTokens: &total}})
+
+	artifact := NewArtifact("report.md@2", ArtifactFile, "report.md", "text/markdown")
+	artifact.Version = 2
+	artifact.Path.Set("/tmp/report.md")
+	artifact.Status.Set(ArtifactComplete)
+	artifact.Size.Set(123)
+	session.Turns.Set([]*Turn{turn})
+	session.Artifacts.Set([]*Artifact{artifact})
+	session.Running.Set(true)
+
+	snap := turn.ToSnapshot()
+	if snap.ID != "t1" || snap.Prompt != "问题" || snap.Final != "最终回答" ||
+		snap.Status != "completed" || snap.Error.Message != "出错了" || snap.Error.Code != "E1" {
+		t.Fatalf("轮次快照不正确：%+v", snap)
+	}
+	if len(snap.Steps) != 1 || snap.Steps[0].Kind != "tools" ||
+		len(snap.Steps[0].Activities) != 1 {
+		t.Fatalf("步骤/活动快照不正确：%+v", snap.Steps)
+	}
+	got := snap.Steps[0].Activities[0]
+	if got.ID != "call-1" || got.Action != "search_photos" || got.ActionName != "照片检索" ||
+		got.Detail != "找到 3 张照片" || got.Status != "completed" {
+		t.Fatalf("活动快照不正确：%+v", got)
+	}
+	if len(snap.Usage) != 1 || snap.Usage[0].TotalTokens == nil || *snap.Usage[0].TotalTokens != 12 {
+		t.Fatalf("用量快照不正确：%+v", snap.Usage)
+	}
+
+	// 快照应是值拷贝，后续模型变化不影响它。
+	act.Detail.Set("变了")
+	turn.Status.Set(TurnFailed)
+	if snap.Steps[0].Activities[0].Detail != "找到 3 张照片" || snap.Status != "completed" {
+		t.Fatal("快照不应引用模型的后续变化")
+	}
+
+	sessionSnap := session.ToSnapshot()
+	if sessionSnap.Title != "原标题" || !sessionSnap.Running || len(sessionSnap.Turns) != 1 ||
+		len(sessionSnap.Artifacts) != 1 || sessionSnap.Artifacts[0].Version != 2 ||
+		sessionSnap.Artifacts[0].Path != "/tmp/report.md" ||
+		sessionSnap.Artifacts[0].Status != "complete" {
+		t.Fatalf("会话快照不正确：%+v", sessionSnap)
+	}
+
+	state := NewState()
+	state.Sessions.Set([]*Session{session})
+	state.ActiveID.Set("s1")
+	stateSnap := state.ToSnapshot()
+	if stateSnap.ActiveID != "s1" || len(stateSnap.Sessions) != 1 {
+		t.Fatalf("状态快照不正确：%+v", stateSnap)
+	}
+}

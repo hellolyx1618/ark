@@ -48,8 +48,8 @@ const searchPhotosLimit = 50
 type Tools struct {
 	store    *store.Store
 	embeder  Embedder
-	svc      *service.Service    // 非空时才暴露导入任务工具
-	personal *personal.Store // 非空时才暴露个人上下文文件工具
+	svc      *service.Service // 非空时才暴露导入任务工具
+	personal *personal.Store  // 非空时才暴露个人上下文文件工具
 }
 
 // NewTools 创建工具集。svc 或 ps 为 nil 时，对应的导入任务工具或个人上下文文件工具不启用。

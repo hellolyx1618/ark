@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
@@ -51,15 +52,23 @@ func flushText(t *Turn, rt *turnRuntime) {
 		rt.textMessageID = ""
 		return
 	}
-	msgID := rt.textMessageID
-	if msgID == "" {
-		msgID = newTurnID()
-	}
-	step := NewStep("msg-"+msgID, StepMessage, "")
+	step := NewStep(messageStepID(rt.textMessageID), StepMessage, "")
 	step.Message.Set(text)
 	appendStep(t, rt, step)
 	t.Final.Set("")
 	rt.textMessageID = ""
+}
+
+// messageStepID 把 AG-UI MessageID 转成 Step ID。AG-UI 的 MessageID 通常
+// 已经带有 "msg-" 前缀，不能再重复添加。
+func messageStepID(messageID string) string {
+	if messageID == "" {
+		return "msg-" + newTurnID()
+	}
+	if strings.HasPrefix(messageID, "msg-") {
+		return messageID
+	}
+	return "msg-" + messageID
 }
 
 // thinkActivity 为一条推理消息找到或新建活动。相邻推理共用一个 StepThink。
@@ -123,6 +132,34 @@ func addArtifact(s *Session, t *Turn, name string, version int64) {
 		return
 	}
 	id := fmt.Sprintf("%s@%d", name, version)
+
+	// 本轮已经出现更高版本的同一生成物时，忽略迟到的旧版本。
+	for _, existingID := range t.ArtifactIDs {
+		if oldVersion, ok := artifactIDVersion(existingID, name); ok && oldVersion > version {
+			return
+		}
+	}
+
+	// 本轮只引用同名生成物的最新版本；旧版本仍留在 Session.Artifacts 中，
+	// 供其他轮次或历史快照使用。
+	ids := make([]string, 0, len(t.ArtifactIDs)+1)
+	found := false
+	for _, existingID := range t.ArtifactIDs {
+		if existingID == id {
+			found = true
+			ids = append(ids, existingID)
+			continue
+		}
+		if oldVersion, ok := artifactIDVersion(existingID, name); ok && oldVersion < version {
+			continue
+		}
+		ids = append(ids, existingID)
+	}
+	if !found {
+		ids = append(ids, id)
+	}
+	t.ArtifactIDs = ids
+
 	existing := false
 	for _, a := range s.Artifacts.Peek() {
 		if a.ID == id {
@@ -131,19 +168,26 @@ func addArtifact(s *Session, t *Turn, name string, version int64) {
 		}
 	}
 	if !existing {
-		a := NewArtifact(id, ArtifactFile, name, "")
+		a := NewArtifact(id, ArtifactUnknown, name, "")
+		a.Version = version
 		a.Status.Set(ArtifactComplete)
 		s.Artifacts.Set(append(slices.Clone(s.Artifacts.Peek()), a))
+		return
 	}
-	for _, existingID := range t.ArtifactIDs {
-		if existingID == id {
-			// 即使生成物早已存在，也唤醒一次签名，让该轮重新筛选自己的 ArtifactIDs。
-			s.Artifacts.Set(slices.Clone(s.Artifacts.Peek()))
-			return
-		}
-	}
-	t.ArtifactIDs = append(t.ArtifactIDs, id)
 	s.Artifacts.Set(slices.Clone(s.Artifacts.Peek()))
+}
+
+// artifactIDVersion 从 "name@version" 里取出指定生成物的版本。
+func artifactIDVersion(id, name string) (int64, bool) {
+	prefix := name + "@"
+	if !strings.HasPrefix(id, prefix) {
+		return 0, false
+	}
+	version, err := strconv.ParseInt(strings.TrimPrefix(id, prefix), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return version, true
 }
 
 func applyArtifactCustom(s *Session, t *Turn, e *events.CustomEvent) {

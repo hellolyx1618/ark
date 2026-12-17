@@ -9,8 +9,8 @@ import (
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 
+	"ark/internal/config"
 	"ark/internal/llm"
-	"ark/internal/sidecar"
 	"ark/internal/store"
 )
 
@@ -18,7 +18,7 @@ import (
 // 密钥只在测试进程内流转，不写进代码或测试输出。
 func realSettingsStore(t *testing.T) *store.Store {
 	t.Helper()
-	dir, err := sidecar.DataDir()
+	dir, err := config.DataDir()
 	if err != nil {
 		t.Fatal(err)
 	}

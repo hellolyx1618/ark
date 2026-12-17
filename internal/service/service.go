@@ -23,6 +23,7 @@ import (
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/session"
 
+	"ark/internal/config"
 	"ark/internal/localmodels"
 	"ark/internal/pipeline"
 	"ark/internal/sidecar"
@@ -252,6 +253,14 @@ func (s *Service) SessionEvents(ctx context.Context, sessionID string) ([]*sessi
 type ArtifactData struct {
 	Data     []byte
 	MimeType string
+}
+
+// ArtifactMeta 返回指定版本生成物的轻量元数据，不读取版本快照内容。
+func (s *Service) ArtifactMeta(ctx context.Context, sessionID, name string, version int64) (store.ArtifactMeta, error) {
+	if s == nil || s.store == nil {
+		return store.ArtifactMeta{}, errors.New("ark/service: 服务未初始化")
+	}
+	return s.store.ArtifactMeta(ctx, sessionID, name, version)
 }
 
 // LoadArtifact 读回生成物真实文件；文件丢失时返回包装 fs.ErrNotExist 的错误。
@@ -1113,7 +1122,7 @@ func (s *Service) cachedLocalModelsLocked(ready bool) []LocalModelView {
 	for _, view := range s.localModels {
 		cached[view.ID] = view
 	}
-	modelsDir, _ := sidecar.ModelsDir()
+	modelsDir, _ := config.ModelsDir()
 	views := make([]LocalModelView, 0, len(catalog))
 	for i, descriptor := range catalog {
 		view := newLocalModelView(descriptor, sidecar.ModelInfo{}, false)

@@ -1,5 +1,6 @@
 -- Ark 媒体库 schema（设计见 docs/design.md §4）。
--- 全部语句可重复执行，Open 时整体执行一次；开发阶段不做旧库迁移，表结构变化直接重建本地库。
+-- 全部语句可重复执行，Open 时整体执行一次；开发阶段一般不做旧库迁移，
+-- 但 agent_artifacts 的版本约束由 store.Open 做一次原地升级。
 
 -- ---------------------------------------------------------------------------
 -- 来源主表与向量
@@ -229,14 +230,14 @@ CREATE TABLE IF NOT EXISTS agent_artifacts (
   user_id         TEXT NOT NULL,           -- ADK 固定值：local
   file_name       TEXT NOT NULL,
   version         INTEGER NOT NULL,
-  storage_path    TEXT NOT NULL,           -- 相对工作区根目录；会话文件通常等于 file_name
+  storage_path    TEXT NOT NULL,           -- 相对 ~/.myark/artifacts 的版本快照路径
   kind            TEXT NOT NULL,           -- text | blob
   mime_type       TEXT NOT NULL,
   size            INTEGER NOT NULL,
   sha256          TEXT NOT NULL DEFAULT '',
   custom_metadata TEXT NOT NULL DEFAULT '{}',
   create_time     TIMESTAMP NOT NULL,
-  UNIQUE (session_id, file_name)
+  UNIQUE (session_id, file_name, version)
 );
 
 -- ---------------------------------------------------------------------------

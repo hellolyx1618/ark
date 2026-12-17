@@ -87,6 +87,7 @@ func (m *Model) applyHistory(s *Session, history []*session.Event) {
 	s.Turns.Set(turns)
 	s.Artifacts.Set(slices.Clone(temp.Artifacts.Peek()))
 	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.loadPendingArtifactMeta(s)
 }
 
 func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
@@ -141,7 +142,8 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 	if turn.Status.Peek() == TurnRunning {
 		turn.Status.Set(TurnCompleted)
 	}
-	if len(usage) > 0 && usageModel(usage) != "" {
+	// 历史事件不持久化 ModelVersion，usageModel 可能为空，但 token 计数仍然有效。
+	if len(usage) > 0 {
 		turn.Usage.Set(usage)
 	}
 	return turn

@@ -12,7 +12,7 @@ import (
 
 	"google.golang.org/adk/v2/plugin"
 
-	"ark/internal/sidecar"
+	"ark/internal/config"
 	"github.com/achetronic/adk-utils-go/plugin/langfuse"
 )
 
@@ -28,7 +28,7 @@ type langfuseFileConfig struct {
 
 // langfuseConfigPath 返回配置文件路径：~/.myark/langfuse.json。
 func langfuseConfigPath() (string, error) {
-	dataDir, err := sidecar.DataDir()
+	dataDir, err := config.DataDir()
 	if err != nil {
 		return "", err
 	}

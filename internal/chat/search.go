@@ -106,6 +106,9 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 	if s == nil || turn == nil || ev == nil {
 		return
 	}
+	if e, ok := ev.(*events.RunStartedEvent); ok {
+		m.useRunID(s, turn, e.RunID())
+	}
 	rt := m.runtimeFor(s)
 	trt := rt.turnRt[turn.ID]
 	if trt == nil {
@@ -118,6 +121,8 @@ func (m *Model) applyGUIEvents(s *Session, turn *Turn, evs []events.Event) {
 	for _, ev := range evs {
 		m.applyGUIEvent(s, turn, ev)
 	}
+	m.loadPendingArtifactMeta(s)
+	m.logTurnIfDone(s, turn)
 }
 
 func (m *Model) turnRuntimeFor(s *Session, turn *Turn) *turnRuntime {
@@ -143,6 +148,7 @@ func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, feed *c
 				turn.Status.Set(TurnCompleted)
 			}
 		}
+		m.logTurnIfDone(s, turn)
 		if feed != nil {
 			feed.scrollToEnd()
 		}
@@ -177,6 +183,7 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 			turn.Final.Set(formatSearchAnswer(items, err))
 			turn.Status.Set(TurnCompleted)
 			s.Running.Set(false)
+			m.logTurnIfDone(s, turn)
 			if feed != nil {
 				feed.scrollToEnd()
 			}
@@ -197,6 +204,7 @@ func (m *Model) sampleAnswer(s *Session, turn *Turn, query string, feed *chatFee
 	turn.Final.Set(sampleAnswerFor(query))
 	turn.Status.Set(TurnCompleted)
 	s.Running.Set(false)
+	m.logTurnIfDone(s, turn)
 	if feed != nil {
 		feed.scrollToEnd()
 	}

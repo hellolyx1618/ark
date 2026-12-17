@@ -54,10 +54,11 @@ var ErrNotImplemented = errors.New("ark/store: 尚未实现（当前为框架骨
 // 向量空间一旦建库不可更换：遇到维度不符的向量应报错，而不是写入后检索不到。
 var ErrBadVector = fmt.Errorf("ark/store: 向量维度应为 %d", EmbeddingDim)
 
-// Store 封装到 ark.db 的连接与 agent 工作区根目录。
+// Store 封装到 ark.db 的连接、agent 工作区根目录和生成物版本快照根目录。
 type Store struct {
 	db            *sql.DB
 	workspaceRoot string
+	artifactRoot  string
 }
 
 // Open 打开（必要时创建）数据库并应用 schema。path 为文件路径，":memory:" 表示内存库。
@@ -87,6 +88,17 @@ func OpenWithWorkspaceRoot(path, root string) (*Store, error) {
 }
 
 func openStore(path, root string) (*Store, error) {
+	artifactRoot := ""
+	if path != ":memory:" {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("ark/store: 解析数据库路径：%w", err)
+		}
+		artifactRoot = filepath.Join(filepath.Dir(abs), "artifacts")
+	} else if root != "" {
+		artifactRoot = filepath.Join(root, ".artifacts")
+	}
+
 	// 单连接：读写在应用内串行，不会出现"数据库被锁"；几千条照片的量级下这不是瓶颈。
 	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
 	if path == ":memory:" {
@@ -102,11 +114,21 @@ func openStore(path, root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err := db.Exec(string(schema)); err != nil {
+	schemaSQL := string(schema)
+	if _, err := db.Exec(schemaSQL); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ark/store: 应用 schema：%w", err)
 	}
-	return &Store{db: db, workspaceRoot: root}, nil
+	if err := migrateArtifactTable(db, schemaSQL); err != nil {
+		db.Close()
+		return nil, err
+	}
+	st := &Store{db: db, workspaceRoot: root, artifactRoot: artifactRoot}
+	if err := st.migrateLegacyArtifactFiles(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return st, nil
 }
 
 // WorkspaceDir 返回并创建 sessionID 对应的会话目录。
@@ -123,7 +145,7 @@ func (s *Store) DeleteSessionWorkspace(ctx context.Context, sessionID string) er
 	return s.deleteSessionWorkspace(ctx, sessionID)
 }
 
-// ArtifactService 返回把真实文件写入会话目录的 artifact.Service。
+// ArtifactService 返回管理生成物版本快照的 artifact.Service。
 func (s *Store) ArtifactService() artifact.Service {
 	return &diskArtifactService{store: s}
 }

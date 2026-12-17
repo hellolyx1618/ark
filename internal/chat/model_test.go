@@ -2,7 +2,11 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"iter"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +44,9 @@ func mountChat(m *Model) func() {
 }
 
 func TestModuleSendStreamsIntoNewModel(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("ARK_DATA_DIR", dataDir)
+
 	meta := agent.NewSessionMetaEvent(agent.SessionMeta{ThreadID: "session-1", Title: "测试会话"})
 	runner := &fakeChatRunner{events: []events.Event{
 		meta,
@@ -85,11 +92,44 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 		t.Fatalf("会话标题应来自 session_meta：%q", s.Title.Peek())
 	}
 	turn := s.Turns.Peek()[0]
+	if turn.ID != "run-1" {
+		t.Fatalf("实时轮次 ID 应使用 RUN_STARTED 的 runId：%q", turn.ID)
+	}
 	if turn.Prompt != "你好" || turn.Final.Peek() != "你好" {
 		t.Fatalf("轮次输入输出不正确：%+v / %q", turn, turn.Final.Peek())
 	}
 	if s.Running.Peek() {
 		t.Fatal("回答结束后会话不应继续标记为运行中")
+	}
+
+	logPath := filepath.Join(dataDir, "sessions", "session-1.jsonl")
+	uitest.WaitUntil(t, tt, func() bool {
+		_, err := os.Stat(logPath)
+		return err == nil
+	})
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("一轮结束应只写一行 jsonl，实际 %d 行", len(lines))
+	}
+	var snap TurnSnapshot
+	if err := json.Unmarshal([]byte(lines[0]), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.ID != "run-1" || snap.Status != "completed" || snap.Final != "你好" {
+		t.Fatalf("快照状态不正确：%+v", snap)
+	}
+	if len(snap.Steps) != 2 || snap.Steps[0].Kind != "think" || snap.Steps[1].Kind != "tools" {
+		t.Fatalf("快照步骤不正确：%+v", snap.Steps)
+	}
+	if len(snap.Steps[1].Activities) != 1 {
+		t.Fatalf("快照工具活动不正确：%+v", snap.Steps[1])
+	}
+	if got := snap.Steps[1].Activities[0]; got.Action != "search_photos" || got.ActionName != "照片检索" {
+		t.Fatalf("快照工具动作不正确：%+v", got)
 	}
 	uitest.CheckClean(t, tt)
 }
@@ -153,6 +193,9 @@ func TestBuildHistoryTurnUsesNewModel(t *testing.T) {
 		Author:       "ark_agent",
 		Timestamp:    t0.Add(time.Second),
 		Content:      genai.NewContentFromText("历史回答", genai.RoleModel),
+		UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount: 10, CandidatesTokenCount: 5, TotalTokenCount: 15,
+		},
 	}
 	turn := buildHistoryTurn(s, invocationGroup{InvocationID: "inv-1", Events: []*session.Event{user, assistant}})
 	if turn == nil {
@@ -163,6 +206,9 @@ func TestBuildHistoryTurnUsesNewModel(t *testing.T) {
 	}
 	if turn.Status.Peek() != TurnCompleted {
 		t.Fatalf("历史轮次状态 = %v", turn.Status.Peek())
+	}
+	if usageTotal(turn.Usage.Peek()) != 15 {
+		t.Fatalf("历史轮次 token 用量应保留：%v", turn.Usage.Peek())
 	}
 }
 
@@ -225,9 +271,9 @@ func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
 	if len(steps) != 3 {
 		t.Fatalf("步骤数 = %d：%+v", len(steps), steps)
 	}
-	if steps[0].Kind != StepMessage || steps[0].Message.Peek() != "部分回答。" ||
-		steps[2].Kind != StepMessage || steps[2].Message.Peek() != "错误前的输出。" {
-		t.Fatalf("部分输出应收口为步骤：%+v", steps)
+	if steps[0].Kind != StepMessage || steps[0].Message.Peek() != "部分回答。" || steps[0].ID != "msg-1" ||
+		steps[2].Kind != StepMessage || steps[2].Message.Peek() != "错误前的输出。" || steps[2].ID != "msg-2" {
+		t.Fatalf("部分输出应收口为步骤且消息 ID 不应重复前缀：%+v", steps)
 	}
 	if turn.Error.Peek().Message != "模型失败了" {
 		t.Fatalf("错误信息不正确：%+v", turn.Error.Peek())
@@ -235,5 +281,30 @@ func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
 	acts := steps[1].Activities.Peek()
 	if len(acts) != 1 || acts[0].Status.Peek() != ActivityFailed {
 		t.Fatalf("仍在运行的工具应标记失败：%+v", acts)
+	}
+}
+
+func TestTurnArtifactsKeepLatestVersionPerName(t *testing.T) {
+	s := NewSession("s1", "测试")
+	turn := NewTurn("t1", "写笔记")
+	rt := newTurnRuntime(turn)
+
+	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
+		{"name": "今日笔记.md", "version": 0},
+		{"name": "今日笔记.md", "version": 1},
+	})))
+	if len(turn.ArtifactIDs) != 1 || turn.ArtifactIDs[0] != "今日笔记.md@1" {
+		t.Fatalf("同一轮同名生成物应只引用最新版本：%v", turn.ArtifactIDs)
+	}
+	if len(s.Artifacts.Peek()) != 2 {
+		t.Fatalf("会话应保留该生成物的所有版本：%+v", s.Artifacts.Peek())
+	}
+
+	// 迟到的旧版本不能覆盖已经引用的新版本。
+	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
+		{"name": "今日笔记.md", "version": 0},
+	})))
+	if len(turn.ArtifactIDs) != 1 || turn.ArtifactIDs[0] != "今日笔记.md@1" {
+		t.Fatalf("迟到的旧版本不应覆盖最新版本：%v", turn.ArtifactIDs)
 	}
 }

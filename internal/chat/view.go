@@ -507,8 +507,10 @@ func artifactCard(a *Artifact) {
 		s.Background(s.Palette.Surface), s.Align(s.Center)).Children(func() {
 		ui.Icon(stepIcons["check"]).Label("生成物图标").Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(a.Name).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0)).Label("生成物名称")
-			ui.Show(func() bool { return strings.TrimSpace(a.MimeType) != "" }, func() {
+			ui.Text(func() string {
+				return a.Name + " · v" + strconv.FormatInt(a.Version, 10)
+			}).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0)).Label("生成物名称")
+			ui.Show(func() bool { return strings.TrimSpace(a.MimeType.Get()) != "" }, func() {
 				ui.Text(a.MimeType).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).Label("生成物类型")
 			})
 		})

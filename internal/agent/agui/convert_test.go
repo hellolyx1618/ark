@@ -192,36 +192,23 @@ func TestConvertValidatesSequence(t *testing.T) {
 
 func TestConvertPartialThenCompleteDedupe(t *testing.T) {
 	// partial 与完成它的完整响应共享同一个事件 ID：正文只产一次。
-	c, conv := run(t,
+	c, _ := run(t,
 		textEvent("ev-1", "inv-1", "ark_agent", "你好", true),
 		textEvent("ev-1", "inv-1", "ark_agent", "你好", false),
 	)
 	if got := c.count(events.EventTypeTextMessageContent); got != 1 {
 		t.Fatalf("正文事件数 = %d，期望 1", got)
 	}
-	if !conv.HasAssistantText() {
-		t.Fatal("助手正文应置 hasAssistantText")
-	}
 }
 
-func TestConvertUserTextDoesNotCountAsAssistantText(t *testing.T) {
-	c, conv := run(t, textEvent("ev-u", "inv-1", "user", "我的问题", false))
-	if conv.HasAssistantText() {
-		t.Fatal("user 文本不得计入 hasAssistantText")
-	}
+func TestConvertUserTextKeepsUserRole(t *testing.T) {
+	c, _ := run(t, textEvent("ev-u", "inv-1", "user", "我的问题", false))
 	if got := c.count(events.EventTypeTextMessageContent); got != 1 {
 		t.Fatalf("user 正文事件数 = %d，期望 1（事件流要完整）", got)
 	}
 	start, _ := c.find(events.EventTypeTextMessageStart).(*events.TextMessageStartEvent)
 	if start == nil || start.Role == nil || *start.Role != "user" {
 		t.Fatalf("user 消息 role = %v", start)
-	}
-}
-
-func TestConvertThoughtOnlyDoesNotCountAsAssistantText(t *testing.T) {
-	_, conv := run(t, thoughtEvent("ev-1", "inv-1", "想一想", false))
-	if conv.HasAssistantText() {
-		t.Fatal("思考内容不得计入 hasAssistantText")
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"ark/internal/sidecar"
+	"ark/internal/config"
 )
 
 // File 是允许读写的个人文件名，不接受调用方传入的任意路径。
@@ -63,9 +63,9 @@ const DefaultSoul = `# 行为准则
 - 不要重复用户的问题，不要罗列工具过程，不要输出空泛客套。`
 
 // Dir 返回个人记忆目录：数据目录 ~/.myark 下的 personal 子目录。
-// 数据目录来源与 sidecar 一致，因此 ARK_DATA_DIR 也能覆盖它。
+// 数据目录来自全局配置，因此 ARK_DATA_DIR 也能覆盖它。
 func Dir() (string, error) {
-	dataDir, err := sidecar.DataDir()
+	dataDir, err := config.DataDir()
 	if err != nil {
 		return "", fmt.Errorf("ark/personal: 读取数据目录：%w", err)
 	}

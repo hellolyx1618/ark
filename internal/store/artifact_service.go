@@ -26,18 +26,21 @@ import (
 // MaxArtifactSize 是单个生成物的软上限。
 const MaxArtifactSize = 200 << 20
 
-var errNoWorkspaceRoot = errors.New("ark/store: 未配置 agent 工作区根目录")
+var (
+	errNoWorkspaceRoot = errors.New("ark/store: 未配置 agent 工作区根目录")
+	errNoArtifactRoot  = errors.New("ark/store: 未配置生成物版本目录")
+)
 
 type diskArtifactService struct {
 	store *Store
 }
 
-// ArtifactMeta 是生成物索引与磁盘状态的组合视图。
+// ArtifactMeta 是生成物索引与版本快照状态的组合视图。
 type ArtifactMeta struct {
 	FileName    string
 	Version     int64
 	StoragePath string
-	Path        string // 生成物真实文件在磁盘上的绝对路径
+	Path        string // 该版本快照在磁盘上的绝对路径
 	MimeType    string
 	Size        int64
 	CreateTime  time.Time
@@ -63,12 +66,16 @@ type artifactRow struct {
 const artifactColumns = `id, session_id, app_name, user_id, file_name, version,
   storage_path, kind, mime_type, size, sha256, custom_metadata, create_time`
 
-// Save 把 Part 写入当前会话目录里的真实文件，并只保留最新版本索引。
+// Save 把每个版本写成独立的不可变快照。用户可见的交付文件由文件工具负责，
+// 这里只负责生成物版本存储，不再覆盖会话目录里的真实文件。
 func (s *diskArtifactService) Save(ctx context.Context, req *artifact.SaveRequest) (*artifact.SaveResponse, error) {
 	if req == nil {
 		return nil, errors.New("ark/store: SaveRequest 不能为空")
 	}
 	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	if err := validateArtifactFileName(req.FileName); err != nil {
 		return nil, err
 	}
 	data, kind, mimeType, err := partPayload(req.Part)
@@ -78,8 +85,11 @@ func (s *diskArtifactService) Save(ctx context.Context, req *artifact.SaveReques
 	if len(data) > MaxArtifactSize {
 		return nil, fmt.Errorf("ark/store: 生成物超过 %d 字节上限", MaxArtifactSize)
 	}
-
-	path, err := s.store.resolveArtifactPath(ctx, req.SessionID, req.FileName, true)
+	id, err := idutil.NewUUIDv7()
+	if err != nil {
+		return nil, fmt.Errorf("ark/store: 生成生成物 ID：%w", err)
+	}
+	path, err := s.store.artifactSnapshotPath(id, true)
 	if err != nil {
 		return nil, err
 	}
@@ -95,14 +105,13 @@ func (s *diskArtifactService) Save(ctx context.Context, req *artifact.SaveReques
 	sum := sha256.Sum256(data)
 	custom, err := encodeCustomMetadata(req.CustomMetadata)
 	if err != nil {
+		_ = os.Remove(path)
 		return nil, err
 	}
-	storagePath, err := filepath.Rel(s.store.workspaceRoot, path)
+	storagePath := artifactVersionStoragePath(id)
+	version, err := s.store.saveArtifactRecord(ctx, req, id, storagePath, kind, mimeType, int64(len(data)), hex.EncodeToString(sum[:]), custom)
 	if err != nil {
-		return nil, fmt.Errorf("ark/store: 计算生成物相对路径：%w", err)
-	}
-	version, err := s.store.saveArtifactRecord(ctx, req, storagePath, kind, mimeType, int64(len(data)), hex.EncodeToString(sum[:]), custom)
-	if err != nil {
+		_ = os.Remove(path)
 		return nil, err
 	}
 	return &artifact.SaveResponse{Version: version}, nil
@@ -120,7 +129,7 @@ func (s *diskArtifactService) Load(ctx context.Context, req *artifact.LoadReques
 	if err != nil {
 		return nil, err
 	}
-	path, err := s.store.resolveArtifactPath(ctx, req.SessionID, req.FileName, false)
+	path, err := s.store.artifactFilePath(row.StoragePath)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +144,7 @@ func (s *diskArtifactService) Load(ctx context.Context, req *artifact.LoadReques
 	return &artifact.LoadResponse{Part: part}, nil
 }
 
-// Delete 删除生成物真实文件与索引行；文件不存在也算成功。
+// Delete 删除指定版本；Version 为 nil 时删除该文件的全部版本。
 func (s *diskArtifactService) Delete(ctx context.Context, req *artifact.DeleteRequest) error {
 	if req == nil {
 		return errors.New("ark/store: DeleteRequest 不能为空")
@@ -143,25 +152,36 @@ func (s *diskArtifactService) Delete(ctx context.Context, req *artifact.DeleteRe
 	if err := req.Validate(); err != nil {
 		return err
 	}
-	row, err := s.store.artifactRow(ctx, req.AppName, req.UserID, req.SessionID, req.FileName, req.Version)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+	var rows []artifactRow
+	if req.Version != nil {
+		row, err := s.store.artifactRow(ctx, req.AppName, req.UserID, req.SessionID, req.FileName, req.Version)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
 		}
-		return err
+		rows = []artifactRow{row}
+	} else {
+		var err error
+		rows, err = s.store.artifactRowsForFile(ctx, req.AppName, req.UserID, req.SessionID, req.FileName)
+		if err != nil {
+			return err
+		}
 	}
-	path, err := s.store.resolveArtifactPath(ctx, req.SessionID, req.FileName, false)
-	if err != nil {
-		return err
+	for _, row := range rows {
+		path, err := s.store.artifactFilePath(row.StoragePath)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("ark/store: 删除生成物文件：%w", err)
+		}
+		if _, err := s.store.db.ExecContext(ctx, `DELETE FROM agent_artifacts WHERE id=?`, row.ID); err != nil {
+			return err
+		}
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("ark/store: 删除生成物文件：%w", err)
-	}
-	_, err = s.store.db.ExecContext(ctx,
-		`DELETE FROM agent_artifacts WHERE app_name=? AND user_id=? AND session_id=? AND file_name=? AND version=?`,
-		row.AppName, row.UserID, row.SessionID, row.FileName, row.Version,
-	)
-	return err
+	return nil
 }
 
 // List 返回会话内全部生成物文件名。
@@ -194,7 +214,7 @@ func (s *diskArtifactService) List(ctx context.Context, req *artifact.ListReques
 	return &artifact.ListResponse{FileNames: names}, nil
 }
 
-// Versions 返回某个生成物保留的版本；本方案每个文件名只保留最新版本。
+// Versions 返回某个生成物保留的全部版本。
 func (s *diskArtifactService) Versions(ctx context.Context, req *artifact.VersionsRequest) (*artifact.VersionsResponse, error) {
 	if req == nil {
 		return nil, errors.New("ark/store: VersionsRequest 不能为空")
@@ -221,6 +241,9 @@ func (s *diskArtifactService) Versions(ctx context.Context, req *artifact.Versio
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if len(versions) == 0 {
+		return nil, fmt.Errorf("ark/store: 生成物不存在：%s: %w", req.FileName, fs.ErrNotExist)
+	}
 	return &artifact.VersionsResponse{Versions: versions}, nil
 }
 
@@ -239,7 +262,7 @@ func (s *diskArtifactService) GetArtifactVersion(ctx context.Context, req *artif
 	return &artifact.GetArtifactVersionResponse{ArtifactVersion: row.version()}, nil
 }
 
-func (s *Store) saveArtifactRecord(ctx context.Context, req *artifact.SaveRequest, storagePath, kind, mimeType string, size int64, sum, custom string) (int64, error) {
+func (s *Store) saveArtifactRecord(ctx context.Context, req *artifact.SaveRequest, id, storagePath, kind, mimeType string, size int64, sum, custom string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -254,17 +277,7 @@ func (s *Store) saveArtifactRecord(ctx context.Context, req *artifact.SaveReques
 	).Scan(&version); err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM agent_artifacts WHERE app_name=? AND user_id=? AND session_id=? AND file_name=?`,
-		req.AppName, req.UserID, req.SessionID, req.FileName,
-	); err != nil {
-		return 0, err
-	}
 	created := time.Now().UTC()
-	id, err := idutil.NewUUIDv7()
-	if err != nil {
-		return 0, err
-	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO agent_artifacts
 		  (id, session_id, app_name, user_id, file_name, version, storage_path, kind,
@@ -302,7 +315,29 @@ func (s *Store) artifactRow(ctx context.Context, appName, userID, sessionID, fil
 	return result, nil
 }
 
-// ArtifactMeta 返回生成物元数据并 Stat 真实文件；文件缺失时 Missing=true，不返回错误。
+func (s *Store) artifactRowsForFile(ctx context.Context, appName, userID, sessionID, fileName string) ([]artifactRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+artifactColumns+` FROM agent_artifacts
+		WHERE app_name=? AND user_id=? AND session_id=? AND file_name=? ORDER BY version`,
+		appName, userID, sessionID, fileName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]artifactRow, 0)
+	for rows.Next() {
+		row, err := scanArtifactRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ArtifactMeta 返回生成物版本元数据并 Stat 该版本快照；快照缺失时 Missing=true，不返回错误。
 func (s *Store) ArtifactMeta(ctx context.Context, sessionID, fileName string, version int64) (ArtifactMeta, error) {
 	meta := ArtifactMeta{FileName: fileName, Version: version, Missing: true}
 	row, err := s.artifactRow(ctx, AgentAppName, AgentUserID, sessionID, fileName, &version)
@@ -317,7 +352,7 @@ func (s *Store) ArtifactMeta(ctx context.Context, sessionID, fileName string, ve
 	meta.MimeType = row.MimeType
 	meta.Size = row.Size
 	meta.CreateTime = row.CreateTime
-	path, err := s.resolveArtifactPath(ctx, sessionID, fileName, false)
+	path, err := s.artifactFilePath(row.StoragePath)
 	if err != nil {
 		return meta, nil
 	}
@@ -400,6 +435,10 @@ func (s *Store) deleteSessionWorkspace(ctx context.Context, sessionID string) er
 	if err != nil {
 		return err
 	}
+	paths, err := s.artifactStoragePaths(ctx, sessionID)
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -423,40 +462,82 @@ func (s *Store) deleteSessionWorkspace(ctx context.Context, sessionID string) er
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if !found {
-		return nil
+	if found {
+		if err := validateDirName(dirName); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(filepath.Join(root, dirName)); err != nil {
+			return fmt.Errorf("ark/store: 删除会话目录：%w", err)
+		}
 	}
-	if err := validateDirName(dirName); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(filepath.Join(root, dirName)); err != nil {
-		return fmt.Errorf("ark/store: 删除会话目录：%w", err)
+	for _, storagePath := range paths {
+		path, err := s.artifactFilePath(storagePath)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("ark/store: 删除生成物快照：%w", err)
+		}
 	}
 	return nil
 }
 
-func (s *Store) resolveArtifactPath(ctx context.Context, sessionID, fileName string, create bool) (string, error) {
-	if err := validateArtifactFileName(fileName); err != nil {
-		return "", err
-	}
-	root, err := s.requireWorkspaceRoot()
+func (s *Store) artifactStoragePaths(ctx context.Context, sessionID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT storage_path FROM agent_artifacts WHERE session_id=?`, sessionID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if strings.HasPrefix(fileName, "user:") {
-		dir := filepath.Join(root, "user")
-		if create {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return "", fmt.Errorf("ark/store: 创建 user 工作区：%w", err)
-			}
+	defer rows.Close()
+	paths := make([]string, 0)
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
 		}
-		return securePath(dir, strings.TrimPrefix(fileName, "user:"))
+		paths = append(paths, path)
 	}
-	dir, err := s.workspaceDir(ctx, sessionID, create)
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return paths, nil
+}
+
+// artifactSnapshotPath 返回某个生成物版本的内部快照路径。
+func (s *Store) artifactSnapshotPath(id string, create bool) (string, error) {
+	if s == nil || s.artifactRoot == "" {
+		return "", errNoArtifactRoot
+	}
+	dir := filepath.Join(s.artifactRoot, "versions")
+	if create {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("ark/store: 创建生成物版本目录：%w", err)
+		}
+	}
+	return filepath.Join(dir, id), nil
+}
+
+func artifactVersionStoragePath(id string) string { return filepath.Join("versions", id) }
+
+func (s *Store) artifactFilePath(storagePath string) (string, error) {
+	if s == nil || s.artifactRoot == "" {
+		return "", errNoArtifactRoot
+	}
+	path := storagePath
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(s.artifactRoot, path)
+	}
+	rootAbs, err := filepath.Abs(s.artifactRoot)
 	if err != nil {
 		return "", err
 	}
-	return securePath(dir, fileName)
+	pathAbs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if !withinBase(rootAbs, pathAbs) {
+		return "", fmt.Errorf("ark/store: 生成物路径越界：%s", storagePath)
+	}
+	return pathAbs, nil
 }
 
 func (s *Store) requireWorkspaceRoot() (string, error) {
@@ -464,43 +545,6 @@ func (s *Store) requireWorkspaceRoot() (string, error) {
 		return "", errNoWorkspaceRoot
 	}
 	return s.workspaceRoot, nil
-}
-
-func securePath(base, name string) (string, error) {
-	if err := validateDiskName(name); err != nil {
-		return "", err
-	}
-	baseAbs, err := filepath.Abs(base)
-	if err != nil {
-		return "", err
-	}
-	target := filepath.Join(baseAbs, name)
-	if !withinBase(baseAbs, target) {
-		return "", fmt.Errorf("ark/store: 生成物路径越界：%s", name)
-	}
-	resolvedBase, err := filepath.EvalSymlinks(baseAbs)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		resolvedBase = baseAbs
-	}
-	parent := filepath.Dir(target)
-	resolvedParent, err := filepath.EvalSymlinks(parent)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		resolvedParent = parent
-	}
-	if !withinBase(resolvedBase, resolvedParent) {
-		return "", fmt.Errorf("ark/store: 生成物路径经符号链接越界：%s", name)
-	}
-	target = filepath.Join(resolvedParent, filepath.Base(target))
-	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("ark/store: 生成物是符号链接：%s", name)
-	}
-	return target, nil
 }
 
 func withinBase(base, target string) bool {

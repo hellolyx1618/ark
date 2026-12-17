@@ -3,7 +3,6 @@ package agui
 import (
 	"encoding/json"
 	"sort"
-	"sync"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
@@ -33,26 +32,23 @@ type partialFlags struct {
 //
 // 它只持有转换所需的状态：threadID/runID、正文段与思考段的开合、用量。
 // 一轮的开始、错误、结束属于调用方的生命周期，不在 Converter 里记录。
+//
+// Converter 不是并发安全的：同一轮的 Convert、终止事件和后续读取应由调用方
+// 在同一条调用链上顺序进行。
 type Converter struct {
 	threadID string
 	// runID 是本轮的 runID：取首条 ADK 事件带的 invocationID；零事件轮次为空。
 	runID string
 
-	hasAssistantText bool // 是否产出过**助手**可见正文
 	// usage：本轮用量累计器。
 	usage       []events.TokenUsage
 	partialSeen map[string]partialFlags
 
-	mu               sync.Mutex
 	currentMessageID string // 当前打开的正文消息
 	messageStarted   bool
 
 	currentReasoningMessageID string
 	reasoningMessageStarted   bool
-
-	// 二期扩展点（一期只定义字段，不启用）：
-	pendingToolCallIDs   map[string]bool
-	answeredInterruptIDs map[string]bool
 }
 
 // NewConverter 建转换器。
@@ -157,8 +153,8 @@ func (c *Converter) StartRun() events.Event {
 	return events.NewRunStartedEvent(c.threadID, c.runID)
 }
 
-// closeOpenMessagesLocked 关闭仍打开的思考/正文消息。调用方必须持有 c.mu。
-func (c *Converter) closeOpenMessagesLocked() []events.Event {
+// closeOpenMessages 关闭仍打开的思考/正文消息。
+func (c *Converter) closeOpenMessages() []events.Event {
 	var result []events.Event
 	if c.reasoningMessageStarted {
 		id := c.currentReasoningMessageID
@@ -180,10 +176,7 @@ func (c *Converter) closeOpenMessagesLocked() []events.Event {
 
 // FinishRun generates the RUN_FINISHED event(s)
 func (c *Converter) FinishRun() []events.Event {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	result := c.closeOpenMessagesLocked()
+	result := c.closeOpenMessages()
 	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
 		events.WithSuccessOutcome(), events.WithUsage(c.usage)))
 	return result
@@ -192,10 +185,7 @@ func (c *Converter) FinishRun() []events.Event {
 // FinishRunStopped 生成用户主动停止的终态：关闭仍打开的消息，并以 interrupt
 // outcome（reason=user_stop）结束本轮。用户停止不是 RUN_ERROR。
 func (c *Converter) FinishRunStopped() []events.Event {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	result := c.closeOpenMessagesLocked()
+	result := c.closeOpenMessages()
 	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
 		events.WithInterruptOutcome([]types.Interrupt{{
 			ID:      "ark_stop_" + c.runID,
@@ -207,22 +197,15 @@ func (c *Converter) FinishRunStopped() []events.Event {
 
 // ErrorRun generates the RUN_ERROR event(s)
 func (c *Converter) ErrorRun(err error) []events.Event {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	if err == nil {
 		return nil
 	}
 
-	result := c.closeOpenMessagesLocked()
+	result := c.closeOpenMessages()
 	result = append(result, events.NewRunErrorEvent(err.Error(), events.WithRunID(c.runID),
 		events.WithErrorUsage(c.usage)))
 	return result
 }
-
-// HasAssistantText 报告本轮是否已产出过助手可见正文。
-// user 文本与思考内容都不计入。
-func (c *Converter) HasAssistantText() bool { return c.hasAssistantText }
 
 // RunID 返回本轮的 runID。
 func (c *Converter) RunID() string { return c.runID }
@@ -241,11 +224,7 @@ func (c *Converter) Usage() []events.TokenUsage {
 }
 
 // IsMessageStarted returns whether a message is currently being streamed
-func (c *Converter) IsMessageStarted() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.messageStarted
-}
+func (c *Converter) IsMessageStarted() bool { return c.messageStarted }
 
 // handleThoughtPart 产思考事件。同一条思考消息在关闭前持续追加流式内容。
 func (c *Converter) handleThoughtPart(ev *session.Event, text string) []events.Event {
@@ -301,11 +280,6 @@ func (c *Converter) handleTextPart(ev *session.Event, text string) []events.Even
 		out = append(out, events.NewTextMessageStartEvent(want, events.WithRole(role)))
 	}
 	out = append(out, events.NewTextMessageContentEvent(want, text))
-	if ev.Author != "user" {
-		// 只有助手可见正文才算「有正文」：user 文本也产 TEXT_MESSAGE_CONTENT，
-		// 但那是用户气泡，不能计入助手正文。
-		c.hasAssistantText = true
-	}
 	if ev.Partial {
 		c.markPartial(ev.ID, true, false)
 	}
