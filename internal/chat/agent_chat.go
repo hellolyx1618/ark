@@ -109,10 +109,11 @@ type ActivityState struct {
 
 func NewActivity(id, action string) *ActivityState {
 	return &ActivityState{
-		ID:     id,
-		Action: action,
-		Detail: ui.NewSignal(""),
-		Status: ui.NewSignal(ActivityRunning),
+		ID:       id,
+		Action:   action,
+		Detail:   ui.NewSignal(""),
+		Status:   ui.NewSignal(ActivityRunning),
+		Decision: ui.NewSignal(ApprovalPending),
 	}
 }
 
