@@ -20,7 +20,7 @@ import (
 	"ark/internal/media"
 	"ark/internal/people"
 	"ark/internal/personal"
-	service "ark/internal/service"
+	"ark/internal/service"
 	"ark/internal/settings"
 	"ark/internal/sidecar"
 	"ark/internal/store"

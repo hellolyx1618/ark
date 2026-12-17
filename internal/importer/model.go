@@ -18,16 +18,16 @@ import (
 
 // Model 是导入模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	svc *app.Service
+	svc *service.Service
 
 	// Sidecar 是本地服务是否就绪的共享信号：设置页也会写它，由组装方创建后注入。
 	Sidecar *ui.Signal[bool]
 
 	MediaCount    *ui.Signal[int64]
-	Tasks         *ui.Signal[[]app.ImportTask]
-	VisibleTasks  *ui.Memo[[]app.ImportTask]
-	Items         *ui.Signal[[]app.ImportTaskItem]
-	VisibleItems  *ui.Memo[[]app.ImportTaskItem]
+	Tasks         *ui.Signal[[]service.ImportTask]
+	VisibleTasks  *ui.Memo[[]service.ImportTask]
+	Items         *ui.Signal[[]service.ImportTaskItem]
+	VisibleItems  *ui.Memo[[]service.ImportTaskItem]
 	ActiveTaskID  *ui.Signal[string]
 	Tab           *ui.Signal[string] // active | done
 	ShowAll       *ui.Signal[bool]
@@ -48,10 +48,10 @@ type Model struct {
 
 // NewModel 创建导入模块。svc 可以为 nil：此时不能创建任务，页面只显示空态。
 // sidecar 是 app 持有的共享就绪信号。
-func NewModel(svc *app.Service, sidecar *ui.Signal[bool]) *Model {
+func NewModel(svc *service.Service, sidecar *ui.Signal[bool]) *Model {
 	ctx := context.Background()
 	var photoCount int64
-	var tasks []app.ImportTask
+	var tasks []service.ImportTask
 	if svc != nil {
 		photoCount = svc.PhotoCount()
 		tasks, _ = svc.ListImportTasks(ctx, 0)
@@ -65,7 +65,7 @@ func NewModel(svc *app.Service, sidecar *ui.Signal[bool]) *Model {
 		Sidecar:       sidecar,
 		MediaCount:    ui.NewSignal(photoCount),
 		Tasks:         ui.NewSignalFunc(tasks, sameTasks),
-		Items:         ui.NewSignalFunc([]app.ImportTaskItem(nil), sameItems),
+		Items:         ui.NewSignalFunc([]service.ImportTaskItem(nil), sameItems),
 		ActiveTaskID:  ui.NewSignal(activeTaskID),
 		Tab:           ui.NewSignal("active"),
 		ShowAll:       ui.NewSignal(false),
@@ -74,9 +74,9 @@ func NewModel(svc *app.Service, sidecar *ui.Signal[bool]) *Model {
 		PickPhotos:    pickPhotos,
 		PickFolders:   pickFolders,
 	}
-	m.VisibleTasks = ui.NewMemoFunc(func() []app.ImportTask {
+	m.VisibleTasks = ui.NewMemoFunc(func() []service.ImportTask {
 		tab := m.Tab.Get()
-		out := make([]app.ImportTask, 0)
+		out := make([]service.ImportTask, 0)
 		for _, task := range m.Tasks.Get() {
 			if (tab == "active") == task.IsActive() {
 				out = append(out, task)
@@ -84,7 +84,7 @@ func NewModel(svc *app.Service, sidecar *ui.Signal[bool]) *Model {
 		}
 		return out
 	}, sameTasks)
-	m.VisibleItems = ui.NewMemoFunc(func() []app.ImportTaskItem {
+	m.VisibleItems = ui.NewMemoFunc(func() []service.ImportTaskItem {
 		items := m.Items.Get()
 		if m.ShowAll.Get() || len(items) <= 4 {
 			return items
@@ -128,7 +128,7 @@ func (m *Model) StartEvents() {
 	}()
 }
 
-func (m *Model) applyEvent(ev app.ImportTaskEvent) {
+func (m *Model) applyEvent(ev service.ImportTaskEvent) {
 	if ev.Task != nil {
 		tasks := slices.Clone(m.Tasks.Get())
 		found := false
@@ -140,7 +140,7 @@ func (m *Model) applyEvent(ev app.ImportTaskEvent) {
 			}
 		}
 		if !found {
-			tasks = append([]app.ImportTask{*ev.Task}, tasks...)
+			tasks = append([]service.ImportTask{*ev.Task}, tasks...)
 		}
 		m.setTasks(tasks)
 	}
@@ -181,7 +181,7 @@ func (m *Model) RefreshTasks() {
 	}()
 }
 
-func (m *Model) setTasks(tasks []app.ImportTask) {
+func (m *Model) setTasks(tasks []service.ImportTask) {
 	// 事件来自后台 goroutine，可能乱序到达；旧快照不能覆盖较新的状态。
 	current := m.Tasks.Get()
 	for i := range tasks {
@@ -302,7 +302,7 @@ func (m *Model) createTask() {
 	}
 	m.SelectedPaths.Set(nil)
 	m.runAction(func(ctx context.Context) error {
-		_, err := m.svc.CreateImportTask(ctx, paths, app.ImportSource{Kind: "manual"}, app.ImportOptions{})
+		_, err := m.svc.CreateImportTask(ctx, paths, service.ImportSource{Kind: "manual"}, service.ImportOptions{})
 		return err
 	})
 }
@@ -328,12 +328,12 @@ func (m *Model) tabCount(tab string) int {
 }
 
 // ActiveTask 返回当前选中的任务；没有选中就返回 nil。
-func (m *Model) ActiveTask() *app.ImportTask { return m.activeTask() }
+func (m *Model) ActiveTask() *service.ImportTask { return m.activeTask() }
 
 // Picking 报告文件选择框是否还开着。
 func (m *Model) Picking() bool { return m.picking }
 
-func (m *Model) activeTask() *app.ImportTask {
+func (m *Model) activeTask() *service.ImportTask {
 	id := m.ActiveTaskID.Get()
 	if id == "" {
 		return nil
@@ -348,10 +348,10 @@ func (m *Model) activeTask() *app.ImportTask {
 }
 
 // RunningTask 返回正在处理的任务；没有就返回 nil。侧栏的状态点靠它变色。
-func (m *Model) RunningTask() *app.ImportTask {
+func (m *Model) RunningTask() *service.ImportTask {
 	tasks := m.Tasks.Get()
 	for i := range tasks {
-		if tasks[i].Status == app.StoreTaskRunning {
+		if tasks[i].Status == service.StoreTaskRunning {
 			return &tasks[i]
 		}
 	}
@@ -361,7 +361,7 @@ func (m *Model) RunningTask() *app.ImportTask {
 // HasQueued 报告有没有排队中或已暂停的任务。
 func (m *Model) HasQueued() bool {
 	for _, t := range m.Tasks.Get() {
-		if t.Status == app.StoreTaskQueued || t.Status == app.StoreTaskPaused {
+		if t.Status == service.StoreTaskQueued || t.Status == service.StoreTaskPaused {
 			return true
 		}
 	}
@@ -375,7 +375,7 @@ func (m *Model) StatusText() string {
 	}
 	n := 0
 	for _, t := range m.Tasks.Get() {
-		if t.Status == app.StoreTaskQueued || t.Status == app.StoreTaskPaused {
+		if t.Status == service.StoreTaskQueued || t.Status == service.StoreTaskPaused {
 			n++
 		}
 	}
@@ -434,8 +434,8 @@ func pickFolders() ([]string, error) {
 	})
 }
 
-func sameTasks(a, b []app.ImportTask) bool {
-	return slices.EqualFunc(a, b, func(x, y app.ImportTask) bool {
+func sameTasks(a, b []service.ImportTask) bool {
+	return slices.EqualFunc(a, b, func(x, y service.ImportTask) bool {
 		return x.ID == y.ID && x.Title == y.Title && x.Status == y.Status &&
 			x.Total == y.Total && x.Done == y.Done && x.Success == y.Success &&
 			x.Failed == y.Failed && x.Skipped == y.Skipped &&
@@ -443,8 +443,8 @@ func sameTasks(a, b []app.ImportTask) bool {
 	})
 }
 
-func sameItems(a, b []app.ImportTaskItem) bool {
-	return slices.EqualFunc(a, b, func(x, y app.ImportTaskItem) bool {
+func sameItems(a, b []service.ImportTaskItem) bool {
+	return slices.EqualFunc(a, b, func(x, y service.ImportTaskItem) bool {
 		return x.ID == y.ID && x.State == y.State && x.Stage == y.Stage &&
 			x.Error == y.Error && x.RetryCount == y.RetryCount
 	})

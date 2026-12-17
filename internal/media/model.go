@@ -20,7 +20,7 @@ type Item = store.Photo
 
 // Model 是媒体库模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	svc    *app.Service
+	svc    *service.Service
 	thumbs *thumbs.Cache
 
 	Items  *ui.Signal[[]Item]
@@ -32,7 +32,7 @@ type Model struct {
 }
 
 // NewModel 创建媒体库模块。svc 可以为 nil：此时没有可读的媒体库，页面显示空态。
-func NewModel(svc *app.Service, cache *thumbs.Cache) *Model {
+func NewModel(svc *service.Service, cache *thumbs.Cache) *Model {
 	return &Model{
 		svc:    svc,
 		thumbs: cache,

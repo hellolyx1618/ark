@@ -116,7 +116,7 @@ func taskLayout(m *Model) {
 				tabButton(m, "active", "进行中")
 				tabButton(m, "done", "已完成")
 			})
-			ui.For(m.VisibleTasks, func(t app.ImportTask) string { return t.ID }, func(t app.ImportTask) {
+			ui.For(m.VisibleTasks, func(t service.ImportTask) string { return t.ID }, func(t service.ImportTask) {
 				taskCard(m, t)
 			})
 			ui.Show(func() bool { return len(m.VisibleTasks.Get()) == 0 }, func() {
@@ -182,7 +182,7 @@ func tabButton(m *Model, id, label string) {
 	}).OnClick(func() { m.Tab.Set(id) })
 }
 
-func taskCard(m *Model, t app.ImportTask) {
+func taskCard(m *Model, t service.ImportTask) {
 	ui.ButtonBase().Label(t.ID).Key("task-"+t.ID).Style(s.Width(s.Fill), s.Padding(s.Pad(10, 12)), s.Radius(10),
 		s.Justify(s.Start), s.Gap(8), s.Dynamic(func() s.Attr {
 			if m.ActiveTaskID.Get() == t.ID {
@@ -347,7 +347,7 @@ func taskDetail(m *Model) {
 						m.ShowAll.Set(!m.ShowAll.Get())
 					})
 				})
-				ui.For(m.VisibleItems, func(it app.ImportTaskItem) int64 { return it.ID }, func(it app.ImportTaskItem) {
+				ui.For(m.VisibleItems, func(it service.ImportTaskItem) int64 { return it.ID }, func(it service.ImportTaskItem) {
 					taskFileRow(it)
 				})
 			})
@@ -358,9 +358,9 @@ func taskDetail(m *Model) {
 	})
 }
 
-func taskFileRow(it app.ImportTaskItem) {
+func taskFileRow(it service.ImportTaskItem) {
 	mark := map[string]string{
-		app.StoreItemSucceeded: "✓", app.StoreItemFailed: "!", app.StoreItemRunning: "…",
+		service.StoreItemSucceeded: "✓", service.StoreItemFailed: "!", service.StoreItemRunning: "…",
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(9, 10)), s.Radius(8), s.Background(s.Palette.Surface),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
@@ -393,28 +393,28 @@ func taskActions(m *Model) {
 		}
 		ui.Show(func() bool {
 			t := m.activeTask()
-			return t != nil && t.Status == app.StoreTaskRunning
+			return t != nil && t.Status == service.StoreTaskRunning
 		}, func() {
 			action("暂停", "task-pause", func(ctx context.Context, id string) error { return m.svc.PauseImportTask(ctx, id) })
 			action("取消任务", "task-cancel-running", func(ctx context.Context, id string) error { return m.svc.CancelImportTask(ctx, id) })
 		})
 		ui.Show(func() bool {
 			t := m.activeTask()
-			return t != nil && t.Status == app.StoreTaskPaused
+			return t != nil && t.Status == service.StoreTaskPaused
 		}, func() {
 			action("继续", "task-resume", func(ctx context.Context, id string) error { return m.svc.ResumeImportTask(ctx, id) }, primaryBtn)
 			action("取消任务", "task-cancel-paused", func(ctx context.Context, id string) error { return m.svc.CancelImportTask(ctx, id) })
 		})
 		ui.Show(func() bool {
 			t := m.activeTask()
-			return t != nil && t.Status == app.StoreTaskQueued
+			return t != nil && t.Status == service.StoreTaskQueued
 		}, func() {
 			action("立即开始", "task-start", func(ctx context.Context, id string) error { return m.svc.StartImportTask(ctx, id) }, primaryBtn)
 			action("取消任务", "task-cancel-queued", func(ctx context.Context, id string) error { return m.svc.CancelImportTask(ctx, id) })
 		})
 		ui.Show(func() bool {
 			t := m.activeTask()
-			return t != nil && (t.Status == app.StoreTaskPartial || t.Status == app.StoreTaskFailed)
+			return t != nil && (t.Status == service.StoreTaskPartial || t.Status == service.StoreTaskFailed)
 		}, func() {
 			ui.Button(func() string {
 				t := m.activeTask()
@@ -455,19 +455,19 @@ func selectedPathIcon(path string) string {
 
 func statusLabel(status string) string {
 	switch status {
-	case app.StoreTaskQueued:
+	case service.StoreTaskQueued:
 		return "排队中"
-	case app.StoreTaskRunning:
+	case service.StoreTaskRunning:
 		return "进行中"
-	case app.StoreTaskPaused:
+	case service.StoreTaskPaused:
 		return "已暂停"
-	case app.StoreTaskSucceeded:
+	case service.StoreTaskSucceeded:
 		return "已完成"
-	case app.StoreTaskPartial:
+	case service.StoreTaskPartial:
 		return "部分失败"
-	case app.StoreTaskFailed:
+	case service.StoreTaskFailed:
 		return "失败"
-	case app.StoreTaskCanceled:
+	case service.StoreTaskCanceled:
 		return "已取消"
 	}
 	return status
@@ -475,11 +475,11 @@ func statusLabel(status string) string {
 
 func statusColor(status string) s.Color {
 	switch status {
-	case app.StoreTaskRunning:
+	case service.StoreTaskRunning:
 		return s.Palette.Accent
-	case app.StoreTaskPartial, app.StoreTaskFailed:
+	case service.StoreTaskPartial, service.StoreTaskFailed:
 		return s.Palette.Danger
-	case app.StoreTaskSucceeded:
+	case service.StoreTaskSucceeded:
 		return s.Palette.Success
 	}
 	return s.Palette.TextMuted
@@ -495,15 +495,15 @@ func statusChip(status, label string) {
 
 func itemStateLabel(state string) string {
 	switch state {
-	case app.StoreItemSucceeded:
+	case service.StoreItemSucceeded:
 		return "已入库"
-	case app.StoreItemFailed:
+	case service.StoreItemFailed:
 		return "失败"
-	case app.StoreItemRunning:
+	case service.StoreItemRunning:
 		return "处理中"
-	case app.StoreItemSkipped:
+	case service.StoreItemSkipped:
 		return "已跳过"
-	case app.StoreItemCanceled:
+	case service.StoreItemCanceled:
 		return "已取消"
 	}
 	return "等待中"
@@ -511,21 +511,21 @@ func itemStateLabel(state string) string {
 
 func itemStateColor(state string) s.Color {
 	switch state {
-	case app.StoreItemSucceeded:
+	case service.StoreItemSucceeded:
 		return s.Palette.Success
-	case app.StoreItemFailed:
+	case service.StoreItemFailed:
 		return s.Palette.Danger
-	case app.StoreItemRunning:
+	case service.StoreItemRunning:
 		return s.Palette.Accent
 	}
 	return s.Palette.TextMuted
 }
 
 func taskCanHide(status string) bool {
-	return status == app.StoreTaskSucceeded || status == app.StoreTaskCanceled
+	return status == service.StoreTaskSucceeded || status == service.StoreTaskCanceled
 }
 
-func sourceLabel(t app.ImportTask) string {
+func sourceLabel(t service.ImportTask) string {
 	if t.SourceKind == "agent" {
 		return "Agent 创建"
 	}

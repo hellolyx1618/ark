@@ -1,5 +1,5 @@
-// Package app 是应用的服务层与跨进程事件的定义。
-package app
+// Package service 是应用的服务层与跨进程事件的定义。
+package service
 
 import (
 	"context"
@@ -267,7 +267,7 @@ func (s *Service) LoadArtifact(ctx context.Context, sessionID, name string, vers
 		return ArtifactData{}, err
 	}
 	if resp == nil || resp.Part == nil {
-		return ArtifactData{}, errors.New("ark/app: 生成物内容为空")
+		return ArtifactData{}, errors.New("ark/service: 生成物内容为空")
 	}
 	if resp.Part.InlineData != nil {
 		return ArtifactData{Data: resp.Part.InlineData.Data, MimeType: resp.Part.InlineData.MIMEType}, nil
@@ -315,17 +315,17 @@ func (s *Service) ReadUserFileAnywhere(_ context.Context, rawSource string) (Use
 func readUserFileFromPath(source, rawSource string) (UserFileData, error) {
 	info, err := os.Lstat(source)
 	if err != nil {
-		return UserFileData{}, fmt.Errorf("ark/app: 读取文件失败：%w", err)
+		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return UserFileData{}, fmt.Errorf("ark/app: 只能读取普通文件：%s", rawSource)
+		return UserFileData{}, fmt.Errorf("ark/service: 只能读取普通文件：%s", rawSource)
 	}
 	if info.Size() > int64(store.MaxArtifactSize) {
-		return UserFileData{}, fmt.Errorf("ark/app: 文件超过 %d 字节上限", store.MaxArtifactSize)
+		return UserFileData{}, fmt.Errorf("ark/service: 文件超过 %d 字节上限", store.MaxArtifactSize)
 	}
 	data, err := os.ReadFile(source)
 	if err != nil {
-		return UserFileData{}, fmt.Errorf("ark/app: 读取文件失败：%w", err)
+		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
 	}
 	return UserFileData{Path: source, Content: string(data), Size: int64(len(data))}, nil
 }
@@ -374,7 +374,7 @@ func EnsureUserPathInHome(raw string) error {
 func ensureWriteInHome(target string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("ark/app: 获取用户主目录失败：%w", err)
+		return fmt.Errorf("ark/service: 获取用户主目录失败：%w", err)
 	}
 	if resolved, err := filepath.EvalSymlinks(home); err == nil {
 		home = resolved
@@ -384,13 +384,13 @@ func ensureWriteInHome(target string) error {
 	if dir == home || strings.HasPrefix(dir, home+string(filepath.Separator)) {
 		return nil
 	}
-	return fmt.Errorf("ark/app: 只能写入用户主目录内的文件：%s", target)
+	return fmt.Errorf("ark/service: 只能写入用户主目录内的文件：%s", target)
 }
 
 func resolveAnyUserPath(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsAny(raw, "\x00") {
-		return "", errors.New("ark/app: 文件路径不能为空或包含 NUL")
+		return "", errors.New("ark/service: 文件路径不能为空或包含 NUL")
 	}
 	expanded, err := expandUserHome(raw)
 	if err != nil {
@@ -408,7 +408,7 @@ func resolveAnyUserPath(raw string) (string, error) {
 	target = filepath.Join(parent, filepath.Base(abs))
 	if info, err := os.Lstat(target); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("ark/app: 目标是符号链接：%s", raw)
+			return "", fmt.Errorf("ark/service: 目标是符号链接：%s", raw)
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
@@ -422,7 +422,7 @@ func expandUserHome(raw string) (string, error) {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("ark/app: 展开 ~ 失败：%w", err)
+		return "", fmt.Errorf("ark/service: 展开 ~ 失败：%w", err)
 	}
 	if raw == "~" {
 		return home, nil
@@ -432,29 +432,29 @@ func expandUserHome(raw string) (string, error) {
 
 func writeUserFileToTarget(target, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
 	if src == nil {
-		return UserFileResult{}, errors.New("ark/app: 写入内容不能为空")
+		return UserFileResult{}, errors.New("ark/service: 写入内容不能为空")
 	}
 	if info, err := os.Lstat(target); err == nil {
 		if info.IsDir() {
-			return UserFileResult{}, fmt.Errorf("ark/app: 目标路径是目录：%s", rawTarget)
+			return UserFileResult{}, fmt.Errorf("ark/service: 目标路径是目录：%s", rawTarget)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return UserFileResult{}, fmt.Errorf("ark/app: 目标是符号链接：%s", rawTarget)
+			return UserFileResult{}, fmt.Errorf("ark/service: 目标是符号链接：%s", rawTarget)
 		}
 		if !overwrite {
-			return UserFileResult{}, fmt.Errorf("ark/app: 文件已存在，未覆盖：%s", rawTarget)
+			return UserFileResult{}, fmt.Errorf("ark/service: 文件已存在，未覆盖：%s", rawTarget)
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return UserFileResult{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return UserFileResult{}, fmt.Errorf("ark/app: 创建目标目录：%w", err)
+		return UserFileResult{}, fmt.Errorf("ark/service: 创建目标目录：%w", err)
 	}
 
 	tmpPath := filepath.Join(filepath.Dir(target), ".tmp-"+uuid.NewString())
 	file, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return UserFileResult{}, fmt.Errorf("ark/app: 创建临时文件：%w", err)
+		return UserFileResult{}, fmt.Errorf("ark/service: 创建临时文件：%w", err)
 	}
 	hasher := sha256.New()
 	limit := int64(store.MaxArtifactSize)
@@ -463,17 +463,17 @@ func writeUserFileToTarget(target, rawTarget string, src io.Reader, overwrite bo
 	if copyErr != nil || closeErr != nil {
 		_ = os.Remove(tmpPath)
 		if copyErr != nil {
-			return UserFileResult{}, fmt.Errorf("ark/app: 写入文件：%w", copyErr)
+			return UserFileResult{}, fmt.Errorf("ark/service: 写入文件：%w", copyErr)
 		}
-		return UserFileResult{}, fmt.Errorf("ark/app: 关闭文件：%w", closeErr)
+		return UserFileResult{}, fmt.Errorf("ark/service: 关闭文件：%w", closeErr)
 	}
 	if size > limit {
 		_ = os.Remove(tmpPath)
-		return UserFileResult{}, fmt.Errorf("ark/app: 文件超过 %d 字节上限", limit)
+		return UserFileResult{}, fmt.Errorf("ark/service: 文件超过 %d 字节上限", limit)
 	}
 	if err := os.Rename(tmpPath, target); err != nil {
 		_ = os.Remove(tmpPath)
-		return UserFileResult{}, fmt.Errorf("ark/app: 保存文件：%w", err)
+		return UserFileResult{}, fmt.Errorf("ark/service: 保存文件：%w", err)
 	}
 	return UserFileResult{
 		Path:   target,
@@ -497,18 +497,18 @@ func (s *Service) CopyUserFile(ctx context.Context, sessionID, rawSource, rawTar
 		return UserFileResult{}, err
 	}
 	if source == target {
-		return UserFileResult{}, errors.New("ark/app: 源路径与目标路径不能相同")
+		return UserFileResult{}, errors.New("ark/service: 源路径与目标路径不能相同")
 	}
 	info, err := os.Stat(source)
 	if err != nil {
-		return UserFileResult{}, fmt.Errorf("ark/app: 源文件不可用：%w", err)
+		return UserFileResult{}, fmt.Errorf("ark/service: 源文件不可用：%w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return UserFileResult{}, errors.New("ark/app: 源文件必须是普通文件")
+		return UserFileResult{}, errors.New("ark/service: 源文件必须是普通文件")
 	}
 	file, err := os.Open(source)
 	if err != nil {
-		return UserFileResult{}, fmt.Errorf("ark/app: 打开源文件：%w", err)
+		return UserFileResult{}, fmt.Errorf("ark/service: 打开源文件：%w", err)
 	}
 	defer file.Close()
 	return s.WriteUserFile(ctx, sessionID, rawTarget, file, overwrite)
@@ -517,7 +517,7 @@ func (s *Service) CopyUserFile(ctx context.Context, sessionID, rawSource, rawTar
 func resolveUserPath(base, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsAny(raw, "\x00") {
-		return "", errors.New("ark/app: 文件路径不能为空或包含 NUL")
+		return "", errors.New("ark/service: 文件路径不能为空或包含 NUL")
 	}
 	baseAbs, err := filepath.Abs(base)
 	if err != nil {
@@ -528,7 +528,7 @@ func resolveUserPath(base, raw string) (string, error) {
 		target = filepath.Join(baseAbs, target)
 	}
 	if target == baseAbs || !withinUserBase(baseAbs, target) {
-		return "", fmt.Errorf("ark/app: 路径不在当前会话目录内：%s", raw)
+		return "", fmt.Errorf("ark/service: 路径不在当前会话目录内：%s", raw)
 	}
 	resolvedBase, err := resolveExistingDir(baseAbs)
 	if err != nil {
@@ -540,11 +540,11 @@ func resolveUserPath(base, raw string) (string, error) {
 		return "", err
 	}
 	if !withinUserBase(resolvedBase, resolvedParent) {
-		return "", fmt.Errorf("ark/app: 路径经符号链接越界：%s", raw)
+		return "", fmt.Errorf("ark/service: 路径经符号链接越界：%s", raw)
 	}
 	target = filepath.Join(resolvedParent, filepath.Base(target))
 	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("ark/app: 目标是符号链接：%s", raw)
+		return "", fmt.Errorf("ark/service: 目标是符号链接：%s", raw)
 	}
 	return target, nil
 }

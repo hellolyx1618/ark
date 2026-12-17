@@ -24,7 +24,7 @@ import (
 // 缓存本身只在主线程读写（视图与事件处理器里），后台 goroutine 只负责解码，
 // 因此不需要加锁。Version / ArtifactVersion 在有新图写入时递增，触发依赖它们的视图重画。
 type Cache struct {
-	svc *app.Service
+	svc *service.Service
 
 	Version         *ui.Signal[int] // 照片缩略图写入后递增
 	ArtifactVersion *ui.Signal[int] // 生成物缩略图写入后递增
@@ -37,7 +37,7 @@ type Cache struct {
 }
 
 // New 创建缓存。svc 可以为 nil：此时只做本地解码，HEIC 转码与生成物读取不可用。
-func New(svc *app.Service) *Cache {
+func New(svc *service.Service) *Cache {
 	return &Cache{
 		svc:             svc,
 		Version:         ui.NewSignal(0),

@@ -122,7 +122,7 @@ type importTaskOp struct {
 	Status string `json:"status,omitempty"`
 }
 
-func importSummary(task app.ImportTask) ImportTaskSummary {
+func importSummary(task service.ImportTask) ImportTaskSummary {
 	return ImportTaskSummary{
 		TaskID: task.ID, Title: task.Title, Status: task.Status,
 		Total: task.Total, Done: task.Done, Success: task.Success, Failed: task.Failed,
@@ -154,9 +154,9 @@ func (t *Tools) CreateImportTask(ctx context.Context, sessionID, toolCallID stri
 	if len(paths) == 0 {
 		return ImportTaskSummary{}, fmt.Errorf("%w：paths 不能为空", ErrInvalidArgs)
 	}
-	task, err := t.svc.CreateImportTask(ctx, paths, app.ImportSource{
+	task, err := t.svc.CreateImportTask(ctx, paths, service.ImportSource{
 		Kind: "agent", SessionID: sessionID, ToolCallID: toolCallID,
-	}, app.ImportOptions{})
+	}, service.ImportOptions{})
 	if err != nil {
 		return ImportTaskSummary{}, err
 	}

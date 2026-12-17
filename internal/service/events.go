@@ -1,4 +1,4 @@
-package app
+package service
 
 import "github.com/egoist/mygo"
 
@@ -11,19 +11,9 @@ var (
 	// SidecarStateChanged 在本地 Python 服务状态变化时广播。
 	SidecarStateChanged = mygo.NewEvent[SidecarInfo]("sidecar:state")
 
-	// PipelineProgress 在建库任务推进时广播。
-	PipelineProgress = mygo.NewEvent[PipelineProgressPayload]("pipeline:progress")
-
 	// ImportProgress 在单个文件加工完成时广播。
 	ImportProgress = mygo.NewEvent[ImportProgressPayload]("import:progress")
 )
-
-// PipelineProgressPayload 描述建库队列的整体进度。
-type PipelineProgressPayload struct {
-	Done   int `json:"done"`
-	Total  int `json:"total"`
-	Failed int `json:"failed"`
-}
 
 // ImportProgressPayload 描述单个文件的加工结果。
 type ImportProgressPayload struct {

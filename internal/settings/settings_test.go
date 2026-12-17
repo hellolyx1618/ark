@@ -8,8 +8,8 @@ import (
 )
 
 func TestLocalDownloadJobForModelPrefersDownloading(t *testing.T) {
-	jobs := map[string]app.LocalDownloadJob{
-		"old": {JobID: "old", ModelID: "Qwen3-VL-4B-Instruct-4bit", Status: app.DownloadCancelled},
+	jobs := map[string]service.LocalDownloadJob{
+		"old": {JobID: "old", ModelID: "Qwen3-VL-4B-Instruct-4bit", Status: service.DownloadCancelled},
 		"new": {JobID: "new", ModelID: "Qwen3-VL-4B-Instruct-4bit", Status: "downloading"},
 	}
 	got, ok := downloadJobForModel(jobs, "Qwen3-VL-4B-Instruct-4bit")
@@ -19,7 +19,7 @@ func TestLocalDownloadJobForModelPrefersDownloading(t *testing.T) {
 }
 
 func TestLocalModelStateLabelShowsDownloadedUnsupported(t *testing.T) {
-	view := app.LocalModelView{
+	view := service.LocalModelView{
 		ID:             "Qwen3-ASR-0.6B-8bit",
 		Downloaded:     true,
 		DownloadStatus: "downloaded",

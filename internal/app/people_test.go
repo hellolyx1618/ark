@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ark/internal/personal"
-	service "ark/internal/service"
+	"ark/internal/service"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 	"ark/internal/uitest"

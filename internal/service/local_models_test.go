@@ -1,4 +1,4 @@
-package app_test
+package service_test
 
 import (
 	"context"
@@ -61,7 +61,7 @@ func TestListLocalModelsMergesCatalogAndKeepsCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := app.NewServiceWithManager(st, fake.Start(t), &fakeManager{state: sidecar.StateReady})
+	svc := service.NewServiceWithManager(st, fake.Start(t), &fakeManager{state: sidecar.StateReady})
 
 	views, err := svc.ListLocalModels(context.Background())
 	if err != nil {
@@ -70,7 +70,7 @@ func TestListLocalModelsMergesCatalogAndKeepsCache(t *testing.T) {
 	if len(views) != 4 {
 		t.Fatalf("模型行数 = %d，期望 4", len(views))
 	}
-	var vlm, asr, embedding app.LocalModelView
+	var vlm, asr, embedding service.LocalModelView
 	for _, view := range views {
 		switch view.ID {
 		case "Qwen3-VL-4B-Instruct-4bit":
@@ -128,7 +128,7 @@ func TestListLocalModelsClearsRuntimeWhenServiceStops(t *testing.T) {
 	}
 	defer st.Close()
 	manager := &fakeManager{state: sidecar.StateReady}
-	svc := app.NewServiceWithManager(st, fake.Start(t), manager)
+	svc := service.NewServiceWithManager(st, fake.Start(t), manager)
 
 	views, err := svc.ListLocalModels(context.Background())
 	if err != nil {
@@ -182,7 +182,7 @@ func TestListLocalModelsFallsBackToCatalogWhenSidecarStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := app.NewService(st, fake.Start(t))
+	svc := service.NewService(st, fake.Start(t))
 
 	views, err := svc.ListLocalModels(context.Background())
 	if err != nil {
@@ -236,7 +236,7 @@ func TestDownloadLocalModelTracksJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := app.NewService(st, fake.Start(t))
+	svc := service.NewService(st, fake.Start(t))
 
 	jobID, err := svc.DownloadLocalModel(context.Background(), "Qwen3-ASR-0.6B-8bit")
 	if err != nil || jobID != "job-1" {
@@ -264,7 +264,7 @@ func TestSidecarMemoryFacade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := app.NewService(st, fake.Start(t))
+	svc := service.NewService(st, fake.Start(t))
 
 	stats, err := svc.SidecarMemory(context.Background())
 	if err != nil {
@@ -282,7 +282,7 @@ func TestLoadLocalModelRejectsASR(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := app.NewService(st, fake.Start(t))
+	svc := service.NewService(st, fake.Start(t))
 
 	if err := svc.LoadLocalModel(context.Background(), "insightface"); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func TestLocalServiceStatusIsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := app.NewServiceWithManager(st, nil, manager)
+	svc := service.NewServiceWithManager(st, nil, manager)
 
 	state, lastErr := svc.LocalServiceStatus()
 	if state != sidecar.StateError || lastErr == nil || lastErr.Error() != "exit status 3" {
@@ -317,7 +317,7 @@ func TestLocalServiceLifecycleFacade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := app.NewServiceWithManager(st, nil, manager)
+	svc := service.NewServiceWithManager(st, nil, manager)
 
 	if state := svc.LocalServiceState(); state != sidecar.StateStopped {
 		t.Fatalf("初始状态 = %s", state)
@@ -343,11 +343,11 @@ func TestHFEndpointSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.SetSetting(ctx, app.SettingHFEndpoint, "https://mirror.example/"); err != nil {
+	if err := st.SetSetting(ctx, service.SettingHFEndpoint, "https://mirror.example/"); err != nil {
 		t.Fatal(err)
 	}
 	manager := &fakeManager{state: sidecar.StateStopped}
-	svc := app.NewServiceWithManager(st, nil, manager)
+	svc := service.NewServiceWithManager(st, nil, manager)
 
 	if manager.hfEndpoint != "https://mirror.example" {
 		t.Errorf("初始化时 manager 端点 = %q", manager.hfEndpoint)
@@ -355,10 +355,10 @@ func TestHFEndpointSetting(t *testing.T) {
 	if endpoint, err := svc.HFEndpoint(ctx); err != nil || endpoint != "https://mirror.example" {
 		t.Fatalf("HFEndpoint = %q, %v", endpoint, err)
 	}
-	if err := svc.SetHFEndpoint(ctx, app.HFEndpointMirror); err != nil {
+	if err := svc.SetHFEndpoint(ctx, service.HFEndpointMirror); err != nil {
 		t.Fatal(err)
 	}
-	if manager.hfEndpoint != app.HFEndpointMirror {
+	if manager.hfEndpoint != service.HFEndpointMirror {
 		t.Errorf("保存后 manager 端点 = %q", manager.hfEndpoint)
 	}
 	if err := svc.SetHFEndpoint(ctx, "  "); err != nil {
@@ -386,7 +386,7 @@ func TestLocalDownloadJobTracksProgressAndInterruption(t *testing.T) {
 	}
 	defer st.Close()
 	manager := &fakeManager{state: sidecar.StateReady}
-	svc := app.NewServiceWithManager(st, fake.Start(t), manager)
+	svc := service.NewServiceWithManager(st, fake.Start(t), manager)
 
 	jobID, err := svc.DownloadLocalModel(ctx, modelID)
 	if err != nil {
@@ -403,7 +403,7 @@ func TestLocalDownloadJobTracksProgressAndInterruption(t *testing.T) {
 	}
 
 	manager.state = sidecar.StateStopped
-	if got := svc.LocalDownloadJobs()[jobID]; got.Status != app.DownloadInterrupted {
+	if got := svc.LocalDownloadJobs()[jobID]; got.Status != service.DownloadInterrupted {
 		t.Errorf("服务停止后任务状态 = %q", got.Status)
 	}
 	views, err := svc.ListLocalModels(ctx)
@@ -411,7 +411,7 @@ func TestLocalDownloadJobTracksProgressAndInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, view := range views {
-		if view.ID == modelID && view.DownloadStatus != app.DownloadInterrupted {
+		if view.ID == modelID && view.DownloadStatus != service.DownloadInterrupted {
 			t.Errorf("服务停止后模型状态 = %q", view.DownloadStatus)
 		}
 	}
@@ -428,7 +428,7 @@ func TestLocalDownloadJobCanBeCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := app.NewServiceWithManager(st, fake.Start(t), &fakeManager{state: sidecar.StateReady})
+	svc := service.NewServiceWithManager(st, fake.Start(t), &fakeManager{state: sidecar.StateReady})
 
 	jobID, err := svc.DownloadLocalModel(ctx, modelID)
 	if err != nil {
@@ -438,7 +438,7 @@ func TestLocalDownloadJobCanBeCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancelled := svc.LocalDownloadJobs()[jobID]
-	if cancelled.Status != app.DownloadCancelled || cancelled.Error != "下载已取消" {
+	if cancelled.Status != service.DownloadCancelled || cancelled.Error != "下载已取消" {
 		t.Errorf("取消后的任务 = %+v", cancelled)
 	}
 	views, err := svc.ListLocalModels(ctx)
@@ -446,7 +446,7 @@ func TestLocalDownloadJobCanBeCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, view := range views {
-		if view.ID == modelID && view.DownloadStatus != app.DownloadCancelled {
+		if view.ID == modelID && view.DownloadStatus != service.DownloadCancelled {
 			t.Errorf("取消后的模型状态 = %q", view.DownloadStatus)
 		}
 	}

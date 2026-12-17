@@ -11,7 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	service "ark/internal/service"
+	"ark/internal/service"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 	"ark/internal/uikit"

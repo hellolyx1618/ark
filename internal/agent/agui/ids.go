@@ -12,8 +12,6 @@ package agui
 // messageID 是正文消息的 ID。
 func messageID(eventID string) string { return "msg-" + eventID }
 
-func toolCallMessageID(callID string) string { return "tool-" + callID }
-
 func toolResultMessageID(callID string) string { return "tool-" + callID }
 
 // reasoningMessageID 是思考消息的 ID。同一模型调用的多个 partial 块共用同一个思考消息，

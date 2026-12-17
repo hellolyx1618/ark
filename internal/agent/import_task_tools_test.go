@@ -14,14 +14,14 @@ import (
 	"ark/internal/store"
 )
 
-func importToolFixture(t *testing.T, fake *sidecartest.Fake) (*Tools, *app.Service) {
+func importToolFixture(t *testing.T, fake *sidecartest.Fake) (*Tools, *service.Service) {
 	t.Helper()
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc := app.NewService(st, fake.Start(t))
+	svc := service.NewService(st, fake.Start(t))
 	t.Cleanup(svc.Close)
 	return NewTools(st, keywordEmbedder{}, svc, nil), svc
 }
@@ -38,7 +38,7 @@ func importToolDir(t *testing.T) string {
 	return dir
 }
 
-func waitServiceTask(t *testing.T, svc *app.Service, id, status string) app.ImportTask {
+func waitServiceTask(t *testing.T, svc *service.Service, id, status string) service.ImportTask {
 	t.Helper()
 	ctx := context.Background()
 	for i := 0; i < 1000; i++ {
@@ -50,7 +50,7 @@ func waitServiceTask(t *testing.T, svc *app.Service, id, status string) app.Impo
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("等待任务 %s 进入 %s 超时", id, status)
-	return app.ImportTask{}
+	return service.ImportTask{}
 }
 
 func TestImportTaskToolsCreateGetList(t *testing.T) {

@@ -49,7 +49,7 @@ func NewRunner(
 	sessions session.Service,
 	artifacts artifact.Service,
 	emb Embedder,
-	svc *app.Service,
+	svc *service.Service,
 	registry *llm.Registry,
 	ps *personal.Store,
 ) *Runner {

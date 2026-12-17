@@ -1,4 +1,4 @@
-package app_test
+package service_test
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func taskPhotos(t *testing.T, count int) []string {
 	return paths
 }
 
-func waitTaskStatus(t *testing.T, events <-chan app.ImportTaskEvent, taskID, status string) app.ImportTask {
+func waitTaskStatus(t *testing.T, events <-chan service.ImportTaskEvent, taskID, status string) service.ImportTask {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
@@ -44,14 +44,14 @@ func waitTaskStatus(t *testing.T, events <-chan app.ImportTaskEvent, taskID, sta
 	}
 }
 
-func newTaskService(t *testing.T, fake *sidecartest.Fake) (*app.Service, *store.Store) {
+func newTaskService(t *testing.T, fake *sidecartest.Fake) (*service.Service, *store.Store) {
 	t.Helper()
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc := app.NewService(st, fake.Start(t))
+	svc := service.NewService(st, fake.Start(t))
 	t.Cleanup(svc.Close)
 	return svc, st
 }
@@ -65,7 +65,7 @@ func TestImportTaskRunsToCompletion(t *testing.T) {
 	}
 	defer unsubscribe()
 
-	task, err := svc.CreateImportTask(ctx, taskPhotos(t, 2), app.ImportSource{Kind: "manual"}, app.ImportOptions{})
+	task, err := svc.CreateImportTask(ctx, taskPhotos(t, 2), service.ImportSource{Kind: "manual"}, service.ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestImportTaskPauseResumeAndCancel(t *testing.T) {
 		ctx := context.Background()
 		events, unsubscribe, _ := svc.SubscribeImportTask(ctx, "")
 		defer unsubscribe()
-		task, err := svc.CreateImportTask(ctx, taskPhotos(t, 1), app.ImportSource{Kind: "manual"}, app.ImportOptions{})
+		task, err := svc.CreateImportTask(ctx, taskPhotos(t, 1), service.ImportSource{Kind: "manual"}, service.ImportOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func TestImportTaskPauseResumeAndCancel(t *testing.T) {
 		ctx := context.Background()
 		events, unsubscribe, _ := svc.SubscribeImportTask(ctx, "")
 		defer unsubscribe()
-		task, err := svc.CreateImportTask(ctx, taskPhotos(t, 2), app.ImportSource{Kind: "manual"}, app.ImportOptions{})
+		task, err := svc.CreateImportTask(ctx, taskPhotos(t, 2), service.ImportSource{Kind: "manual"}, service.ImportOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -161,7 +161,7 @@ func TestImportTaskRetriesFailedItems(t *testing.T) {
 	ctx := context.Background()
 	events, unsubscribe, _ := svc.SubscribeImportTask(ctx, "")
 	defer unsubscribe()
-	task, err := svc.CreateImportTask(ctx, taskPhotos(t, 1), app.ImportSource{Kind: "manual"}, app.ImportOptions{})
+	task, err := svc.CreateImportTask(ctx, taskPhotos(t, 1), service.ImportSource{Kind: "manual"}, service.ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,16 +194,16 @@ func TestImportTaskAgentSourceAndQueue(t *testing.T) {
 	events, unsubscribe, _ := svc.SubscribeImportTask(ctx, "")
 	defer unsubscribe()
 
-	first, err := svc.CreateImportTask(ctx, taskPhotos(t, 1), app.ImportSource{
+	first, err := svc.CreateImportTask(ctx, taskPhotos(t, 1), service.ImportSource{
 		Kind: "agent", SessionID: "session-1", ToolCallID: "call-1",
-	}, app.ImportOptions{})
+	}, service.ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.SourceKind != "agent" || first.SourceRef != "session-1:call-1" {
 		t.Fatalf("Agent 来源没有落库：%+v", first)
 	}
-	second, err := svc.CreateImportTask(ctx, taskPhotos(t, 1), app.ImportSource{Kind: "manual"}, app.ImportOptions{})
+	second, err := svc.CreateImportTask(ctx, taskPhotos(t, 1), service.ImportSource{Kind: "manual"}, service.ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

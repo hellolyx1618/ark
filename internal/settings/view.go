@@ -225,7 +225,7 @@ func View(m *Model) {
 					})
 					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 						ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
-							ui.For(m.LocalModels, func(model app.LocalModelView) string { return model.ID }, func(model app.LocalModelView) {
+							ui.For(m.LocalModels, func(model service.LocalModelView) string { return model.ID }, func(model service.LocalModelView) {
 								localModelRow(m, model)
 							})
 						})
@@ -283,7 +283,7 @@ func View(m *Model) {
 	})
 }
 
-func localModelRow(m *Model, model app.LocalModelView) {
+func localModelRow(m *Model, model service.LocalModelView) {
 	ui.Column().Key("local-model-"+model.ID).Label("本地模型："+model.Label).
 		Style(localCard, s.Width(s.Fill), s.Gap(10)).
 		Selectable().
@@ -323,7 +323,7 @@ func localModelRow(m *Model, model app.LocalModelView) {
 					})
 					ui.Show(func() bool {
 						job, ok := downloadJobForModel(m.DownloadJobs.Get(), model.ID)
-						return ok && job.Error != "" && (job.Status == "download_failed" || job.Status == app.DownloadInterrupted)
+						return ok && job.Error != "" && (job.Status == "download_failed" || job.Status == service.DownloadInterrupted)
 					}, func() {
 						ui.Text(func() string {
 							job, ok := downloadJobForModel(m.DownloadJobs.Get(), model.ID)
@@ -365,7 +365,7 @@ func localModelRow(m *Model, model app.LocalModelView) {
 		})
 }
 
-func formatDownloadProgress(job app.LocalDownloadJob) string {
+func formatDownloadProgress(job service.LocalDownloadJob) string {
 	if job.TotalBytes > 0 {
 		return uikit.FormatMemoryBytes(job.DownloadedBytes) + " / " + uikit.FormatMemoryBytes(job.TotalBytes) + " · " + strconv.Itoa(job.Progress) + "%"
 	}
@@ -375,13 +375,13 @@ func formatDownloadProgress(job app.LocalDownloadJob) string {
 	return "正在准备下载"
 }
 
-func modelStateLabel(model app.LocalModelView) string {
+func modelStateLabel(model service.LocalModelView) string {
 	switch {
 	case model.DownloadStatus == "downloading":
 		return "下载中"
-	case model.DownloadStatus == app.DownloadInterrupted:
+	case model.DownloadStatus == service.DownloadInterrupted:
 		return "下载中断"
-	case model.DownloadStatus == app.DownloadCancelled:
+	case model.DownloadStatus == service.DownloadCancelled:
 		return "已取消"
 	case model.DownloadStatus == "download_failed":
 		return "下载失败"
@@ -398,13 +398,13 @@ func modelStateLabel(model app.LocalModelView) string {
 	}
 }
 
-func modelStateColor(model app.LocalModelView) s.Color {
+func modelStateColor(model service.LocalModelView) s.Color {
 	switch {
 	case model.DownloadStatus == "downloading" || model.RuntimeStatus == "loading":
 		return s.Palette.Warning
-	case model.DownloadStatus == "download_failed" || model.DownloadStatus == app.DownloadInterrupted:
+	case model.DownloadStatus == "download_failed" || model.DownloadStatus == service.DownloadInterrupted:
 		return s.Palette.Danger
-	case model.DownloadStatus == app.DownloadCancelled:
+	case model.DownloadStatus == service.DownloadCancelled:
 		return s.Palette.TextMuted
 	case model.Downloaded && localModelRunning(model):
 		return s.Palette.Success
@@ -413,11 +413,11 @@ func modelStateColor(model app.LocalModelView) s.Color {
 	}
 }
 
-func downloadLabel(model app.LocalModelView) string {
-	if model.DownloadStatus == app.DownloadCancelled {
+func downloadLabel(model service.LocalModelView) string {
+	if model.DownloadStatus == service.DownloadCancelled {
 		return "重新下载"
 	}
-	if model.DownloadStatus == "download_failed" || model.DownloadStatus == app.DownloadInterrupted {
+	if model.DownloadStatus == "download_failed" || model.DownloadStatus == service.DownloadInterrupted {
 		return "重试下载"
 	}
 	return "下载"

@@ -22,7 +22,7 @@ import (
 	"ark/internal/importer"
 	"ark/internal/media"
 	"ark/internal/people"
-	service "ark/internal/service"
+	"ark/internal/service"
 	"ark/internal/settings"
 	"ark/internal/sidecar"
 	"ark/internal/thumbs"

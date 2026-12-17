@@ -27,7 +27,7 @@ const (
 
 // Model 是设置模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	svc      *app.Service
+	svc      *service.Service
 	personal *personal.Store
 
 	// Sidecar 是本地服务是否就绪的共享信号：本模块与导入模块都会写它，由组装方创建后注入。
@@ -44,11 +44,11 @@ type Model struct {
 	Memory      *ui.Signal[string]
 	PersonalMsg *ui.Signal[string]
 
-	LocalModels   *ui.Signal[[]app.LocalModelView]
+	LocalModels   *ui.Signal[[]service.LocalModelView]
 	ServiceState  *ui.Signal[sidecar.State]
 	ServiceError  *ui.Signal[string]
 	MemoryStats   *ui.Signal[sidecar.MemoryStats]
-	DownloadJobs  *ui.Signal[map[string]app.LocalDownloadJob]
+	DownloadJobs  *ui.Signal[map[string]service.LocalDownloadJob]
 	EndpointMode  *ui.Signal[string]
 	EndpointValue *ui.Signal[string]
 	EndpointMsg   *ui.Signal[string]
@@ -56,7 +56,7 @@ type Model struct {
 
 // NewModel 创建设置模块。svc 与 ps 都可以为 nil：没有服务时设置不落库，没有个人目录时个性化页不可用。
 // sidecar 是 app 持有的共享就绪信号。
-func NewModel(svc *app.Service, ps *personal.Store, sidecarReady *ui.Signal[bool]) *Model {
+func NewModel(svc *service.Service, ps *personal.Store, sidecarReady *ui.Signal[bool]) *Model {
 	ctx := context.Background()
 	hfEndpoint := ""
 	defaults := llm.NewRegistry().Default()
@@ -74,10 +74,10 @@ func NewModel(svc *app.Service, ps *personal.Store, sidecarReady *ui.Signal[bool
 			}
 		}
 	}
-	localModels := []app.LocalModelView(nil)
+	localModels := []service.LocalModelView(nil)
 	localState := sidecar.StateStopped
 	var localServiceErr error
-	localJobs := map[string]app.LocalDownloadJob{}
+	localJobs := map[string]service.LocalDownloadJob{}
 	if svc != nil {
 		localModels, _ = svc.ListLocalModels(ctx)
 		localState, localServiceErr = svc.LocalServiceStatus()
@@ -265,13 +265,13 @@ func (m *Model) runAction(success string, action func(context.Context) error) {
 	}()
 }
 
-func (m *Model) runLocalModel(model app.LocalModelView) {
+func (m *Model) runLocalModel(model service.LocalModelView) {
 	m.runAction("模型已运行："+model.Label, func(ctx context.Context) error {
 		return m.svc.LoadLocalModel(ctx, model.ID)
 	})
 }
 
-func (m *Model) downloadLocalModel(model app.LocalModelView) {
+func (m *Model) downloadLocalModel(model service.LocalModelView) {
 	c := ui.Current()
 	if m.svc == nil {
 		m.Status.Set("未接入服务，下载未开始")
@@ -293,7 +293,7 @@ func (m *Model) downloadLocalModel(model app.LocalModelView) {
 	}()
 }
 
-func (m *Model) cancelLocalDownload(model app.LocalModelView) {
+func (m *Model) cancelLocalDownload(model service.LocalModelView) {
 	job, ok := downloadJobForModel(m.DownloadJobs.Peek(), model.ID)
 	if !ok || job.Status != "downloading" {
 		return
@@ -375,7 +375,7 @@ func endpointMode(endpoint string) string {
 	switch endpoint {
 	case "":
 		return modeDefault
-	case app.HFEndpointMirror:
+	case service.HFEndpointMirror:
 		return modeMirror
 	default:
 		return modeCustom
@@ -394,7 +394,7 @@ func endpointFromMode(mode, custom string) (string, error) {
 	case modeDefault:
 		return "", nil
 	case modeMirror:
-		return app.HFEndpointMirror, nil
+		return service.HFEndpointMirror, nil
 	case modeCustom:
 		value := strings.TrimSpace(custom)
 		if value == "" {
@@ -408,12 +408,12 @@ func endpointFromMode(mode, custom string) (string, error) {
 
 // ---------- 本地模型读数 ----------
 
-func localModelRunning(m app.LocalModelView) bool {
+func localModelRunning(m service.LocalModelView) bool {
 	return m.Loaded || m.RuntimeStatus == "loaded" || m.RuntimeStatus == "active"
 }
 
-func downloadJobForModel(jobs map[string]app.LocalDownloadJob, modelID string) (app.LocalDownloadJob, bool) {
-	var best app.LocalDownloadJob
+func downloadJobForModel(jobs map[string]service.LocalDownloadJob, modelID string) (service.LocalDownloadJob, bool) {
+	var best service.LocalDownloadJob
 	found := false
 	for _, job := range jobs {
 		if job.ModelID != modelID {
@@ -431,11 +431,11 @@ func downloadJobPriority(status string) int {
 	switch status {
 	case "downloading":
 		return 5
-	case app.DownloadInterrupted:
+	case service.DownloadInterrupted:
 		return 4
 	case "download_failed":
 		return 3
-	case app.DownloadCancelled:
+	case service.DownloadCancelled:
 		return 2
 	case "downloaded":
 		return 1
@@ -444,7 +444,7 @@ func downloadJobPriority(status string) int {
 	}
 }
 
-func downloadProgressValue(jobs map[string]app.LocalDownloadJob, modelID string) float64 {
+func downloadProgressValue(jobs map[string]service.LocalDownloadJob, modelID string) float64 {
 	job, ok := downloadJobForModel(jobs, modelID)
 	if !ok || job.Status != "downloading" || job.TotalBytes <= 0 {
 		return -1
@@ -459,6 +459,6 @@ func downloadProgressValue(jobs map[string]app.LocalDownloadJob, modelID string)
 	return value
 }
 
-func sameLocalModels(a, b []app.LocalModelView) bool { return slices.Equal(a, b) }
+func sameLocalModels(a, b []service.LocalModelView) bool { return slices.Equal(a, b) }
 
-func sameLocalDownloadJobs(a, b map[string]app.LocalDownloadJob) bool { return maps.Equal(a, b) }
+func sameLocalDownloadJobs(a, b map[string]service.LocalDownloadJob) bool { return maps.Equal(a, b) }

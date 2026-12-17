@@ -578,7 +578,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := app.NewService(st, nil)
+	svc := service.NewService(st, nil)
 	arts := &fakeArtifactStore{}
 	ctx := context.Background()
 
@@ -715,7 +715,7 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := app.NewService(st, nil)
+	svc := service.NewService(st, nil)
 	arts := &fakeArtifactStore{}
 	ps := personal.New(filepath.Join(root, "personal"))
 	ctx := context.Background()
@@ -808,7 +808,7 @@ func TestEditGeneratedFileCreatesArtifactVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := app.NewService(st, nil)
+	svc := service.NewService(st, nil)
 	arts := &fakeArtifactStore{}
 	ctx := context.Background()
 
@@ -882,7 +882,7 @@ func TestStreamWriteRelativePathUsesSession(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunner(st, st.SessionService(), st.ArtifactService(), fakeEmbedder{}, app.NewService(st, nil), nil, nil)
+	r := NewRunner(st, st.SessionService(), st.ArtifactService(), fakeEmbedder{}, service.NewService(st, nil), nil, nil)
 	r.model = &writeToolCallModel{}
 	convID, err := r.CreateSession(ctx, "写日记")
 	if err != nil {

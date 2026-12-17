@@ -23,7 +23,7 @@ type Item = store.Person
 
 // Model 是人物模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	svc      *app.Service
+	svc      *service.Service
 	personal *personal.Store
 	thumbs   *thumbs.Cache
 
@@ -43,7 +43,7 @@ type Model struct {
 }
 
 // NewModel 创建人物模块。svc 与 ps 都可以为 nil：没有服务时不能聚类，没有个人目录时不能设本人。
-func NewModel(svc *app.Service, ps *personal.Store, cache *thumbs.Cache) *Model {
+func NewModel(svc *service.Service, ps *personal.Store, cache *thumbs.Cache) *Model {
 	return &Model{
 		svc:        svc,
 		personal:   ps,

@@ -9,7 +9,7 @@ import (
 )
 
 /**
-Model
+State
  └─ Sessions *ui.Signal[[]*Session]
      └─ Session
          ├─ Title *ui.Signal[string]
@@ -213,7 +213,7 @@ func NewSession(id, title string) *Session {
 
 // ---------- 应用级模型 ----------
 
-type Model struct {
+type State struct {
 	Sessions *ui.Signal[[]*Session]
 	ActiveID *ui.Signal[string]
 
@@ -225,8 +225,8 @@ type Model struct {
 	sessionRt    map[string]*sessionRuntime
 }
 
-func NewModel() *Model {
-	m := &Model{
+func NewState() *State {
+	m := &State{
 		Sessions:     ui.NewSignalFunc([]*Session{}, nil),
 		ActiveID:     ui.NewSignal(""),
 		sessionsByID: make(map[string]*Session),
@@ -249,11 +249,11 @@ func NewModel() *Model {
 	return m
 }
 
-func (m *Model) session(id string) *Session {
+func (m *State) session(id string) *Session {
 	return m.sessionsByID[id] // 用索引，不线性查找
 }
 
-func (m *Model) artifact(sessID, id string) *Artifact {
+func (m *State) artifact(sessID, id string) *Artifact {
 	if rt := m.sessionRt[sessID]; rt != nil {
 		return rt.artifacts[id]
 	}
@@ -261,7 +261,7 @@ func (m *Model) artifact(sessID, id string) *Artifact {
 }
 
 //
-//func (m *Model) session(id string) *Session {
+//func (m *State) session(id string) *Session {
 //	for _, s := range m.Sessions.Get() {
 //		if s.ID == id {
 //			return s
@@ -270,7 +270,7 @@ func (m *Model) artifact(sessID, id string) *Artifact {
 //	return nil
 //}
 //
-//func (m *Model) turn(sess *Session, id string) *Turn {
+//func (m *State) turn(sess *Session, id string) *Turn {
 //	for _, t := range sess.Turns.Get() {
 //		if t.ID == id {
 //			return t
@@ -279,7 +279,7 @@ func (m *Model) artifact(sessID, id string) *Artifact {
 //	return nil
 //}
 //
-//func (m *Model) artifact(sess *Session, id string) *Artifact {
+//func (m *State) artifact(sess *Session, id string) *Artifact {
 //	for _, a := range sess.Artifacts.Get() {
 //		if a.ID == id {
 //			return a

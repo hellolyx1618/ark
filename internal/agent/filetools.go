@@ -44,7 +44,7 @@ func personalFileForPath(ps *personal.Store, raw string) (personal.File, string,
 	return "", "", false
 }
 
-func readUserFile(ctx context.Context, svc *app.Service, sessionID string, ps *personal.Store, args readFileArgs) (ReadFileResult, error) {
+func readUserFile(ctx context.Context, svc *service.Service, sessionID string, ps *personal.Store, args readFileArgs) (ReadFileResult, error) {
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" {
 		return ReadFileResult{}, ErrInvalidArgs
@@ -57,10 +57,10 @@ func readUserFile(ctx context.Context, svc *app.Service, sessionID string, ps *p
 		return ReadFileResult{Path: path, Content: content, Size: int64(len(content))}, nil
 	}
 	if svc == nil {
-		return ReadFileResult{}, app.ErrNotImplemented
+		return ReadFileResult{}, service.ErrNotImplemented
 	}
 
-	var data app.UserFileData
+	var data service.UserFileData
 	var err error
 	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
 		data, err = svc.ReadUserFileAnywhere(ctx, rawPath)
@@ -85,7 +85,7 @@ func readUserFile(ctx context.Context, svc *app.Service, sessionID string, ps *p
 //     返回真实路径、生成物名、版本号与字节数，供 UI 展示交付物。
 //
 // 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
-func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, svc *app.Service, sessionID string, ps *personal.Store, args writeFileArgs) (WriteFileResult, error) {
+func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, svc *service.Service, sessionID string, ps *personal.Store, args writeFileArgs) (WriteFileResult, error) {
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || strings.TrimSpace(args.Content) == "" {
 		return WriteFileResult{}, ErrInvalidArgs
@@ -107,9 +107,9 @@ func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, svc *app.Serv
 	}
 
 	if arts == nil || svc == nil {
-		return WriteFileResult{}, app.ErrNotImplemented
+		return WriteFileResult{}, service.ErrNotImplemented
 	}
-	var userFile app.UserFileResult
+	var userFile service.UserFileResult
 	var err error
 	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
 		userFile, err = svc.WriteUserFileInHome(ctx, rawPath, strings.NewReader(args.Content), args.Overwrite)
@@ -187,7 +187,7 @@ func applyFileEdits(content string, edits []fileEdit) (string, int, error) {
 	return next, replacements, nil
 }
 
-func editUserFile(ctx context.Context, arts agent.Artifacts, svc *app.Service, sessionID string, ps *personal.Store, args editFileArgs) (EditFileResult, error) {
+func editUserFile(ctx context.Context, arts agent.Artifacts, svc *service.Service, sessionID string, ps *personal.Store, args editFileArgs) (EditFileResult, error) {
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || len(args.Edits) == 0 {
 		return EditFileResult{}, ErrInvalidArgs
@@ -197,7 +197,7 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, svc *app.Service, s
 	// personal.Store 的路径白名单管理，不走主目录校验。
 	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal &&
 		(filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/")) {
-		if err := app.EnsureUserPathInHome(rawPath); err != nil {
+		if err := service.EnsureUserPathInHome(rawPath); err != nil {
 			return EditFileResult{}, err
 		}
 	}
@@ -221,10 +221,10 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, svc *app.Service, s
 		return EditFileResult{Path: path, Replacements: replacements, Size: int64(len(next))}, nil
 	}
 	if arts == nil || svc == nil {
-		return EditFileResult{}, app.ErrNotImplemented
+		return EditFileResult{}, service.ErrNotImplemented
 	}
 
-	var userFile app.UserFileResult
+	var userFile service.UserFileResult
 	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
 		userFile, err = svc.WriteUserFileInHome(ctx, rawPath, strings.NewReader(next), true)
 	} else {

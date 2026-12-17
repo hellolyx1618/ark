@@ -1,4 +1,4 @@
-package app_test
+package service_test
 
 import (
 	"context"
@@ -14,25 +14,25 @@ import (
 	"ark/internal/store"
 )
 
-func newService(t *testing.T, fake *sidecartest.Fake) (*app.Service, *store.Store) {
+func newService(t *testing.T, fake *sidecartest.Fake) (*service.Service, *store.Store) {
 	t.Helper()
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return app.NewService(st, fake.Start(t)), st
+	return service.NewService(st, fake.Start(t)), st
 }
 
 func TestImportPathsStoresEachPhotoOnce(t *testing.T) {
 	svc, _ := newService(t, &sidecartest.Fake{Caption: "海边日落"})
-	var got []app.ImportProgressPayload
-	report := func(p app.ImportProgressPayload) { got = append(got, p) }
+	var got []service.ImportProgressPayload
+	report := func(p service.ImportProgressPayload) { got = append(got, p) }
 
 	if err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/b.jpg"}, report); err != nil {
 		t.Fatalf("ImportPaths: %v", err)
 	}
-	if len(got) != 2 || got[0].State != app.ImportDone || got[1].State != app.ImportDone ||
+	if len(got) != 2 || got[0].State != service.ImportDone || got[1].State != service.ImportDone ||
 		got[0].ItemID == 0 || got[1].ItemID == got[0].ItemID || got[0].Caption != "海边日落" {
 		t.Fatalf("两张照片都应导入成功并各有 ID 与描述，实际 %+v", got)
 	}
@@ -45,7 +45,7 @@ func TestImportPathsStoresEachPhotoOnce(t *testing.T) {
 	if err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/c.jpg"}, report); err != nil {
 		t.Fatalf("ImportPaths: %v", err)
 	}
-	if len(got) != 2 || got[0].State != app.ImportSkipped || got[1].State != app.ImportDone {
+	if len(got) != 2 || got[0].State != service.ImportSkipped || got[1].State != service.ImportDone {
 		t.Errorf("已导入的应跳过、新的应导入，实际 %+v", got)
 	}
 	if n := svc.PhotoCount(); n != 3 {
@@ -73,14 +73,14 @@ func TestImportPathsClustersFacesAfterBatch(t *testing.T) {
 func TestImportPathsReportsWhyAFileFailed(t *testing.T) {
 	// 一张照片失败不影响后面的照片；失败原因原样交给调用方显示。
 	svc, _ := newService(t, &sidecartest.Fake{PhotoStatus: http.StatusUnprocessableEntity})
-	var got []app.ImportProgressPayload
+	var got []service.ImportProgressPayload
 	err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/b.jpg"},
-		func(p app.ImportProgressPayload) { got = append(got, p) })
+		func(p service.ImportProgressPayload) { got = append(got, p) })
 	if err != nil {
 		t.Fatalf("单个文件失败不应中断导入：%v", err)
 	}
 	for _, p := range got {
-		if p.State != app.ImportFailed || !strings.Contains(p.Error, "说明") || p.ItemID != 0 {
+		if p.State != service.ImportFailed || !strings.Contains(p.Error, "说明") || p.ItemID != 0 {
 			t.Errorf("应报告失败及原因，实际 %+v", p)
 		}
 	}
@@ -99,9 +99,9 @@ func TestImportPathsNeedsRunningSidecar(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	url := srv.URL
 	srv.Close()
-	svc := app.NewService(st, sidecar.NewClientWithURL(url, srv.Client()))
+	svc := service.NewService(st, sidecar.NewClientWithURL(url, srv.Client()))
 
-	if err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg"}, nil); !errors.Is(err, app.ErrSidecarUnavailable) {
+	if err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg"}, nil); !errors.Is(err, service.ErrSidecarUnavailable) {
 		t.Errorf("本地服务没有运行时应为 ErrSidecarUnavailable，实际 %v", err)
 	}
 	if svc.SidecarReady() {
@@ -112,10 +112,10 @@ func TestImportPathsNeedsRunningSidecar(t *testing.T) {
 func TestImportPathsStopsWhenSidecarQuitsMidway(t *testing.T) {
 	// 第一张照片加工到一半时本地服务不可用：这一批立即停止，不再报告任何文件。
 	svc, _ := newService(t, &sidecartest.Fake{Caption: "海边日落", EmbedStatus: http.StatusServiceUnavailable})
-	var got []app.ImportProgressPayload
+	var got []service.ImportProgressPayload
 	err := svc.ImportPaths(context.Background(), []string{"/photos/a.jpg", "/photos/b.jpg"},
-		func(p app.ImportProgressPayload) { got = append(got, p) })
-	if !errors.Is(err, app.ErrSidecarUnavailable) {
+		func(p service.ImportProgressPayload) { got = append(got, p) })
+	if !errors.Is(err, service.ErrSidecarUnavailable) {
 		t.Errorf("中途失联时应为 ErrSidecarUnavailable，实际 %v", err)
 	}
 	if len(got) != 0 {
@@ -133,7 +133,7 @@ func TestImportPathsRejectsASecondBatchWhileRunning(t *testing.T) {
 	<-started // 第一批正在加工
 	err := svc.ImportPaths(context.Background(), []string{"/photos/b.jpg"}, nil)
 	close(release)
-	if !errors.Is(err, app.ErrImportRunning) {
+	if !errors.Is(err, service.ErrImportRunning) {
 		t.Errorf("导入进行中再次导入应为 ErrImportRunning，实际 %v", err)
 	}
 	if err := <-done; err != nil {
@@ -194,7 +194,7 @@ func TestSearchFiltersWeakMatches(t *testing.T) {
 
 func TestSearchNeedsRunningSidecar(t *testing.T) {
 	svc, _ := newService(t, &sidecartest.Fake{HealthStatus: http.StatusServiceUnavailable})
-	if _, err := svc.Search(context.Background(), "找找照片", 5); !errors.Is(err, app.ErrSidecarUnavailable) {
+	if _, err := svc.Search(context.Background(), "找找照片", 5); !errors.Is(err, service.ErrSidecarUnavailable) {
 		t.Errorf("本地服务不可用时 Search 应报 ErrSidecarUnavailable，实际 %v", err)
 	}
 }

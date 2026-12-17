@@ -16,12 +16,3 @@ import (
 type Runner interface {
 	Run(ctx context.Context, in agent.RunInput) iter.Seq2[agui.Event, error]
 }
-
-// TokenUsage 是一轮对话的用量摘要。
-type TokenUsage struct {
-	InputTokens  int
-	OutputTokens int
-	Model        string
-}
-
-var _ Runner = (*agent.Runner)(nil)

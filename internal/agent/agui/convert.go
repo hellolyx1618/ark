@@ -336,7 +336,7 @@ func (c *Converter) handleFunctionCall(ev *session.Event, call *genai.FunctionCa
 		c.currentMessageID = ""
 		out = append(out, events.NewTextMessageEndEvent(id))
 	}
-	callID := toolCallMessageID(call.ID)
+	callID := call.ID
 	out = append(out, events.NewToolCallStartEvent(callID, call.Name))
 	if len(call.Args) > 0 {
 		raw, err := json.Marshal(call.Args)
