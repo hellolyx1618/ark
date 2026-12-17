@@ -31,30 +31,54 @@ var replyIcons = map[string]*ui.SVG{
 
 // ---------- 页面 ----------
 
-// View 画对话页：标题栏、轮次流与输入框。
+// View 画对话页：标题栏、轮次流、可收起的右侧生成物栏与输入框。
 func View(m *Model) {
 	feed := &chatFeed{}
 	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(func() string {
 				if c := m.Current(); c != nil {
 					return c.Title.Get()
 				}
 				return "新对话"
 			}).Style(s.FontSize(20), s.FontWeight(s.Medium))
-		})
-		ui.Show(func() bool {
-			c := m.Current()
-			return c != nil && len(c.Turns.Get()) > 0
-		}, func() {
-			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-				ui.Dynamic(func() { chatView(m, feed) })
+			ui.Spacer().Style(s.Grow(1))
+			ui.Show(func() bool { return len(m.activeArtifacts.Get()) > 0 }, func() {
+				ui.ButtonBase().Label("切换生成物侧栏").Key("toggle-artifacts").
+					Style(artifactToggleStyle).OnClick(func() {
+					m.artifactPanelOpen.Set(!m.artifactPanelOpen.Peek())
+				}).Children(func() {
+					ui.Text(func() string {
+						if m.artifactPanelOpen.Get() {
+							return "收起生成物"
+						}
+						return "生成物"
+					}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				})
 			})
-			composer(m, feed)
-		}, func() {
-			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Padding(s.Pad(20, 24))).Children(func() {
-				emptyChatWelcome(m, feed)
-				composer(m, feed)
+		})
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+				ui.Show(func() bool {
+					c := m.Current()
+					return c != nil && len(c.Turns.Get()) > 0
+				}, func() {
+					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+						ui.Dynamic(func() { chatView(m, feed) })
+					})
+					composer(m, feed)
+				}, func() {
+					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Padding(s.Pad(20, 24))).Children(func() {
+						emptyChatWelcome(m, feed)
+						composer(m, feed)
+					})
+				})
+			})
+			ui.Show(func() bool {
+				return m.artifactPanelOpen.Get() && len(m.activeArtifacts.Get()) > 0
+			}, func() {
+				artifactSidebar(m)
 			})
 		})
 	})

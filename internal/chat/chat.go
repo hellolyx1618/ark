@@ -208,10 +208,12 @@ func NewArtifact(id string, kind ArtifactKind, name, mime string) *Artifact {
 // ---------- 会话模型 ----------
 
 type Session struct {
-	ID        string
-	Title     *ui.Signal[string]
-	Turns     *ui.Signal[[]*Turn]
-	Running   *ui.Signal[bool]
+	ID      string
+	Title   *ui.Signal[string]
+	Turns   *ui.Signal[[]*Turn]
+	Running *ui.Signal[bool]
+	// Artifacts 保存该会话的全部生成物版本（含历史版本），按到达顺序追加；
+	// 某一轮只通过 Turn.ArtifactIDs 引用当时版本，不在这里按文件名去重。
 	Artifacts *ui.Signal[[]*Artifact]
 	cancel    context.CancelFunc
 }
@@ -232,7 +234,9 @@ type State struct {
 	Sessions *ui.Signal[[]*Session]
 	ActiveID *ui.Signal[string]
 
-	activeTurns     *ui.Memo[[]*Turn]
+	activeTurns *ui.Memo[[]*Turn]
+	// activeArtifacts 是当前会话生成物的只读派生视图：按文件名归并、只保留最新版本，
+	// 供右侧当前文件列表使用；不会删除或覆盖 Session.Artifacts 中的历史版本。
 	activeArtifacts *ui.Memo[[]*Artifact]
 
 	// 非响应式索引

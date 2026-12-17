@@ -46,6 +46,11 @@ type Model struct {
 	md     markdown.Options
 	loaded map[string]bool
 
+	// 生成物侧栏：默认展开；选中按文件名记录，新版本到达后仍指向同一个文件名的最新版本。
+	artifactPanelOpen    *ui.Signal[bool]
+	artifactSelectedName *ui.Signal[string]
+	activeArtifact       *ui.Memo[*Artifact]
+
 	// artifactMetaAttempted 防止同一版本重复发起元信息查询。
 	artifactMetaAttempted map[string]bool
 }
@@ -63,6 +68,8 @@ func NewModel(svc *service.Service, runner Runner, cache *thumbs.Cache) *Model {
 		renameDraft:           ui.NewSignal(""),
 		md:                    markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
 		loaded:                make(map[string]bool),
+		artifactPanelOpen:     ui.NewSignal(true),
+		artifactSelectedName:  ui.NewSignal(""),
 		artifactMetaAttempted: make(map[string]bool),
 	}
 	m.visible = ui.NewMemoFunc(func() []*Session {
@@ -71,6 +78,19 @@ func NewModel(svc *service.Service, runner Runner, cache *thumbs.Cache) *Model {
 			return sessions
 		}
 		return sessions[:collapsedSessionLimit]
+	}, nil)
+	m.activeArtifact = ui.NewMemoFunc(func() *Artifact {
+		latest := m.activeArtifacts.Get()
+		if len(latest) == 0 {
+			return nil
+		}
+		name := m.artifactSelectedName.Get()
+		for _, a := range latest {
+			if a.Name == name {
+				return a
+			}
+		}
+		return latest[0]
 	}, nil)
 	m.loadSessions()
 	return m
