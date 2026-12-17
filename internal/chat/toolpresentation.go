@@ -1,0 +1,284 @@
+package chat
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"ark/internal/agent"
+)
+
+// toolDisplayName 把内部工具方法名转换成界面上的中文动作名。
+func toolDisplayName(name string) string {
+	switch name {
+	case agent.ToolSearchPhotos:
+		return "照片检索"
+	case agent.ToolQueryPeople:
+		return "查询人物"
+	case agent.ToolReadFile:
+		return "读文件"
+	case agent.ToolEditFile:
+		return "编辑文件"
+	case agent.ToolWriteFile:
+		return "写文件"
+	case agent.ToolCreateImportTask:
+		return "创建导入任务"
+	case agent.ToolGetImportTask:
+		return "查询导入任务"
+	case agent.ToolListImportTasks:
+		return "导入任务列表"
+	case agent.ToolCancelImportTask:
+		return "取消导入任务"
+	case agent.ToolRetryImportTask:
+		return "重试导入任务"
+	case agent.ToolLoadArtifacts:
+		return "读取生成物"
+	}
+	return name
+}
+
+// summarizeToolResult 把工具结果 JSON 摘要成一行可读文本。
+func summarizeToolResult(name, raw string) string {
+	b := []byte(raw)
+	switch name {
+	case agent.ToolSearchPhotos, agent.ToolQueryPeople:
+		return summarizePhotoResult(b)
+	case agent.ToolReadFile:
+		return summarizeReadFileResult(b)
+	case agent.ToolEditFile:
+		return summarizeEditFileResult(b)
+	case agent.ToolWriteFile:
+		return summarizeArtifactResult(b)
+	case agent.ToolCreateImportTask, agent.ToolGetImportTask, agent.ToolListImportTasks,
+		agent.ToolCancelImportTask, agent.ToolRetryImportTask:
+		return summarizeTaskResult(b)
+	default:
+		return summarizeResult(b)
+	}
+}
+
+func summarizePhotoResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var items []agent.PhotoHit
+	if decodePayload(raw, &items) && len(items) > 0 {
+		return "找到 " + strconv.Itoa(len(items)) + " 张照片"
+	}
+	return summarizeResult(raw)
+}
+
+func summarizeReadFileResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var result agent.ReadFileResult
+	if !decodePayload(raw, &result) || result.Path == "" {
+		return summarizeResult(raw)
+	}
+	return "已读取 " + briefText(result.Path, 32) + "（" + strconv.Itoa(utf8.RuneCountInString(result.Content)) + " 字符）"
+}
+
+func summarizeEditFileResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var result agent.EditFileResult
+	if !decodePayload(raw, &result) || result.Path == "" {
+		return summarizeResult(raw)
+	}
+	detail := "已编辑 " + briefText(result.Path, 32)
+	if result.Replacements > 0 {
+		detail += "（" + strconv.Itoa(result.Replacements) + " 处"
+		if result.Version > 0 {
+			detail += "，v" + strconv.FormatInt(result.Version, 10)
+		}
+		return detail + "）"
+	}
+	return detail
+}
+
+func summarizeArtifactResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var result agent.WriteFileResult
+	if !decodePayload(raw, &result) || result.Path == "" {
+		return summarizeResult(raw)
+	}
+	if result.Version > 0 {
+		return "已保存 " + briefText(result.Path, 24) + "（v" + strconv.FormatInt(result.Version, 10) + "）"
+	}
+	return "已保存 " + briefText(result.Path, 24)
+}
+
+func summarizeTaskResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var summary agent.ImportTaskSummary
+	if decodePayload(raw, &summary) && summary.TaskID != "" {
+		text := "任务 " + briefText(summary.TaskID, 20)
+		if summary.Total > 0 {
+			text += " · " + strconv.Itoa(summary.Total) + " 个文件"
+		}
+		if status := taskStatusText(summary.Status); status != "" {
+			text += " · " + status
+		}
+		return text
+	}
+	var items []agent.ImportTaskSummary
+	if decodePayload(raw, &items) && len(items) > 0 {
+		return "返回 " + strconv.Itoa(len(items)) + " 个任务"
+	}
+	return summarizeResult(raw)
+}
+
+// decodePayload 解出工具结果里的载荷。
+//
+// adk-go 的 functiontool 把工具返回值包在 {"result": ...} 里，
+// MCP 风格的工具包在 {"output": ...} 里；都没有时载荷就是整个 JSON。
+func decodePayload(raw []byte, out any) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var wrapper struct {
+		Result json.RawMessage `json:"result"`
+		Output json.RawMessage `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &wrapper); err == nil {
+		payload := wrapper.Result
+		if len(payload) == 0 {
+			payload = wrapper.Output
+		}
+		if len(payload) > 0 {
+			return json.Unmarshal(payload, out) == nil
+		}
+	}
+	return json.Unmarshal(raw, out) == nil
+}
+
+func decodeMap(raw []byte) (map[string]any, bool) {
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, false
+	}
+	return m, true
+}
+
+func errorText(raw []byte) string {
+	m, ok := decodeMap(raw)
+	if !ok {
+		return ""
+	}
+	value, exists := m["error"]
+	if !exists || value == nil {
+		return ""
+	}
+	return shortValue(value)
+}
+
+func summarizeResult(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	m, ok := decodeMap(raw)
+	if !ok {
+		return shortValue(string(raw))
+	}
+	if errValue, exists := m["error"]; exists && errValue != nil {
+		return "错误：" + shortValue(errValue)
+	}
+	if value, exists := m["result"]; exists {
+		return summarizeValue(value)
+	}
+	if value, exists := m["output"]; exists {
+		return summarizeValue(value)
+	}
+	return summarizeMap(m)
+}
+
+func summarizeValue(value any) string {
+	switch v := value.(type) {
+	case map[string]any:
+		return summarizeMap(v)
+	case []any:
+		if len(v) == 0 {
+			return "0 项"
+		}
+		parts := make([]string, 0, 3)
+		for i, item := range v {
+			if i >= 3 {
+				break
+			}
+			parts = append(parts, shortValue(item))
+		}
+		return fmt.Sprintf("%d 项：%s", len(v), strings.Join(parts, "、"))
+	default:
+		return shortValue(v)
+	}
+}
+
+func summarizeMap(m map[string]any) string {
+	parts := make([]string, 0, 3)
+	preferred := []string{"message", "path", "filename", "task_id", "status", "ok", "size", "version"}
+	for _, key := range preferred {
+		if value, exists := m[key]; exists {
+			parts = append(parts, key+"="+shortValue(value))
+		}
+	}
+	if len(parts) == 0 {
+		keys := make([]string, 0, len(m))
+		for key := range m {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for i, key := range keys {
+			if i >= 3 {
+				break
+			}
+			parts = append(parts, key+"="+shortValue(m[key]))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func shortValue(value any) string {
+	s := strings.TrimSpace(fmt.Sprint(value))
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) > 80 {
+		s = string(runes[:80]) + "…"
+	}
+	return s
+}
+
+func taskStatusText(status string) string {
+	switch status {
+	case "queued":
+		return "已排队"
+	case "running":
+		return "进行中"
+	case "paused":
+		return "已暂停"
+	case "succeeded", "success":
+		return "已完成"
+	case "failed":
+		return "失败"
+	case "cancelled", "canceled":
+		return "已取消"
+	}
+	return briefText(status, 12)
+}
+
+func briefText(text string, maxRunes int) string {
+	text = strings.Join(strings.Fields(strings.TrimSpace(text)), " ")
+	runes := []rune(text)
+	if maxRunes <= 0 || len(runes) <= maxRunes {
+		return text
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}

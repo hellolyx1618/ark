@@ -111,12 +111,7 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 	if trt == nil {
 		trt = rt.addTurn(turn)
 	}
-	fold := m.folds[turn]
-	if fold == nil {
-		fold = newTurnFold()
-		m.folds[turn] = fold
-	}
-	applyTurnEvent(s, turn, trt, fold, ev)
+	applyTurnEvent(s, turn, trt, ev)
 }
 
 func (m *Model) applyGUIEvents(s *Session, turn *Turn, evs []events.Event) {
@@ -141,8 +136,7 @@ func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, feed *c
 			rt := m.turnRuntimeFor(s, turn)
 			switch {
 			case err != nil:
-				appendNotice(turn, rt, "错误", "对话失败："+streamErrorText(err))
-				turn.Status.Set(TurnFailed)
+				failTurn(turn, rt, "对话失败："+streamErrorText(err), "")
 			case ctx.Err() != nil:
 				turn.Status.Set(TurnCancelled)
 			default:
@@ -169,7 +163,8 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 			}
 			rt := m.turnRuntimeFor(s, turn)
 			step := NewStep("local-tools-"+turn.ID, StepTools, "执行过程")
-			act := NewActivity("local-search", "照片检索")
+			act := NewActivity("local-search", agent.ToolSearchPhotos)
+			act.ActionName = toolDisplayName(agent.ToolSearchPhotos)
 			if err != nil {
 				act.Status.Set(ActivityFailed)
 				act.Detail.Set("检索失败：" + streamErrorText(err))
@@ -193,7 +188,8 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 func (m *Model) sampleAnswer(s *Session, turn *Turn, query string, feed *chatFeed) {
 	rt := m.turnRuntimeFor(s, turn)
 	step := NewStep("sample-tools-"+turn.ID, StepTools, "执行过程")
-	act := NewActivity("sample-search", "照片检索")
+	act := NewActivity("sample-search", agent.ToolSearchPhotos)
+	act.ActionName = toolDisplayName(agent.ToolSearchPhotos)
 	act.Status.Set(ActivityCompleted)
 	act.Detail.Set("已找到相关记忆")
 	appendStep(turn, rt, step)

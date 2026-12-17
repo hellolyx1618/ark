@@ -100,7 +100,8 @@ const (
 
 type ActivityState struct {
 	ID          string
-	Action      string // "Think" / "Read" / "Run" / "Generate" ...
+	Action      string // 原始动作/方法名，如 "search_photos"、"Think"
+	ActionName  string // 展示给用户的名称，如 "照片检索"；非工具活动可留空
 	Detail      *ui.Signal[string]
 	Status      *ui.Signal[ActivityStatus]   // 替代 Done
 	Decision    *ui.Signal[ApprovalDecision] // 仅审批 Activity 使用
@@ -139,14 +140,21 @@ func NewStep(id string, kind StepKind, title string) *StepState {
 
 // ---------- Turn 模型：Final / Steps / Complete 各自成信号 ----------
 
+// TurnError 是一轮运行失败时的错误信息和错误码；零值表示没有错误。
+type TurnError struct {
+	Message string
+	Code    string
+}
+
 type Turn struct {
 	ID      string
 	Prompt  string
 	Started time.Time
 
-	Final       *ui.Signal[string] // 最终文本
+	Final       *ui.Signal[string]    // 最终文本
+	Error       *ui.Signal[TurnError] // 本轮运行错误；零值表示没有错误
 	Steps       *ui.Signal[[]*StepState]
-	Status      *ui.Signal[TurnStatus]          // 替代 Complete + WaitingApproval
+	Status      *ui.Signal[TurnStatus]
 	ArtifactIDs []string                        // 最终输出附带的生成物引用
 	Usage       *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
 }
@@ -157,6 +165,7 @@ func NewTurn(id, prompt string) *Turn {
 		Prompt:  prompt,
 		Started: time.Now(),
 		Final:   ui.NewSignal(""),
+		Error:   ui.NewSignal(TurnError{}),
 		Steps:   ui.NewSignalFunc([]*StepState{}, nil),
 		Status:  ui.NewSignal(TurnRunning),
 		Usage:   ui.NewSignalFunc([]events.TokenUsage{}, nil),
@@ -291,12 +300,20 @@ func (m *State) artifact(sessID, id string) *Artifact {
 // ---------- 运行时索引（非响应式） ----------
 
 type turnRuntime struct {
-	turn      *Turn
+	// turn 是这条运行期记录对应的轮次，步骤和活动都写回这个 Turn。
+	turn *Turn
+	// thinkStep 是最近生成的思考步骤。
 	thinkStep *StepState
-	toolStep  *StepState
-	thinkAct  *ActivityState
-	stepByID  map[string]*StepState
-	actByID   map[string]*ActivityState
+	// toolStep 是最近生成的工具步骤。
+	toolStep *StepState
+	// thinkAct 是最近生成的思考活动。
+	thinkAct *ActivityState
+	// stepByID 按步骤 ID 索引本轮的步骤。
+	stepByID map[string]*StepState
+	// actByID 按活动 ID 索引本轮的活动。
+	actByID map[string]*ActivityState
+	// textMessageID 是当前正在流式接收的助手正文消息 ID。
+	textMessageID string
 }
 
 func newTurnRuntime(t *Turn) *turnRuntime {
@@ -319,7 +336,9 @@ func (rt *turnRuntime) addStep(s *StepState) {
 
 func (rt *turnRuntime) addActivity(s *StepState, a *ActivityState) {
 	rt.actByID[a.ID] = a
-	_ = s
+	if s != nil && s.Kind == StepThink {
+		rt.thinkAct = a
+	}
 }
 
 type sessionRuntime struct {

@@ -45,7 +45,6 @@ type Model struct {
 
 	md     markdown.Options
 	loaded map[string]bool
-	folds  map[*Turn]*turnFold
 }
 
 // NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
@@ -61,7 +60,6 @@ func NewModel(svc *service.Service, runner Runner, cache *thumbs.Cache) *Model {
 		renameDraft: ui.NewSignal(""),
 		md:          markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
 		loaded:      make(map[string]bool),
-		folds:       make(map[*Turn]*turnFold),
 	}
 	m.visible = ui.NewMemoFunc(func() []*Session {
 		sessions := m.Sessions.Get()
@@ -176,9 +174,6 @@ func (m *Model) startNewChat() {
 
 func (m *Model) resetSession(s *Session) {
 	m.stopSession(s)
-	for _, t := range s.Turns.Peek() {
-		delete(m.folds, t)
-	}
 	s.Turns.Set(nil)
 	s.Artifacts.Set(nil)
 	s.Title.Set("新对话")
@@ -242,9 +237,6 @@ func (m *Model) removeSession(id string) {
 	s := m.sessionsByID[id]
 	if s != nil {
 		m.stopSession(s)
-		for _, t := range s.Turns.Peek() {
-			delete(m.folds, t)
-		}
 	}
 	delete(m.sessionsByID, id)
 	delete(m.sessionRt, id)

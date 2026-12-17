@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -97,17 +98,16 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	s := NewSession("s1", "测试")
 	turn := NewTurn("t1", "查一下北京的相册")
 	rt := newTurnRuntime(turn)
-	fold := newTurnFold()
 
-	applyTurnEvent(s, turn, rt, fold, events.NewRunStartedEvent("s1", "r1"))
-	applyTurnEvent(s, turn, rt, fold, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
-	applyTurnEvent(s, turn, rt, fold, events.NewTextMessageContentEvent("msg-1", "先查一下。"))
-	applyTurnEvent(s, turn, rt, fold, events.NewToolCallStartEvent("call-1", "search_photos"))
-	applyTurnEvent(s, turn, rt, fold, events.NewToolCallArgsEvent("call-1", `{"query":"北京"}`))
-	applyTurnEvent(s, turn, rt, fold, events.NewToolCallEndEvent("call-1"))
-	applyTurnEvent(s, turn, rt, fold, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`))
-	applyTurnEvent(s, turn, rt, fold, events.NewTextMessageContentEvent("msg-2", "最后回答。"))
-	applyTurnEvent(s, turn, rt, fold, events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome()))
+	applyTurnEvent(s, turn, rt, events.NewRunStartedEvent("s1", "r1"))
+	applyTurnEvent(s, turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
+	applyTurnEvent(s, turn, rt, events.NewTextMessageContentEvent("msg-1", "先查一下。"))
+	applyTurnEvent(s, turn, rt, events.NewToolCallStartEvent("call-1", "search_photos"))
+	applyTurnEvent(s, turn, rt, events.NewToolCallArgsEvent("call-1", `{"query":"北京"}`))
+	applyTurnEvent(s, turn, rt, events.NewToolCallEndEvent("call-1"))
+	applyTurnEvent(s, turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`))
+	applyTurnEvent(s, turn, rt, events.NewTextMessageContentEvent("msg-2", "最后回答。"))
+	applyTurnEvent(s, turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome()))
 
 	if turn.Status.Peek() != TurnCompleted {
 		t.Fatalf("轮次状态 = %v", turn.Status.Peek())
@@ -129,11 +129,11 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	if len(acts) != 1 {
 		t.Fatalf("工具活动数 = %d", len(acts))
 	}
-	if acts[0].ID != "call-1" || acts[0].Action != "search_photos" || acts[0].Status.Peek() != ActivityCompleted {
-		t.Fatalf("工具活动不正确：id=%q action=%q status=%v", acts[0].ID, acts[0].Action, acts[0].Status.Peek())
+	if acts[0].ID != "call-1" || acts[0].Action != "search_photos" || acts[0].ActionName != "照片检索" || acts[0].Status.Peek() != ActivityCompleted {
+		t.Fatalf("工具活动不正确：id=%q action=%q actionName=%q status=%v", acts[0].ID, acts[0].Action, acts[0].ActionName, acts[0].Status.Peek())
 	}
-	if acts[0].Detail.Peek() != `{"result":[{"id":7,"caption":"海边"}]}` {
-		t.Fatalf("工具详情应是工具结果正文：%q", acts[0].Detail.Peek())
+	if acts[0].Detail.Peek() != "找到 1 张照片" {
+		t.Fatalf("工具详情应是工具结果摘要：%q", acts[0].Detail.Peek())
 	}
 }
 
@@ -170,9 +170,8 @@ func TestTurnFoldArtifactsAndErrors(t *testing.T) {
 	s := NewSession("s1", "测试")
 	turn := NewTurn("t1", "写报告")
 	rt := newTurnRuntime(turn)
-	fold := newTurnFold()
 
-	applyTurnEvent(s, turn, rt, fold, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
+	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
 		{"name": "report.md", "version": 2},
 	})))
 	if len(s.Artifacts.Peek()) != 1 || len(turn.ArtifactIDs) != 1 {
@@ -182,12 +181,59 @@ func TestTurnFoldArtifactsAndErrors(t *testing.T) {
 		t.Fatalf("生成物字段不正确：%+v", got)
 	}
 
-	applyTurnEvent(s, turn, rt, fold, events.NewRunErrorEvent("模型炸了"))
+	applyTurnEvent(s, turn, rt, events.NewRunErrorEvent("模型炸了", events.WithErrorCode("E_MODEL")))
 	if turn.Status.Peek() != TurnFailed {
 		t.Fatalf("错误后轮次状态 = %v", turn.Status.Peek())
 	}
+	if err := turn.Error.Peek(); err.Message != "模型炸了" || err.Code != "E_MODEL" {
+		t.Fatalf("错误信息或错误码不正确：%+v", err)
+	}
+	if steps := turn.Steps.Peek(); len(steps) != 0 {
+		t.Fatalf("错误不应再伪装成步骤：%+v", steps)
+	}
+}
+
+func TestRunInterruptDoesNotDependOnReason(t *testing.T) {
+	s := NewSession("s1", "测试")
+	turn := NewTurn("t1", "问题")
+	rt := newTurnRuntime(turn)
+	applyTurnEvent(s, turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1",
+		events.WithInterruptOutcome([]types.Interrupt{{Reason: "incomplete"}})))
+	if turn.Status.Peek() != TurnWaitingApproval {
+		t.Fatalf("interrupt 应进入等待审批状态，而不解析 Reason：%v", turn.Status.Peek())
+	}
+}
+
+func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
+	s := NewSession("s1", "测试")
+	turn := NewTurn("t1", "查一下")
+	rt := newTurnRuntime(turn)
+
+	applyTurnEvent(s, turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
+	applyTurnEvent(s, turn, rt, events.NewTextMessageContentEvent("msg-1", "部分回答。"))
+	applyTurnEvent(s, turn, rt, events.NewToolCallStartEvent("call-1", "search_photos"))
+	applyTurnEvent(s, turn, rt, events.NewTextMessageContentEvent("msg-2", "错误前的输出。"))
+	applyTurnEvent(s, turn, rt, events.NewRunErrorEvent("模型失败了"))
+
+	if turn.Status.Peek() != TurnFailed {
+		t.Fatalf("错误后轮次状态 = %v", turn.Status.Peek())
+	}
+	if turn.Final.Peek() != "" {
+		t.Fatalf("错误前未收口正文应转成步骤，Final 应清空：%q", turn.Final.Peek())
+	}
 	steps := turn.Steps.Peek()
-	if len(steps) != 1 || steps[0].Kind != StepMessage || steps[0].Title.Peek() != "错误" || steps[0].Message.Peek() != "模型炸了" {
-		t.Fatalf("错误提示不应丢失：%+v", steps)
+	if len(steps) != 3 {
+		t.Fatalf("步骤数 = %d：%+v", len(steps), steps)
+	}
+	if steps[0].Kind != StepMessage || steps[0].Message.Peek() != "部分回答。" ||
+		steps[2].Kind != StepMessage || steps[2].Message.Peek() != "错误前的输出。" {
+		t.Fatalf("部分输出应收口为步骤：%+v", steps)
+	}
+	if turn.Error.Peek().Message != "模型失败了" {
+		t.Fatalf("错误信息不正确：%+v", turn.Error.Peek())
+	}
+	acts := steps[1].Activities.Peek()
+	if len(acts) != 1 || acts[0].Status.Peek() != ActivityFailed {
+		t.Fatalf("仍在运行的工具应标记失败：%+v", acts)
 	}
 }

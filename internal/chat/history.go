@@ -115,7 +115,6 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		turn.Started = started
 	}
 	rt := newTurnRuntime(turn)
-	fold := newTurnFold()
 	conv := agui.NewConverter(s.ID)
 	conv.SetRunID(group.InvocationID)
 
@@ -132,16 +131,11 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 			continue
 		}
 		if ev.ErrorMessage != "" || ev.ErrorCode != "" {
-			message := ev.ErrorMessage
-			if message == "" {
-				message = ev.ErrorCode
-			}
-			appendNotice(turn, rt, "错误", message)
-			turn.Status.Set(TurnFailed)
+			failTurn(turn, rt, ev.ErrorMessage, ev.ErrorCode)
 			break
 		}
 		for _, aev := range conv.Convert(ev) {
-			applyTurnEvent(s, turn, rt, fold, aev)
+			applyTurnEvent(s, turn, rt, aev)
 		}
 	}
 	if turn.Status.Peek() == TurnRunning {

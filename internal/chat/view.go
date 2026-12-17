@@ -240,7 +240,12 @@ func turnView(m *Model, sess *Session, turn *Turn) {
 }
 
 func hasAssistantContent(turn *Turn) bool {
+	err := turn.Error.Get()
+	st := turn.Status.Get()
 	return strings.TrimSpace(turn.Final.Get()) != "" ||
+		strings.TrimSpace(err.Message) != "" ||
+		strings.TrimSpace(err.Code) != "" ||
+		st == TurnCancelled || st == TurnWaitingApproval ||
 		len(turn.Steps.Get()) > 0 ||
 		len(turn.Usage.Get()) > 0
 }
@@ -285,6 +290,8 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 			stepView(m, sess, turn, step)
 		})
 		finalView(m, turn)
+		errorView(turn)
+		statusNotice(turn)
 		turnArtifactsView(m, sess, turn)
 		replyFooter(m, turn)
 	})
@@ -399,7 +406,12 @@ func activityRow(turn *Turn, act *ActivityState) {
 			}
 			ui.Icon(icon).Label(label).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
 		})
-		ui.Text(act.Action).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true)).Label("动作")
+		ui.Text(func() string {
+			if act.ActionName != "" {
+				return act.ActionName
+			}
+			return act.Action
+		}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true)).Label("动作")
 		if act.Detail != nil {
 			ui.Text(func() string { return act.Detail.Get() }).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 				s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
@@ -418,6 +430,40 @@ func activityIcon(st ActivityStatus) (*ui.SVG, string) {
 	default:
 		return stepIcons["check"], "步骤图标"
 	}
+}
+
+func statusNotice(turn *Turn) {
+	ui.Show(func() bool {
+		st := turn.Status.Get()
+		return st == TurnCancelled || st == TurnWaitingApproval
+	}, func() {
+		ui.Text(func() string {
+			switch turn.Status.Get() {
+			case TurnCancelled:
+				return "已停止"
+			case TurnWaitingApproval:
+				return "等待人工处理"
+			}
+			return ""
+		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("轮次状态提示")
+	})
+}
+
+func errorView(turn *Turn) {
+	ui.Show(func() bool {
+		err := turn.Error.Get()
+		return strings.TrimSpace(err.Message) != "" || strings.TrimSpace(err.Code) != ""
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(s.Pad(10, 12)), s.Radius(10),
+			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Danger)).Children(func() {
+			ui.Show(func() bool { return strings.TrimSpace(turn.Error.Get().Message) != "" }, func() {
+				ui.Text(func() string { return turn.Error.Get().Message }).Style(s.FontSize(14), s.TextColor(s.Palette.Danger)).Label("错误信息").Selectable()
+			})
+			ui.Show(func() bool { return strings.TrimSpace(turn.Error.Get().Code) != "" }, func() {
+				ui.Text(func() string { return "错误码：" + turn.Error.Get().Code }).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("错误码").Selectable()
+			})
+		})
+	})
 }
 
 func finalView(m *Model, turn *Turn) {
