@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -44,9 +45,37 @@ Model
 type StepKind int
 
 const (
-	StepMessage StepKind = iota // 中间文本
-	StepThink                   // 思考活动组
-	StepTools                   // 工具调用活动组
+	StepMessage  StepKind = iota // 中间文本
+	StepThink                    // 思考活动组
+	StepTools                    // 工具调用活动组
+	StepApproval                 // 审批活动组
+)
+
+type ApprovalDecision int
+
+const (
+	ApprovalPending ApprovalDecision = iota
+	ApprovalApproved
+	ApprovalRejected
+)
+
+type TurnStatus int
+
+const (
+	TurnRunning         TurnStatus = iota // 正在运行
+	TurnWaitingApproval                   // 等待人工审批
+	TurnCompleted                         // 正常完成
+	TurnFailed                            // 出错
+	TurnCancelled                         // 用户取消/用户中断
+)
+
+type ActivityStatus int
+
+const (
+	ActivityRunning ActivityStatus = iota
+	ActivityCompleted
+	ActivityFailed
+	ActivityTimeout
 )
 
 type ArtifactKind int
@@ -73,8 +102,9 @@ type ActivityState struct {
 	ID          string
 	Action      string // "Think" / "Read" / "Run" / "Generate" ...
 	Detail      *ui.Signal[string]
-	Done        *ui.Signal[bool]
-	ArtifactIDs []string // 该活动产生的生成物引用
+	Status      *ui.Signal[ActivityStatus]   // 替代 Done
+	Decision    *ui.Signal[ApprovalDecision] // 仅审批 Activity 使用
+	ArtifactIDs []string                     // 该活动产生的生成物引用
 }
 
 func NewActivity(id, action string) *ActivityState {
@@ -82,7 +112,7 @@ func NewActivity(id, action string) *ActivityState {
 		ID:     id,
 		Action: action,
 		Detail: ui.NewSignal(""),
-		Done:   ui.NewSignal(false),
+		Status: ui.NewSignal(ActivityRunning),
 	}
 }
 
@@ -108,26 +138,27 @@ func NewStep(id string, kind StepKind, title string) *StepState {
 
 // ---------- Turn 模型：Final / Steps / Complete 各自成信号 ----------
 
-type TurnState struct {
+type Turn struct {
 	ID      string
 	Prompt  string
 	Started time.Time
 
-	Final    *ui.Signal[string] // 最终文本
-	Steps    *ui.Signal[[]*StepState]
-	Complete *ui.Signal[bool]
-
-	ArtifactIDs []string // 最终输出附带的生成物引用
+	Final       *ui.Signal[string] // 最终文本
+	Steps       *ui.Signal[[]*StepState]
+	Status      *ui.Signal[TurnStatus]          // 替代 Complete + WaitingApproval
+	ArtifactIDs []string                        // 最终输出附带的生成物引用
+	Usage       *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
 }
 
-func NewTurn(id, prompt string) *TurnState {
-	return &TurnState{
-		ID:       id,
-		Prompt:   prompt,
-		Started:  time.Now(),
-		Final:    ui.NewSignal(""),
-		Steps:    ui.NewSignalFunc([]*StepState{}, nil),
-		Complete: ui.NewSignal(false),
+func NewTurn(id, prompt string) *Turn {
+	return &Turn{
+		ID:      id,
+		Prompt:  prompt,
+		Started: time.Now(),
+		Final:   ui.NewSignal(""),
+		Steps:   ui.NewSignalFunc([]*StepState{}, nil),
+		Status:  ui.NewSignal(TurnRunning),
+		Usage:   ui.NewSignalFunc([]events.TokenUsage{}, nil),
 	}
 }
 
@@ -163,7 +194,7 @@ func NewArtifact(id string, kind ArtifactKind, name, mime string) *Artifact {
 type Session struct {
 	ID        string
 	Title     *ui.Signal[string]
-	Turns     *ui.Signal[[]*TurnState] // 只管理增删和顺序
+	Turns     *ui.Signal[[]*Turn] // 只管理增删和顺序
 	Running   *ui.Signal[bool]
 	Artifacts *ui.Signal[[]*Artifact] // 只管理增删和顺序
 	cancel    context.CancelFunc
@@ -173,7 +204,7 @@ func NewSession(id, title string) *Session {
 	return &Session{
 		ID:        id,
 		Title:     ui.NewSignal(title),
-		Turns:     ui.NewSignalFunc([]*TurnState{}, nil),
+		Turns:     ui.NewSignalFunc([]*Turn{}, nil),
 		Running:   ui.NewSignal(false),
 		Artifacts: ui.NewSignalFunc([]*Artifact{}, nil),
 	}
@@ -185,7 +216,7 @@ type Model struct {
 	Sessions *ui.Signal[[]*Session]
 	ActiveID *ui.Signal[string]
 
-	activeTurns     *ui.Memo[[]*TurnState]
+	activeTurns     *ui.Memo[[]*Turn]
 	activeArtifacts *ui.Memo[[]*Artifact]
 
 	// 非响应式索引
@@ -200,7 +231,7 @@ func NewModel() *Model {
 		sessionsByID: make(map[string]*Session),
 		sessionRt:    make(map[string]*sessionRuntime),
 	}
-	m.activeTurns = ui.NewMemoFunc(func() []*TurnState {
+	m.activeTurns = ui.NewMemoFunc(func() []*Turn {
 		s := m.sessionsByID[m.ActiveID.Get()]
 		if s == nil {
 			return nil
@@ -259,7 +290,7 @@ func (m *Model) artifact(sessID, id string) *Artifact {
 // ---------- 运行时索引（非响应式） ----------
 
 type turnRuntime struct {
-	turn      *TurnState
+	turn      *Turn
 	thinkStep *StepState
 	toolStep  *StepState
 	thinkAct  *ActivityState
@@ -267,7 +298,7 @@ type turnRuntime struct {
 	actByID   map[string]*ActivityState
 }
 
-func newTurnRuntime(t *TurnState) *turnRuntime {
+func newTurnRuntime(t *Turn) *turnRuntime {
 	return &turnRuntime{
 		turn:     t,
 		stepByID: make(map[string]*StepState),
@@ -292,7 +323,7 @@ func (rt *turnRuntime) addActivity(s *StepState, a *ActivityState) {
 
 type sessionRuntime struct {
 	sess      *Session
-	turns     map[string]*TurnState
+	turns     map[string]*Turn
 	artifacts map[string]*Artifact
 	turnRt    map[string]*turnRuntime // turnID → turnRuntime
 }
@@ -300,7 +331,7 @@ type sessionRuntime struct {
 func newSessionRuntime(s *Session) *sessionRuntime {
 	rt := &sessionRuntime{
 		sess:      s,
-		turns:     make(map[string]*TurnState),
+		turns:     make(map[string]*Turn),
 		artifacts: make(map[string]*Artifact),
 		turnRt:    make(map[string]*turnRuntime),
 	}
@@ -314,7 +345,7 @@ func newSessionRuntime(s *Session) *sessionRuntime {
 	return rt
 }
 
-func (rt *sessionRuntime) addTurn(t *TurnState) *turnRuntime {
+func (rt *sessionRuntime) addTurn(t *Turn) *turnRuntime {
 	rt.turns[t.ID] = t
 	trt := newTurnRuntime(t)
 	rt.turnRt[t.ID] = trt
