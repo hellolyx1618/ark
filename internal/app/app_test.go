@@ -1,0 +1,112 @@
+package app
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	service "ark/internal/service"
+	"ark/internal/sidecar/sidecartest"
+	"ark/internal/store"
+	"ark/internal/uitest"
+)
+
+// TestSnapshot 把外壳在浅色和深色外观下各画一帧，存成图片，供人工查看。
+func TestSnapshot(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		dark bool
+	}{{"light", false}, {"dark", true}} {
+		a := newTestApp(nil, nil)
+		tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{Dark: c.dark})
+		defer tt.Close()
+		tt.Frame()
+		uitest.Save(t, tt.Image(), c.name)
+		uitest.CheckClean(t, tt)
+	}
+}
+
+// TestNavigation 点击侧栏的五项导航，页面随之切换。
+func TestNavigation(t *testing.T) {
+	a := newTestApp(nil, nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	shown := tt.Texts()
+	for _, n := range nav {
+		count := 0
+		for _, s := range shown {
+			if s == n.Label {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("导航“%s”显示了 %d 次，文本：%v", n.Label, count, shown)
+		}
+	}
+	for _, n := range nav {
+		if err := tt.Click(n.Label); err != nil {
+			t.Fatalf("点击“%s”：%v", n.Label, err)
+		}
+		tt.Frame()
+		if got := a.Page.Peek(); got != n.ID {
+			t.Errorf("点击“%s”后页面是 %q", n.Label, got)
+		}
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestWindowTitleBarProcessUsageIndicator(t *testing.T) {
+	a := newTestApp(nil, nil)
+	a.ProcessUsage.Set(processUsage{RSSBytes: 128 * 1024 * 1024, CPUPercent: 12.3})
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	want := "内存 128 MB · CPU 12.3%"
+	if !tt.HasExactText(want) {
+		t.Errorf("标题栏应显示进程资源指标：%q", want)
+	}
+	indicator, ok := tt.Find("进程资源指标")
+	if !ok {
+		t.Fatal("找不到进程资源指标")
+	}
+	if indicator.Y > 48 || indicator.X < 900 {
+		t.Errorf("进程资源指标应位于标题栏右上角：%v", indicator)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestSidebarDividerDrag(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &sidecartest.Fake{}
+	a := newTestApp(service.NewService(st, fake.Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	drag := func(toX float32) {
+		from := ui.Point{X: a.SidebarWidth.Peek() - 0.5, Y: 350}
+		tt.Drag(from, ui.Point{X: toX, Y: 350})
+	}
+
+	drag(a.SidebarWidth.Peek() + 60)
+	if got := a.SidebarWidth.Peek(); got < 270 || got > 290 {
+		t.Errorf("拖拽后侧栏宽度 = %v，期望约 280", got)
+	}
+
+	drag(1000)
+	if got := a.SidebarWidth.Peek(); got != maxSidebarWidth {
+		t.Errorf("向右拖到底侧栏宽度 = %v，期望 %v", got, maxSidebarWidth)
+	}
+
+	drag(0)
+	if got := a.SidebarWidth.Peek(); got != minSidebarWidth {
+		t.Errorf("向左拖到底侧栏宽度 = %v，期望 %v", got, minSidebarWidth)
+	}
+	uitest.CheckClean(t, tt)
+}

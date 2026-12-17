@@ -13,14 +13,15 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"ark/internal/app"
 	"ark/internal/personal"
+	"ark/internal/service"
 	"ark/internal/store"
 )
 
@@ -160,6 +161,175 @@ func (m *titleModel) GenerateContent(_ context.Context, req *model.LLMRequest, _
 	}
 }
 
+// runStream 走 Runner.Run 链路跑一轮并收集全部 AG-UI 事件，供测试断言。
+func runStream(t *testing.T, r *Runner, ctx context.Context, sessionID, text string) []events.Event {
+	t.Helper()
+	got, err := runRunner(t, r, ctx, sessionID, text)
+	if err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	return got
+}
+
+// runRunner 走 Runner.Run 链路并收集事件；error 单独返回，便于断言准备阶段失败。
+func runRunner(t *testing.T, r *Runner, ctx context.Context, sessionID, text string) ([]events.Event, error) {
+	t.Helper()
+	var got []events.Event
+	for ev, err := range r.Run(ctx, RunInput{SessionID: sessionID, Prompt: text}) {
+		if err != nil {
+			return got, err
+		}
+		if ev != nil {
+			got = append(got, ev)
+		}
+	}
+	return got, nil
+}
+
+// sessionMetaOf 返回事件流里的会话元数据事件与它的下标。
+func sessionMetaOf(t *testing.T, evs []events.Event) (SessionMeta, int) {
+	t.Helper()
+	for i, ev := range evs {
+		ce, ok := ev.(*events.CustomEvent)
+		if !ok {
+			continue
+		}
+		if meta, ok := SessionMetaFromEvent(ce); ok {
+			return meta, i
+		}
+	}
+	t.Fatalf("事件流里没有 %s 事件", EventSessionMeta)
+	return SessionMeta{}, -1
+}
+
+func TestRunnerRunCreatesFirstSessionAndAnnouncesMeta(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}})
+
+	evs, err := runRunner(t, r, ctx, "", "你好")
+	if err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	if len(evs) < 3 {
+		t.Fatalf("首轮至少应产出 RUN_STARTED、session_meta 和终态：%d 个事件", len(evs))
+	}
+	started, ok := evs[0].(*events.RunStartedEvent)
+	if !ok {
+		t.Fatalf("首个事件应是 RUN_STARTED，实际 %T", evs[0])
+	}
+	if started.ThreadID() == "" || len(started.ThreadID()) != 36 {
+		t.Fatalf("首轮应由 agent 创建 ADK 会话并回传 UUID：%q", started.ThreadID())
+	}
+	meta, metaAt := sessionMetaOf(t, evs)
+	if metaAt != 1 {
+		t.Fatalf("session_meta 应紧跟在 RUN_STARTED 之后，实际下标 %d", metaAt)
+	}
+	if meta.ThreadID != started.ThreadID() || meta.Title != "你好" {
+		t.Fatalf("会话元数据与首问不一致：%+v / threadId=%q", meta, started.ThreadID())
+	}
+	firstText := -1
+	for i, ev := range evs {
+		if _, ok := ev.(*events.TextMessageContentEvent); ok {
+			firstText = i
+			break
+		}
+	}
+	if firstText < 0 || firstText <= metaAt {
+		t.Fatalf("session_meta 应在首个正文事件之前产出：meta=%d text=%d", metaAt, firstText)
+	}
+	if got := streamText(evs); got != "你好" {
+		t.Fatalf("首轮正文应为“你好”，实际 %q", got)
+	}
+	convs, err := st.ListConversations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(convs) != 1 || convs[0].ID != started.ThreadID() || convs[0].Title != "你好" {
+		t.Fatalf("首轮会话与标题应落库：%+v", convs)
+	}
+}
+
+func TestRunnerRunWithExistingSessionDoesNotCreateAnother(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"好"}})
+	id, err := r.CreateSession(ctx, "已有会话")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := runRunner(t, r, ctx, id, "继续")
+	if err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	for _, ev := range evs {
+		if ce, ok := ev.(*events.CustomEvent); ok {
+			if _, ok := SessionMetaFromEvent(ce); ok {
+				t.Fatalf("已有会话不应再产出 session_meta：%+v", ce)
+			}
+		}
+	}
+	started, ok := evs[0].(*events.RunStartedEvent)
+	if !ok || started.ThreadID() != id {
+		t.Fatalf("已有会话的 RUN_STARTED 应带原 threadId：%T %+v", evs[0], evs[0])
+	}
+	convs, err := st.ListConversations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(convs) != 1 {
+		t.Fatalf("已有会话不应新建会话：%+v", convs)
+	}
+}
+
+func TestRunnerRunRejectsEmptyPrompt(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"好"}})
+	if _, err := runRunner(t, r, context.Background(), "", "  "); err == nil {
+		t.Fatal("空提示词应返回 error")
+	}
+	convs, err := st.ListConversations(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(convs) != 0 {
+		t.Fatalf("空提示词不应创建会话：%+v", convs)
+	}
+}
+
+// streamText 拼出事件流里的助手正文增量。
+func streamText(evs []events.Event) string {
+	var b strings.Builder
+	for _, ev := range evs {
+		if e, ok := ev.(*events.TextMessageContentEvent); ok {
+			b.WriteString(e.Delta)
+		}
+	}
+	return b.String()
+}
+
+// streamError 取出 RUN_ERROR 的可读信息；没有错误时返回空串。
+func streamError(evs []events.Event) string {
+	for _, ev := range evs {
+		if e, ok := ev.(*events.RunErrorEvent); ok {
+			return e.Message
+		}
+	}
+	return ""
+}
+
 func TestGenerateSessionTitle(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
@@ -215,11 +385,10 @@ func TestRunnerUsesNativeSessionHistory(t *testing.T) {
 	if convID == "" {
 		t.Fatal("CreateSession 没有返回 session ID")
 	}
-	if _, err := r.Send(ctx, convID, "上次我说过北京"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Send(ctx, convID, "你还记得吗"); err != nil {
-		t.Fatal(err)
+	for _, prompt := range []string{"上次我说过北京", "你还记得吗"} {
+		if msg := streamError(runStream(t, r, ctx, convID, prompt)); msg != "" {
+			t.Fatalf("流式错误：%s", msg)
+		}
 	}
 	if len(mdl.seen) != 2 {
 		t.Fatalf("模型应被调用两次，实际 %d 次", len(mdl.seen))
@@ -230,7 +399,7 @@ func TestRunnerUsesNativeSessionHistory(t *testing.T) {
 	}
 }
 
-func TestRunnerSendStreamsAndPersists(t *testing.T) {
+func TestRunnerStreamsAndPersists(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -238,45 +407,34 @@ func TestRunnerSendStreamsAndPersists(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 
-	var deltas strings.Builder
-	done := 0
-	var emittedID, msgID string
-	var gotUsage *app.TokenUsage
 	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}})
 
 	convID, err := r.CreateSession(ctx, "你好")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for payload, err := range r.Stream(ctx, convID, "你好") {
-		if err != nil {
-			t.Fatal(err)
+	evs := runStream(t, r, ctx, convID, "你好")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("流式错误：%s", msg)
+	}
+	if got := streamText(evs); got != "你好" {
+		t.Fatalf("流式增量应为“你好”，实际 %q", got)
+	}
+	finished := 0
+	var usage []events.TokenUsage
+	for _, ev := range evs {
+		if e, ok := ev.(*events.RunFinishedEvent); ok {
+			finished++
+			usage = e.Usage
 		}
-		emittedID = payload.ConvID
-		deltas.WriteString(payload.Delta)
-		if payload.Usage != nil {
-			u := *payload.Usage
-			gotUsage = &u
-		}
-		if payload.Done {
-			done++
-			msgID = payload.MsgID
-		}
 	}
-	if msgID == "" {
-		t.Fatal("没有返回回复消息 ID")
+	if finished != 1 {
+		t.Fatalf("应只结束一次，实际 %d 次", finished)
 	}
-	if emittedID != convID {
-		t.Fatalf("事件应携带同一个会话 ID：得到 %q，应为 %q", emittedID, convID)
-	}
-	if deltas.String() != "你好" {
-		t.Fatalf("流式增量应为“你好”，实际 %q", deltas.String())
-	}
-	if done != 1 {
-		t.Fatalf("应只推送一次 Done，实际 %d 次", done)
-	}
-	if gotUsage == nil || gotUsage.Total != 13 || gotUsage.Prompt != 11 || gotUsage.Candidates != 2 || gotUsage.Model != "fake-streaming-v1" {
-		t.Fatalf("Done 应携带本轮 token 用量与模型：%+v", gotUsage)
+	if len(usage) != 1 || usage[0].TotalTokens == nil || *usage[0].TotalTokens != 13 ||
+		usage[0].InputTokens == nil || *usage[0].InputTokens != 11 ||
+		usage[0].OutputTokens == nil || *usage[0].OutputTokens != 2 || usage[0].Model != "fake-streaming-v1" {
+		t.Fatalf("终态应携带本轮 token 用量与模型：%+v", usage)
 	}
 	convs, err := st.ListConversations(ctx)
 	if err != nil {
@@ -526,6 +684,7 @@ func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
 }
 
 func TestInstructionProviderKeepsLiteralBraces(t *testing.T) {
+	t.Setenv("ARK_DATA_DIR", t.TempDir())
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -533,9 +692,9 @@ func TestInstructionProviderKeepsLiteralBraces(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 	mdl := &recordingModel{}
-	r := NewRunnerWithModel(st, fakeEmbedder{}, mdl)
 	ps := personal.New(t.TempDir())
-	r.SetPersonal(ps)
+	r := NewRunner(st, st.SessionService(), st.ArtifactService(), fakeEmbedder{}, nil, nil, ps)
+	r.model = mdl
 	if err := ps.Write(personal.Memory, "{memory_value}"); err != nil {
 		t.Fatal(err)
 	}
@@ -544,8 +703,8 @@ func TestInstructionProviderKeepsLiteralBraces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Send(ctx, convID, "你好"); err != nil {
-		t.Fatalf("InstructionProvider 不应把个人内容中的 {...} 当模板解析：%v", err)
+	if msg := streamError(runStream(t, r, ctx, convID, "你好")); msg != "" {
+		t.Fatalf("InstructionProvider 不应把个人内容中的 {...} 当模板解析：%s", msg)
 	}
 }
 
@@ -714,6 +873,7 @@ func (*writeToolCallModel) GenerateContent(_ context.Context, req *model.LLMRequ
 }
 
 func TestStreamWriteRelativePathUsesSession(t *testing.T) {
+	t.Setenv("ARK_DATA_DIR", t.TempDir())
 	root := t.TempDir()
 	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
 	if err != nil {
@@ -722,31 +882,15 @@ func TestStreamWriteRelativePathUsesSession(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunnerWithService(st, fakeEmbedder{}, app.NewService(st, nil), nil)
+	r := NewRunner(st, st.SessionService(), st.ArtifactService(), fakeEmbedder{}, app.NewService(st, nil), nil, nil)
 	r.model = &writeToolCallModel{}
 	convID, err := r.CreateSession(ctx, "写日记")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	var toolErr string
-	var wrote bool
-	for payload, err := range r.Stream(ctx, convID, "帮我写一篇日记") {
-		if err != nil {
-			t.Fatalf("流式错误：%v", err)
-		}
-		if payload.Step != nil && payload.Step.Err != "" {
-			toolErr = payload.Step.ResultText + payload.Step.Err
-		}
-		if payload.Step != nil && payload.Step.Err == "" && strings.Contains(payload.Step.Title, "写文件") && payload.Step.ResultText != "" {
-			wrote = true
-		}
-	}
-	if toolErr != "" {
-		t.Fatalf("write_file 工具报错：%s", toolErr)
-	}
-	if !wrote {
-		t.Fatal("write_file 工具没有成功执行")
+	if msg := streamError(runStream(t, r, ctx, convID, "帮我写一篇日记")); msg != "" {
+		t.Fatalf("write_file 工具报错：%s", msg)
 	}
 	dir, err := st.WorkspaceDir(convID)
 	if err != nil {
@@ -857,73 +1001,6 @@ func (m *blockingMixedModel) GenerateContent(_ context.Context, _ *model.LLMRequ
 	}
 }
 
-// stepKindName 给步骤事件种类起个短名，便于断言载荷序列。
-func stepKindName(kind app.StepEventKind) string {
-	switch kind {
-	case app.StepCall:
-		return "Call"
-	case app.StepResponse:
-		return "Response"
-	case app.StepError:
-		return "Error"
-	case app.StepFinish:
-		return "Finish"
-	case app.StepArtifact:
-		return "Artifact"
-	case app.StepText:
-		return "Text"
-	}
-	return "Unknown"
-}
-
-// TestStreamPayloadOrderPutsTextBeforeToolCard 锁住载荷顺序：
-// 同一条事件里正文增量必须先于工具卡片下发，界面才能按
-// 「预叙文本 → 工具卡片 → 最终回答」分段渲染（docs/mixed-response-plan.md §5.7.0）。
-// 阻塞（非流式）模型下正文与调用在同一条完整事件里，最能暴露顺序问题。
-func TestStreamPayloadOrderPutsTextBeforeToolCard(t *testing.T) {
-	st, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	ctx := context.Background()
-
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &blockingMixedModel{})
-	convID, err := r.CreateSession(ctx, "查相册")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var got []string
-	for payload, err := range r.Stream(ctx, convID, "查一下相册") {
-		if err != nil {
-			t.Fatalf("流式错误：%v", err)
-		}
-		switch {
-		case payload.Kind == app.PayloadKindDelta:
-			got = append(got, "delta:"+payload.Delta)
-		case payload.Kind == app.PayloadKindStep && payload.Step != nil:
-			got = append(got, "step:"+stepKindName(payload.Step.Kind))
-		case payload.Kind == app.PayloadKindDone:
-			got = append(got, "done")
-		default:
-			got = append(got, payload.Kind)
-		}
-	}
-	want := []string{
-		"delta:我先查一下相册",
-		"step:Text",
-		"step:Call",
-		"step:Response",
-		"delta:查到了",
-		"step:Text",
-		"done",
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("载荷顺序不正确：\n得到 %v\n期望 %v", got, want)
-	}
-}
-
 func TestStreamMixedResponseDeduplicatesAndKeepsFinalAnswer(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
@@ -938,45 +1015,14 @@ func TestStreamMixedResponseDeduplicatesAndKeepsFinalAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var deltas strings.Builder
-	var msgID string
-	for payload, err := range r.Stream(ctx, convID, "查一下相册") {
-		if err != nil {
-			t.Fatalf("流式错误：%v", err)
-		}
-		deltas.WriteString(payload.Delta)
-		if payload.Done {
-			msgID = payload.MsgID
-		}
+	evs := runStream(t, r, ctx, convID, "查一下相册")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("流式错误：%s", msg)
 	}
 
 	// 增量文本与完整响应会重复到达，最终正文只应出现一次。
-	if got := deltas.String(); got != "我先查一下相册查到了" {
+	if got := streamText(evs); got != "我先查一下相册查到了" {
 		t.Fatalf("正文应去重后为“我先查一下相册查到了”，实际 %q", got)
-	}
-	if msgID == "" {
-		t.Fatal("Done 应带回回复消息 ID")
-	}
-
-	// MsgID 免回查：它必须就是库内那条 assistant 消息的主键。
-	msgs, err := st.RecentMessages(ctx, convID, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var assistantIDs []string
-	for _, m := range msgs {
-		if m.Role == "assistant" {
-			assistantIDs = append(assistantIDs, m.ID)
-		}
-	}
-	found := false
-	for _, id := range assistantIDs {
-		if id == msgID {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("MsgID %q 应是库内 assistant 消息的主键，实际库内为 %v", msgID, assistantIDs)
 	}
 }
 
@@ -994,16 +1040,13 @@ func TestStreamBlockingModelKeepsFinalAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var deltas strings.Builder
-	for payload, err := range r.Stream(ctx, convID, "说两句") {
-		if err != nil {
-			t.Fatalf("流式错误：%v", err)
-		}
-		deltas.WriteString(payload.Delta)
+	evs := runStream(t, r, ctx, convID, "说两句")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("流式错误：%s", msg)
 	}
 
 	// 非流式路径下两条完整响应都要下发，最终回答不能被吞。
-	if got := deltas.String(); got != "先说一句最终回答" {
+	if got := streamText(evs); got != "先说一句最终回答" {
 		t.Fatalf("阻塞路径下正文应为“先说一句最终回答”，实际 %q", got)
 	}
 }
@@ -1024,10 +1067,8 @@ func TestStreamGeneratesUUIDv7EventIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, err := range r.Stream(ctx, convID, "查一下相册") {
-		if err != nil {
-			t.Fatalf("流式错误：%v", err)
-		}
+	if msg := streamError(runStream(t, r, ctx, convID, "查一下相册")); msg != "" {
+		t.Fatalf("流式错误：%s", msg)
 	}
 
 	snap, err := st.SessionService().Get(ctx, &session.GetRequest{
@@ -1071,14 +1112,8 @@ func TestStreamMixedResponseMergesIntoOneMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var msgID string
-	for payload, err := range r.Stream(ctx, convID, "查一下相册") {
-		if err != nil {
-			t.Fatalf("流式错误：%v", err)
-		}
-		if payload.Done {
-			msgID = payload.MsgID
-		}
+	if msg := streamError(runStream(t, r, ctx, convID, "查一下相册")); msg != "" {
+		t.Fatalf("流式错误：%s", msg)
 	}
 
 	msgs, err := st.RecentMessages(ctx, convID, 10)
@@ -1098,7 +1133,7 @@ func TestStreamMixedResponseMergesIntoOneMessage(t *testing.T) {
 	if assistant.ToolCalls != `["search_photos"]` {
 		t.Fatalf("归并消息应带上工具调用，实际 %q", assistant.ToolCalls)
 	}
-	if assistant.ID != msgID {
-		t.Fatalf("MsgID %q 应等于归并后消息的主键 %q", msgID, assistant.ID)
+	if assistant.ID == "" {
+		t.Fatal("归并后的助手消息应有稳定主键")
 	}
 }

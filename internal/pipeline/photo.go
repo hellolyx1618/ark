@@ -24,7 +24,7 @@ type Photo struct {
 	ImportItemID int64  // 任务化导入时写入 source_photos.import_item_id
 }
 
-// ProcessPhoto 把一张照片加工成一条记忆并写入记忆库，返回入库的条目（带 ID 与画面描述）。
+// ProcessPhoto 把一张照片加工成一条记录并写入媒体库，返回入库的条目（带 ID 与画面描述）。
 //
 // 顺序与 docs/design.md §5 一致：本地服务看图写出画面描述，再由调用方补充的拍摄信息
 // 与描述（连同照片内的文字）一起写入 source_photos；描述按建库优先级向量化后写入向量表。

@@ -35,8 +35,8 @@ func TestProcessPhotoStoresOneMemory(t *testing.T) {
 		t.Errorf("应返回入库的条目（带 ID 与描述），实际 %+v", added)
 	}
 
-	// 用写入时的向量去检索，应取回同一条记忆，各字段与本地服务返回的一致。
-	got, err := st.SearchMemory(ctx, sidecartest.Vector(3), 5)
+	// 用写入时的向量去检索，应取回同一张照片，各字段与本地服务返回的一致。
+	got, err := st.SearchPhotos(ctx, sidecartest.Vector(3), 5)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("检索应返回 1 条，实际 %+v, %v", got, err)
 	}
@@ -92,7 +92,7 @@ func TestProcessPhotoKeepsShootingInfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
-	got, err := st.SearchMemory(ctx, sidecartest.Vector(3), 5)
+	got, err := st.SearchPhotos(ctx, sidecartest.Vector(3), 5)
 	if err != nil || len(got) != 1 || got[0].ID != added.ID {
 		t.Fatalf("检索应返回条目 %d，实际 %+v, %v", added.ID, got, err)
 	}
@@ -118,7 +118,7 @@ func TestProcessPhotoUsesSidecarShootingInfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
-	got, err := st.SearchMemory(ctx, sidecartest.Vector(3), 5)
+	got, err := st.SearchPhotos(ctx, sidecartest.Vector(3), 5)
 	if err != nil || len(got) != 1 || got[0].ID != added.ID {
 		t.Fatalf("检索应返回条目 %d，实际 %+v, %v", added.ID, got, err)
 	}
@@ -139,7 +139,7 @@ func TestProcessPhotoWithoutShootingInfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
-	got, err := st.SearchMemory(context.Background(), sidecartest.Vector(3), 5)
+	got, err := st.SearchPhotos(context.Background(), sidecartest.Vector(3), 5)
 	if err != nil || len(got) != 1 || got[0].ID != added.ID {
 		t.Fatalf("检索应返回新条目 %d，实际 %+v, %v", added.ID, got, err)
 	}
@@ -170,7 +170,7 @@ func TestProcessPhotoFailuresLeaveNothingStored(t *testing.T) {
 			if c.want != nil && !errors.Is(err, c.want) {
 				t.Errorf("错误应为 %v，实际 %v", c.want, err)
 			}
-			if stored, err := st.SearchMemory(context.Background(), sidecartest.Vector(3), 10); err != nil || len(stored) != 0 {
+			if stored, err := st.SearchPhotos(context.Background(), sidecartest.Vector(3), 10); err != nil || len(stored) != 0 {
 				t.Errorf("出错时不应写入任何记忆，实际 %+v, %v", stored, err)
 			}
 		})

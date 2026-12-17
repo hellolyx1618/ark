@@ -744,6 +744,16 @@ const eventInsertSQL = `INSERT INTO agent_events(
 	partial, turn_complete, error_code, error_message, interrupted, content_text
 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
+// fallbackInsertSQL 与 eventInsertSQL 同列同序，只是主键冲突时覆盖：
+// fallback 行的事件 ID 是派生的（"fallback-"+runID），重跑同一轮不会撞主键。
+const fallbackInsertSQL = `INSERT OR REPLACE INTO agent_events(
+	app_name, user_id, session_id, id, invocation_id, author, actions,
+	long_running_tool_ids_json, routes_json, output_json, node_info_json, requested_input_json,
+	branch, isolation_scope, timestamp, content, grounding_metadata, custom_metadata,
+	usage_metadata, citation_metadata, input_transcription, output_transcription, cache_metadata,
+	partial, turn_complete, error_code, error_message, interrupted, content_text
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+
 func eventInsertArgs(appName, userID, sessionID string, event *session.Event) ([]any, error) {
 	actions, err := json.Marshal(event.Actions)
 	if err != nil {

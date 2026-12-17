@@ -10,7 +10,7 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"ark/internal/app"
+	"ark/internal/service"
 	"ark/internal/store"
 )
 
@@ -18,15 +18,15 @@ import (
 
 func (r *Runner) buildImportTaskTools() ([]tool.Tool, error) {
 	create, err := functiontool.New(functiontool.Config{
-		Name:        "create_import_task",
+		Name:        ToolCreateImportTask,
 		Description: "用户明确要求导入本地照片文件或文件夹时调用。单张照片也创建只含 1 个文件的任务。只创建任务并立即返回 task_id，不等待导入完成。paths 可以是用户明确说出的单张图片文件，也可以是用户确认或明确说出的文件夹。",
-	}, func(ctx agent.Context, args createImportTaskArgs) (importTaskSummary, error) {
+	}, func(ctx agent.Context, args createImportTaskArgs) (ImportTaskSummary, error) {
 		if len(args.Paths) == 0 {
-			return importTaskSummary{}, ErrInvalidArgs
+			return ImportTaskSummary{}, ErrInvalidArgs
 		}
 		raw, err := json.Marshal(args)
 		if err != nil {
-			return importTaskSummary{}, err
+			return ImportTaskSummary{}, err
 		}
 		sessionID := ctx.SessionID()
 		return r.tools.CreateImportTask(ctx, sessionID, ctx.FunctionCallID(), raw)
@@ -36,12 +36,12 @@ func (r *Runner) buildImportTaskTools() ([]tool.Tool, error) {
 	}
 
 	getTask, err := functiontool.New(functiontool.Config{
-		Name:        "get_import_task",
+		Name:        ToolGetImportTask,
 		Description: "按 task_id 查询导入任务的状态、进度、统计和最近失败项。",
-	}, func(ctx agent.Context, args getImportTaskArgs) (importTaskDetail, error) {
+	}, func(ctx agent.Context, args getImportTaskArgs) (ImportTaskDetail, error) {
 		raw, err := json.Marshal(args)
 		if err != nil {
-			return importTaskDetail{}, err
+			return ImportTaskDetail{}, err
 		}
 		return r.tools.GetImportTask(ctx, raw)
 	})
@@ -50,9 +50,9 @@ func (r *Runner) buildImportTaskTools() ([]tool.Tool, error) {
 	}
 
 	listTasks, err := functiontool.New(functiontool.Config{
-		Name:        "list_import_tasks",
+		Name:        ToolListImportTasks,
 		Description: "列出最近的导入任务。用户问“我之前的导入怎么样了”时调用。",
-	}, func(ctx agent.Context, args listImportTasksArgs) ([]importTaskSummary, error) {
+	}, func(ctx agent.Context, args listImportTasksArgs) ([]ImportTaskSummary, error) {
 		raw, err := json.Marshal(args)
 		if err != nil {
 			return nil, err
@@ -64,7 +64,7 @@ func (r *Runner) buildImportTaskTools() ([]tool.Tool, error) {
 	}
 
 	cancelTask, err := functiontool.New(functiontool.Config{
-		Name:        "cancel_import_task",
+		Name:        ToolCancelImportTask,
 		Description: "取消排队、运行或暂停中的导入任务；已入库的照片不会被删除。只在用户明确要求取消时调用。",
 	}, func(ctx agent.Context, args cancelImportTaskArgs) (importTaskOp, error) {
 		raw, err := json.Marshal(args)
@@ -78,12 +78,12 @@ func (r *Runner) buildImportTaskTools() ([]tool.Tool, error) {
 	}
 
 	retryTask, err := functiontool.New(functiontool.Config{
-		Name:        "retry_import_task",
+		Name:        ToolRetryImportTask,
 		Description: "重试导入任务的失败项；item_ids 为空表示重试全部失败项。",
-	}, func(ctx agent.Context, args retryImportTaskArgs) (importTaskSummary, error) {
+	}, func(ctx agent.Context, args retryImportTaskArgs) (ImportTaskSummary, error) {
 		raw, err := json.Marshal(args)
 		if err != nil {
-			return importTaskSummary{}, err
+			return ImportTaskSummary{}, err
 		}
 		return r.tools.RetryImportTask(ctx, raw)
 	})
@@ -116,42 +116,14 @@ type retryImportTaskArgs struct {
 	ItemIDs []int64 `json:"item_ids,omitempty"`
 }
 
-type importTaskSummary struct {
-	TaskID  string `json:"taskId"`
-	Title   string `json:"title"`
-	Status  string `json:"status"`
-	Total   int    `json:"total"`
-	Done    int    `json:"done"`
-	Success int    `json:"success"`
-	Failed  int    `json:"failed"`
-	Message string `json:"message,omitempty"`
-}
-
-type importItemSummary struct {
-	ID    int64  `json:"id"`
-	Path  string `json:"path"`
-	State string `json:"state"`
-	Error string `json:"error,omitempty"`
-}
-
-type importTaskDetail struct {
-	importTaskSummary
-	SourceKind    string              `json:"sourceKind"`
-	SourceRef     string              `json:"sourceRef,omitempty"`
-	Skipped       int                 `json:"skipped"`
-	CurrentPath   string              `json:"currentPath,omitempty"`
-	Error         string              `json:"error,omitempty"`
-	RecentFailure []importItemSummary `json:"recentFailures,omitempty"`
-}
-
 type importTaskOp struct {
 	TaskID string `json:"taskId"`
 	OK     bool   `json:"ok"`
 	Status string `json:"status,omitempty"`
 }
 
-func importSummary(task app.ImportTask) importTaskSummary {
-	return importTaskSummary{
+func importSummary(task app.ImportTask) ImportTaskSummary {
+	return ImportTaskSummary{
 		TaskID: task.ID, Title: task.Title, Status: task.Status,
 		Total: task.Total, Done: task.Done, Success: task.Success, Failed: task.Failed,
 	}
@@ -165,13 +137,13 @@ func (t *Tools) requireService() error {
 }
 
 // CreateImportTask 创建任务后立即返回，不等待加工完成；sessionID 与 toolCallID 用于 GUI 回跳。
-func (t *Tools) CreateImportTask(ctx context.Context, sessionID, toolCallID string, raw json.RawMessage) (importTaskSummary, error) {
+func (t *Tools) CreateImportTask(ctx context.Context, sessionID, toolCallID string, raw json.RawMessage) (ImportTaskSummary, error) {
 	if err := t.requireService(); err != nil {
-		return importTaskSummary{}, err
+		return ImportTaskSummary{}, err
 	}
 	var args createImportTaskArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return importTaskSummary{}, ErrInvalidArgs
+		return ImportTaskSummary{}, ErrInvalidArgs
 	}
 	paths := make([]string, 0, len(args.Paths))
 	for _, p := range args.Paths {
@@ -180,13 +152,13 @@ func (t *Tools) CreateImportTask(ctx context.Context, sessionID, toolCallID stri
 		}
 	}
 	if len(paths) == 0 {
-		return importTaskSummary{}, fmt.Errorf("%w：paths 不能为空", ErrInvalidArgs)
+		return ImportTaskSummary{}, fmt.Errorf("%w：paths 不能为空", ErrInvalidArgs)
 	}
 	task, err := t.svc.CreateImportTask(ctx, paths, app.ImportSource{
 		Kind: "agent", SessionID: sessionID, ToolCallID: toolCallID,
 	}, app.ImportOptions{})
 	if err != nil {
-		return importTaskSummary{}, err
+		return ImportTaskSummary{}, err
 	}
 	summary := importSummary(task)
 	summary.Message = "任务已创建，可在导入页查看进度和失败项。"
@@ -194,20 +166,20 @@ func (t *Tools) CreateImportTask(ctx context.Context, sessionID, toolCallID stri
 }
 
 // GetImportTask 返回任务状态、统计和最近失败项。
-func (t *Tools) GetImportTask(ctx context.Context, raw json.RawMessage) (importTaskDetail, error) {
+func (t *Tools) GetImportTask(ctx context.Context, raw json.RawMessage) (ImportTaskDetail, error) {
 	if err := t.requireService(); err != nil {
-		return importTaskDetail{}, err
+		return ImportTaskDetail{}, err
 	}
 	var args getImportTaskArgs
 	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.TaskID) == "" {
-		return importTaskDetail{}, ErrInvalidArgs
+		return ImportTaskDetail{}, ErrInvalidArgs
 	}
 	task, items, err := t.svc.GetImportTask(ctx, strings.TrimSpace(args.TaskID))
 	if err != nil {
-		return importTaskDetail{}, err
+		return ImportTaskDetail{}, err
 	}
-	detail := importTaskDetail{
-		importTaskSummary: importSummary(task),
+	detail := ImportTaskDetail{
+		ImportTaskSummary: importSummary(task),
 		SourceKind:        task.SourceKind,
 		SourceRef:         task.SourceRef,
 		Skipped:           task.Skipped,
@@ -216,7 +188,7 @@ func (t *Tools) GetImportTask(ctx context.Context, raw json.RawMessage) (importT
 	}
 	for _, item := range items {
 		if item.State == store.ImportItemFailed && len(detail.RecentFailure) < 5 {
-			detail.RecentFailure = append(detail.RecentFailure, importItemSummary{
+			detail.RecentFailure = append(detail.RecentFailure, ImportItemSummary{
 				ID: item.ID, Path: item.Path, State: item.State, Error: item.Error,
 			})
 		}
@@ -225,7 +197,7 @@ func (t *Tools) GetImportTask(ctx context.Context, raw json.RawMessage) (importT
 }
 
 // ListImportTasks 返回最近的任务列表。
-func (t *Tools) ListImportTasks(ctx context.Context, raw json.RawMessage) ([]importTaskSummary, error) {
+func (t *Tools) ListImportTasks(ctx context.Context, raw json.RawMessage) ([]ImportTaskSummary, error) {
 	if err := t.requireService(); err != nil {
 		return nil, err
 	}
@@ -244,7 +216,7 @@ func (t *Tools) ListImportTasks(ctx context.Context, raw json.RawMessage) ([]imp
 	if err != nil {
 		return nil, err
 	}
-	out := make([]importTaskSummary, 0, len(tasks))
+	out := make([]ImportTaskSummary, 0, len(tasks))
 	for _, task := range tasks {
 		out = append(out, importSummary(task))
 	}
@@ -268,21 +240,21 @@ func (t *Tools) CancelImportTask(ctx context.Context, raw json.RawMessage) (impo
 }
 
 // RetryImportTask 重试失败项；itemIDs 为空表示重试全部失败项。
-func (t *Tools) RetryImportTask(ctx context.Context, raw json.RawMessage) (importTaskSummary, error) {
+func (t *Tools) RetryImportTask(ctx context.Context, raw json.RawMessage) (ImportTaskSummary, error) {
 	if err := t.requireService(); err != nil {
-		return importTaskSummary{}, err
+		return ImportTaskSummary{}, err
 	}
 	var args retryImportTaskArgs
 	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.TaskID) == "" {
-		return importTaskSummary{}, ErrInvalidArgs
+		return ImportTaskSummary{}, ErrInvalidArgs
 	}
 	id := strings.TrimSpace(args.TaskID)
 	if err := t.svc.RetryImportTask(ctx, id, args.ItemIDs); err != nil {
-		return importTaskSummary{}, err
+		return ImportTaskSummary{}, err
 	}
 	task, _, err := t.svc.GetImportTask(ctx, id)
 	if err != nil {
-		return importTaskSummary{}, err
+		return ImportTaskSummary{}, err
 	}
 	summary := importSummary(task)
 	summary.Message = "失败项已重新排队，可在导入页查看进度。"

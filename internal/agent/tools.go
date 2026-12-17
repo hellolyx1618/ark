@@ -1,4 +1,4 @@
-// Package agent 承载记忆检索工具，以及 adk-go 事件到 MyGo 事件的桥接。
+// Package agent 承载照片检索工具，以及 adk-go 事件到 MyGo 事件的桥接。
 package agent
 
 import (
@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"ark/internal/app"
 	"ark/internal/personal"
+	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/store"
 )
@@ -44,7 +44,7 @@ func (q QueryEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 // searchPhotosLimit 是 search_photos 单次返回条数的上限。
 const searchPhotosLimit = 50
 
-// Tools 是暴露给对话模型的工具集合，Go 侧依赖记忆库、嵌入服务与应用服务。
+// Tools 是暴露给对话模型的工具集合，Go 侧依赖媒体库、嵌入服务与应用服务。
 type Tools struct {
 	store    *store.Store
 	embeder  Embedder
@@ -52,19 +52,9 @@ type Tools struct {
 	personal *personal.Store // 非空时才暴露个人上下文文件工具
 }
 
-// NewTools 创建工具集。
-func NewTools(st *store.Store, emb Embedder) *Tools { return &Tools{store: st, embeder: emb} }
-
-// NewToolsWithService 创建带导入任务能力的工具集。
-func NewToolsWithService(st *store.Store, emb Embedder, svc *app.Service) *Tools {
-	return &Tools{store: st, embeder: emb, svc: svc}
-}
-
-// SetPersonal 注入个人上下文文件存储。
-func (t *Tools) SetPersonal(ps *personal.Store) {
-	if t != nil {
-		t.personal = ps
-	}
+// NewTools 创建工具集。svc 或 ps 为 nil 时，对应的导入任务工具或个人上下文文件工具不启用。
+func NewTools(st *store.Store, emb Embedder, svc *app.Service, ps *personal.Store) *Tools {
+	return &Tools{store: st, embeder: emb, svc: svc, personal: ps}
 }
 
 // SearchPhotosArgs 是 search_photos 的入参。
@@ -94,7 +84,7 @@ func (t *Tools) SearchPhotos(ctx context.Context, raw json.RawMessage) ([]store.
 	if len(vectors) != 1 || len(vectors[0]) != store.EmbeddingDim {
 		return nil, fmt.Errorf("ark/agent: 嵌入服务返回的向量应为 1 个 %d 维向量，实际得到 %d 个", store.EmbeddingDim, len(vectors))
 	}
-	return t.store.SearchMemoryRelevant(ctx, vectors[0], limit)
+	return t.store.SearchPhotosRelevant(ctx, vectors[0], limit)
 }
 
 // QueryTimelineArgs 是 query_timeline 的入参（RFC 3339 时间）。
@@ -160,7 +150,7 @@ func (t *Tools) QueryPhotosByPerson(ctx context.Context, raw json.RawMessage) ([
 
 func (t *Tools) resolveOwnerName(ctx context.Context) (string, error) {
 	if t == nil || t.personal == nil {
-		return "", errors.New("ark/agent: 尚未配置个人记忆文件，无法解析“我”")
+		return "", errors.New("ark/agent: 尚未配置个人上下文文件，无法解析“我”")
 	}
 	id, ok := t.personal.OwnerPersonID()
 	if !ok {

@@ -241,10 +241,7 @@ func TestConvertErrorEventProducesRunError(t *testing.T) {
 	ev := textEvent("ev-1", "inv-1", "ark_agent", "半截正文", false)
 	ev.ErrorCode = "E_MODEL"
 	ev.ErrorMessage = "模型炸了"
-	c, conv := run(t, ev)
-	if !conv.Stopped() {
-		t.Fatal("错误事件应置 stopped")
-	}
+	c, _ := run(t, ev)
 	if got := c.count(events.EventTypeTextMessageContent); got != 0 {
 		t.Fatalf("错误事件的正文不该产出，实际 %d 条", got)
 	}
@@ -259,18 +256,24 @@ func TestConvertErrorEventProducesRunError(t *testing.T) {
 	}
 }
 
-func TestConvertStoppedIgnoresLaterEvents(t *testing.T) {
-	errored := textEvent("ev-1", "inv-1", "ark_agent", "半截", false)
-	errored.ErrorCode = "E_MODEL"
-	c, conv := run(t,
-		errored,
-		toolEvent("ev-2", "inv-1", "call-1", "search_photos", map[string]any{"query": "x"}),
-	)
-	if got := c.count(events.EventTypeToolCallStart); got != 0 {
-		t.Fatalf("错误之后的工具事件不该转换，实际 %d 条", got)
+func TestFinishRunStoppedProducesUserStopInterrupt(t *testing.T) {
+	c := &collector{}
+	e := NewEmitter(c.yield)
+	conv := NewConverter("thread-1")
+	conv.SetRunID("inv-1")
+	e.Emit(conv.StartRun())
+	e.Emit(conv.Convert(textEvent("ev-1", "inv-1", "ark_agent", "半截正文", false))...)
+	e.Emit(conv.FinishRunStopped()...)
+
+	fin, ok := c.find(events.EventTypeRunFinished).(*events.RunFinishedEvent)
+	if !ok || fin.Outcome == nil || fin.Outcome.Type != events.RunFinishedOutcomeTypeInterrupt {
+		t.Fatalf("停止应产出 interrupt 终态：%+v", fin)
 	}
-	if !conv.Stopped() {
-		t.Fatal("应保持 stopped")
+	if len(fin.Outcome.Interrupts) != 1 || fin.Outcome.Interrupts[0].Reason != "user_stop" {
+		t.Fatalf("停止原因应为 user_stop：%+v", fin.Outcome.Interrupts)
+	}
+	if err := events.ValidateSequence(c.events); err != nil {
+		t.Fatalf("官方序列非法：%v", err)
 	}
 }
 

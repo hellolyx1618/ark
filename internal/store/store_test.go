@@ -75,8 +75,8 @@ func TestSchemaAppliesWithVec0(t *testing.T) {
 	}
 }
 
-// TestAddPhotoAndSearchMemory 覆盖 M1 需要的存储链路：写入照片与向量，再按查询向量检索。
-func TestAddPhotoAndSearchMemory(t *testing.T) {
+// TestAddPhotoAndSearchPhotos 覆盖 M1 需要的存储链路：写入照片与向量，再按查询向量检索。
+func TestAddPhotoAndSearchPhotos(t *testing.T) {
 	st, err := Open(testutil.DBPath(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -117,9 +117,9 @@ func TestAddPhotoAndSearchMemory(t *testing.T) {
 	}
 
 	query := make([]float32, EmbeddingDim)
-	// 最接近第二条记忆，其次是第一条，最后是第三条。
+	// 最接近第二张照片，其次是第一张，最后是第三张。
 	query[1], query[0] = 0.5, 0.25
-	got, err := st.SearchMemory(ctx, query, 10)
+	got, err := st.SearchPhotos(ctx, query, 10)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestAddPhotoAndSearchMemory(t *testing.T) {
 		t.Errorf("相似度第二的应是 %d，实际 %d", first, got[1].ID)
 	}
 
-	limited, err := st.SearchMemory(ctx, query, 2)
+	limited, err := st.SearchPhotos(ctx, query, 2)
 	if err != nil || len(limited) != 2 {
 		t.Fatalf("limit = 2 时应返回 2 条： %+v %v", idsOf(limited), err)
 	}
@@ -160,7 +160,7 @@ func TestAddPhotoAndSearchMemory(t *testing.T) {
 	if _, err := st.AddPhoto(ctx, Photo{}, make([]float32, 8)); err != ErrBadVector {
 		t.Errorf("维度不符的向量应报 ErrBadVector，实际 %v", err)
 	}
-	if _, err := st.SearchMemory(ctx, make([]float32, 8), 5); err != ErrBadVector {
+	if _, err := st.SearchPhotos(ctx, make([]float32, 8), 5); err != ErrBadVector {
 		t.Errorf("查询向量维度不符应报 ErrBadVector，实际 %v", err)
 	}
 	nan := axis(0)
@@ -170,7 +170,7 @@ func TestAddPhotoAndSearchMemory(t *testing.T) {
 	}
 }
 
-func TestSearchMemoryRelevantFiltersWeakMatches(t *testing.T) {
+func TestSearchPhotosRelevantFiltersWeakMatches(t *testing.T) {
 	st, err := Open(testutil.DBPath(t))
 	if err != nil {
 		t.Fatal(err)
@@ -188,11 +188,11 @@ func TestSearchMemoryRelevantFiltersWeakMatches(t *testing.T) {
 	if _, err := st.AddPhoto(ctx, Photo{Caption: "无关内容"}, axis(10)); err != nil {
 		t.Fatal(err)
 	}
-	all, err := st.SearchMemory(ctx, axis(0), 10)
+	all, err := st.SearchPhotos(ctx, axis(0), 10)
 	if err != nil || len(all) != 2 {
 		t.Fatalf("基础查询应返回两条，实际 %+v %v", all, err)
 	}
-	relevant, err := st.SearchMemoryRelevant(ctx, axis(0), 10)
+	relevant, err := st.SearchPhotosRelevant(ctx, axis(0), 10)
 	if err != nil || len(relevant) != 1 || relevant[0].Caption != "相关内容" {
 		t.Fatalf("相关查询应只返回近邻，实际 %+v %v", relevant, err)
 	}
@@ -364,7 +364,7 @@ func TestQueryTimelineOrdersByTimeAndHydratesPeople(t *testing.T) {
 		t.Helper()
 		id, err := st.AddPhoto(ctx, Photo{
 			Caption: caption, TsStart: ts, People: people,
-		}, testMemoryVector())
+		}, testPhotoVector())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -382,7 +382,7 @@ func TestQueryTimelineOrdersByTimeAndHydratesPeople(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(idsOf(got), []int64{earlier, later}) {
-		t.Fatalf("应按时间升序返回闭区间内的两条记忆，实际 %v", idsOf(got))
+		t.Fatalf("应按时间升序返回闭区间内的两张照片，实际 %v", idsOf(got))
 	}
 	if len(got[0].People) != 1 || got[0].People[0] != "妈妈" {
 		t.Fatalf("人物关联应随条目回填，实际 %+v", got[0].People)
@@ -485,7 +485,7 @@ func newClusterStore(t *testing.T) (*Store, context.Context) {
 	return st, context.Background()
 }
 
-func testMemoryVector() []float32 {
+func testPhotoVector() []float32 {
 	v := make([]float32, EmbeddingDim)
 	v[0] = 1
 	return v
@@ -496,7 +496,7 @@ func addTestFace(t *testing.T, st *Store, ctx context.Context, name, version str
 	embedding := make([]float32, FaceEmbeddingDim)
 	embedding[0] = 1
 	item := Photo{OriginPath: "/photos/" + name + ".jpg"}
-	if _, err := st.AddPhotoWithFaces(ctx, item, testMemoryVector(),
+	if _, err := st.AddPhotoWithFaces(ctx, item, testPhotoVector(),
 		[]Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}, ModelVersion: version}}); err != nil {
 		t.Fatal(err)
 	}
@@ -717,7 +717,7 @@ func TestInsertFacesRejectsEmptyModelVersion(t *testing.T) {
 	embedding := make([]float32, FaceEmbeddingDim)
 	embedding[0] = 1
 	_, err := st.AddPhotoWithFaces(ctx, Photo{OriginPath: "/photos/a.jpg"},
-		testMemoryVector(), []Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}}})
+		testPhotoVector(), []Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}}})
 	if err == nil || !strings.Contains(err.Error(), "版本") {
 		t.Fatalf("空模型版本应报错，实际 %v", err)
 	}

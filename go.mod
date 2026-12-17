@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/achetronic/adk-utils-go v1.4.0
+	github.com/ag-ui-protocol/ag-ui/sdks/community/go v0.0.0-20261214234754-e1a053f36e67
 	github.com/egoist/mygo v1.0.0-beta.11
 	github.com/google/uuid v1.6.0
 	google.golang.org/adk/v2 v2.9.1
@@ -39,6 +40,7 @@ require (
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/openai/openai-go/v3 v3.99.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/sirupsen/logrus v1.9.3 // indirect
 	github.com/tidwall/gjson v1.20.1 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.2 // indirect

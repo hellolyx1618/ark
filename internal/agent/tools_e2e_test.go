@@ -11,14 +11,14 @@ import (
 	"ark/internal/testutil"
 )
 
-// TestSearchMemoryWithRealSidecar 把 Go 侧与真实的 Python 服务连起来：
-// 记忆描述经 /embed 向量化后入库，用户的问句再经 /embed 变成查询向量做检索。
+// TestSearchPhotosWithRealSidecar 把 Go 侧与真实的 Python 服务连起来：
+// 照片描述经 /embed 向量化后入库，用户的问句再经 /embed 变成查询向量做检索。
 //
 // 需要先安装依赖、下载模型并启动服务，再设置 ARK_E2E_SIDECAR=1 运行：
 //
 //	cd sidecar && ARK_MODELS_DIR=../models uv run ark-sidecar
-//	ARK_E2E_SIDECAR=1 go test ./internal/agent -run TestSearchMemoryWithRealSidecar
-func TestSearchMemoryWithRealSidecar(t *testing.T) {
+//	ARK_E2E_SIDECAR=1 go test ./internal/agent -run TestSearchPhotosWithRealSidecar
+func TestSearchPhotosWithRealSidecar(t *testing.T) {
 	if os.Getenv("ARK_E2E_SIDECAR") == "" {
 		t.Skip("未设置 ARK_E2E_SIDECAR，跳过需要真实服务的测试")
 	}
@@ -50,11 +50,11 @@ func TestSearchMemoryWithRealSidecar(t *testing.T) {
 	}
 	for i, caption := range captions {
 		if _, err := st.AddPhoto(ctx, store.Photo{Caption: caption}, vectors[i]); err != nil {
-			t.Fatalf("写入第 %d 条记忆：%v", i, err)
+			t.Fatalf("写入第 %d 条照片：%v", i, err)
 		}
 	}
 
-	tools := NewTools(st, QueryEmbedder{Client: client})
+	tools := NewTools(st, QueryEmbedder{Client: client}, nil, nil)
 	for query, want := range map[string]string{
 		"找找和妈妈的合照":   "青岛栈桥上和妈妈的合影，一共二十四张",
 		"我在办公室熬夜的经历": "深夜在办公室加班改方案，桌上放着咖啡",

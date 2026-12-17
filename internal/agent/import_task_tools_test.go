@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/app"
+	"ark/internal/service"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 )
@@ -23,7 +23,7 @@ func importToolFixture(t *testing.T, fake *sidecartest.Fake) (*Tools, *app.Servi
 	t.Cleanup(func() { st.Close() })
 	svc := app.NewService(st, fake.Start(t))
 	t.Cleanup(svc.Close)
-	return NewToolsWithService(st, keywordEmbedder{}, svc), svc
+	return NewTools(st, keywordEmbedder{}, svc, nil), svc
 }
 
 func importToolDir(t *testing.T) string {

@@ -3,8 +3,6 @@ package agui
 // AG-UI 默认的 ID 生成器是随机的，实时流与历史重放会得到不同的 ID，
 // 两条路径的渲染就无从对齐。Ark 全部改成派生 ID。
 //
-// 派生规则（docs/streaming-agui-design.md §5.4）：
-//
 //	threadId            = ADK sessionID
 //	runId               = ADK invocationID
 //	messageId           = "msg-" + <首个正文事件的 event ID>

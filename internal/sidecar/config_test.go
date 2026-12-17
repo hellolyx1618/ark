@@ -6,7 +6,7 @@ import (
 )
 
 func TestDataDir(t *testing.T) {
-	// 默认目录是 ~/.myark：这里只放记忆库；模型权重另放 ~/.myark/models。
+	// 默认目录是 ~/.myark：这里只放媒体库；模型权重另放 ~/.myark/models。
 	t.Setenv("ARK_DATA_DIR", "")
 	dir, err := DataDir()
 	if err != nil {

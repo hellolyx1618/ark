@@ -80,10 +80,10 @@ func setupLangfuse() ([]*plugin.Plugin, func(context.Context) error, error) {
 	return pluginCfg.Plugins, shutdown, nil
 }
 
-// EnableLangfuse 在应用启动时按配置文件接入 Langfuse 追踪。凭据未配置时是
-// 空操作；接入成功后才把追踪插件并入每轮对话的 runner。只应在进程生命周期内
-// 调用一次，因为 Setup 会启动批量导出协程并注册全局 OTel 提供者。
-func (r *Runner) EnableLangfuse() error {
+// enableLangfuse 在构造 Runner 时按配置文件接入 Langfuse 追踪。凭据未配置时是
+// 空操作；接入成功后才把追踪插件并入每轮对话的 runner。NewRunner 只调用一次，
+// 因为 Setup 会启动批量导出协程并注册全局 OTel 提供者。
+func (r *Runner) enableLangfuse() error {
 	if r == nil {
 		return nil
 	}

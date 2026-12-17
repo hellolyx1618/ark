@@ -1,4 +1,4 @@
-// Package store 是记忆库的存储层：SQLite（元数据）+ sqlite-vec（向量检索）。
+// Package store 是媒体库的存储层：SQLite（元数据）+ sqlite-vec（向量检索）。
 package store
 
 import (
@@ -87,7 +87,7 @@ func OpenWithWorkspaceRoot(path, root string) (*Store, error) {
 }
 
 func openStore(path, root string) (*Store, error) {
-	// 单连接：读写在应用内串行，不会出现"数据库被锁"；几千条记忆的量级下这不是瓶颈。
+	// 单连接：读写在应用内串行，不会出现"数据库被锁"；几千条照片的量级下这不是瓶颈。
 	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
 	if path == ":memory:" {
 		dsn = "file::memory:?_pragma=foreign_keys(1)"
@@ -193,20 +193,20 @@ func (s *Store) AddPhotoWithFaces(ctx context.Context, photo Photo, vector []flo
 	return id, tx.Commit()
 }
 
-// SearchMemory 按查询向量做 KNN 语义检索，并回填对应的记忆条目。
+// SearchPhotos 按查询向量做 KNN 语义检索，并回填对应的照片条目。
 // 这是不带相关性阈值的基础查询，供端到端测试核对排序使用；limit 小于 1 时按 1 处理。
-func (s *Store) SearchMemory(ctx context.Context, queryVec []float32, limit int) ([]Photo, error) {
-	return s.searchMemory(ctx, queryVec, limit, math.Inf(1))
+func (s *Store) SearchPhotos(ctx context.Context, queryVec []float32, limit int) ([]Photo, error) {
+	return s.searchPhotos(ctx, queryVec, limit, math.Inf(1))
 }
 
-// SearchMemoryRelevant 与 SearchMemory 相同，但会丢弃距离超过 MaxRelevantDistance 的结果。
-// 面向用户的检索应使用这个方法，避免问候之类无关问句也命中最近的一条记忆。
-func (s *Store) SearchMemoryRelevant(ctx context.Context, queryVec []float32, limit int) ([]Photo, error) {
-	return s.searchMemory(ctx, queryVec, limit, MaxRelevantDistance)
+// SearchPhotosRelevant 与 SearchPhotos 相同，但会丢弃距离超过 MaxRelevantDistance 的结果。
+// 面向用户的检索应使用这个方法，避免问候之类无关问句也命中最近的一张照片。
+func (s *Store) SearchPhotosRelevant(ctx context.Context, queryVec []float32, limit int) ([]Photo, error) {
+	return s.searchPhotos(ctx, queryVec, limit, MaxRelevantDistance)
 }
 
-// searchMemory 是先取最近邻再按 ID 回填条目的两阶段查询。
-func (s *Store) searchMemory(ctx context.Context, queryVec []float32, limit int, maxDistance float64) ([]Photo, error) {
+// searchPhotos 是先取最近邻再按 ID 回填条目的两阶段查询。
+func (s *Store) searchPhotos(ctx context.Context, queryVec []float32, limit int, maxDistance float64) ([]Photo, error) {
 	if len(queryVec) != EmbeddingDim {
 		return nil, ErrBadVector
 	}
@@ -305,7 +305,7 @@ type ReclusterResult struct {
 	ConflictFaceIDs []int64
 }
 
-// Place 是一个去重后的地点及其记忆数量。
+// Place 是一个去重后的地点及其照片数量。
 type Place struct {
 	PlaceName string  `json:"placeName"`
 	Latitude  float64 `json:"latitude"`
@@ -313,7 +313,7 @@ type Place struct {
 	Count     int64   `json:"count"`
 }
 
-// QueryPhotoTimeline 返回时间范围内的记忆条目，按时间升序。
+// QueryPhotoTimeline 返回时间范围内的照片条目，按时间升序。
 func (s *Store) QueryPhotoTimeline(ctx context.Context, start, end time.Time) ([]Photo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM source_photos
 		WHERE ts_start BETWEEN ? AND ?
@@ -353,7 +353,7 @@ func (s *Store) QueryPlaces(ctx context.Context, minLat, minLng, maxLat, maxLng 
 	return nil, ErrNotImplemented
 }
 
-// QueryPhotosByPerson 返回与指定人物关联的记忆条目，按时间倒序。
+// QueryPhotosByPerson 返回与指定人物关联的照片条目，按时间倒序。
 func (s *Store) QueryPhotosByPerson(ctx context.Context, person string) ([]Photo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT mi.id FROM source_photos mi
 		JOIN source_people mp ON mp.photo_id = mi.id
@@ -399,13 +399,13 @@ func (s *Store) CountPhotos(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// ListPhotos 按拍摄时间倒序列出全部记忆；没有时间的排在后面，同时间的按 ID 倒序。
+// ListPhotos 按拍摄时间倒序列出全部照片；没有时间的排在后面，同时间的按 ID 倒序。
 // 时间轴等浏览视图在这里取原始数据，再按界面需要的维度分组和筛选。
 func (s *Store) ListPhotos(ctx context.Context) ([]Photo, error) {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT id FROM source_photos ORDER BY ts_start IS NULL, ts_start DESC, id DESC")
 	if err != nil {
-		return nil, fmt.Errorf("ark/store: 列出记忆：%w", err)
+		return nil, fmt.Errorf("ark/store: 列出照片：%w", err)
 	}
 	var ids []int64
 	for rows.Next() {
@@ -435,7 +435,7 @@ func (s *Store) ListPhotos(ctx context.Context) ([]Photo, error) {
 }
 
 // HasPhotoOriginPath 报告某个源文件是否已经入库。导入前用它跳过处理过的文件，
-// 同一张照片导入两次时不会产生两条记忆。
+// 同一张照片导入两次时不会产生两条记录。
 func (s *Store) HasPhotoOriginPath(ctx context.Context, originPath string) (bool, error) {
 	var exists bool
 	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM source_photos WHERE origin_path = ?)", originPath).Scan(&exists)
@@ -506,7 +506,7 @@ func (s *Store) photosByIDs(ctx context.Context, ids []int64) ([]Photo, error) {
 	return photos, nil
 }
 
-// peopleFor 返回各记忆条目关联的人物名称。
+// peopleFor 返回各照片条目关联的人物名称。
 func (s *Store) peopleFor(ctx context.Context, ids []int64) (map[int64][]string, error) {
 	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, len(ids))
@@ -534,7 +534,7 @@ func (s *Store) peopleFor(ctx context.Context, ids []int64) (map[int64][]string,
 	return out, rows.Err()
 }
 
-// ListPeople 返回人物页可见的人物，按关联记忆数倒序。被忽略的人物不返回。
+// ListPeople 返回人物页可见的人物，按关联照片数倒序。被忽略的人物不返回。
 func (s *Store) ListPeople(ctx context.Context) ([]Person, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.name, COUNT(mp.photo_id),
 		COALESCE((SELECT mi.id FROM source_people m2
@@ -595,7 +595,7 @@ func (s *Store) RenamePerson(ctx context.Context, id int64, name string) error {
 	return requireRows(res, "人物不存在或已被忽略")
 }
 
-// IgnorePerson 忽略或恢复一位人物。忽略后不再出现在人物页与记忆的人物字段里。
+// IgnorePerson 忽略或恢复一位人物。忽略后不再出现在人物页与照片的人物字段里。
 func (s *Store) IgnorePerson(ctx context.Context, id int64, ignored bool) error {
 	res, err := s.db.ExecContext(ctx, "UPDATE people SET ignored=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", boolArg(ignored), id)
 	if err != nil {
@@ -642,7 +642,7 @@ func (s *Store) MergePeople(ctx context.Context, fromIDs []int64, toID int64) er
 	return tx.Commit()
 }
 
-// SetPhotoPeople 替换一条记忆关联的人物；名字不存在时自动创建，空名字忽略。
+// SetPhotoPeople 替换一张照片关联的人物；名字不存在时自动创建，空名字忽略。
 func (s *Store) SetPhotoPeople(ctx context.Context, itemID int64, names []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -655,7 +655,7 @@ func (s *Store) SetPhotoPeople(ctx context.Context, itemID int64, names []string
 	return tx.Commit()
 }
 
-// setPhotoPeopleTx 在事务内替换记忆的人物关联。
+// setPhotoPeopleTx 在事务内替换照片的人物关联。
 func setPhotoPeopleTx(ctx context.Context, tx *sql.Tx, itemID int64, names []string) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM source_people WHERE photo_id=?", itemID); err != nil {
 		return fmt.Errorf("ark/store: 清除人物关联：%w", err)

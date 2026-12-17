@@ -20,7 +20,7 @@ import (
 	"ark/internal/testutil"
 )
 
-// TestImportPhotoWithRealSidecar 走通 M1 的最小链路：导入一张照片 → 生成一条记忆
+// TestImportPhotoWithRealSidecar 走通 M1 的最小链路：导入一张照片 → 生成一条记录
 // （画面描述 + 向量）→ 用问句检索到它。
 //
 // 需要先安装依赖、下载模型并启动服务，再设置 ARK_E2E_SIDECAR=1 运行：
@@ -74,7 +74,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 	}
 	for i, caption := range distractors {
 		if _, err := st.AddPhoto(ctx, store.Photo{Caption: caption}, vectors[i]); err != nil {
-			t.Fatalf("写入第 %d 条记忆：%v", i, err)
+			t.Fatalf("写入第 %d 条照片：%v", i, err)
 		}
 	}
 
@@ -88,7 +88,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tools := agent.NewTools(st, agent.QueryEmbedder{Client: client})
+	tools := agent.NewTools(st, agent.QueryEmbedder{Client: client}, nil, nil)
 	got, err := tools.SearchPhotos(ctx, raw)
 	if err != nil {
 		t.Fatalf("检索 %q：%v", query, err)
@@ -105,7 +105,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 // mustFind 按 ID 取回条目，取不到时让测试失败。
 func mustFind(t *testing.T, st *store.Store, id int64) store.Photo {
 	t.Helper()
-	rows, err := st.SearchMemory(context.Background(), sidecartest.Vector(0), 100)
+	rows, err := st.SearchPhotos(context.Background(), sidecartest.Vector(0), 100)
 	if err != nil {
 		t.Fatal(err)
 	}

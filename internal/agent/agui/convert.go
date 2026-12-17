@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 )
@@ -30,14 +31,13 @@ type partialFlags struct {
 // 它是**纯转换**：不持有 Emitter，不投递任何东西，只产出 events.Event。
 // 调用方拿到结果交给 Emitter.Emit 即可（§5.4）。
 //
-// 它持有转换状态：threadID/runID、正文段与思考段的开合、终态意图与用量。
+// 它只持有转换所需的状态：threadID/runID、正文段与思考段的开合、用量。
+// 一轮的开始、错误、结束属于调用方的生命周期，不在 Converter 里记录。
 type Converter struct {
 	threadID string
 	// runID 是本轮的 runID：取首条 ADK 事件带的 invocationID；零事件轮次为空。
 	runID string
 
-	started          bool // RUN_STARTED 已产出
-	stopped          bool // error/interrupt 后本轮不再消费后续 ADK 事件
 	hasAssistantText bool // 是否产出过**助手**可见正文
 	// usage：本轮用量累计器。
 	usage       []events.TokenUsage
@@ -73,7 +73,7 @@ func NewConverter(threadID string) *Converter {
 //
 // 转换层不投递：调用方把结果交给 Emitter.Emit。
 func (c *Converter) Convert(ev *session.Event) []events.Event {
-	if ev == nil || c.stopped {
+	if ev == nil {
 		return nil
 	}
 
@@ -154,15 +154,11 @@ func (c *Converter) AddUsage(ev *session.Event) {
 
 // StartRun generates the RUN_STARTED event
 func (c *Converter) StartRun() events.Event {
-	c.started = true
 	return events.NewRunStartedEvent(c.threadID, c.runID)
 }
 
-// FinishRun generates the RUN_FINISHED event(s)
-func (c *Converter) FinishRun() []events.Event {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
+// closeOpenMessagesLocked 关闭仍打开的思考/正文消息。调用方必须持有 c.mu。
+func (c *Converter) closeOpenMessagesLocked() []events.Event {
 	var result []events.Event
 	if c.reasoningMessageStarted {
 		id := c.currentReasoningMessageID
@@ -179,8 +175,33 @@ func (c *Converter) FinishRun() []events.Event {
 		c.currentMessageID = ""
 		result = append(result, events.NewTextMessageEndEvent(id))
 	}
+	return result
+}
+
+// FinishRun generates the RUN_FINISHED event(s)
+func (c *Converter) FinishRun() []events.Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	result := c.closeOpenMessagesLocked()
 	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
 		events.WithSuccessOutcome(), events.WithUsage(c.usage)))
+	return result
+}
+
+// FinishRunStopped 生成用户主动停止的终态：关闭仍打开的消息，并以 interrupt
+// outcome（reason=user_stop）结束本轮。用户停止不是 RUN_ERROR。
+func (c *Converter) FinishRunStopped() []events.Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	result := c.closeOpenMessagesLocked()
+	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
+		events.WithInterruptOutcome([]types.Interrupt{{
+			ID:      "ark_stop_" + c.runID,
+			Reason:  "user_stop",
+			Message: "用户停止了这一轮",
+		}})))
 	return result
 }
 
@@ -193,31 +214,11 @@ func (c *Converter) ErrorRun(err error) []events.Event {
 		return nil
 	}
 
-	var result []events.Event
-	if c.reasoningMessageStarted {
-		id := c.currentReasoningMessageID
-		c.reasoningMessageStarted = false
-		c.currentReasoningMessageID = ""
-		result = append(result,
-			events.NewReasoningMessageEndEvent(id),
-			events.NewReasoningEndEvent(id),
-		)
-	}
-	if c.messageStarted {
-		id := c.currentMessageID
-		c.messageStarted = false
-		c.currentMessageID = ""
-		result = append(result, events.NewTextMessageEndEvent(id))
-	}
-
-	c.stopped = true
+	result := c.closeOpenMessagesLocked()
 	result = append(result, events.NewRunErrorEvent(err.Error(), events.WithRunID(c.runID),
 		events.WithErrorUsage(c.usage)))
 	return result
 }
-
-// Stopped 报告本轮是否已因 error/interrupt 停止消费后续 ADK 事件。
-func (c *Converter) Stopped() bool { return c.stopped }
 
 // HasAssistantText 报告本轮是否已产出过助手可见正文。
 // user 文本与思考内容都不计入。

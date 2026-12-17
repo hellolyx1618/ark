@@ -1,0 +1,55 @@
+package agent
+
+import (
+	"context"
+	"errors"
+
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
+
+	"ark/internal/llm"
+)
+
+// buildModel 按本机设置构造模型；没有保存过设置时用默认的 DeepSeek。
+func (r *Runner) buildModel(ctx context.Context) (model.LLM, error) {
+	if r.model != nil {
+		return r.model, nil
+	}
+	if r.registry == nil {
+		return nil, errors.New("ark/agent: 缺少模型注册表")
+	}
+	provider := llm.DefaultProvider
+	if v, err := r.store.GetSetting(ctx, llm.SettingProvider); err != nil {
+		return nil, err
+	} else if v != "" {
+		provider = llm.ProviderID(v)
+	}
+	apiKey, err := r.store.GetSetting(ctx, llm.SettingAPIKey)
+	if err != nil {
+		return nil, err
+	}
+	baseURL, err := r.store.GetSetting(ctx, llm.SettingBaseURL)
+	if err != nil {
+		return nil, err
+	}
+	modelName, err := r.store.GetSetting(ctx, llm.SettingModel)
+	if err != nil {
+		return nil, err
+	}
+	return r.registry.Build(ctx, provider, apiKey, baseURL, modelName)
+}
+
+// thinkingConfig 把本轮的思考模式映射成模型配置。ThinkingOff 返回 nil，
+// 表示不为本轮设置 ThinkingConfig；默认模式保持当前行为。
+func thinkingConfig(mode ThinkingMode) *genai.ThinkingConfig {
+	switch mode {
+	case ThinkingOff:
+		return nil
+	case ThinkingLow:
+		return &genai.ThinkingConfig{IncludeThoughts: true, ThinkingLevel: genai.ThinkingLevelLow}
+	case ThinkingHigh:
+		return &genai.ThinkingConfig{IncludeThoughts: true, ThinkingLevel: genai.ThinkingLevelHigh}
+	default:
+		return &genai.ThinkingConfig{IncludeThoughts: true, ThinkingLevel: genai.ThinkingLevelMedium}
+	}
+}

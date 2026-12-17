@@ -44,7 +44,7 @@ func axis(i int) []float32 {
 	return v
 }
 
-// newTestTools 建一个临时的记忆库，写入 items（描述 → 向量），并返回检索工具。
+// newTestTools 建一个临时的媒体库，写入 items（描述 → 向量），并返回检索工具。
 func newTestTools(t *testing.T, emb Embedder, items map[string][]float32) *Tools {
 	t.Helper()
 	st, err := store.Open(testutil.DBPath(t))
@@ -58,7 +58,7 @@ func newTestTools(t *testing.T, emb Embedder, items map[string][]float32) *Tools
 			t.Fatal(err)
 		}
 	}
-	return NewTools(st, emb)
+	return NewTools(st, emb, nil, nil)
 }
 
 var memories = map[string][]float32{
@@ -67,7 +67,7 @@ var memories = map[string][]float32{
 	"深夜在办公室加班改方案":    axis(2),
 }
 
-func TestSearchMemoryFindsClosestMemory(t *testing.T) {
+func TestSearchPhotosFindsClosestPhoto(t *testing.T) {
 	tools := newTestTools(t, keywordEmbedder{"合照": axis(1)}, memories)
 
 	got, err := tools.SearchPhotos(context.Background(), json.RawMessage(`{"query": "找找和妈妈的合照"}`))
@@ -84,7 +84,7 @@ func TestSearchMemoryFindsClosestMemory(t *testing.T) {
 	}
 }
 
-func TestSearchMemoryRejectsBadArguments(t *testing.T) {
+func TestSearchPhotosRejectsBadArguments(t *testing.T) {
 	tools := newTestTools(t, keywordEmbedder{}, nil)
 	for _, raw := range []string{`{}`, `{"query": ""}`, `not json`, `{"query": "a", "limit": -1}`, `{"query": "a", "limit": 999}`} {
 		if _, err := tools.SearchPhotos(context.Background(), json.RawMessage(raw)); !errors.Is(err, ErrInvalidArgs) {
@@ -99,7 +99,7 @@ func (failingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 	return nil, sidecar.ErrUnavailable
 }
 
-func TestSearchMemoryReportsEmbeddingProblems(t *testing.T) {
+func TestSearchPhotosReportsEmbeddingProblems(t *testing.T) {
 	tools := newTestTools(t, failingEmbedder{}, nil)
 	_, err := tools.SearchPhotos(context.Background(), json.RawMessage(`{"query": "海边"}`))
 	if !errors.Is(err, sidecar.ErrUnavailable) {
@@ -155,7 +155,7 @@ func TestQueryPeopleFindsNamedMemories(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tools := NewTools(st, keywordEmbedder{})
+	tools := NewTools(st, keywordEmbedder{}, nil, nil)
 	got, err := tools.QueryPhotosByPerson(ctx, json.RawMessage(`{"name":"妈妈"}`))
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("query_people 结果不符：%+v, %v", got, err)
@@ -186,7 +186,7 @@ func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
 		}
 	}
 
-	tools := NewTools(st, keywordEmbedder{})
+	tools := NewTools(st, keywordEmbedder{}, nil, nil)
 	got, err := tools.QueryPhotoTimeline(ctx, json.RawMessage(`{"start":"2026-03-01T09:00:00Z","end":"2026-03-01T12:00:00Z"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -227,8 +227,7 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 	if err := ps.Write(personal.User, personal.SetOwner("", ownerID, "妈妈")); err != nil {
 		t.Fatal(err)
 	}
-	tools := NewTools(st, keywordEmbedder{})
-	tools.SetPersonal(ps)
+	tools := NewTools(st, keywordEmbedder{}, nil, ps)
 	got, err := tools.QueryPhotosByPerson(ctx, json.RawMessage(`{"name":"我"}`))
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("“我”应解析成本人关联照片：%+v, %v", got, err)
@@ -241,7 +240,7 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 		t.Fatalf("失效的本人绑定应给出提示，实际 %v", err)
 	}
 
-	noPersonal := NewTools(st, keywordEmbedder{})
+	noPersonal := NewTools(st, keywordEmbedder{}, nil, nil)
 	if _, err := noPersonal.QueryPhotosByPerson(ctx, json.RawMessage(`{"name":"我"}`)); err == nil || !strings.Contains(err.Error(), "尚未配置") {
 		t.Fatalf("未注入 personal 时应给出提示，实际 %v", err)
 	}
