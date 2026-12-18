@@ -19,6 +19,7 @@ var (
 	chevronRightIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	// fileSidebarIcon 是带侧栏分隔线的方形图标，用来打开/提示右侧生成物栏。
 	fileSidebarIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.8 2.5v11"/></svg>`))
+	computerIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="11" height="7" rx="1.2"/><path d="M6 13h4M8 10v3"/></svg>`))
 )
 
 var stepIcons = map[string]*ui.SVG{
@@ -33,13 +34,16 @@ var replyIcons = map[string]*ui.SVG{
 
 // ---------- 页面 ----------
 
+// chatHeaderHeight 让对话标题栏与右侧生成物页签栏的分隔线对齐。
+const chatHeaderHeight float32 = 56
+
 // View 画对话页：标题栏、轮次流、可收起的右侧生成物栏与输入框。
 // 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
 	feed := &chatFeed{}
-	ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-			ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0),
+	mainPanel := func() {
+		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 20)), s.BorderWidth(0, 0, 1, 0),
 				s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(func() string {
 					if c := m.Current(); c != nil {
@@ -85,12 +89,20 @@ func View(m *Model) {
 				})
 			})
 		})
-		ui.Show(func() bool {
-			return m.filePanelOpen.Get() && len(m.activeFiles.Get()) > 0
-		}, func() {
-			fileSidebar(m)
-		})
-	})
+	}
+	ui.Show(func() bool {
+		return m.filePanelOpen.Get() && len(m.activeFiles.Get()) > 0
+	}, func() {
+		ui.Split(m.fileSidebarWidth, mainPanel, func() { fileSidebar(m) }).
+			Second().
+			Limits(ui.SplitLimits{
+				FirstMin:  minChatPaneWidth,
+				SecondMin: minFileSidebarWidth,
+				SecondMax: maxFileSidebarWidth,
+			}).
+			Reset(defaultFileSidebarWidth).
+			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+	}, mainPanel)
 }
 
 // SidebarNewChat 画侧栏顶部的「新对话」按钮；路由由模块自己交给 app。
@@ -565,11 +577,10 @@ func fileCard(m *Model, f *GeneratedFile) {
 		m.filePanelOpen.Set(true)
 	}).Children(func() {
 		ui.Icon(stepIcons["check"]).Label("生成物图标").Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(f.Name).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0)).Label("生成物名称")
-			ui.Show(func() bool { return strings.TrimSpace(f.MimeType.Get()) != "" }, func() {
-				ui.Text(f.MimeType).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).Label("生成物类型")
-			})
+		ui.Text(f.Name).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Label("生成物名称")
+		ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
+			ui.Icon(computerIcon).Label("生成物文件路径图标").Tooltip(f.Path).
+				Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }

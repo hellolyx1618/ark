@@ -48,9 +48,10 @@ type Model struct {
 	loaded map[string]bool
 
 	// 生成物侧栏：数据来自 agent_session_files 索引，按文件 ID 选择，无版本。
-	filePanelOpen  *ui.Signal[bool]
-	fileSelectedID *ui.Signal[string]
-	activeFile     *ui.Memo[*GeneratedFile]
+	filePanelOpen    *ui.Signal[bool]
+	fileSelectedID   *ui.Signal[string]
+	fileSidebarWidth *ui.Signal[float32]
+	activeFile       *ui.Memo[*GeneratedFile]
 
 	// fileLoadSeq 保证同一会话较早的异步查询不会覆盖较新的索引结果。
 	fileLoadSeq map[string]int
@@ -74,6 +75,7 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		loaded:               make(map[string]bool),
 		filePanelOpen:        ui.NewSignal(true),
 		fileSelectedID:       ui.NewSignal(""),
+		fileSidebarWidth:     ui.NewSignal(defaultFileSidebarWidth),
 		fileLoadSeq:          make(map[string]int),
 		fileContentAttempted: make(map[string]bool),
 	}

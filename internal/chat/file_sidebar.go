@@ -9,7 +9,12 @@ import (
 	"ark/internal/uikit"
 )
 
-const fileSidebarWidth float32 = 320
+const (
+	defaultFileSidebarWidth float32 = 320
+	minFileSidebarWidth     float32 = 240
+	maxFileSidebarWidth     float32 = 520
+	minChatPaneWidth        float32 = 360
+)
 
 var fileToggleStyle = s.Of(
 	s.Padding(s.Pad(5, 10)), s.Radius(7), s.BorderWidth(0),
@@ -22,8 +27,8 @@ var fileToggleStyle = s.Of(
 // 内容预览直接读取用户文件，不使用 artifact 快照或版本。
 func fileSidebar(m *Model) {
 	ui.Column().Style(
-		s.Width(fileSidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.MinHeight(0),
-		s.Background(s.Palette.Surface), s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+		s.Background(s.Palette.Surface),
 	).Children(func() {
 		fileSidebarTabs(m)
 		fileSidebarPreview(m)
@@ -32,7 +37,7 @@ func fileSidebar(m *Model) {
 
 func fileSidebarTabs(m *Model) {
 	ui.Row().Label("生成物页签栏").Style(
-		s.Width(s.Fill), s.Padding(s.Pad(12, 10)), s.Gap(4), s.Align(s.Center),
+		s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 10)), s.Gap(4), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.ScrollX)).Children(func() {
@@ -86,14 +91,12 @@ func fileSidebarPreview(m *Model) {
 			return
 		}
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 14, 8)), s.Gap(3)).Children(func() {
-				ui.Text(f.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0))
-				ui.Show(func() bool { return strings.TrimSpace(f.MimeType.Get()) != "" }, func() {
-					ui.Text(f.MimeType).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-				})
+			ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 14, 8)), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(f.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).
+					Label("生成物名称")
 				ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
-					ui.Text(f.Path).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0)).
-						Label("生成物路径").TooltipTruncated()
+					ui.Icon(computerIcon).Label("文件路径图标").Tooltip(f.Path).
+						Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 				})
 			})
 			fileSidebarBody(m, f)

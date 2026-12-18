@@ -2,6 +2,7 @@ package chat
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -28,11 +29,28 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
-	if !tt.HasText("a.txt") || !tt.HasText("当前内容") || !tt.HasText("/Users/flyme/MyArk/session/a.txt") {
-		t.Fatal("侧栏应展示当前会话索引中的真实文件、内容和路径")
+	if !tt.HasText("a.txt") || !tt.HasText("当前内容") {
+		t.Fatal("侧栏应展示当前会话索引中的真实文件和内容")
+	}
+	if tt.HasText("text/plain") {
+		t.Fatal("文件名下方不应显示文件类型")
+	}
+	if tt.HasText("/Users/flyme/MyArk/session/a.txt") {
+		t.Fatal("文件路径不应作为独立正文显示，只应放在悬浮提示里")
+	}
+	if _, ok := tt.Find("文件路径图标"); !ok {
+		t.Fatal("文件名右侧应显示文件路径图标")
 	}
 	if tt.HasText("a.txt · v") {
 		t.Fatal("方案 A 的生成物不应显示版本号")
+	}
+	if err := tt.Hover("文件路径图标"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("/Users/flyme/MyArk/session/a.txt") {
+		t.Fatal("悬浮文件路径图标应显示完整路径")
 	}
 	titleBar, ok := tt.Find("对话标题栏")
 	if !ok {
@@ -42,8 +60,8 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到生成物页签栏")
 	}
-	if tabBar.Y != titleBar.Y {
-		t.Fatalf("右侧栏应从页面顶部开始，标题栏 y=%v，页签栏 y=%v", titleBar.Y, tabBar.Y)
+	if tabBar.Y != titleBar.Y || tabBar.H != titleBar.H {
+		t.Fatalf("标题栏与页签栏的分隔线应对齐：标题栏 y=%v h=%v，页签栏 y=%v h=%v", titleBar.Y, titleBar.H, tabBar.Y, tabBar.H)
 	}
 
 	if err := tt.Click("生成物：b.txt"); err != nil {
@@ -104,6 +122,47 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	}
 	if !tt.HasText("b内容") {
 		t.Fatal("点击生成物卡片后侧栏应显示对应文件内容")
+	}
+	if tt.HasText("text/plain") {
+		t.Fatal("生成物卡片不应显示文件类型")
+	}
+	if _, ok := tt.Find("生成物文件路径图标"); !ok {
+		t.Fatal("生成物卡片文件名右侧应显示路径图标")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestFileSidebarDividerDrag(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil)
+	s := NewSession("s1", "测试")
+	f := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "a内容")
+	s.Files.Set([]*GeneratedFile{f})
+	m.sessionsByID[s.ID] = s
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.Sessions.Set([]*Session{s})
+	m.ActiveID.Set(s.ID)
+
+	const windowWidth float32 = 1000
+	tt := ui.NewTesterWith(mountChat(m), windowWidth, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	drag := func(toX float32) {
+		from := ui.Point{X: windowWidth - m.fileSidebarWidth.Peek() - 0.5, Y: 350}
+		tt.Drag(from, ui.Point{X: toX, Y: 350})
+	}
+
+	before := m.fileSidebarWidth.Peek()
+	drag(windowWidth - before - 0.5 - 80)
+	if got := m.fileSidebarWidth.Peek(); got < before+60 || got > before+100 {
+		t.Fatalf("拖拽后生成物侧栏宽度 = %v，期望约 %v", got, before+80)
+	}
+	drag(0)
+	if got := m.fileSidebarWidth.Peek(); got != maxFileSidebarWidth {
+		t.Errorf("向左拖到底侧栏宽度 = %v，期望 %v", got, maxFileSidebarWidth)
+	}
+	drag(windowWidth)
+	if got := m.fileSidebarWidth.Peek(); got != minFileSidebarWidth {
+		t.Errorf("向右拖到底侧栏宽度 = %v，期望 %v", got, minFileSidebarWidth)
 	}
 	uitest.CheckClean(t, tt)
 }
