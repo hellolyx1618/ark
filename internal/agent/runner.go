@@ -127,6 +127,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 			return instruction, nil
 		},
 		Tools: tools,
+		//OutputArtifact: "",
 		GenerateContentConfig: &genai.GenerateContentConfig{
 			ThinkingConfig: thinkingConfig(in.Thinking),
 		},

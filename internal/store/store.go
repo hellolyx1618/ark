@@ -100,7 +100,9 @@ func openStore(path, root string) (*Store, error) {
 		if err != nil {
 			return nil, fmt.Errorf("ark/store: 解析数据库路径：%w", err)
 		}
-		artifactRoot = filepath.Join(filepath.Dir(abs), "artifacts")
+		dataDir := filepath.Dir(abs)
+		// 版本快照统一放在 <dataDir>/sessions/<sessionID>/artifacts/<uuid>。
+		artifactRoot = filepath.Join(dataDir, "sessions")
 	} else if root != "" {
 		artifactRoot = filepath.Join(root, ".artifacts")
 	}
@@ -120,14 +122,9 @@ func openStore(path, root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	schemaSQL := string(schema)
-	if _, err := db.Exec(schemaSQL); err != nil {
+	if _, err := db.Exec(string(schema)); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ark/store: 应用 schema：%w", err)
-	}
-	if err := migrateArtifactTable(db, schemaSQL); err != nil {
-		db.Close()
-		return nil, err
 	}
 	artifacts := &ArtifactStore{db: db, artifactRoot: artifactRoot}
 	st := &Store{
@@ -140,10 +137,6 @@ func openStore(path, root string) (*Store, error) {
 		ImportTasks:   &ImportTaskStore{db: db},
 		Settings:      &SettingsStore{db: db},
 		Workspaces:    &WorkspaceStore{db: db, workspaceRoot: root, artifacts: artifacts},
-	}
-	if err := migrateLegacyArtifactFiles(db, artifactRoot, root); err != nil {
-		db.Close()
-		return nil, err
 	}
 	return st, nil
 }

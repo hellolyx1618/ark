@@ -10,13 +10,13 @@ import (
 	"google.golang.org/genai"
 )
 
-// ArtifactDeltaEntry 是生成物增量事件里的一项：只带确定的 name 与 version。
+// ArtifactDeltaEntry 是生成物增量事件里的一项：只带确定的 artifactName 与 artifactVersion。
 //
 // 生成物的路径、MIME、体积会随文件被删、改名、重新生成而变化，
 // 不能塞进事件参与实时/重放的一致性比较，界面按需另行补全。
 type ArtifactDeltaEntry struct {
-	Name    string `json:"name"`
-	Version int64  `json:"version"`
+	ArtifactName    string `json:"artifactName"`
+	ArtifactVersion int64  `json:"artifactVersion"`
 }
 
 // partialFlags 标记同一事件 ID 的正文/思考是否已经以增量形式推过。
@@ -332,10 +332,6 @@ func (c *Converter) handleFunctionResponse(resp *genai.FunctionResponse) []event
 		return nil
 	}
 	content := string(raw)
-	if content == "" {
-		// 空结果填占位：Validate() 要求 content 非空。
-		content = "(empty)"
-	}
 	return []events.Event{events.NewToolCallResultEvent(toolResultMessageID(resp.ID), resp.ID, content)}
 }
 
@@ -366,7 +362,7 @@ func (c *Converter) handleArtifactDelta(delta map[string]int64) []events.Event {
 	sort.Strings(names)
 	entries := make([]ArtifactDeltaEntry, 0, len(names))
 	for _, name := range names {
-		entries = append(entries, ArtifactDeltaEntry{Name: name, Version: delta[name]})
+		entries = append(entries, ArtifactDeltaEntry{ArtifactName: name, ArtifactVersion: delta[name]})
 	}
 	return []events.Event{events.NewCustomEvent("artifact_delta", events.WithValue(entries))}
 }

@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS agent_artifacts (
   user_id         TEXT NOT NULL,           -- ADK 固定值：local
   file_name       TEXT NOT NULL,
   version         INTEGER NOT NULL,
-  storage_path    TEXT NOT NULL,           -- 相对 ~/.myark/artifacts 的版本快照路径
+  storage_path    TEXT NOT NULL,           -- 版本快照完整路径（~/.myark/sessions/<sessionID>/artifacts/<uuid>）
   kind            TEXT NOT NULL,           -- text | blob
   mime_type       TEXT NOT NULL,
   size            INTEGER NOT NULL,

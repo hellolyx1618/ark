@@ -46,7 +46,7 @@ func (s *ArtifactService) ArtifactMeta(ctx context.Context, sessionID, name stri
 	return s.artifacts.ArtifactMeta(ctx, sessionID, name, version)
 }
 
-// LoadArtifact 读回生成物真实文件；文件丢失时返回包装 fs.ErrNotExist 的错误。
+// LoadArtifact 读回生成物版本快照；快照丢失时返回包装 fs.ErrNotExist 的错误。
 func (s *ArtifactService) LoadArtifact(ctx context.Context, sessionID, name string, version *int64) (ArtifactData, error) {
 	resp, err := s.Load(ctx, &artifact.LoadRequest{
 		AppName:   model.AgentAppName,
@@ -90,7 +90,7 @@ func (s *ArtifactService) Save(ctx context.Context, req *artifact.SaveRequest) (
 	if err != nil {
 		return nil, fmt.Errorf("ark/service: 生成生成物 ID：%w", err)
 	}
-	path, err := s.artifacts.ArtifactSnapshotPath(id, true)
+	path, err := s.artifacts.ArtifactSnapshotPath(req.SessionID, id, true)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (s *ArtifactService) Save(ctx context.Context, req *artifact.SaveRequest) (
 		AppName:        req.AppName,
 		UserID:         req.UserID,
 		FileName:       req.FileName,
-		StoragePath:    store.ArtifactVersionStoragePath(id),
+		StoragePath:    path,
 		Kind:           kind,
 		MimeType:       mimeType,
 		Size:           int64(len(data)),
@@ -130,7 +130,7 @@ func (s *ArtifactService) Save(ctx context.Context, req *artifact.SaveRequest) (
 	return &artifact.SaveResponse{Version: version}, nil
 }
 
-// Load 从真实文件读回生成物；文件被用户改名或删除时返回 fs.ErrNotExist。
+// Load 从版本快照读回生成物；快照丢失时返回 fs.ErrNotExist。
 func (s *ArtifactService) Load(ctx context.Context, req *artifact.LoadRequest) (*artifact.LoadResponse, error) {
 	if req == nil {
 		return nil, errors.New("ark/service: LoadRequest 不能为空")

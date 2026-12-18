@@ -81,7 +81,7 @@ func readUserFile(ctx context.Context, files *service.FileService, sessionID str
 //
 //  2. 普通文件：先经 FileService 写盘——绝对路径或 ~/ 前缀只能写到用户主目录内，
 //     相对路径写入当前会话目录；同样默认不覆盖。写盘成功后再按文件名把内容存为
-//     会话生成物（重名时由 availableArtifactName 换名，如 report-2.md），
+//     会话生成物（同名文件用 artifact 版本号区分，不改 artifact 名），
 //     返回真实路径、生成物名、版本号与字节数，供 UI 展示交付物。
 //
 // 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
@@ -120,10 +120,7 @@ func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, files *servic
 		return WriteFileResult{}, err
 	}
 
-	name, err := availableArtifactName(ctx, arts, filepath.Base(userFile.Path), args.Overwrite)
-	if err != nil {
-		return WriteFileResult{}, err
-	}
+	name := artifactName(filepath.Base(userFile.Path))
 	resp, err := arts.Save(ctx, name, genai.NewPartFromText(args.Content))
 	if err != nil {
 		return WriteFileResult{}, err
@@ -132,10 +129,10 @@ func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, files *servic
 		return WriteFileResult{}, errors.New("ark/agent: 保存生成物未返回版本")
 	}
 	return WriteFileResult{
-		Path:         userFile.Path,
-		ArtifactName: name,
-		Version:      resp.Version,
-		Size:         userFile.Size,
+		Path:            userFile.Path,
+		ArtifactName:    name,
+		ArtifactVersion: resp.Version,
+		Size:            userFile.Size,
 	}, nil
 }
 
@@ -233,10 +230,7 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 	if err != nil {
 		return EditFileResult{}, err
 	}
-	name, err := availableArtifactName(ctx, arts, filepath.Base(userFile.Path), true)
-	if err != nil {
-		return EditFileResult{}, err
-	}
+	name := artifactName(filepath.Base(userFile.Path))
 	resp, err := arts.Save(ctx, name, genai.NewPartFromText(next))
 	if err != nil {
 		return EditFileResult{}, err
@@ -245,21 +239,19 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 		return EditFileResult{}, errors.New("ark/agent: 保存生成物未返回版本")
 	}
 	return EditFileResult{
-		Path:         userFile.Path,
-		Replacements: replacements,
-		Size:         userFile.Size,
-		ArtifactName: name,
-		Version:      resp.Version,
+		Path:            userFile.Path,
+		Replacements:    replacements,
+		Size:            userFile.Size,
+		ArtifactName:    name,
+		ArtifactVersion: resp.Version,
 	}, nil
 }
 
-// availableArtifactName 为交付文件选一个不冲突的生成物名。
+// artifactName 根据真实文件名得到 artifact 名。
 //
-// base 取文件名的基名，非法或为空时回退到 artifact.txt；以 "user:" 开头会加
-// "file-" 前缀，避免与 ADK 内部命名空间冲突。overwrite 为 true 直接返回原名；
-// 否则用 arts.Load 探测是否已存在，重名时按 report.md → report-2.md 递增后缀，
-// 直到找到空位。调用方据此把同一内容存成会话 artifact 快照。
-func availableArtifactName(ctx context.Context, arts agent.Artifacts, base string, overwrite bool) (string, error) {
+// artifact 通过版本号区分同名内容，不再探测冲突改名；这里只负责清理非法名称和
+// 避免 ADK 的 user: 命名空间前缀。
+func artifactName(base string) string {
 	base = strings.TrimSpace(filepath.Base(base))
 	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, "\x00/\\") {
 		base = "artifact.txt"
@@ -267,22 +259,5 @@ func availableArtifactName(ctx context.Context, arts agent.Artifacts, base strin
 	if strings.HasPrefix(base, "user:") {
 		base = "file-" + base
 	}
-	if overwrite {
-		return base, nil
-	}
-	if _, err := arts.Load(ctx, base); errors.Is(err, fs.ErrNotExist) {
-		return base, nil
-	} else if err != nil {
-		return "", err
-	}
-	ext := filepath.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
-	for i := 2; ; i++ {
-		candidate := fmt.Sprintf("%s-%d%s", stem, i, ext)
-		if _, err := arts.Load(ctx, candidate); errors.Is(err, fs.ErrNotExist) {
-			return candidate, nil
-		} else if err != nil {
-			return "", err
-		}
-	}
+	return base
 }

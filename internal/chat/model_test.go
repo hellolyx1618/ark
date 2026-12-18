@@ -218,7 +218,7 @@ func TestTurnFoldArtifactsAndErrors(t *testing.T) {
 	rt := newTurnRuntime(turn)
 
 	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"name": "report.md", "version": 2},
+		{"artifactName": "report.md", "artifactVersion": 2},
 	})))
 	if len(s.Artifacts.Peek()) != 1 || len(turn.ArtifactIDs) != 1 {
 		t.Fatalf("生成物应登记到会话与该轮：session=%d turn=%v", len(s.Artifacts.Peek()), turn.ArtifactIDs)
@@ -284,14 +284,38 @@ func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
 	}
 }
 
+func TestToolResultLinksActivityArtifact(t *testing.T) {
+	s := NewSession("s1", "测试")
+	turn := NewTurn("t1", "写文件")
+	rt := newTurnRuntime(turn)
+
+	applyTurnEvent(s, turn, rt, events.NewToolCallStartEvent("call-1", "write_file"))
+	applyTurnEvent(s, turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1",
+		`{"path":"/tmp/a.md","artifactName":"a.md","artifactVersion":1,"size":5}`))
+	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
+		{"artifactName": "a.md", "artifactVersion": 1},
+	})))
+
+	act := rt.actByID[toolKey("call-1")]
+	if act == nil || len(act.ArtifactIDs) != 1 || act.ArtifactIDs[0] != "a.md@1" {
+		t.Fatalf("工具活动应关联其生成的 artifact：%+v", act)
+	}
+	snap := turn.ToSnapshot()
+	if len(snap.Steps) != 1 || len(snap.Steps[0].Activities) != 1 ||
+		len(snap.Steps[0].Activities[0].ArtifactIDs) != 1 ||
+		snap.Steps[0].Activities[0].ArtifactIDs[0] != "a.md@1" {
+		t.Fatalf("活动快照应带 artifact 引用：%+v", snap.Steps)
+	}
+}
+
 func TestTurnArtifactsKeepLatestVersionPerName(t *testing.T) {
 	s := NewSession("s1", "测试")
 	turn := NewTurn("t1", "写笔记")
 	rt := newTurnRuntime(turn)
 
 	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"name": "今日笔记.md", "version": 0},
-		{"name": "今日笔记.md", "version": 1},
+		{"artifactName": "今日笔记.md", "artifactVersion": 0},
+		{"artifactName": "今日笔记.md", "artifactVersion": 1},
 	})))
 	if len(turn.ArtifactIDs) != 1 || turn.ArtifactIDs[0] != "今日笔记.md@1" {
 		t.Fatalf("同一轮同名生成物应只引用最新版本：%v", turn.ArtifactIDs)
@@ -302,7 +326,7 @@ func TestTurnArtifactsKeepLatestVersionPerName(t *testing.T) {
 
 	// 迟到的旧版本不能覆盖已经引用的新版本。
 	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"name": "今日笔记.md", "version": 0},
+		{"artifactName": "今日笔记.md", "artifactVersion": 0},
 	})))
 	if len(turn.ArtifactIDs) != 1 || turn.ArtifactIDs[0] != "今日笔记.md@1" {
 		t.Fatalf("迟到的旧版本不应覆盖最新版本：%v", turn.ArtifactIDs)

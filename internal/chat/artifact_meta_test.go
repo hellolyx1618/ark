@@ -39,7 +39,7 @@ func TestArtifactMetadataLoadsAsynchronously(t *testing.T) {
 	turn := NewTurn("t1", "写文件")
 	rt := newTurnRuntime(turn)
 	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"name": "a.txt", "version": resp.Version},
+		{"artifactName": "a.txt", "artifactVersion": resp.Version},
 	})))
 	arts := s.Artifacts.Peek()
 	if len(arts) != 1 || arts[0].Kind.Peek() != ArtifactUnknown || arts[0].MimeType.Peek() != "" {

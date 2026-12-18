@@ -112,19 +112,19 @@ type ReadFileResult struct {
 
 // WriteFileResult 是 write_file 的返回结构。
 type WriteFileResult struct {
-	Path         string `json:"path"`
-	ArtifactName string `json:"artifactName,omitempty"`
-	Version      int64  `json:"version"`
-	Size         int64  `json:"size"`
+	Path            string `json:"path"`
+	ArtifactName    string `json:"artifactName,omitempty"`
+	ArtifactVersion int64  `json:"artifactVersion"`
+	Size            int64  `json:"size"`
 }
 
 // EditFileResult 是 edit_file 的返回结构。
 type EditFileResult struct {
-	Path         string `json:"path"`
-	Replacements int    `json:"replacements"`
-	Size         int64  `json:"size"`
-	ArtifactName string `json:"artifactName,omitempty"`
-	Version      int64  `json:"version,omitempty"`
+	Path            string `json:"path"`
+	Replacements    int    `json:"replacements"`
+	Size            int64  `json:"size"`
+	ArtifactName    string `json:"artifactName,omitempty"`
+	ArtifactVersion int64  `json:"artifactVersion,omitempty"`
 }
 
 // ImportItemSummary 是导入任务里单个文件的状态。

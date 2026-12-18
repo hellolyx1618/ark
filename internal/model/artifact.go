@@ -9,7 +9,7 @@ const MaxArtifactSize = 200 << 20
 type ArtifactMeta struct {
 	FileName    string
 	Version     int64
-	StoragePath string
+	StoragePath string // 该版本快照的完整路径
 	Path        string // 该版本快照在磁盘上的绝对路径
 	MimeType    string
 	Size        int64
@@ -25,7 +25,7 @@ type ArtifactRecord struct {
 	UserID         string
 	FileName       string
 	Version        int64
-	StoragePath    string
+	StoragePath    string // 该版本快照的完整路径
 	Kind           string
 	MimeType       string
 	Size           int64

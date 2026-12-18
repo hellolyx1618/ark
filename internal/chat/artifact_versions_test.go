@@ -12,13 +12,13 @@ func TestSessionKeepsAllVersionsTurnKeepsItsOwnVersion(t *testing.T) {
 	turn1 := NewTurn("turn-1", "写笔记")
 	rt1 := newTurnRuntime(turn1)
 	applyTurnEvent(s, turn1, rt1, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"name": "笔记.md", "version": 1},
+		{"artifactName": "笔记.md", "artifactVersion": 1},
 	})))
 
 	turn2 := NewTurn("turn-2", "修改笔记")
 	rt2 := newTurnRuntime(turn2)
 	applyTurnEvent(s, turn2, rt2, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"name": "笔记.md", "version": 2},
+		{"artifactName": "笔记.md", "artifactVersion": 2},
 	})))
 
 	if got := turn1.ArtifactIDs; len(got) != 1 || got[0] != "笔记.md@1" {

@@ -40,6 +40,19 @@ func toolDisplayName(name string) string {
 	return name
 }
 
+// toolResultArtifactID 从工具结果里取出生成的 artifact 引用。
+// write_file / edit_file 会返回 artifactName 与 version；没有生成物的工具返回 false。
+func toolResultArtifactID(raw string) (string, bool) {
+	var ref struct {
+		ArtifactName    string `json:"artifactName"`
+		ArtifactVersion int64  `json:"artifactVersion"`
+	}
+	if !decodePayload([]byte(raw), &ref) || ref.ArtifactName == "" {
+		return "", false
+	}
+	return artifactID(ref.ArtifactName, ref.ArtifactVersion), true
+}
+
 // summarizeToolResult 把工具结果 JSON 摘要成一行可读文本。
 func summarizeToolResult(name, raw string) string {
 	b := []byte(raw)
@@ -93,8 +106,8 @@ func summarizeEditFileResult(raw []byte) string {
 	detail := "已编辑 " + briefText(result.Path, 32)
 	if result.Replacements > 0 {
 		detail += "（" + strconv.Itoa(result.Replacements) + " 处"
-		if result.Version > 0 {
-			detail += "，v" + strconv.FormatInt(result.Version, 10)
+		if result.ArtifactVersion > 0 {
+			detail += "，v" + strconv.FormatInt(result.ArtifactVersion, 10)
 		}
 		return detail + "）"
 	}
@@ -109,8 +122,8 @@ func summarizeArtifactResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	if result.Version > 0 {
-		return "已保存 " + briefText(result.Path, 24) + "（v" + strconv.FormatInt(result.Version, 10) + "）"
+	if result.ArtifactVersion > 0 {
+		return "已保存 " + briefText(result.Path, 24) + "（v" + strconv.FormatInt(result.ArtifactVersion, 10) + "）"
 	}
 	return "已保存 " + briefText(result.Path, 24)
 }

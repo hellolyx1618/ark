@@ -2,14 +2,12 @@ package service_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/artifact"
@@ -52,6 +50,20 @@ func TestAgentArtifactsSchema(t *testing.T) {
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.Version() != 7 {
 		t.Fatalf("生成物主键应为 UUIDv7：%q / %v", id, err)
+	}
+	var storagePath string
+	if err := st.DB().QueryRow(`SELECT storage_path FROM agent_artifacts WHERE session_id='s1' AND file_name='a.md'`).Scan(&storagePath); err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(storagePath) || !strings.HasSuffix(storagePath, filepath.Join("sessions", "s1", "artifacts", id)) {
+		t.Fatalf("生成物应保存完整路径：%q", storagePath)
+	}
+	var storedVersion int64
+	if err := st.DB().QueryRow(`SELECT version FROM agent_artifacts WHERE id=?`, id).Scan(&storedVersion); err != nil {
+		t.Fatal(err)
+	}
+	if storedVersion != 0 {
+		t.Fatalf("首版 version 应存入 agent_artifacts：%d", storedVersion)
 	}
 
 	rows, err := st.DB().Query(`PRAGMA table_info(agent_artifacts)`)
@@ -368,86 +380,10 @@ func TestDeleteSessionWorkspaceRemovesDirectoryAndIndex(t *testing.T) {
 			t.Fatalf("生成物快照应删除：%s / %v", path, err)
 		}
 	}
+	if _, err := os.Stat(filepath.Dir(metaA.Path)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("会话生成物目录应删除：%v", err)
+	}
 	if _, err := os.Stat(shared); err != nil {
 		t.Fatalf("user 共享目录不应随会话删除：%v", err)
-	}
-}
-
-func TestArtifactSchemaMigrationKeepsLatestFile(t *testing.T) {
-	root := t.TempDir()
-	dbPath := filepath.Join(t.TempDir(), "ark.db")
-	legacy, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := legacy.Exec(`CREATE TABLE agent_artifacts (
-		id TEXT PRIMARY KEY,
-		session_id TEXT NOT NULL,
-		app_name TEXT NOT NULL,
-		user_id TEXT NOT NULL,
-		file_name TEXT NOT NULL,
-		version INTEGER NOT NULL,
-		storage_path TEXT NOT NULL,
-		kind TEXT NOT NULL,
-		mime_type TEXT NOT NULL,
-		size INTEGER NOT NULL,
-		sha256 TEXT NOT NULL DEFAULT '',
-		custom_metadata TEXT NOT NULL DEFAULT '{}',
-		create_time TIMESTAMP NOT NULL,
-		UNIQUE (session_id, file_name)
-	)`); err != nil {
-		t.Fatal(err)
-	}
-	dirName := "2026-01-01-00-00-00"
-	dir := filepath.Join(root, dirName)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "note.md"), []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	storagePath := filepath.Join(dirName, "note.md")
-	if _, err := legacy.Exec(`INSERT INTO agent_artifacts
-		(id, session_id, app_name, user_id, file_name, version, storage_path, kind, mime_type, size, sha256, custom_metadata, create_time)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		"old-id", "s1", model.AgentAppName, model.AgentUserID, "note.md", 0, storagePath,
-		"text", "text/plain", 3, "", "{}", time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	if err := legacy.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := store.InitWithWorkspaceRoot(dbPath, root)
-	if err != nil {
-		t.Fatalf("打开并迁移旧库：%v", err)
-	}
-	defer st.Close()
-
-	artifactRoot := filepath.Join(filepath.Dir(dbPath), "artifacts")
-	snapshot := filepath.Join(artifactRoot, "versions", "old-id")
-	if got, err := os.ReadFile(snapshot); err != nil || string(got) != "old" {
-		t.Fatalf("旧真实文件应复制成版本快照：%q / %v", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "note.md")); err != nil {
-		t.Fatalf("旧真实文件应保持不变：%v", err)
-	}
-	loaded, err := service.NewArtifactService(st).Load(context.Background(), &artifact.LoadRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: "s1", FileName: "note.md",
-	})
-	if err != nil || loaded.Part == nil || loaded.Part.Text != "old" {
-		t.Fatalf("迁移后应能读回旧版本：%+v / %v", loaded, err)
-	}
-	if _, err := service.NewArtifactService(st).Save(context.Background(), &artifact.SaveRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: "s1",
-		FileName: "note.md", Part: textPart("new"),
-	}); err != nil {
-		t.Fatalf("迁移后继续保存新版本：%v", err)
-	}
-	versions, err := service.NewArtifactService(st).Versions(context.Background(), &artifact.VersionsRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: "s1", FileName: "note.md",
-	})
-	if err != nil || len(versions.Versions) != 2 || versions.Versions[0] != 0 || versions.Versions[1] != 1 {
-		t.Fatalf("迁移后应形成版本历史：%+v / %v", versions, err)
 	}
 }

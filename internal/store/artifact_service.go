@@ -318,6 +318,11 @@ func (s *WorkspaceStore) deleteSessionWorkspace(ctx context.Context, sessionID s
 			return fmt.Errorf("ark/store: 删除生成物快照：%w", err)
 		}
 	}
+	if dir, err := s.artifacts.ArtifactSessionDir(sessionID); err == nil {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("ark/store: 删除会话生成物目录：%w", err)
+		}
+	}
 	return nil
 }
 
@@ -341,12 +346,19 @@ func (s *ArtifactStore) artifactStoragePaths(ctx context.Context, sessionID stri
 	return paths, nil
 }
 
-// ArtifactSnapshotPath 返回某个生成物版本的内部快照路径。
-func (s *ArtifactStore) ArtifactSnapshotPath(id string, create bool) (string, error) {
+// ArtifactSnapshotPath 返回某个会话中某个生成物版本的内部快照路径。
+// 布局为 <artifactRoot>/<sessionID>/artifacts/<uuid>。
+func (s *ArtifactStore) ArtifactSnapshotPath(sessionID, id string, create bool) (string, error) {
 	if s == nil || s.artifactRoot == "" {
 		return "", errNoArtifactRoot
 	}
-	dir := filepath.Join(s.artifactRoot, "versions")
+	if err := validateSessionDirName(sessionID); err != nil {
+		return "", err
+	}
+	if err := validateArtifactID(id); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(s.artifactRoot, sessionID, "artifacts")
 	if create {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return "", fmt.Errorf("ark/store: 创建生成物版本目录：%w", err)
@@ -355,10 +367,19 @@ func (s *ArtifactStore) ArtifactSnapshotPath(id string, create bool) (string, er
 	return filepath.Join(dir, id), nil
 }
 
-// ArtifactVersionStoragePath 是生成物版本记录里保存的相对快照路径。
-func ArtifactVersionStoragePath(id string) string { return filepath.Join("versions", id) }
+// ArtifactSessionDir 返回某个会话存放生成物版本的目录。
+func (s *ArtifactStore) ArtifactSessionDir(sessionID string) (string, error) {
+	if s == nil || s.artifactRoot == "" {
+		return "", errNoArtifactRoot
+	}
+	if err := validateSessionDirName(sessionID); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.artifactRoot, sessionID, "artifacts"), nil
+}
 
-// ArtifactFilePath 把索引里的相对路径解析成 artifactRoot 下的绝对路径，并校验不越界。
+// ArtifactFilePath 校验索引里的路径位于 artifactRoot 内并返回绝对路径。
+// 索引通常保存完整路径；相对路径仍按 artifactRoot 解析。
 func (s *ArtifactStore) ArtifactFilePath(storagePath string) (string, error) {
 	if s == nil || s.artifactRoot == "" {
 		return "", errNoArtifactRoot
@@ -394,6 +415,20 @@ func withinBase(base, target string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func validateArtifactID(id string) error {
+	if id == "" || id == "." || id == ".." || len(id) > 255 || strings.ContainsAny(id, "\x00/\\") {
+		return fmt.Errorf("ark/store: 非法生成物 ID：%q", id)
+	}
+	return nil
+}
+
+func validateSessionDirName(name string) error {
+	if strings.TrimSpace(name) == "" || len(name) > 255 || name == "." || name == ".." || strings.ContainsAny(name, "\x00/\\") {
+		return fmt.Errorf("ark/store: 非法会话 ID：%q", name)
+	}
+	return nil
 }
 
 func validateDirName(name string) error {

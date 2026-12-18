@@ -111,6 +111,18 @@ func toolActivity(t *Turn, rt *turnRuntime, callID, name string) *ActivityState 
 }
 
 // toolResultFailed 从工具结果 JSON 里判断是否失败（顶层 error 非空）。
+func addActivityArtifact(act *ActivityState, id string) {
+	if act == nil || id == "" {
+		return
+	}
+	for _, existing := range act.ArtifactIDs {
+		if existing == id {
+			return
+		}
+	}
+	act.ArtifactIDs = append(act.ArtifactIDs, id)
+}
+
 func toolResultFailed(raw string) bool {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
@@ -127,11 +139,15 @@ func terminalStatus(s TurnStatus) bool {
 	return s == TurnCompleted || s == TurnFailed || s == TurnCancelled
 }
 
+func artifactID(name string, version int64) string {
+	return fmt.Sprintf("%s@%d", name, version)
+}
+
 func addArtifact(s *Session, t *Turn, name string, version int64) {
 	if name == "" {
 		return
 	}
-	id := fmt.Sprintf("%s@%d", name, version)
+	id := artifactID(name, version)
 
 	// 本轮已经出现更高版本的同一生成物时，忽略迟到的旧版本。
 	for _, existingID := range t.ArtifactIDs {
@@ -199,17 +215,17 @@ func applyArtifactCustom(s *Session, t *Turn, e *events.CustomEvent) {
 		return
 	}
 	var entries []struct {
-		Name    string `json:"name"`
-		Version int64  `json:"version"`
+		ArtifactName    string `json:"artifactName"`
+		ArtifactVersion int64  `json:"artifactVersion"`
 	}
 	if err := json.Unmarshal(raw, &entries); err != nil {
 		return
 	}
 	for _, entry := range entries {
-		if entry.Name == "" {
+		if entry.ArtifactName == "" {
 			continue
 		}
-		addArtifact(s, t, entry.Name, entry.Version)
+		addArtifact(s, t, entry.ArtifactName, entry.ArtifactVersion)
 	}
 }
 
@@ -306,6 +322,9 @@ func applyTurnEvent(s *Session, t *Turn, rt *turnRuntime, ev events.Event) {
 			name = key
 		}
 		act.Detail.Set(summarizeToolResult(name, e.Content))
+		if id, ok := toolResultArtifactID(e.Content); ok {
+			addActivityArtifact(act, id)
+		}
 		if toolResultFailed(e.Content) {
 			act.Status.Set(ActivityFailed)
 		} else {

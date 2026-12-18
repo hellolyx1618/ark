@@ -596,7 +596,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Path != target || res.ArtifactName != "report.md" || res.Version != 1 || res.Size != 5 {
+	if res.Path != target || res.ArtifactName != "report.md" || res.ArtifactVersion != 1 || res.Size != 5 {
 		t.Fatalf("写入结果不正确：%+v", res)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "hello" {
@@ -614,8 +614,11 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res2.ArtifactName != "report-2.md" {
-		t.Fatalf("同名生成物应换名，实际 %q", res2.ArtifactName)
+	if res2.ArtifactName != "report.md" {
+		t.Fatalf("同名生成物应沿用原 artifact 名，实际 %q", res2.ArtifactName)
+	}
+	if res2.ArtifactVersion != 2 {
+		t.Fatalf("同名生成物应递增版本，实际 v%d", res2.ArtifactVersion)
 	}
 
 	outside := t.TempDir()
@@ -729,7 +732,7 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Path != path || res.ArtifactName != "" || res.Version != 0 {
+	if res.Path != path || res.ArtifactName != "" || res.ArtifactVersion != 0 {
 		t.Fatalf("个人状态更新不应产生生成物：%+v", res)
 	}
 	if len(arts.files) != 0 {
@@ -746,7 +749,7 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if edited.Replacements != 1 || edited.ArtifactName != "" || edited.Version != 0 {
+	if edited.Replacements != 1 || edited.ArtifactName != "" || edited.ArtifactVersion != 0 {
 		t.Fatalf("个人文件局部编辑结果不正确：%+v", edited)
 	}
 	read, err = readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: path})
@@ -825,7 +828,7 @@ func TestEditGeneratedFileCreatesArtifactVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if edited.Replacements != 1 || edited.ArtifactName != "a.md" || edited.Version != 2 {
+	if edited.Replacements != 1 || edited.ArtifactName != "a.md" || edited.ArtifactVersion != 2 {
 		t.Fatalf("交付文件局部编辑结果不正确：%+v", edited)
 	}
 	dir, err := st.Workspaces.WorkspaceDir("s1")

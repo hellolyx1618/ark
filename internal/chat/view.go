@@ -59,7 +59,7 @@ func View(m *Model) {
 			})
 		})
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 				ui.Show(func() bool {
 					c := m.Current()
 					return c != nil && len(c.Turns.Get()) > 0
@@ -96,95 +96,103 @@ func SidebarNewChat(m *Model) {
 
 // SidebarThreads 画侧栏里的会话列表与折叠开关。
 func SidebarThreads(m *Model) {
-	ui.Text("最近").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
-	ui.For(m.visible, func(sess *Session) string { return sess.ID }, func(sess *Session) {
-		ui.Row().Key("session-row-"+sess.ID).Label(func() string { return "会话行：" + sess.Title.Get() }).
-			Style(sessionItem, s.Background(func() s.Color {
-				if m.onChatPage() && m.ActiveID.Get() == sess.ID {
-					return uikit.NavOn
-				}
-				return s.Transparent
-			}), s.BorderColor(func() s.Color {
-				if m.onChatPage() && m.ActiveID.Get() == sess.ID {
-					return s.Palette.Accent
-				}
-				return s.Transparent
-			})).OnClick(func() {
-			m.OpenThread(sess.ID)
-			m.navigate()
-		}).Children(func() {
-			ui.Show(func() bool { return sess.ID == draftSessionID || m.renamingID.Get() != sess.ID }, func() {
-				ui.ButtonBase().Label(func() string { return sess.Title.Get() }).Key("session-"+sess.ID).
-					Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Background(s.Transparent), s.BorderWidth(0)).OnClick(func() {
-					m.OpenThread(sess.ID)
-					m.navigate()
-				}).Children(func() {
-					ui.Text(sess.Title).Style(s.SingleLine(true), s.MinWidth(0), s.TextAlign(s.Start))
+	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+		ui.Text("最近").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
+		list := ui.List(m.visible, func(sess *Session) string { return sess.ID }, func(sess *Session, _ ui.ListRow) {
+			ui.Row().Key("session-row-"+sess.ID).Label(func() string { return "会话行：" + sess.Title.Get() }).
+				Style(sessionItem, s.Background(func() s.Color {
+					if m.onChatPage() && m.ActiveID.Get() == sess.ID {
+						return uikit.NavOn
+					}
+					return s.Transparent
+				}), s.BorderColor(func() s.Color {
+					if m.onChatPage() && m.ActiveID.Get() == sess.ID {
+						return s.Palette.Accent
+					}
+					return s.Transparent
+				})).OnClick(func() {
+				m.OpenThread(sess.ID)
+				m.navigate()
+			}).Children(func() {
+				ui.Show(func() bool { return sess.ID == draftSessionID || m.renamingID.Get() != sess.ID }, func() {
+					ui.ButtonBase().Label(func() string { return sess.Title.Get() }).Key("session-"+sess.ID).
+						Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Background(s.Transparent), s.BorderWidth(0)).OnClick(func() {
+						m.OpenThread(sess.ID)
+						m.navigate()
+					}).Children(func() {
+						ui.Text(sess.Title).Style(s.SingleLine(true), s.MinWidth(0), s.TextAlign(s.Start))
+					})
+				})
+				ui.Show(func() bool { return sess.ID != draftSessionID && m.renamingID.Get() == sess.ID }, func() {
+					input := ui.TextInput(m.renameDraft)
+					input.Label("重命名会话").Key("rename-" + sess.ID)
+					input.OnSubmit(func() { m.commitSessionRename(sess.ID) }).
+						OnTextKey(func(k ui.TextKey) bool {
+							if k.Key == ui.KeyEscape {
+								m.cancelSessionRename()
+								return true
+							}
+							return false
+						}).
+						Style(s.Grow(1), s.MinWidth(0), s.Padding(s.Pad(4, 6)), s.Radius(6), s.Background(s.Palette.Surface), s.FontSize(14)).
+						AutoFocus()
+					ui.Button("✓").Key("rename-save-"+sess.ID).Label("保存重命名").
+						Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.Success)).
+						OnClick(func() { m.commitSessionRename(sess.ID) })
+					ui.Button("×").Key("rename-cancel-"+sess.ID).Label("取消重命名").
+						Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted)).
+						OnClick(func() { m.cancelSessionRename() })
+				})
+				menuOpen := ui.NewSignal(false)
+				menu := ui.MenuBase(menuOpen)
+				menu.Trigger.Label(func() string { return "会话操作：" + sess.Title.Get() }).Key("session-menu-"+sess.ID).
+					Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Padding(0), s.FontSize(14),
+						s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted),
+						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
+					Children(func() { ui.Text("⋯") })
+				menu.Popup(func(panel ui.Element) {
+					panel.Style(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+						s.Radius(10), s.Padding(s.Pad(4)), s.Width(160), s.Gap(2))
+					if sess.ID != draftSessionID {
+						menu.Item().Label("重命名").OnClick(func() {
+							m.beginSessionRename(sess.ID, sess.Title.Peek())
+						}).Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
+							Children(func() { ui.Text("重命名") })
+						menu.Separator().Style(s.Height(1), s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0)))
+					}
+					menu.Item().Label("删除").OnClick(func() { m.deleteSession(sess.ID) }).
+						Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
+						Children(func() { ui.Text("删除").Style(s.TextColor(s.Palette.Danger)) })
 				})
 			})
-			ui.Show(func() bool { return sess.ID != draftSessionID && m.renamingID.Get() == sess.ID }, func() {
-				input := ui.TextInput(m.renameDraft)
-				input.Label("重命名会话").Key("rename-" + sess.ID)
-				input.OnSubmit(func() { m.commitSessionRename(sess.ID) }).
-					OnTextKey(func(k ui.TextKey) bool {
-						if k.Key == ui.KeyEscape {
-							m.cancelSessionRename()
-							return true
-						}
-						return false
-					}).
-					Style(s.Grow(1), s.MinWidth(0), s.Padding(s.Pad(4, 6)), s.Radius(6), s.Background(s.Palette.Surface), s.FontSize(14)).
-					AutoFocus()
-				ui.Button("✓").Key("rename-save-"+sess.ID).Label("保存重命名").
-					Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.Success)).
-					OnClick(func() { m.commitSessionRename(sess.ID) })
-				ui.Button("×").Key("rename-cancel-"+sess.ID).Label("取消重命名").
-					Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted)).
-					OnClick(func() { m.cancelSessionRename() })
-			})
-			menuOpen := ui.NewSignal(false)
-			menu := ui.MenuBase(menuOpen)
-			menu.Trigger.Label(func() string { return "会话操作：" + sess.Title.Get() }).Key("session-menu-"+sess.ID).
-				Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Padding(0), s.FontSize(14),
-					s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted),
-					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
-				Children(func() { ui.Text("⋯") })
-			menu.Popup(func(panel ui.Element) {
-				panel.Style(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-					s.Radius(10), s.Padding(s.Pad(4)), s.Width(160), s.Gap(2))
-				if sess.ID != draftSessionID {
-					menu.Item().Label("重命名").OnClick(func() {
-						m.beginSessionRename(sess.ID, sess.Title.Peek())
-					}).Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
-						Children(func() { ui.Text("重命名") })
-					menu.Separator().Style(s.Height(1), s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0)))
-				}
-				menu.Item().Label("删除").OnClick(func() { m.deleteSession(sess.ID) }).
-					Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
-					Children(func() { ui.Text("删除").Style(s.TextColor(s.Palette.Danger)) })
-			})
 		})
-	})
-	ui.Show(func() bool { return len(m.Sessions.Get()) > collapsedSessionLimit }, func() {
-		ui.ButtonBase().Label("切换会话列表").Key("toggle-session-list").
-			Style(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Gap(6),
-				s.Padding(s.Pad(7, 10)), s.Margin(s.Pad(4, 0, 2)), s.Radius(6),
-				s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
-			OnClick(func() { m.showAll.Set(!m.showAll.Peek()) }).Children(func() {
-			ui.Text(func() string {
-				if m.showAll.Get() {
-					return "收起"
-				}
-				return "查看更多 (" + strconv.Itoa(len(m.Sessions.Get())-collapsedSessionLimit) + ")"
-			}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-			ui.Text(func() string {
-				if m.showAll.Get() {
-					return "⌃"
-				}
-				return "⌄"
-			}).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+		list.Style(s.Width(s.Fill), s.MinHeight(0), s.Grow(func() float32 {
+			if m.showAll.Get() {
+				return 1
+			}
+			return 0
+		}))
+		ui.Show(func() bool { return len(m.Sessions.Get()) > collapsedSessionLimit }, func() {
+			ui.ButtonBase().Label("切换会话列表").Key("toggle-session-list").
+				Style(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Gap(6),
+					s.Padding(s.Pad(7, 10)), s.Margin(s.Pad(4, 0, 2)), s.Radius(6),
+					s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
+				OnClick(func() { m.showAll.Set(!m.showAll.Peek()) }).Children(func() {
+				ui.Text(func() string {
+					if m.showAll.Get() {
+						return "收起"
+					}
+					return "查看更多 (" + strconv.Itoa(len(m.Sessions.Get())-collapsedSessionLimit) + ")"
+				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string {
+					if m.showAll.Get() {
+						return "⌃"
+					}
+					return "⌄"
+				}).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+			})
 		})
 	})
 }

@@ -112,7 +112,6 @@ func sidebar(a *App) {
 		}
 		ui.Spacer().Style(s.Height(12))
 		chat.SidebarThreads(a.Chat)
-		ui.Spacer().Style(s.Grow(1))
 		// 状态点与文字从运行中的导入任务派生；没有任务时才显示本地服务状态。
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10, 2)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Gap(7)).Children(func() {
 			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(func() s.Color {
