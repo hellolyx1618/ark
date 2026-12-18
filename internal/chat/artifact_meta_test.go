@@ -10,6 +10,7 @@ import (
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/genai"
 
+	"ark/internal/model"
 	"ark/internal/service"
 	"ark/internal/store"
 	"ark/internal/uitest"
@@ -17,15 +18,15 @@ import (
 
 func TestArtifactMetadataLoadsAsynchronously(t *testing.T) {
 	root := t.TempDir()
-	st, err := store.OpenWithWorkspaceRoot(filepath.Join(t.TempDir(), "ark.db"), root)
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(t.TempDir(), "ark.db"), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := service.NewService(st, nil)
-	resp, err := st.ArtifactService().Save(context.Background(), &artifact.SaveRequest{
-		AppName:   store.AgentAppName,
-		UserID:    store.AgentUserID,
+	artifacts := service.NewArtifactService(st)
+	resp, err := artifacts.Save(context.Background(), &artifact.SaveRequest{
+		AppName:   model.AgentAppName,
+		UserID:    model.AgentUserID,
 		SessionID: "s1",
 		FileName:  "a.txt",
 		Part:      genai.NewPartFromText("hello"),
@@ -45,7 +46,7 @@ func TestArtifactMetadataLoadsAsynchronously(t *testing.T) {
 		t.Fatalf("artifact 应先以未知类型占位：%+v", arts)
 	}
 
-	m := NewModel(svc, nil, nil)
+	m := NewModel(nil, artifacts, nil, nil, nil)
 	tt := ui.NewTesterWith(func() {
 		ui.Button("加载").Label("加载元信息").OnClick(func() {
 			m.loadPendingArtifactMeta(s)

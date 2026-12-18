@@ -34,9 +34,9 @@ import (
 // 模块各自持有自己的 Model，共享信号与缩略图缓存也由组装方创建后注入，
 // 这样各模块之间的接线只留在 app 包，main 只负责选择依赖。
 type Deps struct {
-	Service *service.Service
-	Sidecar *ui.Signal[bool]
-	Thumbs  *thumbs.Cache
+	LocalModels *service.LocalModelService
+	Sidecar     *ui.Signal[bool]
+	Thumbs      *thumbs.Cache
 
 	Chat     *chat.Model
 	Media    *media.Model
@@ -59,7 +59,7 @@ type App struct {
 	Importer *importer.Model
 	Settings *settings.Model
 
-	svc    *service.Service
+	local  *service.LocalModelService
 	thumbs *thumbs.Cache
 
 	ProcessUsage *ui.Signal[processUsage]
@@ -84,7 +84,7 @@ func New(deps Deps) *App {
 		People:       deps.People,
 		Importer:     deps.Importer,
 		Settings:     deps.Settings,
-		svc:          deps.Service,
+		local:        deps.LocalModels,
 		thumbs:       deps.Thumbs,
 		ProcessUsage: ui.NewSignalFunc(processUsage{}, sameProcessUsage),
 	}
@@ -234,10 +234,10 @@ func startProcessRefresh(a *App) {
 	stop := make(chan struct{})
 	ui.OnCleanup(func() { close(stop) })
 	refresh := func() {
-		if a.svc == nil {
+		if a.local == nil {
 			return
 		}
-		stats, err := a.svc.SidecarMemory(context.Background())
+		stats, err := a.local.SidecarMemory(context.Background())
 		if err != nil {
 			stats = sidecar.MemoryStats{}
 		}

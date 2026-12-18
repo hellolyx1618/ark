@@ -2,7 +2,6 @@ package pipeline_test
 
 import (
 	"context"
-	"encoding/json"
 	"image"
 	"image/color"
 	"image/draw"
@@ -13,7 +12,9 @@ import (
 	"testing"
 
 	"ark/internal/agent"
+	"ark/internal/model"
 	"ark/internal/pipeline"
+	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
@@ -55,7 +56,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 		t.Fatal("本地服务已启动，但嵌入模型没有加载（是否已下载？）")
 	}
 
-	st, err := store.Open(testutil.DBPath(t))
+	st, err := store.InitAt(testutil.DBPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,23 +74,19 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 		t.Fatalf("记忆描述向量化失败：%v", err)
 	}
 	for i, caption := range distractors {
-		if _, err := st.AddPhoto(ctx, store.Photo{Caption: caption}, vectors[i]); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: caption}, vectors[i]); err != nil {
 			t.Fatalf("写入第 %d 条照片：%v", i, err)
 		}
 	}
 
-	photo, err := pipeline.ProcessPhoto(ctx, st, client, pipeline.Photo{Path: photoPath})
+	photo, err := pipeline.ProcessPhoto(ctx, st.Photos, client, pipeline.Photo{Path: photoPath})
 	if err != nil {
 		t.Fatalf("导入照片 %s：%v", photoPath, err)
 	}
 	t.Logf("生成的记忆：%+v", mustFind(t, st, photo.ID))
 
-	raw, err := json.Marshal(agent.SearchPhotosArgs{Query: query})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tools := agent.NewTools(st, agent.QueryEmbedder{Client: client}, nil, nil)
-	got, err := tools.SearchPhotos(ctx, raw)
+	tools := agent.NewTools(service.NewPhotoService(st.Photos, client, nil), nil, nil, nil)
+	got, err := tools.SearchPhotos(ctx, agent.SearchPhotosArgs{Query: query})
 	if err != nil {
 		t.Fatalf("检索 %q：%v", query, err)
 	}
@@ -103,9 +100,9 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 }
 
 // mustFind 按 ID 取回条目，取不到时让测试失败。
-func mustFind(t *testing.T, st *store.Store, id int64) store.Photo {
+func mustFind(t *testing.T, st *store.Store, id int64) model.Photo {
 	t.Helper()
-	rows, err := st.SearchPhotos(context.Background(), sidecartest.Vector(0), 100)
+	rows, err := st.Photos.SearchPhotos(context.Background(), sidecartest.Vector(0), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +112,7 @@ func mustFind(t *testing.T, st *store.Store, id int64) store.Photo {
 		}
 	}
 	t.Fatalf("没有取回条目 %d", id)
-	return store.Photo{}
+	return model.Photo{}
 }
 
 // writeDrawing 生成一张简单的画：浅蓝天空、绿色地面、红色圆形、棕色方块和三角形屋顶。

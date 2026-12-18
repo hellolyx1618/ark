@@ -2,10 +2,11 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"testing"
 
+	"ark/internal/model"
+	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/store"
 	"ark/internal/testutil"
@@ -32,7 +33,7 @@ func TestSearchPhotosWithRealSidecar(t *testing.T) {
 		t.Fatal("本地服务已启动，但嵌入模型没有加载（是否已下载？）")
 	}
 
-	st, err := store.Open(testutil.DBPath(t))
+	st, err := store.InitAt(testutil.DBPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,21 +50,17 @@ func TestSearchPhotosWithRealSidecar(t *testing.T) {
 		t.Fatalf("记忆描述向量化失败：%v", err)
 	}
 	for i, caption := range captions {
-		if _, err := st.AddPhoto(ctx, store.Photo{Caption: caption}, vectors[i]); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: caption}, vectors[i]); err != nil {
 			t.Fatalf("写入第 %d 条照片：%v", i, err)
 		}
 	}
 
-	tools := NewTools(st, QueryEmbedder{Client: client}, nil, nil)
+	tools := NewTools(service.NewPhotoService(st.Photos, client, nil), nil, nil, nil)
 	for query, want := range map[string]string{
 		"找找和妈妈的合照":   "青岛栈桥上和妈妈的合影，一共二十四张",
 		"我在办公室熬夜的经历": "深夜在办公室加班改方案，桌上放着咖啡",
 	} {
-		raw, err := json.Marshal(SearchPhotosArgs{Query: query})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := tools.SearchPhotos(ctx, raw)
+		got, err := tools.SearchPhotos(ctx, SearchPhotosArgs{Query: query})
 		if err != nil {
 			t.Fatalf("检索 %q：%v", query, err)
 		}
@@ -75,11 +72,7 @@ func TestSearchPhotosWithRealSidecar(t *testing.T) {
 		}
 	}
 
-	raw, err := json.Marshal(SearchPhotosArgs{Query: "hi"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := tools.SearchPhotos(ctx, raw)
+	got, err := tools.SearchPhotos(ctx, SearchPhotosArgs{Query: "hi"})
 	if err != nil {
 		t.Fatalf("检索弱相关问句：%v", err)
 	}

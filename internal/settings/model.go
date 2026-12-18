@@ -27,7 +27,8 @@ const (
 
 // Model 是设置模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	svc      *service.Service
+	settings *service.SettingsService
+	local    *service.LocalModelService
 	personal *personal.Store
 
 	// Sidecar 是本地服务是否就绪的共享信号：本模块与导入模块都会写它，由组装方创建后注入。
@@ -54,22 +55,22 @@ type Model struct {
 	EndpointMsg   *ui.Signal[string]
 }
 
-// NewModel 创建设置模块。svc 与 ps 都可以为 nil：没有服务时设置不落库，没有个人目录时个性化页不可用。
-// sidecar 是 app 持有的共享就绪信号。
-func NewModel(svc *service.Service, ps *personal.Store, sidecarReady *ui.Signal[bool]) *Model {
+// NewModel 创建设置模块。settings、local 与 ps 都可以为 nil：没有服务时对应设置不落库，
+// 没有个人目录时个性化页不可用。sidecar 是 app 持有的共享就绪信号。
+func NewModel(settings *service.SettingsService, local *service.LocalModelService, ps *personal.Store, sidecarReady *ui.Signal[bool]) *Model {
 	ctx := context.Background()
 	hfEndpoint := ""
 	defaults := llm.NewRegistry().Default()
 	provider, apiKey, baseURL, model := string(defaults.ID), "", defaults.DefaultBaseURL, defaults.DefaultModel
-	if svc != nil {
-		hfEndpoint, _ = svc.HFEndpoint(ctx)
+	if settings != nil {
+		hfEndpoint, _ = settings.HFEndpoint(ctx)
 		for key, dst := range map[string]*string{
 			llm.SettingProvider: &provider,
 			llm.SettingAPIKey:   &apiKey,
 			llm.SettingBaseURL:  &baseURL,
 			llm.SettingModel:    &model,
 		} {
-			if v, err := svc.GetSetting(ctx, key); err == nil && v != "" {
+			if v, err := settings.GetSetting(ctx, key); err == nil && v != "" {
 				*dst = v
 			}
 		}
@@ -78,17 +79,18 @@ func NewModel(svc *service.Service, ps *personal.Store, sidecarReady *ui.Signal[
 	localState := sidecar.StateStopped
 	var localServiceErr error
 	localJobs := map[string]service.LocalDownloadJob{}
-	if svc != nil {
-		localModels, _ = svc.ListLocalModels(ctx)
-		localState, localServiceErr = svc.LocalServiceStatus()
-		localJobs = svc.LocalDownloadJobs()
+	if local != nil {
+		localModels, _ = local.ListLocalModels(ctx)
+		localState, localServiceErr = local.LocalServiceStatus()
+		localJobs = local.LocalDownloadJobs()
 	}
 	localErrText := ""
 	if localServiceErr != nil {
 		localErrText = localServiceErr.Error()
 	}
 	return &Model{
-		svc:          svc,
+		settings:     settings,
+		local:        local,
 		personal:     ps,
 		Sidecar:      sidecarReady,
 		Provider:     ui.NewSignal(provider),
@@ -120,15 +122,15 @@ func (m *Model) startRefresh() {
 	ui.OnCleanup(func() { close(stop) })
 
 	refreshAll := func() {
-		if m.svc == nil {
+		if m.local == nil {
 			return
 		}
 		ctx := context.Background()
-		models, _ := m.svc.ListLocalModels(ctx)
-		m.svc.RefreshLocalDownloadJobs(ctx)
-		jobs := m.svc.LocalDownloadJobs()
-		state, serviceErr := m.svc.LocalServiceStatus()
-		memory, _ := m.svc.SidecarMemory(ctx)
+		models, _ := m.local.ListLocalModels(ctx)
+		m.local.RefreshLocalDownloadJobs(ctx)
+		jobs := m.local.LocalDownloadJobs()
+		state, serviceErr := m.local.LocalServiceStatus()
+		memory, _ := m.local.SidecarMemory(ctx)
 		errText := ""
 		if serviceErr != nil {
 			errText = serviceErr.Error()
@@ -143,11 +145,11 @@ func (m *Model) startRefresh() {
 		})
 	}
 	refreshJobs := func() {
-		if m.svc == nil {
+		if m.local == nil {
 			return
 		}
 		hasActive := false
-		for _, job := range m.svc.LocalDownloadJobs() {
+		for _, job := range m.local.LocalDownloadJobs() {
 			if job.Status == "downloading" {
 				hasActive = true
 				break
@@ -157,8 +159,8 @@ func (m *Model) startRefresh() {
 			return
 		}
 		ctx := context.Background()
-		m.svc.RefreshLocalDownloadJobs(ctx)
-		jobs := m.svc.LocalDownloadJobs()
+		m.local.RefreshLocalDownloadJobs(ctx)
+		jobs := m.local.LocalDownloadJobs()
 		c.Post(func() { m.DownloadJobs.Set(jobs) })
 	}
 
@@ -183,7 +185,7 @@ func (m *Model) startRefresh() {
 
 // saveConversation 把对话模型的连接信息写入本机设置。
 func (m *Model) saveConversation() {
-	if m.svc == nil {
+	if m.settings == nil {
 		m.Status.Set("未接入服务，设置未保存")
 		return
 	}
@@ -197,7 +199,7 @@ func (m *Model) saveConversation() {
 	go func() {
 		status := "已保存到本机设置"
 		for _, kv := range values {
-			if err := m.svc.SetSetting(context.Background(), kv.key, kv.value); err != nil {
+			if err := m.settings.SetSetting(context.Background(), kv.key, kv.value); err != nil {
 				status = "保存失败：" + err.Error()
 				break
 			}
@@ -214,7 +216,7 @@ func (m *Model) saveEndpoint() {
 		m.EndpointMsg.Set(err.Error())
 		return
 	}
-	if m.svc == nil {
+	if m.settings == nil {
 		m.EndpointMsg.Set("未接入服务，设置未保存")
 		return
 	}
@@ -223,7 +225,7 @@ func (m *Model) saveEndpoint() {
 		status = "已保存；重启本地服务后生效"
 	}
 	go func() {
-		if err := m.svc.SetHFEndpoint(context.Background(), endpoint); err != nil {
+		if err := m.settings.SetHFEndpoint(context.Background(), endpoint); err != nil {
 			c.Post(func() { m.EndpointMsg.Set("保存失败：" + err.Error()) })
 			return
 		}
@@ -233,7 +235,7 @@ func (m *Model) saveEndpoint() {
 
 func (m *Model) runAction(success string, action func(context.Context) error) {
 	c := ui.Current()
-	if m.svc == nil {
+	if m.local == nil {
 		m.Status.Set("未接入服务，操作未执行")
 		return
 	}
@@ -244,11 +246,11 @@ func (m *Model) runAction(success string, action func(context.Context) error) {
 			status = success + "失败：" + err.Error()
 		}
 		ctx := context.Background()
-		models, _ := m.svc.ListLocalModels(ctx)
-		m.svc.RefreshLocalDownloadJobs(ctx)
-		jobs := m.svc.LocalDownloadJobs()
-		state, serviceErr := m.svc.LocalServiceStatus()
-		memory, _ := m.svc.SidecarMemory(ctx)
+		models, _ := m.local.ListLocalModels(ctx)
+		m.local.RefreshLocalDownloadJobs(ctx)
+		jobs := m.local.LocalDownloadJobs()
+		state, serviceErr := m.local.LocalServiceStatus()
+		memory, _ := m.local.SidecarMemory(ctx)
 		errText := ""
 		if serviceErr != nil {
 			errText = serviceErr.Error()
@@ -267,25 +269,25 @@ func (m *Model) runAction(success string, action func(context.Context) error) {
 
 func (m *Model) runLocalModel(model service.LocalModelView) {
 	m.runAction("模型已运行："+model.Label, func(ctx context.Context) error {
-		return m.svc.LoadLocalModel(ctx, model.ID)
+		return m.local.LoadLocalModel(ctx, model.ID)
 	})
 }
 
 func (m *Model) downloadLocalModel(model service.LocalModelView) {
 	c := ui.Current()
-	if m.svc == nil {
+	if m.local == nil {
 		m.Status.Set("未接入服务，下载未开始")
 		return
 	}
 	go func() {
-		jobID, err := m.svc.DownloadLocalModel(context.Background(), model.ID)
+		jobID, err := m.local.DownloadLocalModel(context.Background(), model.ID)
 		status := "已开始下载：" + model.Label
 		if err != nil {
 			status = "下载失败：" + err.Error()
 		} else {
 			status += "（" + jobID + "）"
 		}
-		jobs := m.svc.LocalDownloadJobs()
+		jobs := m.local.LocalDownloadJobs()
 		c.Post(func() {
 			m.Status.Set(status)
 			m.DownloadJobs.Set(jobs)
@@ -299,7 +301,7 @@ func (m *Model) cancelLocalDownload(model service.LocalModelView) {
 		return
 	}
 	m.runAction("已取消下载："+model.Label, func(ctx context.Context) error {
-		return m.svc.CancelLocalDownload(ctx, job.JobID)
+		return m.local.CancelLocalDownload(ctx, job.JobID)
 	})
 }
 

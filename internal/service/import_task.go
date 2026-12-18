@@ -14,8 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"ark/internal/model"
 	"ark/internal/pipeline"
 	"ark/internal/sidecar"
 	"ark/internal/store"
@@ -23,26 +25,26 @@ import (
 
 // 任务与明细类型直接复用 Store 的定义，手动导入与 Agent 导入共用同一个 task_id 空间。
 type (
-	ImportTask     = store.ImportTask
-	ImportTaskItem = store.ImportTaskItem
+	ImportTask     = model.ImportTask
+	ImportTaskItem = model.ImportTaskItem
 )
 
 // 状态常量转发自 Store，避免 GUI 再依赖 store 包。
 const (
-	StoreTaskQueued    = store.ImportTaskQueued
-	StoreTaskRunning   = store.ImportTaskRunning
-	StoreTaskPaused    = store.ImportTaskPaused
-	StoreTaskSucceeded = store.ImportTaskSucceeded
-	StoreTaskPartial   = store.ImportTaskPartial
-	StoreTaskFailed    = store.ImportTaskFailed
-	StoreTaskCanceled  = store.ImportTaskCanceled
+	StoreTaskQueued    = model.ImportTaskQueued
+	StoreTaskRunning   = model.ImportTaskRunning
+	StoreTaskPaused    = model.ImportTaskPaused
+	StoreTaskSucceeded = model.ImportTaskSucceeded
+	StoreTaskPartial   = model.ImportTaskPartial
+	StoreTaskFailed    = model.ImportTaskFailed
+	StoreTaskCanceled  = model.ImportTaskCanceled
 
-	StoreItemPending   = store.ImportItemPending
-	StoreItemRunning   = store.ImportItemRunning
-	StoreItemSucceeded = store.ImportItemSucceeded
-	StoreItemFailed    = store.ImportItemFailed
-	StoreItemSkipped   = store.ImportItemSkipped
-	StoreItemCanceled  = store.ImportItemCanceled
+	StoreItemPending   = model.ImportItemPending
+	StoreItemRunning   = model.ImportItemRunning
+	StoreItemSucceeded = model.ImportItemSucceeded
+	StoreItemFailed    = model.ImportItemFailed
+	StoreItemSkipped   = model.ImportItemSkipped
+	StoreItemCanceled  = model.ImportItemCanceled
 )
 
 // ImportSource 描述任务来源。agent 场景用 SessionID/ToolCallID 生成 source_ref 供 GUI 回跳。
@@ -66,29 +68,17 @@ type ImportTaskEvent struct {
 	Item   *ImportTaskItem `json:"item,omitempty"`
 }
 
-// ImportService 是导入任务能力的契约；Service 实现它。
-type ImportService interface {
-	CreateImportTask(ctx context.Context, paths []string, source ImportSource, opts ImportOptions) (ImportTask, error)
-	GetImportTask(ctx context.Context, id string) (ImportTask, []ImportTaskItem, error)
-	ListImportTasks(ctx context.Context, limit int) ([]ImportTask, error)
-	StartImportTask(ctx context.Context, id string) error
-	PauseImportTask(ctx context.Context, id string) error
-	ResumeImportTask(ctx context.Context, id string) error
-	CancelImportTask(ctx context.Context, id string) error
-	RetryImportTask(ctx context.Context, id string, itemIDs []int64) error
-	HideImportTask(ctx context.Context, id string) error
-	SubscribeImportTask(ctx context.Context, id string) (<-chan ImportTaskEvent, func(), error)
-}
-
 type importSubscription struct {
 	ch   chan ImportTaskEvent
 	done chan struct{}
 }
 
-type importTaskManager struct {
+type ImportService struct {
 	store     *store.Store
 	client    *sidecar.Client
-	recluster func(context.Context) (store.ReclusterResult, error)
+	photos    *PhotoService
+	recluster func(context.Context) (model.ReclusterResult, error)
+	importing atomic.Bool
 
 	mu          sync.Mutex
 	runningID   string
@@ -101,10 +91,15 @@ type importTaskManager struct {
 	lastState   map[string]string
 }
 
-func newImportTaskManager(st *store.Store, client *sidecar.Client, recluster func(context.Context) (store.ReclusterResult, error)) *importTaskManager {
-	m := &importTaskManager{
+func NewImportService(st *store.Store, client *sidecar.Client, photos *PhotoService) (*ImportService, error) {
+	var recluster func(context.Context) (model.ReclusterResult, error)
+	if photos != nil {
+		recluster = photos.ReclusterFaces
+	}
+	m := &ImportService{
 		store:     st,
 		client:    client,
+		photos:    photos,
 		recluster: recluster,
 		cancels:   make(map[string]context.CancelFunc),
 		subs:      make(map[string]map[uint64]*importSubscription),
@@ -112,14 +107,15 @@ func newImportTaskManager(st *store.Store, client *sidecar.Client, recluster fun
 		lastDone:  make(map[string]int),
 		lastState: make(map[string]string),
 	}
-	if err := st.RecoverRunningImportTasks(context.Background()); err == nil {
-		m.kick()
+	if err := st.ImportTasks.RecoverRunningImportTasks(context.Background()); err != nil {
+		return nil, fmt.Errorf("ark/service: 恢复运行中的导入任务：%w", err)
 	}
-	return m
+	m.kick()
+	return m, nil
 }
 
 // Close 取消正在执行的任务并关闭所有订阅。应用退出时可以安全调用多次。
-func (m *importTaskManager) Close() {
+func (m *ImportService) Close() {
 	if m == nil {
 		return
 	}
@@ -240,7 +236,7 @@ func sourceRef(src ImportSource) string {
 }
 
 // CreateImportTask 创建并立即排队任务；扫描文件夹是同步的，实际加工在后台 worker 里进行。
-func (m *importTaskManager) CreateImportTask(ctx context.Context, paths []string, source ImportSource, opts ImportOptions) (ImportTask, error) {
+func (m *ImportService) CreateImportTask(ctx context.Context, paths []string, source ImportSource, opts ImportOptions) (ImportTask, error) {
 	files, err := collectImportFiles(paths)
 	if err != nil {
 		return ImportTask{}, err
@@ -255,13 +251,13 @@ func (m *importTaskManager) CreateImportTask(ctx context.Context, paths []string
 		items = append(items, ImportTaskItem{Path: path})
 	}
 	id := newImportTaskID()
-	task, err := m.store.CreateImportTask(ctx, ImportTask{
+	task, err := m.store.ImportTasks.CreateImportTask(ctx, ImportTask{
 		ID:          id,
 		Title:       id,
 		SourceKind:  kind,
 		SourceRef:   sourceRef(source),
 		Paths:       paths,
-		Status:      store.ImportTaskQueued,
+		Status:      model.ImportTaskQueued,
 		OptionsJSON: string(options),
 	}, items)
 	if err != nil {
@@ -272,25 +268,25 @@ func (m *importTaskManager) CreateImportTask(ctx context.Context, paths []string
 	return task, nil
 }
 
-func (m *importTaskManager) GetImportTask(ctx context.Context, id string) (ImportTask, []ImportTaskItem, error) {
-	task, err := m.store.GetImportTask(ctx, id)
+func (m *ImportService) GetImportTask(ctx context.Context, id string) (ImportTask, []ImportTaskItem, error) {
+	task, err := m.store.ImportTasks.GetImportTask(ctx, id)
 	if err != nil {
 		return ImportTask{}, nil, err
 	}
-	items, err := m.store.ListImportTaskItems(ctx, id)
+	items, err := m.store.ImportTasks.ListImportTaskItems(ctx, id)
 	return task, items, err
 }
 
-func (m *importTaskManager) ListImportTasks(ctx context.Context, limit int) ([]ImportTask, error) {
-	return m.store.ListImportTasks(ctx, limit)
+func (m *ImportService) ListImportTasks(ctx context.Context, limit int) ([]ImportTask, error) {
+	return m.store.ImportTasks.ListImportTasks(ctx, limit)
 }
 
-func (m *importTaskManager) StartImportTask(ctx context.Context, id string) error {
-	task, err := m.store.GetImportTask(ctx, id)
+func (m *ImportService) StartImportTask(ctx context.Context, id string) error {
+	task, err := m.store.ImportTasks.GetImportTask(ctx, id)
 	if err != nil {
 		return err
 	}
-	if task.Status != store.ImportTaskQueued {
+	if task.Status != model.ImportTaskQueued {
 		return fmt.Errorf("任务 %s 当前状态 %s 不能开始", id, task.Status)
 	}
 	m.publish(ImportTaskEvent{Type: "snapshot", TaskID: id, Task: taskSnapshot(task)})
@@ -298,32 +294,32 @@ func (m *importTaskManager) StartImportTask(ctx context.Context, id string) erro
 	return nil
 }
 
-func (m *importTaskManager) PauseImportTask(ctx context.Context, id string) error {
-	task, err := m.store.GetImportTask(ctx, id)
+func (m *ImportService) PauseImportTask(ctx context.Context, id string) error {
+	task, err := m.store.ImportTasks.GetImportTask(ctx, id)
 	if err != nil {
 		return err
 	}
-	if task.Status != store.ImportTaskRunning {
+	if task.Status != model.ImportTaskRunning {
 		return fmt.Errorf("任务 %s 当前状态 %s 不能暂停", id, task.Status)
 	}
-	task.Status = store.ImportTaskPaused
-	if err := m.store.SaveImportTask(ctx, task); err != nil {
+	task.Status = model.ImportTaskPaused
+	if err := m.store.ImportTasks.SaveImportTask(ctx, task); err != nil {
 		return err
 	}
 	m.publish(ImportTaskEvent{Type: "snapshot", TaskID: id, Task: taskSnapshot(task)})
 	return nil
 }
 
-func (m *importTaskManager) ResumeImportTask(ctx context.Context, id string) error {
-	task, err := m.store.GetImportTask(ctx, id)
+func (m *ImportService) ResumeImportTask(ctx context.Context, id string) error {
+	task, err := m.store.ImportTasks.GetImportTask(ctx, id)
 	if err != nil {
 		return err
 	}
-	if task.Status != store.ImportTaskPaused {
+	if task.Status != model.ImportTaskPaused {
 		return fmt.Errorf("任务 %s 当前状态 %s 不能继续", id, task.Status)
 	}
-	task.Status = store.ImportTaskQueued
-	if err := m.store.SaveImportTask(ctx, task); err != nil {
+	task.Status = model.ImportTaskQueued
+	if err := m.store.ImportTasks.SaveImportTask(ctx, task); err != nil {
 		return err
 	}
 	m.publish(ImportTaskEvent{Type: "snapshot", TaskID: id, Task: taskSnapshot(task)})
@@ -331,13 +327,13 @@ func (m *importTaskManager) ResumeImportTask(ctx context.Context, id string) err
 	return nil
 }
 
-func (m *importTaskManager) CancelImportTask(ctx context.Context, id string) error {
-	task, err := m.store.GetImportTask(ctx, id)
+func (m *ImportService) CancelImportTask(ctx context.Context, id string) error {
+	task, err := m.store.ImportTasks.GetImportTask(ctx, id)
 	if err != nil {
 		return err
 	}
 	switch task.Status {
-	case store.ImportTaskQueued, store.ImportTaskRunning, store.ImportTaskPaused:
+	case model.ImportTaskQueued, model.ImportTaskRunning, model.ImportTaskPaused:
 	default:
 		return fmt.Errorf("任务 %s 当前状态 %s 不能取消", id, task.Status)
 	}
@@ -347,13 +343,13 @@ func (m *importTaskManager) CancelImportTask(ctx context.Context, id string) err
 		cancel()
 	}
 	m.mu.Unlock()
-	if err := m.store.CancelPendingImportItems(ctx, id); err != nil {
+	if err := m.store.ImportTasks.CancelPendingImportItems(ctx, id); err != nil {
 		return err
 	}
-	task.Status = store.ImportTaskCanceled
+	task.Status = model.ImportTaskCanceled
 	task.CurrentPath = ""
 	task.FinishedAt = time.Now().UTC()
-	if err := m.store.SaveImportTask(ctx, task); err != nil {
+	if err := m.store.ImportTasks.SaveImportTask(ctx, task); err != nil {
 		return err
 	}
 	m.publish(ImportTaskEvent{Type: "terminal", TaskID: id, Task: taskSnapshot(task)})
@@ -361,16 +357,16 @@ func (m *importTaskManager) CancelImportTask(ctx context.Context, id string) err
 	return nil
 }
 
-func (m *importTaskManager) RetryImportTask(ctx context.Context, id string, itemIDs []int64) error {
-	task, err := m.store.GetImportTask(ctx, id)
+func (m *ImportService) RetryImportTask(ctx context.Context, id string, itemIDs []int64) error {
+	task, err := m.store.ImportTasks.GetImportTask(ctx, id)
 	if err != nil {
 		return err
 	}
-	if task.Status != store.ImportTaskFailed && task.Status != store.ImportTaskPartial {
+	if task.Status != model.ImportTaskFailed && task.Status != model.ImportTaskPartial {
 		return fmt.Errorf("任务 %s 当前状态 %s 没有可重试的失败项", id, task.Status)
 	}
 	if len(itemIDs) > 0 {
-		items, err := m.store.ListImportTaskItems(ctx, id)
+		items, err := m.store.ImportTasks.ListImportTaskItems(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -380,23 +376,23 @@ func (m *importTaskManager) RetryImportTask(ctx context.Context, id string, item
 		}
 		for _, itemID := range itemIDs {
 			it, ok := byID[itemID]
-			if !ok || it.State != store.ImportItemFailed {
+			if !ok || it.State != model.ImportItemFailed {
 				continue
 			}
-			it.State, it.Error, it.RetryCount = store.ImportItemPending, "", it.RetryCount+1
-			if err := m.store.SaveImportTaskItem(ctx, it); err != nil {
+			it.State, it.Error, it.RetryCount = model.ImportItemPending, "", it.RetryCount+1
+			if err := m.store.ImportTasks.SaveImportTaskItem(ctx, it); err != nil {
 				return err
 			}
 		}
-	} else if _, err := m.store.ResetFailedImportItems(ctx, id); err != nil {
+	} else if _, err := m.store.ImportTasks.ResetFailedImportItems(ctx, id); err != nil {
 		return err
 	}
 	if err := m.refreshTaskCounts(ctx, &task); err != nil {
 		return err
 	}
-	task.Status = store.ImportTaskQueued
+	task.Status = model.ImportTaskQueued
 	task.Error, task.FinishedAt = "", time.Time{}
-	if err := m.store.SaveImportTask(ctx, task); err != nil {
+	if err := m.store.ImportTasks.SaveImportTask(ctx, task); err != nil {
 		return err
 	}
 	m.publish(ImportTaskEvent{Type: "snapshot", TaskID: id, Task: taskSnapshot(task)})
@@ -404,12 +400,74 @@ func (m *importTaskManager) RetryImportTask(ctx context.Context, id string, item
 	return nil
 }
 
-func (m *importTaskManager) HideImportTask(ctx context.Context, id string) error {
-	return m.store.HideImportTask(ctx, id)
+func (m *ImportService) HideImportTask(ctx context.Context, id string) error {
+	return m.store.ImportTasks.HideImportTask(ctx, id)
+}
+
+// IgnoreFailedImportItems 把本任务的失败项标成跳过，不写全局忽略清单。
+func (m *ImportService) IgnoreFailedImportItems(ctx context.Context, id string) (int64, error) {
+	n, err := m.store.ImportTasks.IgnoreFailedImportItems(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	task, err := m.store.ImportTasks.GetImportTask(ctx, id)
+	if err == nil {
+		if refreshErr := m.refreshTaskCounts(ctx, &task); refreshErr == nil {
+			if task.Failed == 0 {
+				task.Status, task.FinishedAt = model.ImportTaskSucceeded, time.Now().UTC()
+			}
+			_ = m.store.ImportTasks.SaveImportTask(ctx, task)
+			m.publish(ImportTaskEvent{Type: "terminal", TaskID: id, Task: taskSnapshot(task)})
+		}
+	}
+	return n, nil
+}
+
+// ImportPaths 把一批照片逐个加工成记录并写入媒体库，返回时全部处理完毕。
+// 本地服务没有运行时返回包装了 ErrSidecarUnavailable 的错误。
+func (m *ImportService) ImportPaths(ctx context.Context, paths []string, onProgress func(ImportProgressPayload)) error {
+	if !m.importing.CompareAndSwap(false, true) {
+		return ErrImportRunning
+	}
+	defer m.importing.Store(false)
+	if _, err := m.client.Health(ctx); err != nil {
+		return fmt.Errorf("%w：%v", ErrSidecarUnavailable, err)
+	}
+	for _, path := range paths {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		progress := ImportProgressPayload{Path: path, State: ImportFailed}
+		seen, err := m.photos.HasPhotoOriginPath(ctx, path)
+		switch {
+		case err != nil:
+			progress.Error = err.Error()
+		case seen:
+			progress.State = ImportSkipped
+		default:
+			var item model.Photo
+			item, err = pipeline.ProcessPhoto(ctx, m.store.Photos, m.client, pipeline.Photo{Path: path})
+			switch {
+			case err == nil:
+				progress.State, progress.ItemID, progress.Caption = ImportDone, item.ID, item.Caption
+			case errors.Is(err, sidecar.ErrUnavailable):
+				return fmt.Errorf("%w：%v", ErrSidecarUnavailable, err)
+			default:
+				progress.Error = err.Error()
+			}
+		}
+		if onProgress != nil {
+			onProgress(progress)
+		}
+	}
+	if _, err := m.reclusterFaces(ctx); err != nil {
+		return err
+	}
+	return nil
 }
 
 // SubscribeImportTask 订阅任务快照。id 为空表示订阅所有任务。
-func (m *importTaskManager) SubscribeImportTask(ctx context.Context, id string) (<-chan ImportTaskEvent, func(), error) {
+func (m *ImportService) SubscribeImportTask(ctx context.Context, id string) (<-chan ImportTaskEvent, func(), error) {
 	sub := &importSubscription{ch: make(chan ImportTaskEvent, 32), done: make(chan struct{})}
 	m.mu.Lock()
 	if m.subs[id] == nil {
@@ -453,9 +511,9 @@ func itemSnapshot(it ImportTaskItem) *ImportTaskItem {
 	return &out
 }
 
-func (m *importTaskManager) publish(ev ImportTaskEvent) {
+func (m *ImportService) publish(ev ImportTaskEvent) {
 	if ev.Task == nil && ev.TaskID != "" {
-		if task, err := m.store.GetImportTask(context.Background(), ev.TaskID); err == nil {
+		if task, err := m.store.ImportTasks.GetImportTask(context.Background(), ev.TaskID); err == nil {
 			ev.Task = &task
 		}
 	}
@@ -491,7 +549,7 @@ func (m *importTaskManager) publish(ev ImportTaskEvent) {
 }
 
 // kick 启动一个空闲 worker；同时只允许一个任务处于 running。
-func (m *importTaskManager) kick() {
+func (m *ImportService) kick() {
 	m.mu.Lock()
 	if m.runningID != "" {
 		// worker 正在退出，退出时会再次 kick；记住这次请求，避免竞态丢任务。
@@ -500,14 +558,14 @@ func (m *importTaskManager) kick() {
 		return
 	}
 	m.kickPending = false
-	tasks, err := m.store.ListImportTasks(context.Background(), 0)
+	tasks, err := m.store.ImportTasks.ListImportTasks(context.Background(), 0)
 	if err != nil {
 		m.mu.Unlock()
 		return
 	}
 	var next *ImportTask
 	for i := range tasks {
-		if tasks[i].Status == store.ImportTaskQueued {
+		if tasks[i].Status == model.ImportTaskQueued {
 			next = &tasks[i]
 			break
 		}
@@ -521,7 +579,7 @@ func (m *importTaskManager) kick() {
 	go m.run(next.ID)
 }
 
-func (m *importTaskManager) run(taskID string) {
+func (m *ImportService) run(taskID string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.mu.Lock()
 	m.cancels[taskID] = cancel
@@ -537,20 +595,20 @@ func (m *importTaskManager) run(taskID string) {
 		m.kick()
 	}()
 
-	task, err := m.store.GetImportTask(ctx, taskID)
+	task, err := m.store.ImportTasks.GetImportTask(ctx, taskID)
 	if err != nil {
 		return
 	}
-	task.Status, task.Error = store.ImportTaskRunning, ""
+	task.Status, task.Error = model.ImportTaskRunning, ""
 	if task.StartedAt.IsZero() {
 		task.StartedAt = time.Now().UTC()
 	}
-	if err := m.store.SaveImportTask(ctx, task); err != nil {
+	if err := m.store.ImportTasks.SaveImportTask(ctx, task); err != nil {
 		return
 	}
 	m.publish(ImportTaskEvent{Type: "snapshot", TaskID: taskID, Task: taskSnapshot(task)})
 
-	items, err := m.store.ListPendingImportTaskItems(ctx, taskID)
+	items, err := m.store.ImportTasks.ListPendingImportTaskItems(ctx, taskID)
 	if err != nil {
 		return
 	}
@@ -558,43 +616,43 @@ func (m *importTaskManager) run(taskID string) {
 		if ctx.Err() != nil {
 			break
 		}
-		current, err := m.store.GetImportTask(ctx, taskID)
-		if err != nil || current.Status == store.ImportTaskPaused || current.Status == store.ImportTaskCanceled {
+		current, err := m.store.ImportTasks.GetImportTask(ctx, taskID)
+		if err != nil || current.Status == model.ImportTaskPaused || current.Status == model.ImportTaskCanceled {
 			break
 		}
-		item.State, item.Stage, item.Error = store.ImportItemRunning, "scan", ""
-		if err := m.store.SaveImportTaskItem(ctx, item); err != nil {
+		item.State, item.Stage, item.Error = model.ImportItemRunning, "scan", ""
+		if err := m.store.ImportTasks.SaveImportTaskItem(ctx, item); err != nil {
 			break
 		}
 		task.CurrentPath = item.Path
-		if err := m.store.SaveImportTask(ctx, task); err != nil {
+		if err := m.store.ImportTasks.SaveImportTask(ctx, task); err != nil {
 			break
 		}
 		m.publish(ImportTaskEvent{Type: "item", TaskID: taskID, Task: taskSnapshot(task), Item: itemSnapshot(item)})
 
 		item = m.processImportItem(ctx, taskID, item)
-		if err := m.store.SaveImportTaskItem(ctx, item); err != nil {
+		if err := m.store.ImportTasks.SaveImportTaskItem(ctx, item); err != nil {
 			break
 		}
-		if errors.Is(ctx.Err(), context.Canceled) || item.State == store.ImportItemCanceled {
+		if errors.Is(ctx.Err(), context.Canceled) || item.State == model.ImportItemCanceled {
 			break
 		}
 		if err := m.refreshTaskCounts(ctx, &task); err != nil {
 			break
 		}
 		task.CurrentPath = ""
-		if err := m.store.SaveImportTask(ctx, task); err != nil {
+		if err := m.store.ImportTasks.SaveImportTask(ctx, task); err != nil {
 			break
 		}
 		m.publish(ImportTaskEvent{Type: "item", TaskID: taskID, Task: taskSnapshot(task), Item: itemSnapshot(item)})
 	}
 
-	final, err := m.store.GetImportTask(ctx, taskID)
+	final, err := m.store.ImportTasks.GetImportTask(ctx, taskID)
 	if err != nil {
 		return
 	}
 	switch final.Status {
-	case store.ImportTaskCanceled, store.ImportTaskPaused:
+	case model.ImportTaskCanceled, model.ImportTaskPaused:
 	default:
 		if err := m.refreshTaskCounts(ctx, &final); err != nil {
 			return
@@ -602,7 +660,7 @@ func (m *importTaskManager) run(taskID string) {
 		final.Status = m.finishStatus(final)
 		final.CurrentPath = ""
 		final.FinishedAt = time.Now().UTC()
-		if err := m.store.SaveImportTask(ctx, final); err != nil {
+		if err := m.store.ImportTasks.SaveImportTask(ctx, final); err != nil {
 			return
 		}
 		if final.Success > 0 {
@@ -612,56 +670,56 @@ func (m *importTaskManager) run(taskID string) {
 	m.publish(ImportTaskEvent{Type: "terminal", TaskID: taskID, Task: taskSnapshot(final)})
 }
 
-func (m *importTaskManager) processImportItem(ctx context.Context, taskID string, item ImportTaskItem) ImportTaskItem {
-	seen, err := m.store.HasPhotoOriginPath(ctx, item.Path)
+func (m *ImportService) processImportItem(ctx context.Context, taskID string, item ImportTaskItem) ImportTaskItem {
+	seen, err := m.photos.HasPhotoOriginPath(ctx, item.Path)
 	switch {
 	case err != nil:
-		item.State, item.Error = store.ImportItemFailed, err.Error()
+		item.State, item.Error = model.ImportItemFailed, err.Error()
 	case seen:
-		item.State, item.Stage, item.Error = store.ImportItemSkipped, "store", ""
+		item.State, item.Stage, item.Error = model.ImportItemSkipped, "store", ""
 	case ctx.Err() != nil:
-		item.State, item.Stage = store.ImportItemCanceled, ""
+		item.State, item.Stage = model.ImportItemCanceled, ""
 	default:
-		result, err := pipeline.ProcessPhoto(ctx, m.store, m.client, pipeline.Photo{
+		result, err := pipeline.ProcessPhoto(ctx, m.store.Photos, m.client, pipeline.Photo{
 			Path: item.Path, TaskID: taskID, ImportItemID: item.ID,
 		})
 		switch {
 		case err == nil:
-			item.State, item.Stage = store.ImportItemSucceeded, "store"
+			item.State, item.Stage = model.ImportItemSucceeded, "store"
 			item.PhotoID, item.Error = result.ID, ""
 		case errors.Is(err, sidecar.ErrUnavailable):
-			item.State, item.Error = store.ImportItemFailed, err.Error()
-			task, taskErr := m.store.GetImportTask(ctx, taskID)
+			item.State, item.Error = model.ImportItemFailed, err.Error()
+			task, taskErr := m.store.ImportTasks.GetImportTask(ctx, taskID)
 			if taskErr == nil {
 				task.Error = err.Error()
-				_ = m.store.SaveImportTask(ctx, task)
+				_ = m.store.ImportTasks.SaveImportTask(ctx, task)
 			}
-			_ = m.store.CancelPendingImportItems(ctx, taskID)
+			_ = m.store.ImportTasks.CancelPendingImportItems(ctx, taskID)
 			return item
 		case ctx.Err() != nil:
-			item.State, item.Stage = store.ImportItemCanceled, ""
+			item.State, item.Stage = model.ImportItemCanceled, ""
 		default:
-			item.State, item.Error = store.ImportItemFailed, err.Error()
+			item.State, item.Error = model.ImportItemFailed, err.Error()
 		}
 	}
 	return item
 }
 
-func (m *importTaskManager) refreshTaskCounts(ctx context.Context, task *ImportTask) error {
-	items, err := m.store.ListImportTaskItems(ctx, task.ID)
+func (m *ImportService) refreshTaskCounts(ctx context.Context, task *ImportTask) error {
+	items, err := m.store.ImportTasks.ListImportTaskItems(ctx, task.ID)
 	if err != nil {
 		return err
 	}
 	task.Total, task.Done, task.Success, task.Failed, task.Skipped = len(items), 0, 0, 0, 0
 	for _, item := range items {
 		switch item.State {
-		case store.ImportItemSucceeded:
+		case model.ImportItemSucceeded:
 			task.Success++
 			task.Done++
-		case store.ImportItemFailed:
+		case model.ImportItemFailed:
 			task.Failed++
 			task.Done++
-		case store.ImportItemSkipped:
+		case model.ImportItemSkipped:
 			task.Skipped++
 			task.Done++
 		}
@@ -669,96 +727,20 @@ func (m *importTaskManager) refreshTaskCounts(ctx context.Context, task *ImportT
 	return nil
 }
 
-func (m *importTaskManager) finishStatus(task ImportTask) string {
+func (m *ImportService) finishStatus(task ImportTask) string {
 	if task.Failed == 0 {
-		return store.ImportTaskSucceeded
+		return model.ImportTaskSucceeded
 	}
 	if task.Success == 0 && task.Skipped == 0 {
-		return store.ImportTaskFailed
+		return model.ImportTaskFailed
 	}
-	return store.ImportTaskPartial
+	return model.ImportTaskPartial
 }
 
-func (m *importTaskManager) reclusterFaces(ctx context.Context) (store.ReclusterResult, error) {
+func (m *ImportService) reclusterFaces(ctx context.Context) (model.ReclusterResult, error) {
 	// 复用 Service 的聚类实现；一批任务只做一次全库聚类。
 	if m.recluster == nil {
-		return store.ReclusterResult{}, nil
+		return model.ReclusterResult{}, nil
 	}
 	return m.recluster(ctx)
 }
-
-// ---------- Service 对外的导入任务 API ----------
-
-var _ ImportService = (*Service)(nil)
-
-// CreateImportTask 创建导入任务并立即排队，不等待加工完成。
-func (s *Service) CreateImportTask(ctx context.Context, paths []string, source ImportSource, opts ImportOptions) (ImportTask, error) {
-	return s.tasks.CreateImportTask(ctx, paths, source, opts)
-}
-
-// GetImportTask 返回任务快照和全部明细。
-func (s *Service) GetImportTask(ctx context.Context, id string) (ImportTask, []ImportTaskItem, error) {
-	return s.tasks.GetImportTask(ctx, id)
-}
-
-// ListImportTasks 返回最近的导入任务。
-func (s *Service) ListImportTasks(ctx context.Context, limit int) ([]ImportTask, error) {
-	return s.tasks.ListImportTasks(ctx, limit)
-}
-
-// StartImportTask 让排队任务进入调度队列。
-func (s *Service) StartImportTask(ctx context.Context, id string) error {
-	return s.tasks.StartImportTask(ctx, id)
-}
-
-// PauseImportTask 暂停运行中的任务；当前文件处理完后停止取下一项。
-func (s *Service) PauseImportTask(ctx context.Context, id string) error {
-	return s.tasks.PauseImportTask(ctx, id)
-}
-
-// ResumeImportTask 继续已暂停的任务。
-func (s *Service) ResumeImportTask(ctx context.Context, id string) error {
-	return s.tasks.ResumeImportTask(ctx, id)
-}
-
-// CancelImportTask 取消排队、运行或暂停的任务；已入库记忆保留。
-func (s *Service) CancelImportTask(ctx context.Context, id string) error {
-	return s.tasks.CancelImportTask(ctx, id)
-}
-
-// RetryImportTask 重试失败项；itemIDs 为空表示重试全部失败项。
-func (s *Service) RetryImportTask(ctx context.Context, id string, itemIDs []int64) error {
-	return s.tasks.RetryImportTask(ctx, id, itemIDs)
-}
-
-// IgnoreFailedImportItems 把本任务的失败项标成跳过，不写全局忽略清单。
-func (s *Service) IgnoreFailedImportItems(ctx context.Context, id string) (int64, error) {
-	n, err := s.store.IgnoreFailedImportItems(ctx, id)
-	if err != nil {
-		return 0, err
-	}
-	task, err := s.store.GetImportTask(ctx, id)
-	if err == nil {
-		if refreshErr := s.tasks.refreshTaskCounts(ctx, &task); refreshErr == nil {
-			if task.Failed == 0 {
-				task.Status, task.FinishedAt = store.ImportTaskSucceeded, time.Now().UTC()
-			}
-			_ = s.store.SaveImportTask(ctx, task)
-			s.tasks.publish(ImportTaskEvent{Type: "terminal", TaskID: id, Task: taskSnapshot(task)})
-		}
-	}
-	return n, nil
-}
-
-// HideImportTask 从任务列表隐藏记录，不删除记忆。
-func (s *Service) HideImportTask(ctx context.Context, id string) error {
-	return s.tasks.HideImportTask(ctx, id)
-}
-
-// SubscribeImportTask 订阅任务快照。id 为空表示订阅所有任务。
-func (s *Service) SubscribeImportTask(ctx context.Context, id string) (<-chan ImportTaskEvent, func(), error) {
-	return s.tasks.SubscribeImportTask(ctx, id)
-}
-
-// Close 取消正在执行的导入并关闭订阅；可安全重复调用。
-func (s *Service) Close() { s.tasks.Close() }

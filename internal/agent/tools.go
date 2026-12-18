@@ -3,16 +3,14 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"ark/internal/model"
 	"ark/internal/personal"
 	"ark/internal/service"
-	"ark/internal/sidecar"
-	"ark/internal/store"
 )
 
 // ErrNotImplemented 表示该能力在当前骨架阶段尚未实现。
@@ -25,36 +23,21 @@ var ErrNotImplemented = errors.New("ark/agent: 尚未实现（当前为框架骨
 // 遇到非法输入返回本错误，而不是 panic。
 var ErrInvalidArgs = errors.New("ark/agent: 工具参数不合法")
 
-// Embedder 把文本变成查询向量（由 sidecar 的 /embed 在线队列提供）。
-type Embedder interface {
-	Embed(ctx context.Context, texts []string) ([][]float32, error)
-}
+// errPhotoServiceMissing 表示没有注入照片服务，照片类工具不可用。
+var errPhotoServiceMissing = errors.New("ark/agent: 尚未配置照片服务")
 
-// QueryEmbedder 把 sidecar 客户端用作 Embedder：始终按查询优先级向量化，
-// 也就是用户的提问会带上查询指令，并且优先于建库写入。
-type QueryEmbedder struct {
-	Client *sidecar.Client
-}
-
-// Embed 以查询优先级把文本变成向量。
-func (q QueryEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	return q.Client.Embed(ctx, texts, sidecar.PriorityQuery)
-}
-
-// searchPhotosLimit 是 search_photos 单次返回条数的上限。
-const searchPhotosLimit = 50
-
-// Tools 是暴露给对话模型的工具集合，Go 侧依赖媒体库、嵌入服务与应用服务。
+// Tools 是暴露给对话模型的工具集合。照片能力依赖 service.PhotoService，
+// 导入任务与文件工具依赖对应的导入服务和文件服务。
 type Tools struct {
-	store    *store.Store
-	embeder  Embedder
-	svc      *service.Service // 非空时才暴露导入任务工具
-	personal *personal.Store  // 非空时才暴露个人上下文文件工具
+	photos   *service.PhotoService
+	imports  *service.ImportService // 非空时才暴露导入任务工具
+	files    *service.FileService   // 非空时才暴露普通文件工具
+	personal *personal.Store        // 非空时才暴露个人上下文文件工具
 }
 
-// NewTools 创建工具集。svc 或 ps 为 nil 时，对应的导入任务工具或个人上下文文件工具不启用。
-func NewTools(st *store.Store, emb Embedder, svc *service.Service, ps *personal.Store) *Tools {
-	return &Tools{store: st, embeder: emb, svc: svc, personal: ps}
+// NewTools 创建工具集。photos、imports、files 或 personal 为 nil 时，对应能力不启用。
+func NewTools(photos *service.PhotoService, imports *service.ImportService, files *service.FileService, ps *personal.Store) *Tools {
+	return &Tools{photos: photos, imports: imports, files: files, personal: ps}
 }
 
 // SearchPhotosArgs 是 search_photos 的入参。
@@ -63,28 +46,17 @@ type SearchPhotosArgs struct {
 	Limit int    `json:"limit,omitempty"` // 返回条数上限，缺省 10
 }
 
-// SearchPhotos 做一次语义向量检索：问句 → /embed → sqlite-vec KNN → 照片。
-// 入参以原始 JSON 传入，由本方法负责解析与校验。
-func (t *Tools) SearchPhotos(ctx context.Context, raw json.RawMessage) ([]store.Photo, error) {
-	var args SearchPhotosArgs
-	if err := json.Unmarshal(raw, &args); err != nil || args.Query == "" {
-		return nil, ErrInvalidArgs
+// SearchPhotos 调用照片服务做一次语义检索：问句 → /embed → sqlite-vec KNN → 照片。
+// 参数校验、默认条数和向量化都在 PhotoService 中，工具只做协议适配与错误归类。
+func (t *Tools) SearchPhotos(ctx context.Context, args SearchPhotosArgs) ([]model.Photo, error) {
+	if t == nil || t.photos == nil {
+		return nil, errPhotoServiceMissing
 	}
-	limit := args.Limit
-	if limit == 0 {
-		limit = 10
+	items, err := t.photos.Search(ctx, args.Query, args.Limit)
+	if errors.Is(err, service.ErrInvalidSearchArgs) {
+		return nil, fmt.Errorf("%w：%v", ErrInvalidArgs, err)
 	}
-	if limit < 0 || limit > searchPhotosLimit {
-		return nil, fmt.Errorf("%w：limit 应在 1 到 %d 之间，实际 %d", ErrInvalidArgs, searchPhotosLimit, args.Limit)
-	}
-	vectors, err := t.embeder.Embed(ctx, []string{args.Query})
-	if err != nil {
-		return nil, fmt.Errorf("问句向量化失败：%w", err)
-	}
-	if len(vectors) != 1 || len(vectors[0]) != store.EmbeddingDim {
-		return nil, fmt.Errorf("ark/agent: 嵌入服务返回的向量应为 1 个 %d 维向量，实际得到 %d 个", store.EmbeddingDim, len(vectors))
-	}
-	return t.store.SearchPhotosRelevant(ctx, vectors[0], limit)
+	return items, err
 }
 
 // QueryTimelineArgs 是 query_timeline 的入参（RFC 3339 时间）。
@@ -94,10 +66,9 @@ type QueryTimelineArgs struct {
 }
 
 // QueryPhotoTimeline 按时间范围查照片。
-func (t *Tools) QueryPhotoTimeline(ctx context.Context, raw json.RawMessage) ([]store.Photo, error) {
-	var args QueryTimelineArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, ErrInvalidArgs
+func (t *Tools) QueryPhotoTimeline(ctx context.Context, args QueryTimelineArgs) ([]model.Photo, error) {
+	if t == nil || t.photos == nil {
+		return nil, errPhotoServiceMissing
 	}
 	start, err := time.Parse(time.RFC3339, strings.TrimSpace(args.Start))
 	if err != nil {
@@ -110,7 +81,7 @@ func (t *Tools) QueryPhotoTimeline(ctx context.Context, raw json.RawMessage) ([]
 	if start.After(end) {
 		return nil, fmt.Errorf("%w：start 不能晚于 end", ErrInvalidArgs)
 	}
-	return t.store.QueryPhotoTimeline(ctx, start, end)
+	return t.photos.QueryPhotoTimeline(ctx, start, end)
 }
 
 // QueryPlacesArgs 是 query_places 的入参（WGS84 经纬度包围盒）。
@@ -122,7 +93,7 @@ type QueryPlacesArgs struct {
 }
 
 // QueryPlaces 按地理范围查足迹。
-func (t *Tools) QueryPlaces(ctx context.Context, raw json.RawMessage) ([]store.Place, error) {
+func (t *Tools) QueryPlaces(ctx context.Context, args QueryPlacesArgs) ([]model.Place, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -132,12 +103,14 @@ type QueryPeopleArgs struct {
 }
 
 // QueryPhotosByPerson 按人物查关联照片；"我" 会解析成 USER.md 绑定的 person_id。
-func (t *Tools) QueryPhotosByPerson(ctx context.Context, raw json.RawMessage) ([]store.Photo, error) {
-	var args QueryPeopleArgs
-	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.Name) == "" {
-		return nil, ErrInvalidArgs
+func (t *Tools) QueryPhotosByPerson(ctx context.Context, args QueryPeopleArgs) ([]model.Photo, error) {
+	if t == nil || t.photos == nil {
+		return nil, errPhotoServiceMissing
 	}
 	name := strings.TrimSpace(args.Name)
+	if name == "" {
+		return nil, ErrInvalidArgs
+	}
 	if name == "我" {
 		resolved, err := t.resolveOwnerName(ctx)
 		if err != nil {
@@ -145,18 +118,21 @@ func (t *Tools) QueryPhotosByPerson(ctx context.Context, raw json.RawMessage) ([
 		}
 		name = resolved
 	}
-	return t.store.QueryPhotosByPerson(ctx, name)
+	return t.photos.PhotosForPerson(ctx, name)
 }
 
 func (t *Tools) resolveOwnerName(ctx context.Context) (string, error) {
 	if t == nil || t.personal == nil {
 		return "", errors.New("ark/agent: 尚未配置个人上下文文件，无法解析“我”")
 	}
+	if t.photos == nil {
+		return "", errPhotoServiceMissing
+	}
 	id, ok := t.personal.OwnerPersonID()
 	if !ok {
 		return "", errors.New("ark/agent: USER.md 还没有设置本人，请在人物卡点“设为我”")
 	}
-	people, err := t.store.ListPeople(ctx)
+	people, err := t.photos.ListPeople(ctx)
 	if err != nil {
 		return "", err
 	}

@@ -36,7 +36,7 @@ func View(m *Model) {
 				}
 				return "重新聚类"
 			}).Key("people-recluster").Disabled(func() bool {
-				return m.Clustering.Get() || m.svc == nil
+				return m.Clustering.Get() || m.photos == nil
 			}).Style(s.Padding(s.Pad(5, 12)), s.Radius(999), s.FontSize(12)).OnClick(func() { m.recluster() })
 		})
 		ui.Show(func() bool { return m.Error.Get() != "" }, func() {

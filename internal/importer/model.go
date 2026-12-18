@@ -18,7 +18,9 @@ import (
 
 // Model 是导入模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	svc *service.Service
+	imports *service.ImportService
+	photos  *service.PhotoService
+	local   *service.LocalModelService
 
 	// Sidecar 是本地服务是否就绪的共享信号：设置页也会写它，由组装方创建后注入。
 	Sidecar *ui.Signal[bool]
@@ -46,22 +48,26 @@ type Model struct {
 	picking    bool // 文件选择框已经打开，还没有返回
 }
 
-// NewModel 创建导入模块。svc 可以为 nil：此时不能创建任务，页面只显示空态。
+// NewModel 创建导入模块。imports 为 nil 时不能创建任务，页面只显示空态。
 // sidecar 是 app 持有的共享就绪信号。
-func NewModel(svc *service.Service, sidecar *ui.Signal[bool]) *Model {
+func NewModel(imports *service.ImportService, photos *service.PhotoService, local *service.LocalModelService, sidecar *ui.Signal[bool]) *Model {
 	ctx := context.Background()
 	var photoCount int64
 	var tasks []service.ImportTask
-	if svc != nil {
-		photoCount = svc.PhotoCount()
-		tasks, _ = svc.ListImportTasks(ctx, 0)
+	if photos != nil {
+		photoCount = photos.PhotoCount()
+	}
+	if imports != nil {
+		tasks, _ = imports.ListImportTasks(ctx, 0)
 	}
 	activeTaskID := ""
 	if len(tasks) > 0 {
 		activeTaskID = tasks[0].ID
 	}
 	m := &Model{
-		svc:           svc,
+		imports:       imports,
+		photos:        photos,
+		local:         local,
 		Sidecar:       sidecar,
 		MediaCount:    ui.NewSignal(photoCount),
 		Tasks:         ui.NewSignalFunc(tasks, sameTasks),
@@ -94,15 +100,15 @@ func NewModel(svc *service.Service, sidecar *ui.Signal[bool]) *Model {
 	return m
 }
 
-// StartEvents 订阅 Service 的导入任务事件；重复调用只订阅一次。必须在主线程调用。
+// StartEvents 订阅导入任务事件；重复调用只订阅一次。必须在主线程调用。
 func (m *Model) StartEvents() {
-	if m.subscribed || m.svc == nil {
+	if m.subscribed || m.imports == nil {
 		return
 	}
 	m.subscribed = true
 	c := ui.Current()
 	ctx, cancel := context.WithCancel(context.Background())
-	events, unsubscribe, err := m.svc.SubscribeImportTask(ctx, "")
+	events, unsubscribe, err := m.imports.SubscribeImportTask(ctx, "")
 	if err != nil {
 		m.subscribed = false
 		cancel()
@@ -147,18 +153,20 @@ func (m *Model) applyEvent(ev service.ImportTaskEvent) {
 	if ev.TaskID == m.ActiveTaskID.Get() || ev.Item != nil {
 		m.refreshActiveItems()
 	}
-	m.MediaCount.Set(m.svc.PhotoCount())
+	if m.photos != nil {
+		m.MediaCount.Set(m.photos.PhotoCount())
+	}
 }
 
 // CheckSidecar 在后台探测本地模型服务是否在运行，并把结果写到共享的 Sidecar 信号。
 func (m *Model) CheckSidecar() {
-	if m.svc == nil || m.checking {
+	if m.local == nil || m.checking {
 		return
 	}
 	m.checking = true
 	c := ui.Current()
 	go func() {
-		ready := m.svc.SidecarReady()
+		ready := m.local.SidecarReady()
 		c.Post(func() {
 			m.checking = false
 			m.Sidecar.Set(ready)
@@ -168,12 +176,12 @@ func (m *Model) CheckSidecar() {
 
 // RefreshTasks 在后台重新读取任务列表。必须在主线程调用。
 func (m *Model) RefreshTasks() {
-	if m.svc == nil {
+	if m.imports == nil {
 		return
 	}
 	c := ui.Current()
 	go func() {
-		tasks, err := m.svc.ListImportTasks(context.Background(), 0)
+		tasks, err := m.imports.ListImportTasks(context.Background(), 0)
 		if err != nil {
 			return
 		}
@@ -220,7 +228,7 @@ func (m *Model) selectTask(id string) {
 }
 
 func (m *Model) refreshActiveItems() {
-	if m.svc == nil {
+	if m.imports == nil {
 		return
 	}
 	id := m.ActiveTaskID.Get()
@@ -230,7 +238,7 @@ func (m *Model) refreshActiveItems() {
 	}
 	c := ui.Current()
 	go func() {
-		_, items, err := m.svc.GetImportTask(context.Background(), id)
+		_, items, err := m.imports.GetImportTask(context.Background(), id)
 		if err != nil {
 			return
 		}
@@ -239,7 +247,7 @@ func (m *Model) refreshActiveItems() {
 }
 
 func (m *Model) runAction(fn func(context.Context) error) {
-	if m.svc == nil {
+	if m.imports == nil {
 		return
 	}
 	m.Error.Set("")
@@ -248,7 +256,7 @@ func (m *Model) runAction(fn func(context.Context) error) {
 		if err := fn(context.Background()); err != nil {
 			c.Post(func() { m.Error.Set(err.Error()) })
 		}
-		tasks, err := m.svc.ListImportTasks(context.Background(), 0)
+		tasks, err := m.imports.ListImportTasks(context.Background(), 0)
 		if err == nil {
 			c.Post(func() {
 				m.setTasks(tasks)
@@ -265,7 +273,7 @@ func (m *Model) pick(kind string) {
 		pick = m.PickFolders
 		label = "文件夹"
 	}
-	if m.svc == nil || m.picking || pick == nil {
+	if m.imports == nil || m.picking || pick == nil {
 		return
 	}
 	m.picking = true
@@ -297,12 +305,12 @@ func (m *Model) pick(kind string) {
 
 func (m *Model) createTask() {
 	paths := slices.Clone(m.SelectedPaths.Get())
-	if m.svc == nil || len(paths) == 0 {
+	if m.imports == nil || len(paths) == 0 {
 		return
 	}
 	m.SelectedPaths.Set(nil)
 	m.runAction(func(ctx context.Context) error {
-		_, err := m.svc.CreateImportTask(ctx, paths, service.ImportSource{Kind: "manual"}, service.ImportOptions{})
+		_, err := m.imports.CreateImportTask(ctx, paths, service.ImportSource{Kind: "manual"}, service.ImportOptions{})
 		return err
 	})
 }

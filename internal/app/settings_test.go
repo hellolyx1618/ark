@@ -84,13 +84,13 @@ func TestSettingsLocalModelsTab(t *testing.T) {
 			},
 		},
 	}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	manager := &settingsManager{state: sidecar.StateReady, err: errors.New("exit status 3")}
-	svc := service.NewServiceWithManager(st, fake.Start(t), manager)
+	svc := newTestServiceWithManager(t, st, fake.Start(t), manager)
 	a := newTestApp(svc, nil)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
@@ -239,13 +239,13 @@ func TestSettingsLocalModelsShowCatalogWhenServiceStopped(t *testing.T) {
 	// 服务停止时按磁盘事实兜底；隔离出空目录，避免读到本机已下载模型。
 	t.Setenv("ARK_MODELS_DIR", t.TempDir())
 	fake := &sidecartest.Fake{ModelStatus: http.StatusServiceUnavailable}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	manager := &settingsManager{state: sidecar.StateStopped}
-	svc := service.NewServiceWithManager(st, fake.Start(t), manager)
+	svc := newTestServiceWithManager(t, st, fake.Start(t), manager)
 	a := newTestApp(svc, nil)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
@@ -277,13 +277,13 @@ func TestSettingsLocalModelsShowCatalogWhenServiceStopped(t *testing.T) {
 
 func TestSettingsHFEndpoint(t *testing.T) {
 	fake := &sidecartest.Fake{ModelStatus: http.StatusServiceUnavailable}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	manager := &settingsManager{state: sidecar.StateReady}
-	svc := service.NewServiceWithManager(st, fake.Start(t), manager)
+	svc := newTestServiceWithManager(t, st, fake.Start(t), manager)
 	a := newTestApp(svc, nil)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
@@ -354,13 +354,13 @@ func TestLocalModelCardTextIsCopyable(t *testing.T) {
 		ID: "Qwen3-VL-4B-Instruct-4bit", Kind: "vlm", Downloaded: true, Loaded: true,
 		DownloadStatus: "downloaded", RuntimeStatus: "active",
 	}}}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	manager := &settingsManager{state: sidecar.StateReady}
-	svc := service.NewServiceWithManager(st, fake.Start(t), manager)
+	svc := newTestServiceWithManager(t, st, fake.Start(t), manager)
 	a := newTestApp(svc, nil)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
@@ -414,13 +414,13 @@ func TestSettingsLocalDownloadProgressAndInterruption(t *testing.T) {
 			},
 		},
 	}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	manager := &settingsManager{state: sidecar.StateReady}
-	svc := service.NewServiceWithManager(st, fake.Start(t), manager)
+	svc := newTestServiceWithManager(t, st, fake.Start(t), manager)
 	jobID, err := svc.DownloadLocalModel(context.Background(), modelID)
 	if err != nil || jobID != "job-1" {
 		t.Fatalf("DownloadLocalModel = %q, %v", jobID, err)
@@ -468,12 +468,12 @@ func TestSettingsLocalDownloadCancel(t *testing.T) {
 			},
 		},
 	}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := service.NewServiceWithManager(st, fake.Start(t), &settingsManager{state: sidecar.StateReady})
+	svc := newTestServiceWithManager(t, st, fake.Start(t), &settingsManager{state: sidecar.StateReady})
 	jobID, err := svc.DownloadLocalModel(context.Background(), modelID)
 	if err != nil || jobID != "job-1" {
 		t.Fatalf("DownloadLocalModel = %q, %v", jobID, err)
@@ -514,12 +514,12 @@ func TestSettingsLocalDownloadAfterCancelShowsCurrentJob(t *testing.T) {
 			ID: modelID, Kind: "vlm", DownloadStatus: "downloading", RuntimeStatus: "unloaded",
 		}},
 	}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := service.NewServiceWithManager(st, fake.Start(t), &settingsManager{state: sidecar.StateReady})
+	svc := newTestServiceWithManager(t, st, fake.Start(t), &settingsManager{state: sidecar.StateReady})
 
 	oldJob, err := svc.DownloadLocalModel(context.Background(), modelID)
 	if err != nil {
@@ -566,12 +566,12 @@ func TestSettingsLocalDownloadShowsFailureReason(t *testing.T) {
 			ID: modelID, Kind: "embedding", DownloadStatus: "download_failed", RuntimeStatus: "unloaded",
 		}},
 	}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := service.NewServiceWithManager(st, fake.Start(t), &settingsManager{state: sidecar.StateReady})
+	svc := newTestServiceWithManager(t, st, fake.Start(t), &settingsManager{state: sidecar.StateReady})
 	jobID, err := svc.DownloadLocalModel(context.Background(), modelID)
 	if err != nil {
 		t.Fatal(err)
@@ -603,12 +603,12 @@ func TestSettingsLocalModelsStopClearsRunningLabel(t *testing.T) {
 		ID: "Qwen3-VL-4B-Instruct-4bit", Kind: "vlm", Downloaded: true, Loaded: true,
 		DownloadStatus: "downloaded", RuntimeStatus: "active",
 	}}}
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := service.NewServiceWithManager(st, fake.Start(t), &settingsManager{state: sidecar.StateReady})
+	svc := newTestServiceWithManager(t, st, fake.Start(t), &settingsManager{state: sidecar.StateReady})
 	a := newTestApp(svc, nil)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
@@ -636,13 +636,13 @@ func TestSettingsLocalModelsStopClearsRunningLabel(t *testing.T) {
 }
 
 func TestLocalModelLinkStaysSingleLineWhenNarrow(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	fake := &sidecartest.Fake{}
-	a := newTestApp(service.NewService(st, fake.Start(t)), nil)
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
 	a.SidebarWidth.Set(maxSidebarWidth)
 	tt := ui.NewTesterWith(mount(a), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
@@ -680,13 +680,13 @@ func TestLocalModelLinkStaysSingleLineWhenNarrow(t *testing.T) {
 }
 
 func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	ps := personal.New(t.TempDir())
-	a := newTestApp(service.NewService(st, (&sidecartest.Fake{}).Start(t)), ps)
+	ps := newTestPersonal(t)
+	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), ps)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()

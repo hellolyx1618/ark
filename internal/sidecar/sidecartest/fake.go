@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"ark/internal/model"
 	"ark/internal/sidecar"
-	"ark/internal/store"
 )
 
 // Fake 是替身的配置与记录。
@@ -64,7 +64,7 @@ type Call struct {
 
 // Vector 返回第 i 维为 1、其余为 0 的向量；替身为所有文本返回 Vector(3)。
 func Vector(i int) []float32 {
-	v := make([]float32, store.EmbeddingDim)
+	v := make([]float32, model.EmbeddingDim)
 	v[i] = 1
 	return v
 }

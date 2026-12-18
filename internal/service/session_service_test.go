@@ -1,14 +1,18 @@
-package store
+package service_test
 
 import (
 	"strings"
 	"testing"
 	"time"
 
-	"google.golang.org/adk/v2/model"
+	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/session/sessiontestsuite"
 	"google.golang.org/genai"
+
+	"ark/internal/model"
+	"ark/internal/service"
+	"ark/internal/store"
 )
 
 func TestSessionServiceConformance(t *testing.T) {
@@ -16,18 +20,18 @@ func TestSessionServiceConformance(t *testing.T) {
 		SupportsUserProvidedSessionID: true,
 		ProvidesServerAssignedEventID: true,
 	}, func(t *testing.T) session.Service {
-		st, err := Open(":memory:")
+		st, err := store.InitAt(":memory:")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { st.Close() })
-		return st.SessionService()
+		return service.NewSessionService(st)
 	})
 }
 
-func tableColumns(t *testing.T, st *Store, table string) map[string]bool {
+func tableColumns(t *testing.T, st *store.Store, table string) map[string]bool {
 	t.Helper()
-	rows, err := st.db.Query(`PRAGMA table_info(` + table + `)`)
+	rows, err := st.DB().Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,9 +53,9 @@ func tableColumns(t *testing.T, st *Store, table string) map[string]bool {
 	return columns
 }
 
-func tablePrimaryKeys(t *testing.T, st *Store, table string) []string {
+func tablePrimaryKeys(t *testing.T, st *store.Store, table string) []string {
 	t.Helper()
-	rows, err := st.db.Query(`PRAGMA table_info(` + table + `)`)
+	rows, err := st.DB().Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,9 +84,9 @@ type indexColumn struct {
 	desc int
 }
 
-func indexColumns(t *testing.T, st *Store, index string) []indexColumn {
+func indexColumns(t *testing.T, st *store.Store, index string) []indexColumn {
 	t.Helper()
-	rows, err := st.db.Query(`SELECT name, "desc" FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index)
+	rows, err := st.DB().Query(`SELECT name, "desc" FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,11 +105,11 @@ func indexColumns(t *testing.T, st *Store, index string) []indexColumn {
 	return columns
 }
 
-func assertAgentIndexes(t *testing.T, st *Store) {
+func assertAgentIndexes(t *testing.T, st *store.Store) {
 	t.Helper()
 
 	var count int
-	if err := st.db.QueryRow(
+	if err := st.DB().QueryRow(
 		`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, "idx_agent_sessions_update",
 	).Scan(&count); err != nil {
 		t.Fatal(err)
@@ -131,7 +135,7 @@ func assertAgentIndexes(t *testing.T, st *Store) {
 }
 
 func TestAgentIndexes(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +145,7 @@ func TestAgentIndexes(t *testing.T) {
 }
 
 func TestADKSessionTablesAlignWithADK(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +196,7 @@ func TestADKSessionTablesAlignWithADK(t *testing.T) {
 		}
 	}
 
-	fkRows, err := st.db.Query(`PRAGMA foreign_key_list(agent_events)`)
+	fkRows, err := st.DB().Query(`PRAGMA foreign_key_list(agent_events)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,32 +222,32 @@ func TestADKSessionTablesAlignWithADK(t *testing.T) {
 }
 
 func TestAgentEventsCascadeDelete(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := testUUIDContext()
 
-	created, err := st.SessionService().Create(ctx, &session.CreateRequest{
-		AppName: AgentAppName,
-		UserID:  AgentUserID,
+	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName,
+		UserID:  model.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AppendMessage(ctx, created.Session.ID(), "user", "你好", ""); err != nil {
+	if _, err := st.Sessions.AppendMessage(ctx, created.Session.ID(), "user", "你好", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SessionService().Delete(ctx, &session.DeleteRequest{
-		AppName:   AgentAppName,
-		UserID:    AgentUserID,
+	if err := service.NewSessionService(st).Delete(ctx, &session.DeleteRequest{
+		AppName:   model.AgentAppName,
+		UserID:    model.AgentUserID,
 		SessionID: created.Session.ID(),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	var count int
-	if err := st.db.QueryRow(`SELECT COUNT(*) FROM agent_events WHERE session_id=?`, created.Session.ID()).Scan(&count); err != nil {
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_events WHERE session_id=?`, created.Session.ID()).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 0 {
@@ -252,16 +256,16 @@ func TestAgentEventsCascadeDelete(t *testing.T) {
 }
 
 func TestAppendEventKeepsCallerIDAndFillsMissingOne(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := testUUIDContext()
 
-	created, err := st.SessionService().Create(ctx, &session.CreateRequest{
-		AppName: AgentAppName,
-		UserID:  AgentUserID,
+	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName,
+		UserID:  model.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -275,12 +279,12 @@ func TestAppendEventKeepsCallerIDAndFillsMissingOne(t *testing.T) {
 		Timestamp:    time.Now().UTC(),
 		InvocationID: "inv-shared",
 		Author:       "ark_agent",
-		LLMResponse: model.LLMResponse{
+		LLMResponse: adkmodel.LLMResponse{
 			Content: genai.NewContentFromText("增量", genai.RoleModel),
 			Partial: true,
 		},
 	}
-	if err := st.SessionService().AppendEvent(ctx, created.Session, partial); err != nil {
+	if err := service.NewSessionService(st).AppendEvent(ctx, created.Session, partial); err != nil {
 		t.Fatal(err)
 	}
 	final := &session.Event{
@@ -288,18 +292,18 @@ func TestAppendEventKeepsCallerIDAndFillsMissingOne(t *testing.T) {
 		Timestamp:    time.Now().UTC(),
 		InvocationID: "inv-shared",
 		Author:       "ark_agent",
-		LLMResponse: model.LLMResponse{
+		LLMResponse: adkmodel.LLMResponse{
 			Content: genai.NewContentFromText("共享 ID 的事件", genai.RoleModel),
 		},
 	}
-	if err := st.SessionService().AppendEvent(ctx, created.Session, final); err != nil {
+	if err := service.NewSessionService(st).AppendEvent(ctx, created.Session, final); err != nil {
 		t.Fatal(err)
 	}
 	if final.ID != shared {
 		t.Fatalf("事件 ID 应原样保留，实际 %q", final.ID)
 	}
 	var sharedCount int
-	if err := st.db.QueryRow(`SELECT COUNT(*) FROM agent_events WHERE id=?`, shared).Scan(&sharedCount); err != nil {
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_events WHERE id=?`, shared).Scan(&sharedCount); err != nil {
 		t.Fatal(err)
 	}
 	if sharedCount != 1 {
@@ -311,11 +315,11 @@ func TestAppendEventKeepsCallerIDAndFillsMissingOne(t *testing.T) {
 		Timestamp:    time.Now().UTC(),
 		InvocationID: "inv-empty",
 		Author:       "ark_agent",
-		LLMResponse: model.LLMResponse{
+		LLMResponse: adkmodel.LLMResponse{
 			Content: genai.NewContentFromText("没有 ID 的事件", genai.RoleModel),
 		},
 	}
-	if err := st.SessionService().AppendEvent(ctx, created.Session, empty); err != nil {
+	if err := service.NewSessionService(st).AppendEvent(ctx, created.Session, empty); err != nil {
 		t.Fatal(err)
 	}
 	if empty.ID == "" {
@@ -325,16 +329,16 @@ func TestAppendEventKeepsCallerIDAndFillsMissingOne(t *testing.T) {
 }
 
 func TestAppendEventFillsADKColumns(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := testUUIDContext()
 
-	created, err := st.SessionService().Create(ctx, &session.CreateRequest{
-		AppName: AgentAppName,
-		UserID:  AgentUserID,
+	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName,
+		UserID:  model.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -354,7 +358,7 @@ func TestAppendEventFillsADKColumns(t *testing.T) {
 			"app:key":  "keep",
 			"temp:key": "drop",
 		}},
-		LLMResponse: model.LLMResponse{
+		LLMResponse: adkmodel.LLMResponse{
 			Content:        genai.NewContentFromText("标准列测试", genai.RoleModel),
 			CustomMetadata: map[string]any{"source": "test"},
 			Partial:        false,
@@ -364,7 +368,7 @@ func TestAppendEventFillsADKColumns(t *testing.T) {
 			ErrorMessage:   "boom",
 		},
 	}
-	if err := st.SessionService().AppendEvent(ctx, created.Session, event); err != nil {
+	if err := service.NewSessionService(st).AppendEvent(ctx, created.Session, event); err != nil {
 		t.Fatal(err)
 	}
 	// 沿用框架给的 ID：adk-go 官方的 session service 同样保留调用方的 ID，
@@ -378,7 +382,7 @@ func TestAppendEventFillsADKColumns(t *testing.T) {
 	var longRunning, routes, output, nodeInfo, content, custom string
 	var partial, turnComplete, interrupted int
 	var errorCode, errorMessage, contentText string
-	if err := st.db.QueryRow(`SELECT
+	if err := st.DB().QueryRow(`SELECT
 		invocation_id, author, branch, isolation_scope, actions,
 		long_running_tool_ids_json, routes_json, output_json, node_info_json,
 		content, custom_metadata, partial, turn_complete, error_code, error_message, interrupted,
@@ -432,8 +436,8 @@ func TestAppendEventFillsADKColumns(t *testing.T) {
 		t.Errorf("content_text 不正确：%q", contentText)
 	}
 
-	snap, err := st.SessionService().Get(ctx, &session.GetRequest{
-		AppName: AgentAppName, UserID: AgentUserID, SessionID: created.Session.ID(),
+	snap, err := service.NewSessionService(st).Get(ctx, &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: created.Session.ID(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -461,15 +465,15 @@ func TestAppendEventFillsADKColumns(t *testing.T) {
 }
 
 func TestAgentEventsOrderByTimestampThenID(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := testUUIDContext()
-	created, err := st.SessionService().Create(ctx, &session.CreateRequest{
-		AppName: AgentAppName,
-		UserID:  AgentUserID,
+	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName,
+		UserID:  model.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -481,16 +485,16 @@ func TestAgentEventsOrderByTimestampThenID(t *testing.T) {
 			Timestamp:    ts,
 			Author:       author,
 			InvocationID: "inv-order",
-			LLMResponse: model.LLMResponse{
+			LLMResponse: adkmodel.LLMResponse{
 				Content: genai.NewContentFromText(author, genai.RoleModel),
 			},
 		}
-		if err := st.SessionService().AppendEvent(ctx, created.Session, event); err != nil {
+		if err := service.NewSessionService(st).AppendEvent(ctx, created.Session, event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	snap, err := st.SessionService().Get(ctx, &session.GetRequest{
-		AppName: AgentAppName, UserID: AgentUserID, SessionID: created.Session.ID(),
+	snap, err := service.NewSessionService(st).Get(ctx, &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: created.Session.ID(),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -3,13 +3,11 @@ package agent
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 
-	"ark/internal/config"
 	"ark/internal/llm"
 	"ark/internal/store"
 )
@@ -18,17 +16,13 @@ import (
 // 密钥只在测试进程内流转，不写进代码或测试输出。
 func realSettingsStore(t *testing.T) *store.Store {
 	t.Helper()
-	dir, err := config.DataDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	real, err := store.Open(filepath.Join(dir, "ark.db"))
+	real, err := store.Init()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer real.Close()
 
-	tmp, err := store.Open(":memory:")
+	tmp, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,11 +35,11 @@ func realSettingsStore(t *testing.T) *store.Store {
 		llm.SettingBaseURL,
 		llm.SettingModel,
 	} {
-		value, err := real.GetSetting(ctx, key)
+		value, err := real.Settings.GetSetting(ctx, key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := tmp.SetSetting(ctx, key, value); err != nil {
+		if err := tmp.Settings.SetSetting(ctx, key, value); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -64,7 +58,7 @@ func TestRealLLMStream(t *testing.T) {
 	}
 	ctx := context.Background()
 	st := realSettingsStore(t)
-	r := NewRunner(st, st.SessionService(), st.ArtifactService(), fakeEmbedder{}, nil, llm.NewRegistry(), nil)
+	r := NewRunner(newTestService(t, st, nil).runnerDeps(llm.NewRegistry(), nil))
 	sessionID, err := r.CreateSession(ctx, "流式事件测试")
 	if err != nil {
 		t.Fatal(err)

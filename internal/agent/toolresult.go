@@ -3,7 +3,7 @@ package agent
 import (
 	"encoding/json"
 
-	"ark/internal/store"
+	"ark/internal/model"
 )
 
 // 这里是**工具契约**：工具叫什么、返回什么结构。
@@ -46,7 +46,7 @@ type PhotoHit struct {
 }
 
 // PhotoHits 把照片库记录转成给模型看的精简命中。
-func PhotoHits(items []store.Photo) []PhotoHit {
+func PhotoHits(items []model.Photo) []PhotoHit {
 	out := make([]PhotoHit, 0, len(items))
 	for _, it := range items {
 		hit := PhotoHit{

@@ -15,13 +15,13 @@ import (
 
 // loadSessionTurns 在打开会话时从 ADK 事件恢复完整历史。
 func (m *Model) loadSessionTurns(s *Session) {
-	if s == nil || s.ID == draftSessionID || m.svc == nil || m.loaded[s.ID] {
+	if s == nil || s.ID == draftSessionID || m.conversations == nil || m.loaded[s.ID] {
 		return
 	}
 	m.loaded[s.ID] = true
 	c := ui.Current()
 	go func() {
-		history, err := m.svc.SessionEvents(context.Background(), s.ID)
+		history, err := m.conversations.SessionEvents(context.Background(), s.ID)
 		if err != nil {
 			c.Post(func() { delete(m.loaded, s.ID) })
 			return

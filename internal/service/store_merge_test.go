@@ -1,36 +1,40 @@
-package store
+package service_test
 
 import (
 	"context"
 	"testing"
 	"time"
 
-	"google.golang.org/adk/v2/model"
+	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
+
+	"ark/internal/model"
+	"ark/internal/service"
+	"ark/internal/store"
 )
 
 // appendEvent 往会话里写一条事件，ID 由调用方给（模拟框架给事件 ID）。
-func appendEvent(t *testing.T, st *Store, ctx context.Context, sessionID, id, invocationID, author, text string, ts time.Time) {
+func appendEvent(t *testing.T, st *store.Store, ctx context.Context, sessionID, id, invocationID, author, text string, ts time.Time) {
 	t.Helper()
 	event := &session.Event{
 		ID:           id,
 		Timestamp:    ts,
 		InvocationID: invocationID,
 		Author:       author,
-		LLMResponse: model.LLMResponse{
+		LLMResponse: adkmodel.LLMResponse{
 			Content: genai.NewContentFromText(text, genai.RoleModel),
 		},
 	}
-	if err := st.SessionService().AppendEvent(ctx, mustSession(t, st, ctx, sessionID), event); err != nil {
+	if err := service.NewSessionService(st).AppendEvent(ctx, mustSession(t, st, ctx, sessionID), event); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func mustSession(t *testing.T, st *Store, ctx context.Context, sessionID string) session.Session {
+func mustSession(t *testing.T, st *store.Store, ctx context.Context, sessionID string) session.Session {
 	t.Helper()
-	resp, err := st.SessionService().Get(ctx, &session.GetRequest{
-		AppName: AgentAppName, UserID: AgentUserID, SessionID: sessionID,
+	resp, err := service.NewSessionService(st).Get(ctx, &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: sessionID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -42,14 +46,14 @@ func mustSession(t *testing.T, st *Store, ctx context.Context, sessionID string)
 // 模型先说一句再调工具时，中间文本与最终回答是两条事件，但同属一轮回答，
 // 消息列表里必须是一条 assistant 消息，正文是两者按时间拼起来的。
 func TestRecentMessagesMergesOneInvocationIntoOneMessage(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := testUUIDContext()
-	created, err := st.SessionService().Create(ctx, &session.CreateRequest{
-		AppName: AgentAppName, UserID: AgentUserID,
+	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +68,7 @@ func TestRecentMessagesMergesOneInvocationIntoOneMessage(t *testing.T) {
 	// 最终回答。
 	appendEvent(t, st, ctx, sessionID, "ev-final", "inv-1", "ark_agent", "查到了", base.Add(2*time.Second))
 
-	msgs, err := st.RecentMessages(ctx, sessionID, 10)
+	msgs, err := st.Sessions.RecentMessages(ctx, sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,14 +98,14 @@ func TestRecentMessagesMergesOneInvocationIntoOneMessage(t *testing.T) {
 // TestRecentMessagesKeepsSeparateInvocationsApart 锁定归并的边界：
 // 不同 invocation 的 assistant 事件不能被合成一条。
 func TestRecentMessagesKeepsSeparateInvocationsApart(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := testUUIDContext()
-	created, err := st.SessionService().Create(ctx, &session.CreateRequest{
-		AppName: AgentAppName, UserID: AgentUserID,
+	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +117,7 @@ func TestRecentMessagesKeepsSeparateInvocationsApart(t *testing.T) {
 	appendEvent(t, st, ctx, sessionID, "ev-a2", "inv-1", "ark_agent", "第一轮补充", base.Add(time.Second))
 	appendEvent(t, st, ctx, sessionID, "ev-b1", "inv-2", "ark_agent", "第二轮", base.Add(2*time.Second))
 
-	msgs, err := st.RecentMessages(ctx, sessionID, 10)
+	msgs, err := st.Sessions.RecentMessages(ctx, sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,14 +135,14 @@ func TestRecentMessagesKeepsSeparateInvocationsApart(t *testing.T) {
 // TestRecentMessagesKeepsToolCallsFromFirstEvent 锁定工具轨迹的归属：
 // 归并后的消息带上工具调用名，供界面渲染工具卡片。
 func TestRecentMessagesKeepsToolCallsFromFirstEvent(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := testUUIDContext()
-	created, err := st.SessionService().Create(ctx, &session.CreateRequest{
-		AppName: AgentAppName, UserID: AgentUserID,
+	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -152,19 +156,19 @@ func TestRecentMessagesKeepsToolCallsFromFirstEvent(t *testing.T) {
 		Timestamp:    base,
 		InvocationID: "inv-1",
 		Author:       "ark_agent",
-		LLMResponse: model.LLMResponse{
+		LLMResponse: adkmodel.LLMResponse{
 			Content: genai.NewContentFromText("我先查一下", genai.RoleModel),
 		},
 	}
 	mixed.Content.Parts = append(mixed.Content.Parts, &genai.Part{
 		FunctionCall: &genai.FunctionCall{ID: "call-1", Name: "search_photos", Args: map[string]any{}},
 	})
-	if err := st.SessionService().AppendEvent(ctx, created.Session, mixed); err != nil {
+	if err := service.NewSessionService(st).AppendEvent(ctx, created.Session, mixed); err != nil {
 		t.Fatal(err)
 	}
 	appendEvent(t, st, ctx, sessionID, "ev-final", "inv-1", "ark_agent", "查到了", base.Add(time.Second))
 
-	msgs, err := st.RecentMessages(ctx, sessionID, 10)
+	msgs, err := st.Sessions.RecentMessages(ctx, sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

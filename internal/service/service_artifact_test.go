@@ -12,24 +12,35 @@ import (
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/genai"
 
+	"ark/internal/model"
 	"ark/internal/store"
 )
 
-func newArtifactAppService(t *testing.T) (*Service, *store.Store) {
+type artifactTestServices struct {
+	*FileService
+	*ArtifactService
+	*ConversationService
+}
+
+func newArtifactAppService(t *testing.T) (*artifactTestServices, *store.Store) {
 	t.Helper()
 	root := t.TempDir()
-	st, err := store.OpenWithWorkspaceRoot(filepath.Join(t.TempDir(), "ark.db"), root)
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(t.TempDir(), "ark.db"), root)
 	if err != nil {
 		t.Fatalf("打开测试库：%v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return NewService(st, nil), st
+	return &artifactTestServices{
+		FileService:         NewFileService(st),
+		ArtifactService:     NewArtifactService(st),
+		ConversationService: NewConversationService(st),
+	}, st
 }
 
 func TestWriteUserFileSessionBoundaryAndOverwrite(t *testing.T) {
 	svc, st := newArtifactAppService(t)
 	ctx := context.Background()
-	dir, err := st.WorkspaceDir("s1")
+	dir, err := st.Workspaces.WorkspaceDir("s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +175,7 @@ func TestCopyUserFile(t *testing.T) {
 	if err != nil || res.Size != 6 {
 		t.Fatalf("复制失败：%+v / %v", res, err)
 	}
-	dir, _ := st.WorkspaceDir("s1")
+	dir, _ := st.Workspaces.WorkspaceDir("s1")
 	if got, err := os.ReadFile(filepath.Join(dir, "copy.txt")); err != nil || string(got) != "source" {
 		t.Fatalf("复制内容不正确：%q / %v", got, err)
 	}
@@ -179,8 +190,8 @@ func TestCopyUserFile(t *testing.T) {
 func TestLoadArtifactAndSessionEvents(t *testing.T) {
 	svc, st := newArtifactAppService(t)
 	ctx := context.Background()
-	_, err := st.ArtifactService().Save(ctx, &artifact.SaveRequest{
-		AppName: store.AgentAppName, UserID: store.AgentUserID, SessionID: "s1",
+	_, err := NewArtifactService(st).Save(ctx, &artifact.SaveRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: "s1",
 		FileName: "report.md", Part: &genai.Part{Text: "report"},
 	})
 	if err != nil {
@@ -192,10 +203,10 @@ func TestLoadArtifactAndSessionEvents(t *testing.T) {
 	}
 
 	sessionID := "session-1"
-	if err := st.EnsureConversation(ctx, sessionID, "会话"); err != nil {
+	if err := st.Sessions.EnsureConversation(ctx, sessionID, "会话"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AppendMessage(ctx, sessionID, "assistant", "你好", ""); err != nil {
+	if _, err := st.Sessions.AppendMessage(ctx, sessionID, "assistant", "你好", ""); err != nil {
 		t.Fatal(err)
 	}
 	events, err := svc.SessionEvents(ctx, sessionID)
@@ -206,7 +217,7 @@ func TestLoadArtifactAndSessionEvents(t *testing.T) {
 	if _, err := svc.WriteUserFile(ctx, sessionID, "a.txt", strings.NewReader("a"), false); err != nil {
 		t.Fatal(err)
 	}
-	dir, _ := st.WorkspaceDir(sessionID)
+	dir, _ := st.Workspaces.WorkspaceDir(sessionID)
 	if err := svc.DeleteConversation(ctx, sessionID); err != nil {
 		t.Fatalf("删除会话：%v", err)
 	}
@@ -232,7 +243,7 @@ func TestReadUserFileSessionBoundaryAndAnywhere(t *testing.T) {
 		t.Error("会话目录外的相对路径应拒绝")
 	}
 
-	dir, _ := st.WorkspaceDir("s1")
+	dir, _ := st.Workspaces.WorkspaceDir("s1")
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

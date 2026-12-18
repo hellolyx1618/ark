@@ -19,20 +19,20 @@ func (r *Runner) buildModel(ctx context.Context) (model.LLM, error) {
 		return nil, errors.New("ark/agent: 缺少模型注册表")
 	}
 	provider := llm.DefaultProvider
-	if v, err := r.store.GetSetting(ctx, llm.SettingProvider); err != nil {
+	if v, err := r.settings.GetSetting(ctx, llm.SettingProvider); err != nil {
 		return nil, err
 	} else if v != "" {
 		provider = llm.ProviderID(v)
 	}
-	apiKey, err := r.store.GetSetting(ctx, llm.SettingAPIKey)
+	apiKey, err := r.settings.GetSetting(ctx, llm.SettingAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	baseURL, err := r.store.GetSetting(ctx, llm.SettingBaseURL)
+	baseURL, err := r.settings.GetSetting(ctx, llm.SettingBaseURL)
 	if err != nil {
 		return nil, err
 	}
-	modelName, err := r.store.GetSetting(ctx, llm.SettingModel)
+	modelName, err := r.settings.GetSetting(ctx, llm.SettingModel)
 	if err != nil {
 		return nil, err
 	}

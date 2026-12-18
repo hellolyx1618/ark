@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"ark/internal/model"
 	"ark/internal/personal"
+	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/store"
 	"ark/internal/testutil"
@@ -39,26 +41,26 @@ func (k keywordEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 
 // axis 返回只有第 i 维为 1 的单位向量。
 func axis(i int) []float32 {
-	v := make([]float32, store.EmbeddingDim)
+	v := make([]float32, model.EmbeddingDim)
 	v[i] = 1
 	return v
 }
 
 // newTestTools 建一个临时的媒体库，写入 items（描述 → 向量），并返回检索工具。
-func newTestTools(t *testing.T, emb Embedder, items map[string][]float32) *Tools {
+func newTestTools(t *testing.T, emb service.Embedder, items map[string][]float32) *Tools {
 	t.Helper()
-	st, err := store.Open(testutil.DBPath(t))
+	st, err := store.InitAt(testutil.DBPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
 	for caption, vector := range items {
-		_, err := st.AddPhoto(context.Background(), store.Photo{Caption: caption}, vector)
+		_, err := st.Photos.AddPhoto(context.Background(), model.Photo{Caption: caption}, vector)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	return NewTools(st, emb, nil, nil)
+	return NewTools(service.NewPhotoService(st.Photos, nil, emb), nil, nil, nil)
 }
 
 var memories = map[string][]float32{
@@ -70,7 +72,7 @@ var memories = map[string][]float32{
 func TestSearchPhotosFindsClosestPhoto(t *testing.T) {
 	tools := newTestTools(t, keywordEmbedder{"合照": axis(1)}, memories)
 
-	got, err := tools.SearchPhotos(context.Background(), json.RawMessage(`{"query": "找找和妈妈的合照"}`))
+	got, err := tools.SearchPhotos(context.Background(), SearchPhotosArgs{Query: "找找和妈妈的合照"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +80,7 @@ func TestSearchPhotosFindsClosestPhoto(t *testing.T) {
 		t.Fatalf("弱相关结果应被阈值过滤，实际 %+v", got)
 	}
 
-	limited, err := tools.SearchPhotos(context.Background(), json.RawMessage(`{"query": "合照", "limit": 1}`))
+	limited, err := tools.SearchPhotos(context.Background(), SearchPhotosArgs{Query: "合照", Limit: 1})
 	if err != nil || len(limited) != 1 {
 		t.Fatalf("limit = 1 时应只返回 1 条：%+v %v", limited, err)
 	}
@@ -86,9 +88,14 @@ func TestSearchPhotosFindsClosestPhoto(t *testing.T) {
 
 func TestSearchPhotosRejectsBadArguments(t *testing.T) {
 	tools := newTestTools(t, keywordEmbedder{}, nil)
-	for _, raw := range []string{`{}`, `{"query": ""}`, `not json`, `{"query": "a", "limit": -1}`, `{"query": "a", "limit": 999}`} {
-		if _, err := tools.SearchPhotos(context.Background(), json.RawMessage(raw)); !errors.Is(err, ErrInvalidArgs) {
-			t.Errorf("入参 %s 应报 ErrInvalidArgs，实际 %v", raw, err)
+	for _, args := range []SearchPhotosArgs{
+		{},
+		{Query: ""},
+		{Query: "a", Limit: -1},
+		{Query: "a", Limit: 999},
+	} {
+		if _, err := tools.SearchPhotos(context.Background(), args); !errors.Is(err, ErrInvalidArgs) {
+			t.Errorf("入参 %+v 应报 ErrInvalidArgs，实际 %v", args, err)
 		}
 	}
 }
@@ -101,13 +108,13 @@ func (failingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 
 func TestSearchPhotosReportsEmbeddingProblems(t *testing.T) {
 	tools := newTestTools(t, failingEmbedder{}, nil)
-	_, err := tools.SearchPhotos(context.Background(), json.RawMessage(`{"query": "海边"}`))
+	_, err := tools.SearchPhotos(context.Background(), SearchPhotosArgs{Query: "海边"})
 	if !errors.Is(err, sidecar.ErrUnavailable) {
 		t.Errorf("嵌入服务不可用时应保留 ErrUnavailable，实际 %v", err)
 	}
 
 	tools = newTestTools(t, keywordEmbedder{"海边": make([]float32, 8)}, nil)
-	if _, err := tools.SearchPhotos(context.Background(), json.RawMessage(`{"query": "海边"}`)); err == nil {
+	if _, err := tools.SearchPhotos(context.Background(), SearchPhotosArgs{Query: "海边"}); err == nil {
 		t.Error("向量维度不符时应出错")
 	}
 }
@@ -127,8 +134,8 @@ func TestQueryEmbedderUsesQueryPriority(t *testing.T) {
 	defer srv.Close()
 
 	client := sidecar.NewClientWithURL(srv.URL, srv.Client())
-	var _ Embedder = QueryEmbedder{Client: client} // 适配后满足 Embedder 接口
-	vectors, err := (QueryEmbedder{Client: client}).Embed(context.Background(), []string{"我去过哪些海边？"})
+	var _ service.Embedder = service.QueryEmbedder{Client: client} // 适配后满足 Embedder 接口
+	vectors, err := (service.QueryEmbedder{Client: client}).Embed(context.Background(), []string{"我去过哪些海边？"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,32 +148,32 @@ func TestQueryEmbedderUsesQueryPriority(t *testing.T) {
 }
 
 func TestQueryPeopleFindsNamedMemories(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
-	for _, item := range []store.Photo{
+	for _, item := range []model.Photo{
 		{Caption: "和妈妈的合影", People: []string{"妈妈"}},
 		{Caption: "和爸爸的合影", People: []string{"爸爸"}},
 	} {
-		if _, err := st.AddPhoto(ctx, item, axis(0)); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, item, axis(0)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tools := NewTools(st, keywordEmbedder{}, nil, nil)
-	got, err := tools.QueryPhotosByPerson(ctx, json.RawMessage(`{"name":"妈妈"}`))
+	tools := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, nil)
+	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "妈妈"})
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("query_people 结果不符：%+v, %v", got, err)
 	}
-	if _, err := tools.QueryPhotosByPerson(ctx, json.RawMessage(`{"name":""}`)); !errors.Is(err, ErrInvalidArgs) {
+	if _, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: ""}); !errors.Is(err, ErrInvalidArgs) {
 		t.Errorf("空名字应报 ErrInvalidArgs，实际 %v", err)
 	}
 }
 
 func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,59 +183,58 @@ func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
 		ts := time.Date(2026, time.March, 1, hour, 0, 0, 0, time.UTC)
 		return &ts
 	}
-	for _, item := range []store.Photo{
+	for _, item := range []model.Photo{
 		{Caption: "早晨", TsStart: at(9)},
 		{Caption: "中午", TsStart: at(12)},
 		{Caption: "傍晚", TsStart: at(18)},
 	} {
-		if _, err := st.AddPhoto(ctx, item, axis(0)); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, item, axis(0)); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	tools := NewTools(st, keywordEmbedder{}, nil, nil)
-	got, err := tools.QueryPhotoTimeline(ctx, json.RawMessage(`{"start":"2026-03-01T09:00:00Z","end":"2026-03-01T12:00:00Z"}`))
+	tools := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, nil)
+	got, err := tools.QueryPhotoTimeline(ctx, QueryTimelineArgs{Start: "2026-03-01T09:00:00Z", End: "2026-03-01T12:00:00Z"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].Caption != "早晨" || got[1].Caption != "中午" {
 		t.Fatalf("时间范围结果不符：%+v", got)
 	}
-	for _, raw := range []string{
-		`{}`,
-		`not json`,
-		`{"start":"wrong","end":"2026-03-01T12:00:00Z"}`,
-		`{"start":"2026-03-01T09:00:00Z","end":"wrong"}`,
-		`{"start":"2026-03-01T12:00:00Z","end":"2026-03-01T09:00:00Z"}`,
+	for _, args := range []QueryTimelineArgs{
+		{},
+		{Start: "wrong", End: "2026-03-01T12:00:00Z"},
+		{Start: "2026-03-01T09:00:00Z", End: "wrong"},
+		{Start: "2026-03-01T12:00:00Z", End: "2026-03-01T09:00:00Z"},
 	} {
-		if _, err := tools.QueryPhotoTimeline(ctx, json.RawMessage(raw)); !errors.Is(err, ErrInvalidArgs) {
-			t.Errorf("入参 %s 应报 ErrInvalidArgs，实际 %v", raw, err)
+		if _, err := tools.QueryPhotoTimeline(ctx, args); !errors.Is(err, ErrInvalidArgs) {
+			t.Errorf("入参 %+v 应报 ErrInvalidArgs，实际 %v", args, err)
 		}
 	}
 }
 
 func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
-	if _, err := st.AddPhoto(ctx, store.Photo{Caption: "和妈妈的合影", People: []string{"妈妈"}}, make([]float32, store.EmbeddingDim)); err != nil {
+	if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "和妈妈的合影", People: []string{"妈妈"}}, make([]float32, model.EmbeddingDim)); err != nil {
 		t.Fatal(err)
 	}
-	people, err := st.ListPeople(ctx)
+	people, err := st.Photos.ListPeople(ctx)
 	if err != nil || len(people) != 1 {
 		t.Fatalf("初始化人物失败：%+v, %v", people, err)
 	}
 	ownerID := people[0].ID
 
-	ps := personal.New(t.TempDir())
+	ps := newTestPersonal(t)
 	if err := ps.Write(personal.User, personal.SetOwner("", ownerID, "妈妈")); err != nil {
 		t.Fatal(err)
 	}
-	tools := NewTools(st, keywordEmbedder{}, nil, ps)
-	got, err := tools.QueryPhotosByPerson(ctx, json.RawMessage(`{"name":"我"}`))
+	tools := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, ps)
+	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"})
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("“我”应解析成本人关联照片：%+v, %v", got, err)
 	}
@@ -236,12 +242,12 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 	if err := ps.Write(personal.User, personal.SetOwner("", ownerID+999, "已失效")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tools.QueryPhotosByPerson(ctx, json.RawMessage(`{"name":"我"}`)); err == nil || !strings.Contains(err.Error(), "已失效") {
+	if _, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"}); err == nil || !strings.Contains(err.Error(), "已失效") {
 		t.Fatalf("失效的本人绑定应给出提示，实际 %v", err)
 	}
 
-	noPersonal := NewTools(st, keywordEmbedder{}, nil, nil)
-	if _, err := noPersonal.QueryPhotosByPerson(ctx, json.RawMessage(`{"name":"我"}`)); err == nil || !strings.Contains(err.Error(), "尚未配置") {
+	noPersonal := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, nil)
+	if _, err := noPersonal.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"}); err == nil || !strings.Contains(err.Error(), "尚未配置") {
 		t.Fatalf("未注入 personal 时应给出提示，实际 %v", err)
 	}
 }

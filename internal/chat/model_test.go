@@ -65,7 +65,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 		events.NewTextMessageEndEvent("msg-1"),
 		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
 	}}
-	m := NewModel(nil, runner, nil)
+	m := NewModel(nil, nil, nil, runner, nil)
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()

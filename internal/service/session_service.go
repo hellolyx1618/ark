@@ -1,4 +1,4 @@
-package store
+package service
 
 import (
 	"context"
@@ -13,32 +13,24 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/adk/v2/model"
+	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/platform"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
 	"ark/internal/idutil"
+	"ark/internal/store"
 )
 
-// AgentAppName 与 AgentUserID 是本机桌面应用传给 ADK session.Service 的固定标识。
-const (
-	AgentAppName = "ark"
-	AgentUserID  = "local"
-)
-
-// SessionService 返回基于当前 SQLite 连接的 ADK session.Service。
+// NewSessionService 返回基于当前 SQLite 连接的 ADK session.Service。
 // 事件、状态和会话元数据都落在 agent_* 表里，不再引入 GORM 或第二套数据库。
-func (s *Store) SessionService() session.Service {
-	return &adkSessionService{db: s.db}
+// 对外由 service 层持有并暴露给对话运行器，Store 只提供底层实现。
+func NewSessionService(st *store.Store) session.Service {
+	return &adkSessionService{db: st.DB()}
 }
 
 type adkSessionService struct {
 	db *sql.DB
-}
-
-type queryer interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 // adkSession 是 session.Session 的 SQLite 实现。
@@ -458,7 +450,7 @@ func eventFromColumns(c eventColumns) (*session.Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	cache, err := decodeEventJSON[model.CacheMetadata](c.Cache)
+	cache, err := decodeEventJSON[adkmodel.CacheMetadata](c.Cache)
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +483,7 @@ func eventFromColumns(c eventColumns) (*session.Event, error) {
 		Actions:        actions,
 		Branch:         eventString(c.Branch),
 		IsolationScope: eventString(c.IsolationScope),
-		LLMResponse: model.LLMResponse{
+		LLMResponse: adkmodel.LLMResponse{
 			Content:             content,
 			GroundingMetadata:   grounding,
 			CustomMetadata:      derefMap(custom),
@@ -636,7 +628,7 @@ func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.
 	return nil
 }
 
-func loadState(ctx context.Context, q queryer, table, appName, userID string) (map[string]any, error) {
+func loadState(ctx context.Context, db *sql.DB, table, appName, userID string) (map[string]any, error) {
 	query := `SELECT state FROM ` + table + ` WHERE app_name=?`
 	args := []any{appName}
 	if userID != "" {
@@ -644,7 +636,25 @@ func loadState(ctx context.Context, q queryer, table, appName, userID string) (m
 		args = append(args, userID)
 	}
 	var raw string
-	err := q.QueryRowContext(ctx, query, args...).Scan(&raw)
+	err := db.QueryRowContext(ctx, query, args...).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return decodeState(raw)
+}
+
+func loadStateTx(ctx context.Context, tx *sql.Tx, table, appName, userID string) (map[string]any, error) {
+	query := `SELECT state FROM ` + table + ` WHERE app_name=?`
+	args := []any{appName}
+	if userID != "" {
+		query += ` AND user_id=?`
+		args = append(args, userID)
+	}
+	var raw string
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return map[string]any{}, nil
 	}
@@ -655,7 +665,7 @@ func loadState(ctx context.Context, q queryer, table, appName, userID string) (m
 }
 
 func saveState(ctx context.Context, tx *sql.Tx, table, appName, userID string, delta map[string]any, now time.Time) (map[string]any, error) {
-	current, err := loadState(ctx, tx, table, appName, userID)
+	current, err := loadStateTx(ctx, tx, table, appName, userID)
 	if err != nil {
 		return nil, err
 	}

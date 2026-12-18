@@ -13,12 +13,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ark/internal/agent"
+	"ark/internal/model"
 	"ark/internal/service"
-	"ark/internal/store"
 )
-
-// searchLimit 是一次问句检索最多返回的照片数，与 agent 的 search_photos 工具一致。
-const searchLimit = 10
 
 // realAnswer 用 Agent Runner 生成一轮回答，事件在后台产出、批量送回主线程折叠。
 func (m *Model) realAnswer(c *ui.Context, s *Session, turn *Turn, query string, feed *chatFeed) {
@@ -161,7 +158,7 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 	s.cancel = cancel
 	go func() {
 		defer cancel()
-		items, err := m.svc.Search(ctx, query, searchLimit)
+		items, err := m.photos.Search(ctx, query, service.DefaultSearchLimit)
 		c.Post(func() {
 			if turn.Status.Peek() != TurnRunning {
 				s.Running.Set(false)
@@ -218,7 +215,7 @@ func streamErrorText(err error) string {
 }
 
 // formatSearchAnswer 把检索结果写成可以直接显示的文本。
-func formatSearchAnswer(items []store.Photo, err error) string {
+func formatSearchAnswer(items []model.Photo, err error) string {
 	if err != nil {
 		if errors.Is(err, service.ErrSidecarUnavailable) {
 			return "本地模型服务没有运行，暂时不能检索照片。请先在终端启动它。"

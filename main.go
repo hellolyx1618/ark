@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -58,10 +57,16 @@ func main() {
 
 // runtime 是主进程运行期持有的核心对象，退出时统一释放。
 type runtime struct {
-	svc      *service.Service
-	store    *store.Store
-	runner   *agent.Runner
-	personal *personal.Store
+	store         *store.Store
+	runner        *agent.Runner
+	personal      *personal.Store
+	photos        *service.PhotoService
+	conversations *service.ConversationService
+	artifacts     *service.ArtifactService
+	files         *service.FileService
+	imports       *service.ImportService
+	settings      *service.SettingsService
+	local         *service.LocalModelService
 }
 
 // initRuntime 按顺序完成初始化：解析路径、打开数据库、创建服务与 Runner。
@@ -78,17 +83,16 @@ func initRuntime() (*runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("找不到模型目录：%w", err)
 	}
-	personalDir, err := personal.Dir()
+	ps, err := personal.New()
 	if err != nil {
-		return nil, fmt.Errorf("找不到个人记忆目录：%w", err)
+		return nil, fmt.Errorf("初始化个人记忆：%w", err)
 	}
 
-	st, err := store.Open(filepath.Join(dir, "ark.db"))
+	st, err := store.Init()
 	if err != nil {
 		return nil, fmt.Errorf("打不开媒体库：%w", err)
 	}
 
-	ps := personal.New(personalDir)
 	manager := sidecar.NewManager(sidecar.Config{
 		BinaryPath: sidecar.DefaultBinaryPath(),
 		DataDir:    dir,
@@ -97,17 +101,41 @@ func initRuntime() (*runtime, error) {
 		Role:       sidecar.RoleAll,
 	})
 	client := manager.Client()
-	svc := service.NewServiceWithManager(st, client, manager)
-	runner := agent.NewRunner(
-		st,
-		st.SessionService(),
-		st.ArtifactService(),
-		agent.QueryEmbedder{Client: client},
-		svc,
-		llm.NewRegistry(),
-		ps,
-	)
-	return &runtime{svc: svc, store: st, runner: runner, personal: ps}, nil
+	photos := service.NewPhotoService(st.Photos, client, nil)
+	conversations := service.NewConversationService(st)
+	artifacts := service.NewArtifactService(st)
+	files := service.NewFileService(st)
+	settings, err := service.NewSettingsService(st, manager)
+	if err != nil {
+		return nil, err
+	}
+	local := service.NewLocalModelService(client, manager)
+	imports, err := service.NewImportService(st, client, photos)
+	if err != nil {
+		return nil, err
+	}
+	runner := agent.NewRunner(agent.RunnerDeps{
+		Photos:        photos,
+		Conversations: conversations,
+		Artifacts:     artifacts,
+		Settings:      settings,
+		Imports:       imports,
+		Files:         files,
+		Registry:      llm.NewRegistry(),
+		Personal:      ps,
+	})
+	return &runtime{
+		store:         st,
+		runner:        runner,
+		personal:      ps,
+		photos:        photos,
+		conversations: conversations,
+		artifacts:     artifacts,
+		files:         files,
+		imports:       imports,
+		settings:      settings,
+		local:         local,
+	}, nil
 }
 
 // shutdown 按顺序释放主进程持有的资源：追踪、后台任务与 sidecar、数据库。
@@ -117,8 +145,8 @@ func (rt *runtime) shutdown() {
 	if err := rt.runner.Shutdown(ctx); err != nil {
 		log.Printf("关闭 Langfuse 失败：%v", err)
 	}
-	rt.svc.Close()
-	if err := rt.svc.StopLocalService(); err != nil {
+	rt.imports.Close()
+	if err := rt.local.StopLocalService(); err != nil {
 		log.Printf("停止本地模型服务失败：%v", err)
 	}
 	if err := rt.store.Close(); err != nil {
@@ -128,18 +156,17 @@ func (rt *runtime) shutdown() {
 
 // newApp 组装共享设施与各模块，外壳（app.New）只负责它们之间的接线。
 func newApp(rt *runtime) *app.App {
-	svc := rt.svc
-	cache := thumbs.New(svc)
-	state, _ := svc.LocalServiceStatus()
+	cache := thumbs.New(rt.photos, rt.artifacts)
+	state, _ := rt.local.LocalServiceStatus()
 	sidecarReady := ui.NewSignal(state == sidecar.StateReady)
 	return app.New(app.Deps{
-		Service:  svc,
-		Sidecar:  sidecarReady,
-		Thumbs:   cache,
-		Chat:     chat.NewModel(svc, rt.runner, cache),
-		Media:    media.NewModel(svc, cache),
-		People:   people.NewModel(svc, rt.personal, cache),
-		Importer: importer.NewModel(svc, sidecarReady),
-		Settings: settings.NewModel(svc, rt.personal, sidecarReady),
+		LocalModels: rt.local,
+		Sidecar:     sidecarReady,
+		Thumbs:      cache,
+		Chat:        chat.NewModel(rt.photos, rt.artifacts, rt.conversations, rt.runner, cache),
+		Media:       media.NewModel(rt.photos, cache),
+		People:      people.NewModel(rt.photos, rt.personal, cache),
+		Importer:    importer.NewModel(rt.imports, rt.photos, rt.local, sidecarReady),
+		Settings:    settings.NewModel(rt.settings, rt.local, rt.personal, sidecarReady),
 	})
 }

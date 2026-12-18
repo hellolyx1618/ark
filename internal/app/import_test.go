@@ -21,12 +21,12 @@ import (
 // importShell 创建接入了真实服务层的外壳：媒体库在内存里，本地模型服务用替身。
 func importShell(t *testing.T, fake *sidecartest.Fake) (*App, *ui.Tester, []string) {
 	t.Helper()
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc := service.NewService(st, fake.Start(t))
+	svc := newTestService(t, st, fake.Start(t))
 	t.Cleanup(svc.Close)
 	a := newTestApp(svc, nil)
 

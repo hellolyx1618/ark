@@ -53,11 +53,12 @@ func migrateArtifactTable(db *sql.DB, schemaSQL string) error {
 
 // migrateLegacyArtifactFiles 把旧库里指向真实工作区文件的记录复制到版本快照目录，
 // 然后把 storage_path 改为快照路径。旧的真实文件保持不动。
-func (s *Store) migrateLegacyArtifactFiles() error {
-	if s.artifactRoot == "" || s.workspaceRoot == "" {
+// 它是启动迁移，只在 openStore 初始化时调用。
+func migrateLegacyArtifactFiles(db *sql.DB, artifactRoot, workspaceRoot string) error {
+	if artifactRoot == "" || workspaceRoot == "" {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT id, storage_path FROM agent_artifacts`)
+	rows, err := db.Query(`SELECT id, storage_path FROM agent_artifacts`)
 	if err != nil {
 		return fmt.Errorf("ark/store: 读取旧生成物路径：%w", err)
 	}
@@ -83,17 +84,17 @@ func (s *Store) migrateLegacyArtifactFiles() error {
 
 	for _, r := range legacy {
 		rel := filepath.Join("versions", r.id)
-		target := filepath.Join(s.artifactRoot, rel)
+		target := filepath.Join(artifactRoot, rel)
 		source := r.storagePath
 		if !filepath.IsAbs(source) {
-			source = filepath.Join(s.workspaceRoot, source)
+			source = filepath.Join(workspaceRoot, source)
 		}
 		if _, err := os.Stat(target); errors.Is(err, fs.ErrNotExist) {
 			if err := copySnapshotFile(source, target); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("ark/store: 迁移生成物 %s：%w", r.id, err)
 			}
 		}
-		if _, err := s.db.Exec(`UPDATE agent_artifacts SET storage_path=? WHERE id=?`, rel, r.id); err != nil {
+		if _, err := db.Exec(`UPDATE agent_artifacts SET storage_path=? WHERE id=?`, rel, r.id); err != nil {
 			return fmt.Errorf("ark/store: 更新生成物路径 %s：%w", r.id, err)
 		}
 	}

@@ -13,7 +13,7 @@ const maxArtifactPreviewBytes = 1 << 20
 // loadPendingArtifactMeta 为当前会话中仍未确定类型的生成物发起一次元信息查询。
 // 查询先发生在后台，再读取文本内容；图片交给缩略图缓存。结果都通过 c.Post 回主线程写信号。
 func (m *Model) loadPendingArtifactMeta(s *Session) {
-	if m == nil || m.svc == nil || s == nil || s.ID == draftSessionID {
+	if m == nil || m.artifacts == nil || s == nil || s.ID == draftSessionID {
 		return
 	}
 	if m.artifactMetaAttempted == nil {
@@ -36,7 +36,7 @@ func (m *Model) loadArtifactMeta(sessionID string, a *Artifact) {
 	version := a.Version
 	c := ui.Current()
 	go func() {
-		meta, err := m.svc.ArtifactMeta(context.Background(), sessionID, a.Name, version)
+		meta, err := m.artifacts.ArtifactMeta(context.Background(), sessionID, a.Name, version)
 		if err != nil || meta.Missing {
 			c.Post(func() { a.Status.Set(ArtifactFailed) })
 			return
@@ -50,7 +50,7 @@ func (m *Model) loadArtifactMeta(sessionID string, a *Artifact) {
 			}
 		})
 		if isTextArtifactMime(meta.MimeType) && meta.Size <= maxArtifactPreviewBytes {
-			data, err := m.svc.LoadArtifact(context.Background(), sessionID, a.Name, &version)
+			data, err := m.artifacts.LoadArtifact(context.Background(), sessionID, a.Name, &version)
 			c.Post(func() {
 				if err != nil {
 					a.Status.Set(ArtifactFailed)

@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/adk/v2/model"
+	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"ark/internal/store"
+	"ark/internal/model"
 )
 
 // CreateSession 在 run 之前显式创建 ADK session，返回真实 session ID。
@@ -22,8 +22,8 @@ func (r *Runner) CreateSession(ctx context.Context, title string) (string, error
 		state["__session_metadata__"] = map[string]any{"displayName": title}
 	}
 	resp, err := r.sessions.Create(ctx, &session.CreateRequest{
-		AppName: store.AgentAppName,
-		UserID:  store.AgentUserID,
+		AppName: model.AgentAppName,
+		UserID:  model.AgentUserID,
 		State:   state,
 	})
 	if err != nil {
@@ -31,10 +31,10 @@ func (r *Runner) CreateSession(ctx context.Context, title string) (string, error
 	}
 	id := resp.Session.ID()
 	if title != "" {
-		if err := r.store.SetConversationTitle(ctx, id, title); err != nil {
+		if err := r.conversations.RenameConversation(ctx, id, title); err != nil {
 			_ = r.sessions.Delete(ctx, &session.DeleteRequest{
-				AppName:   store.AgentAppName,
-				UserID:    store.AgentUserID,
+				AppName:   model.AgentAppName,
+				UserID:    model.AgentUserID,
 				SessionID: id,
 			})
 			return "", fmt.Errorf("ark/agent: 保存会话标题失败：%w", err)
@@ -73,7 +73,7 @@ func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string 
 		"要求：只输出标题本身；不超过 20 个汉字；保留关键主题；\n" +
 		"不要引号、句号、Markdown、解释或前后缀。\n" +
 		"用户问题：\n" + query
-	req := &model.LLMRequest{
+	req := &adkmodel.LLMRequest{
 		Contents: []*genai.Content{genai.NewContentFromText(prompt, genai.RoleUser)},
 		Config: &genai.GenerateContentConfig{
 			MaxOutputTokens: 32,
@@ -120,7 +120,7 @@ func (r *Runner) sessionTitle(ctx context.Context, query string) string {
 
 // UpdateSessionTitle 更新已创建会话的标题；首问流程在 CreateSession 前定稿，不再依赖它异步回填。
 func (r *Runner) UpdateSessionTitle(ctx context.Context, sessionID, title string) error {
-	return r.store.SetConversationTitle(ctx, sessionID, title)
+	return r.conversations.RenameConversation(ctx, sessionID, title)
 }
 
 func cleanSessionTitle(raw string) string {
@@ -135,6 +135,6 @@ func cleanSessionTitle(raw string) string {
 }
 
 // RecentMessages 暴露最近几轮对话，供界面或测试检查历史；历史由 ADK session.Service 持久化。
-func (r *Runner) RecentMessages(ctx context.Context, sessionID string, limit int) ([]store.Message, error) {
-	return r.store.RecentMessages(ctx, sessionID, limit)
+func (r *Runner) RecentMessages(ctx context.Context, sessionID string, limit int) ([]model.Message, error) {
+	return r.conversations.RecentMessages(ctx, sessionID, limit)
 }

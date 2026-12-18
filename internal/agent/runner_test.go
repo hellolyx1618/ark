@@ -16,10 +16,11 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/artifact"
-	"google.golang.org/adk/v2/model"
+	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
+	"ark/internal/model"
 	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/store"
@@ -30,7 +31,7 @@ type fakeEmbedder struct{}
 func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
 	out := make([][]float32, len(texts))
 	for i := range out {
-		out[i] = make([]float32, store.EmbeddingDim)
+		out[i] = make([]float32, model.EmbeddingDim)
 		out[i][0] = 1
 	}
 	return out, nil
@@ -74,12 +75,12 @@ type streamingModel struct{ chunks []string }
 
 func (*streamingModel) Name() string { return "fake-streaming" }
 
-func (*streamingModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (*streamingModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (m *streamingModel) GenerateContent(_ context.Context, _ *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
-	return func(yield func(*model.LLMResponse, error) bool) {
+func (m *streamingModel) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		for _, chunk := range m.chunks {
-			resp := &model.LLMResponse{
+			resp := &adkmodel.LLMResponse{
 				Content: genai.NewContentFromText(chunk, genai.RoleModel),
 				Partial: true,
 			}
@@ -87,7 +88,7 @@ func (m *streamingModel) GenerateContent(_ context.Context, _ *model.LLMRequest,
 				return
 			}
 		}
-		yield(&model.LLMResponse{
+		yield(&adkmodel.LLMResponse{
 			Content:      genai.NewContentFromText("你好", genai.RoleModel),
 			TurnComplete: true,
 			ModelVersion: "fake-streaming-v1",
@@ -106,9 +107,9 @@ type recordingModel struct {
 
 func (m *recordingModel) Name() string { return "fake-recording" }
 
-func (*recordingModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (*recordingModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (m *recordingModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+func (m *recordingModel) GenerateContent(ctx context.Context, req *adkmodel.LLMRequest, stream bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	var texts []string
 	for _, content := range req.Contents {
 		for _, part := range content.Parts {
@@ -118,16 +119,16 @@ func (m *recordingModel) GenerateContent(ctx context.Context, req *model.LLMRequ
 		}
 	}
 	m.seen = append(m.seen, texts)
-	return func(yield func(*model.LLMResponse, error) bool) {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		for _, chunk := range []string{"好", "的"} {
-			if !yield(&model.LLMResponse{
+			if !yield(&adkmodel.LLMResponse{
 				Content: genai.NewContentFromText(chunk, genai.RoleModel),
 				Partial: true,
 			}, nil) {
 				return
 			}
 		}
-		yield(&model.LLMResponse{
+		yield(&adkmodel.LLMResponse{
 			Content:      genai.NewContentFromText("好的", genai.RoleModel),
 			TurnComplete: true,
 		}, nil)
@@ -142,9 +143,9 @@ type titleModel struct {
 
 func (m *titleModel) Name() string { return "fake-title" }
 
-func (*titleModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (*titleModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (m *titleModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+func (m *titleModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	for _, content := range req.Contents {
 		for _, part := range content.Parts {
 			if part != nil {
@@ -152,12 +153,12 @@ func (m *titleModel) GenerateContent(_ context.Context, req *model.LLMRequest, _
 			}
 		}
 	}
-	return func(yield func(*model.LLMResponse, error) bool) {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		if m.err != nil {
 			yield(nil, m.err)
 			return
 		}
-		yield(&model.LLMResponse{Content: genai.NewContentFromText(m.text, genai.RoleModel)}, nil)
+		yield(&adkmodel.LLMResponse{Content: genai.NewContentFromText(m.text, genai.RoleModel)}, nil)
 	}
 }
 
@@ -203,13 +204,13 @@ func sessionMetaOf(t *testing.T, evs []events.Event) (SessionMeta, int) {
 }
 
 func TestRunnerRunCreatesFirstSessionAndAnnouncesMeta(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}})
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}})
 
 	evs, err := runRunner(t, r, ctx, "", "你好")
 	if err != nil {
@@ -245,7 +246,7 @@ func TestRunnerRunCreatesFirstSessionAndAnnouncesMeta(t *testing.T) {
 	if got := streamText(evs); got != "你好" {
 		t.Fatalf("首轮正文应为“你好”，实际 %q", got)
 	}
-	convs, err := st.ListConversations(ctx)
+	convs, err := st.Sessions.ListConversations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,13 +256,13 @@ func TestRunnerRunCreatesFirstSessionAndAnnouncesMeta(t *testing.T) {
 }
 
 func TestRunnerRunWithExistingSessionDoesNotCreateAnother(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"好"}})
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &streamingModel{chunks: []string{"好"}})
 	id, err := r.CreateSession(ctx, "已有会话")
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +282,7 @@ func TestRunnerRunWithExistingSessionDoesNotCreateAnother(t *testing.T) {
 	if !ok || started.ThreadID() != id {
 		t.Fatalf("已有会话的 RUN_STARTED 应带原 threadId：%T %+v", evs[0], evs[0])
 	}
-	convs, err := st.ListConversations(ctx)
+	convs, err := st.Sessions.ListConversations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,16 +292,16 @@ func TestRunnerRunWithExistingSessionDoesNotCreateAnother(t *testing.T) {
 }
 
 func TestRunnerRunRejectsEmptyPrompt(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"好"}})
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &streamingModel{chunks: []string{"好"}})
 	if _, err := runRunner(t, r, context.Background(), "", "  "); err == nil {
 		t.Fatal("空提示词应返回 error")
 	}
-	convs, err := st.ListConversations(context.Background())
+	convs, err := st.Sessions.ListConversations(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +332,7 @@ func streamError(evs []events.Event) string {
 }
 
 func TestGenerateSessionTitle(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +340,7 @@ func TestGenerateSessionTitle(t *testing.T) {
 	ctx := context.Background()
 
 	mdl := &titleModel{text: "  北京三日漫游。\n"}
-	r := NewRunnerWithModel(st, fakeEmbedder{}, mdl)
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
 	if got := r.GenerateSessionTitle(ctx, "帮我总结北京三天的行程"); got != "北京三日漫游" {
 		t.Fatalf("LLM 标题应被清洗：得到 %q", got)
 	}
@@ -347,7 +348,7 @@ func TestGenerateSessionTitle(t *testing.T) {
 		t.Fatalf("标题 prompt 应包含原查询：%q", mdl.prompt)
 	}
 
-	failing := NewRunnerWithModel(st, fakeEmbedder{}, &titleModel{err: errors.New("boom")})
+	failing := newTestRunnerWithModel(t, st, fakeEmbedder{}, &titleModel{err: errors.New("boom")})
 	if got := failing.GenerateSessionTitle(ctx, "任意问题"); got != "" {
 		t.Fatalf("模型失败时应返回空串让调用方回退：得到 %q", got)
 	}
@@ -359,7 +360,7 @@ func TestGenerateSessionTitle(t *testing.T) {
 	if err := r.UpdateSessionTitle(ctx, sessionID, "北京三日漫游"); err != nil {
 		t.Fatal(err)
 	}
-	convs, err := st.ListConversations(ctx)
+	convs, err := st.Sessions.ListConversations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,14 +370,14 @@ func TestGenerateSessionTitle(t *testing.T) {
 }
 
 func TestRunnerUsesNativeSessionHistory(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 	mdl := &recordingModel{}
-	r := NewRunnerWithModel(st, fakeEmbedder{}, mdl)
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
 
 	convID, err := r.CreateSession(ctx, "上次我说过北京")
 	if err != nil {
@@ -400,14 +401,14 @@ func TestRunnerUsesNativeSessionHistory(t *testing.T) {
 }
 
 func TestRunnerStreamsAndPersists(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}})
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}})
 
 	convID, err := r.CreateSession(ctx, "你好")
 	if err != nil {
@@ -436,7 +437,7 @@ func TestRunnerStreamsAndPersists(t *testing.T) {
 		usage[0].OutputTokens == nil || *usage[0].OutputTokens != 2 || usage[0].Model != "fake-streaming-v1" {
 		t.Fatalf("终态应携带本轮 token 用量与模型：%+v", usage)
 	}
-	convs, err := st.ListConversations(ctx)
+	convs, err := st.Sessions.ListConversations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +447,7 @@ func TestRunnerStreamsAndPersists(t *testing.T) {
 	if convs[0].Title != "你好" {
 		t.Fatalf("首问应回填为会话标题：%q", convs[0].Title)
 	}
-	msgs, err := st.RecentMessages(ctx, convID, 10)
+	msgs, err := st.Sessions.RecentMessages(ctx, convID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,12 +574,12 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
-	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := service.NewService(st, nil)
+	svc := newTestService(t, st, nil)
 	arts := &fakeArtifactStore{}
 	ctx := context.Background()
 
@@ -591,7 +592,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	target = filepath.Join(resolvedDir, filepath.Base(target))
-	res, err := writeGeneratedFile(ctx, arts, svc, "s1", nil, writeFileArgs{Path: target, Content: "hello"})
+	res, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: target, Content: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +610,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res2, err := writeGeneratedFile(ctx, arts, svc, "s1", nil, writeFileArgs{Path: other, Content: "world"})
+	res2, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: other, Content: "world"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,12 +619,12 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 
 	outside := t.TempDir()
-	if _, err := writeGeneratedFile(ctx, arts, svc, "s1", nil, writeFileArgs{
+	if _, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{
 		Path: filepath.Join(outside, "report.md"), Content: "bad",
 	}); err == nil {
 		t.Error("主目录之外的绝对路径应拒绝")
 	}
-	if _, err := editUserFile(ctx, arts, svc, "s1", nil, editFileArgs{
+	if _, err := editUserFile(ctx, arts, svc.FileService, "s1", nil, editFileArgs{
 		Path:  filepath.Join(outside, "report.md"),
 		Edits: []fileEdit{{Old: "a", New: "b"}},
 	}); err == nil {
@@ -632,7 +633,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 }
 
 func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
-	ps := personal.New(t.TempDir())
+	ps := newTestPersonal(t)
 	if err := ps.Write(personal.User, "# 用户档案\n\n- **Name:** 老李\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -685,15 +686,15 @@ func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
 
 func TestInstructionProviderKeepsLiteralBraces(t *testing.T) {
 	t.Setenv("ARK_DATA_DIR", t.TempDir())
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 	mdl := &recordingModel{}
-	ps := personal.New(t.TempDir())
-	r := NewRunner(st, st.SessionService(), st.ArtifactService(), fakeEmbedder{}, nil, nil, ps)
+	ps := newTestPersonal(t)
+	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, ps))
 	r.model = mdl
 	if err := ps.Write(personal.Memory, "{memory_value}"); err != nil {
 		t.Fatal(err)
@@ -710,19 +711,19 @@ func TestInstructionProviderKeepsLiteralBraces(t *testing.T) {
 
 func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	root := t.TempDir()
-	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := service.NewService(st, nil)
+	svc := newTestService(t, st, nil)
 	arts := &fakeArtifactStore{}
-	ps := personal.New(filepath.Join(root, "personal"))
+	ps := newTestPersonalAt(t, filepath.Join(root, "personal"))
 	ctx := context.Background()
 	path := filepath.Join(ps.Dir(), string(personal.Memory))
 	content := "- 回答先给结论\n"
 
-	res, err := writeGeneratedFile(ctx, arts, svc, "s1", ps, writeFileArgs{
+	res, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", ps, writeFileArgs{
 		Path: path, Content: content, Overwrite: true,
 	})
 	if err != nil {
@@ -734,11 +735,11 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if len(arts.files) != 0 {
 		t.Fatalf("个人状态更新不应写入生成物仓库：%+v", arts.files)
 	}
-	read, err := readUserFile(ctx, svc, "s1", ps, readFileArgs{Path: path})
+	read, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: path})
 	if err != nil || read.Content != content || read.Path != path {
 		t.Fatalf("通用工具读取个人文件失败：%+v, %v", read, err)
 	}
-	edited, err := editUserFile(ctx, arts, svc, "s1", ps, editFileArgs{
+	edited, err := editUserFile(ctx, arts, svc.FileService, "s1", ps, editFileArgs{
 		Path:  path,
 		Edits: []fileEdit{{Old: "回答先给结论", New: "回答先给结论，再补依据"}},
 	})
@@ -748,18 +749,18 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if edited.Replacements != 1 || edited.ArtifactName != "" || edited.Version != 0 {
 		t.Fatalf("个人文件局部编辑结果不正确：%+v", edited)
 	}
-	read, err = readUserFile(ctx, svc, "s1", ps, readFileArgs{Path: path})
+	read, err = readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: path})
 	if err != nil || read.Content != "- 回答先给结论，再补依据\n" {
 		t.Fatalf("个人文件局部编辑未生效：%+v, %v", read, err)
 	}
 	if len(arts.files) != 0 {
 		t.Fatalf("个人状态局部编辑不应产生生成物：%+v", arts.files)
 	}
-	if _, err := writeGeneratedFile(ctx, arts, svc, "s1", ps, writeFileArgs{Path: path, Content: "新内容"}); err == nil {
+	if _, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", ps, writeFileArgs{Path: path, Content: "新内容"}); err == nil {
 		t.Error("默认不应覆盖已有个人文件")
 	}
 	long := strings.Repeat("字", personal.MemoryLimit+1)
-	if _, err := writeGeneratedFile(ctx, arts, svc, "s1", ps, writeFileArgs{
+	if _, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", ps, writeFileArgs{
 		Path: path, Content: long, Overwrite: true,
 	}); !errors.Is(err, personal.ErrTooLong) {
 		t.Errorf("超限内容应报 ErrTooLong，实际 %v", err)
@@ -767,7 +768,7 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 }
 
 func TestEditFileExactReplacementRules(t *testing.T) {
-	ps := personal.New(t.TempDir())
+	ps := newTestPersonal(t)
 	ctx := context.Background()
 	path := filepath.Join(ps.Dir(), string(personal.Memory))
 	if err := ps.Write(personal.Memory, "- Go\n- Go\n"); err != nil {
@@ -803,21 +804,21 @@ func TestEditFileExactReplacementRules(t *testing.T) {
 
 func TestEditGeneratedFileCreatesArtifactVersion(t *testing.T) {
 	root := t.TempDir()
-	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	svc := service.NewService(st, nil)
+	svc := newTestService(t, st, nil)
 	arts := &fakeArtifactStore{}
 	ctx := context.Background()
 
-	if _, err := writeGeneratedFile(ctx, arts, svc, "s1", nil, writeFileArgs{
+	if _, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{
 		Path: "notes/a.md", Content: "alpha\nbeta\n",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	edited, err := editUserFile(ctx, arts, svc, "s1", nil, editFileArgs{
+	edited, err := editUserFile(ctx, arts, svc.FileService, "s1", nil, editFileArgs{
 		Path:  "notes/a.md",
 		Edits: []fileEdit{{Old: "beta", New: "gamma"}},
 	})
@@ -827,7 +828,7 @@ func TestEditGeneratedFileCreatesArtifactVersion(t *testing.T) {
 	if edited.Replacements != 1 || edited.ArtifactName != "a.md" || edited.Version != 2 {
 		t.Fatalf("交付文件局部编辑结果不正确：%+v", edited)
 	}
-	dir, err := st.WorkspaceDir("s1")
+	dir, err := st.Workspaces.WorkspaceDir("s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -845,14 +846,14 @@ type writeToolCallModel struct{}
 
 func (*writeToolCallModel) Name() string { return "fake-write-tool" }
 
-func (*writeToolCallModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (*writeToolCallModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (*writeToolCallModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
-	return func(yield func(*model.LLMResponse, error) bool) {
+func (*writeToolCallModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		for _, c := range req.Contents {
 			for _, p := range c.Parts {
 				if p.FunctionResponse != nil && p.FunctionResponse.Name == "write_file" {
-					yield(&model.LLMResponse{
+					yield(&adkmodel.LLMResponse{
 						Content:      genai.NewContentFromText("已写入日记", genai.RoleModel),
 						TurnComplete: true,
 					}, nil)
@@ -860,7 +861,7 @@ func (*writeToolCallModel) GenerateContent(_ context.Context, req *model.LLMRequ
 				}
 			}
 		}
-		yield(&model.LLMResponse{
+		yield(&adkmodel.LLMResponse{
 			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
 				FunctionCall: &genai.FunctionCall{
 					Name: "write_file",
@@ -875,14 +876,14 @@ func (*writeToolCallModel) GenerateContent(_ context.Context, req *model.LLMRequ
 func TestStreamWriteRelativePathUsesSession(t *testing.T) {
 	t.Setenv("ARK_DATA_DIR", t.TempDir())
 	root := t.TempDir()
-	st, err := store.OpenWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunner(st, st.SessionService(), st.ArtifactService(), fakeEmbedder{}, service.NewService(st, nil), nil, nil)
+	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
 	r.model = &writeToolCallModel{}
 	convID, err := r.CreateSession(ctx, "写日记")
 	if err != nil {
@@ -892,7 +893,7 @@ func TestStreamWriteRelativePathUsesSession(t *testing.T) {
 	if msg := streamError(runStream(t, r, ctx, convID, "帮我写一篇日记")); msg != "" {
 		t.Fatalf("write_file 工具报错：%s", msg)
 	}
-	dir, err := st.WorkspaceDir(convID)
+	dir, err := st.Workspaces.WorkspaceDir(convID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -907,14 +908,14 @@ type mixedResponseModel struct{ calls int }
 
 func (*mixedResponseModel) Name() string { return "fake-mixed" }
 
-func (*mixedResponseModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (*mixedResponseModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (m *mixedResponseModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
-	return func(yield func(*model.LLMResponse, error) bool) {
+func (m *mixedResponseModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		m.calls++
 		if m.calls == 1 {
 			for _, chunk := range []string{"我先查一下", "相册"} {
-				if !yield(&model.LLMResponse{
+				if !yield(&adkmodel.LLMResponse{
 					Content: genai.NewContentFromText(chunk, genai.RoleModel),
 					Partial: true,
 				}, nil) {
@@ -927,20 +928,20 @@ func (m *mixedResponseModel) GenerateContent(_ context.Context, req *model.LLMRe
 				Name: "search_photos",
 				Args: map[string]any{"query": "相册"},
 			}})
-			if !yield(&model.LLMResponse{Content: mixed}, nil) {
+			if !yield(&adkmodel.LLMResponse{Content: mixed}, nil) {
 				return
 			}
 			return
 		}
 		for _, chunk := range []string{"查到", "了"} {
-			if !yield(&model.LLMResponse{
+			if !yield(&adkmodel.LLMResponse{
 				Content: genai.NewContentFromText(chunk, genai.RoleModel),
 				Partial: true,
 			}, nil) {
 				return
 			}
 		}
-		yield(&model.LLMResponse{
+		yield(&adkmodel.LLMResponse{
 			Content:      genai.NewContentFromText("查到了", genai.RoleModel),
 			TurnComplete: true,
 		}, nil)
@@ -952,16 +953,16 @@ type blockingModel struct{}
 
 func (*blockingModel) Name() string { return "fake-blocking" }
 
-func (*blockingModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (*blockingModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (*blockingModel) GenerateContent(_ context.Context, _ *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
-	return func(yield func(*model.LLMResponse, error) bool) {
-		if !yield(&model.LLMResponse{
+func (*blockingModel) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		if !yield(&adkmodel.LLMResponse{
 			Content: genai.NewContentFromText("先说一句", genai.RoleModel),
 		}, nil) {
 			return
 		}
-		yield(&model.LLMResponse{
+		yield(&adkmodel.LLMResponse{
 			Content:      genai.NewContentFromText("最终回答", genai.RoleModel),
 			TurnComplete: true,
 		}, nil)
@@ -974,12 +975,12 @@ type blockingMixedModel struct{ calls atomic.Int64 }
 
 func (*blockingMixedModel) Name() string { return "fake-blocking-mixed" }
 
-func (*blockingMixedModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (*blockingMixedModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (m *blockingMixedModel) GenerateContent(_ context.Context, _ *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
-	return func(yield func(*model.LLMResponse, error) bool) {
+func (m *blockingMixedModel) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		if m.calls.Add(1) > 1 {
-			yield(&model.LLMResponse{
+			yield(&adkmodel.LLMResponse{
 				Content:      genai.NewContentFromText("查到了", genai.RoleModel),
 				TurnComplete: true,
 			}, nil)
@@ -991,10 +992,10 @@ func (m *blockingMixedModel) GenerateContent(_ context.Context, _ *model.LLMRequ
 			Name: "search_photos",
 			Args: map[string]any{"query": "相册"},
 		}})
-		if !yield(&model.LLMResponse{Content: mixed}, nil) {
+		if !yield(&adkmodel.LLMResponse{Content: mixed}, nil) {
 			return
 		}
-		yield(&model.LLMResponse{
+		yield(&adkmodel.LLMResponse{
 			Content:      genai.NewContentFromText("查到了", genai.RoleModel),
 			TurnComplete: true,
 		}, nil)
@@ -1002,14 +1003,14 @@ func (m *blockingMixedModel) GenerateContent(_ context.Context, _ *model.LLMRequ
 }
 
 func TestStreamMixedResponseDeduplicatesAndKeepsFinalAnswer(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &mixedResponseModel{})
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &mixedResponseModel{})
 	convID, err := r.CreateSession(ctx, "查相册")
 	if err != nil {
 		t.Fatal(err)
@@ -1027,14 +1028,14 @@ func TestStreamMixedResponseDeduplicatesAndKeepsFinalAnswer(t *testing.T) {
 }
 
 func TestStreamBlockingModelKeepsFinalAnswer(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &blockingModel{})
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &blockingModel{})
 	convID, err := r.CreateSession(ctx, "阻塞")
 	if err != nil {
 		t.Fatal(err)
@@ -1055,14 +1056,14 @@ func TestStreamBlockingModelKeepsFinalAnswer(t *testing.T) {
 // 框架用 platform.NewUUID 生成事件 ID，Ark 装上 provider 后这些 ID 是 UUIDv7，
 // 字典序即生成序，库内 ORDER BY timestamp, id 才能保住同一轮事件的先后顺序。
 func TestStreamGeneratesUUIDv7EventIDs(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &mixedResponseModel{})
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &mixedResponseModel{})
 	convID, err := r.CreateSession(ctx, "查相册")
 	if err != nil {
 		t.Fatal(err)
@@ -1071,8 +1072,8 @@ func TestStreamGeneratesUUIDv7EventIDs(t *testing.T) {
 		t.Fatalf("流式错误：%s", msg)
 	}
 
-	snap, err := st.SessionService().Get(ctx, &session.GetRequest{
-		AppName: store.AgentAppName, UserID: store.AgentUserID, SessionID: convID,
+	snap, err := service.NewSessionService(st).Get(ctx, &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: convID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1100,14 +1101,14 @@ func TestStreamGeneratesUUIDv7EventIDs(t *testing.T) {
 // 混合响应那一轮在消息列表里是一条 assistant 消息，正文是预叙文本加最终回答，
 // MsgID 就是这条消息的主键。
 func TestStreamMixedResponseMergesIntoOneMessage(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunnerWithModel(st, fakeEmbedder{}, &mixedResponseModel{})
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &mixedResponseModel{})
 	convID, err := r.CreateSession(ctx, "查相册")
 	if err != nil {
 		t.Fatal(err)
@@ -1116,7 +1117,7 @@ func TestStreamMixedResponseMergesIntoOneMessage(t *testing.T) {
 		t.Fatalf("流式错误：%s", msg)
 	}
 
-	msgs, err := st.RecentMessages(ctx, convID, 10)
+	msgs, err := st.Sessions.RecentMessages(ctx, convID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

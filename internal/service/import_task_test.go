@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"ark/internal/model"
 	"ark/internal/service"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
@@ -44,14 +45,14 @@ func waitTaskStatus(t *testing.T, events <-chan service.ImportTaskEvent, taskID,
 	}
 }
 
-func newTaskService(t *testing.T, fake *sidecartest.Fake) (*service.Service, *store.Store) {
+func newTaskService(t *testing.T, fake *sidecartest.Fake) (*testServices, *store.Store) {
 	t.Helper()
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc := service.NewService(st, fake.Start(t))
+	svc := mustService(t, st, fake.Start(t))
 	t.Cleanup(svc.Close)
 	return svc, st
 }
@@ -75,7 +76,7 @@ func TestImportTaskRunsToCompletion(t *testing.T) {
 	if !strings.HasPrefix(task.ID, "t_") || len(task.ID) > 16 {
 		t.Errorf("任务ID应短且保留 t_ 前缀：%q", task.ID)
 	}
-	done := waitTaskStatus(t, events, task.ID, store.ImportTaskSucceeded)
+	done := waitTaskStatus(t, events, task.ID, model.ImportTaskSucceeded)
 	if done.Total != 2 || done.Done != 2 || done.Success != 2 || done.Failed != 0 {
 		t.Fatalf("任务应全部成功：%+v", done)
 	}
@@ -113,11 +114,11 @@ func TestImportTaskPauseResumeAndCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 		close(release)
-		waitTaskStatus(t, events, task.ID, store.ImportTaskPaused)
+		waitTaskStatus(t, events, task.ID, model.ImportTaskPaused)
 		if err := svc.ResumeImportTask(ctx, task.ID); err != nil {
 			t.Fatal(err)
 		}
-		waitTaskStatus(t, events, task.ID, store.ImportTaskSucceeded)
+		waitTaskStatus(t, events, task.ID, model.ImportTaskSucceeded)
 	})
 
 	t.Run("cancel", func(t *testing.T) {
@@ -139,7 +140,7 @@ func TestImportTaskPauseResumeAndCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 		close(release)
-		canceled := waitTaskStatus(t, events, task.ID, store.ImportTaskCanceled)
+		canceled := waitTaskStatus(t, events, task.ID, model.ImportTaskCanceled)
 		if canceled.CurrentPath != "" {
 			t.Errorf("取消后不应再显示当前文件：%q", canceled.CurrentPath)
 		}
@@ -148,7 +149,7 @@ func TestImportTaskPauseResumeAndCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, it := range items {
-			if it.State == store.ImportItemPending || it.State == store.ImportItemRunning {
+			if it.State == model.ImportItemPending || it.State == model.ImportItemRunning {
 				t.Fatalf("取消后不应留下待处理明细：%+v", items)
 			}
 		}
@@ -165,7 +166,7 @@ func TestImportTaskRetriesFailedItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failed := waitTaskStatus(t, events, task.ID, store.ImportTaskFailed)
+	failed := waitTaskStatus(t, events, task.ID, model.ImportTaskFailed)
 	if failed.Failed != 1 || svc.PhotoCount() != 0 {
 		t.Fatalf("失败任务不应入库：%+v", failed)
 	}
@@ -174,7 +175,7 @@ func TestImportTaskRetriesFailedItems(t *testing.T) {
 	if err := svc.RetryImportTask(ctx, task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	done := waitTaskStatus(t, events, task.ID, store.ImportTaskSucceeded)
+	done := waitTaskStatus(t, events, task.ID, model.ImportTaskSucceeded)
 	if done.Success != 1 || done.Failed != 0 || svc.PhotoCount() != 1 {
 		t.Fatalf("重试后应只入库一次：%+v, 记忆 %d", done, svc.PhotoCount())
 	}
@@ -211,12 +212,12 @@ func TestImportTaskAgentSourceAndQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if queued.Status != store.ImportTaskQueued {
+	if queued.Status != model.ImportTaskQueued {
 		t.Fatalf("第二个任务应该排队，实际 %s", queued.Status)
 	}
 
 	<-started
 	close(release)
-	waitTaskStatus(t, events, first.ID, store.ImportTaskSucceeded)
-	waitTaskStatus(t, events, second.ID, store.ImportTaskSucceeded)
+	waitTaskStatus(t, events, first.ID, model.ImportTaskSucceeded)
+	waitTaskStatus(t, events, second.ID, model.ImportTaskSucceeded)
 }

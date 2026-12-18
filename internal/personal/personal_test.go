@@ -8,8 +8,17 @@ import (
 	"testing"
 )
 
+func newTestStore(t *testing.T) *Store {
+	t.Helper()
+	s, err := NewAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func TestStoreReadWriteAndLimits(t *testing.T) {
-	s := New(t.TempDir())
+	s := newTestStore(t)
 	if content, err := s.Read(User); err != nil || content != "" {
 		t.Fatalf("缺失文件应返回空串：%q, %v", content, err)
 	}
@@ -34,7 +43,7 @@ func TestStoreReadWriteAndLimits(t *testing.T) {
 }
 
 func TestReadCreatesDefaultIdentityAndSoul(t *testing.T) {
-	s := New(t.TempDir())
+	s := newTestStore(t)
 	for _, tc := range []struct {
 		file File
 		want string
@@ -60,7 +69,7 @@ func TestReadCreatesDefaultIdentityAndSoul(t *testing.T) {
 }
 
 func TestStoreRejectsInvalidFilesAndSymlinks(t *testing.T) {
-	s := New(t.TempDir())
+	s := newTestStore(t)
 	for _, name := range []string{"", "../USER.md", "/tmp/USER.md", "user.md", "notes/USER.md"} {
 		if _, err := ParseFile(name); !errors.Is(err, ErrInvalidFile) {
 			t.Errorf("文件名 %q 应被拒绝，实际 %v", name, err)
@@ -89,7 +98,7 @@ func TestStoreRejectsInvalidFilesAndSymlinks(t *testing.T) {
 }
 
 func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
-	s := New(t.TempDir())
+	s := newTestStore(t)
 	block := s.Block()
 	if !strings.Contains(block, DefaultIdentity) || !strings.Contains(block, DefaultSoul) {
 		t.Errorf("缺失文件时应使用内置身份与行为准则：%q", block)
@@ -137,7 +146,7 @@ func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 }
 
 func TestOwnerPersonIDAndSetOwner(t *testing.T) {
-	s := New(t.TempDir())
+	s := newTestStore(t)
 	if _, ok := s.OwnerPersonID(); ok {
 		t.Fatal("没有 USER.md 时不应有本人绑定")
 	}
@@ -182,5 +191,12 @@ func TestDirUsesDataDir(t *testing.T) {
 	}
 	if want := filepath.Join(dir, "personal"); got != want {
 		t.Fatalf("Dir() = %q，期望 %q", got, want)
+	}
+	s, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Dir() != got {
+		t.Fatalf("New() 的目录 = %q，期望 %q", s.Dir(), got)
 	}
 }

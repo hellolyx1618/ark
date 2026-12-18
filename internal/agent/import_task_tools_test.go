@@ -9,21 +9,22 @@ import (
 	"testing"
 	"time"
 
+	"ark/internal/model"
 	"ark/internal/service"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 )
 
-func importToolFixture(t *testing.T, fake *sidecartest.Fake) (*Tools, *service.Service) {
+func importToolFixture(t *testing.T, fake *sidecartest.Fake) (*Tools, *testServices) {
 	t.Helper()
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc := service.NewService(st, fake.Start(t))
+	svc := newTestService(t, st, fake.Start(t))
 	t.Cleanup(svc.Close)
-	return NewTools(st, keywordEmbedder{}, svc, nil), svc
+	return NewTools(svc.PhotoService, svc.ImportService, svc.FileService, nil), svc
 }
 
 func importToolDir(t *testing.T) string {
@@ -38,7 +39,7 @@ func importToolDir(t *testing.T) string {
 	return dir
 }
 
-func waitServiceTask(t *testing.T, svc *service.Service, id, status string) service.ImportTask {
+func waitServiceTask(t *testing.T, svc *testServices, id, status string) service.ImportTask {
 	t.Helper()
 	ctx := context.Background()
 	for i := 0; i < 1000; i++ {
@@ -66,7 +67,7 @@ func TestImportTaskToolsCreateGetList(t *testing.T) {
 	if created.TaskID == "" || created.Message == "" {
 		t.Fatalf("创建任务应返回 task_id 和说明：%+v", created)
 	}
-	done := waitServiceTask(t, svc, created.TaskID, store.ImportTaskSucceeded)
+	done := waitServiceTask(t, svc, created.TaskID, model.ImportTaskSucceeded)
 
 	getRaw, _ := json.Marshal(getImportTaskArgs{TaskID: created.TaskID})
 	detail, err := tools.GetImportTask(ctx, getRaw)
@@ -76,7 +77,7 @@ func TestImportTaskToolsCreateGetList(t *testing.T) {
 	if detail.SourceKind != "agent" || detail.SourceRef != "session-1:call-1" || detail.Success != 2 {
 		t.Fatalf("查询应带 Agent 来源和统计：%+v", detail)
 	}
-	if detail.Status != store.ImportTaskSucceeded || done.ID != created.TaskID {
+	if detail.Status != model.ImportTaskSucceeded || done.ID != created.TaskID {
 		t.Fatalf("查询状态与等待结果不一致：%+v / %+v", detail, done)
 	}
 
@@ -97,7 +98,7 @@ func TestImportTaskToolsCreateSinglePhoto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := waitServiceTask(t, svc, created.TaskID, store.ImportTaskSucceeded)
+	done := waitServiceTask(t, svc, created.TaskID, model.ImportTaskSucceeded)
 	if done.Total != 1 || done.Done != 1 || done.Success != 1 || done.Failed != 0 {
 		t.Fatalf("单张照片应创建只含 1 个文件的成功任务：%+v", done)
 	}
@@ -127,11 +128,11 @@ func TestImportTaskToolsCancelAndRetry(t *testing.T) {
 
 	cancelRaw, _ := json.Marshal(cancelImportTaskArgs{TaskID: second.TaskID})
 	canceled, err := tools.CancelImportTask(ctx, cancelRaw)
-	if err != nil || !canceled.OK || canceled.Status != store.ImportTaskCanceled {
+	if err != nil || !canceled.OK || canceled.Status != model.ImportTaskCanceled {
 		t.Fatalf("取消排队任务应成功：%+v, %v", canceled, err)
 	}
 	close(release)
-	waitServiceTask(t, svc, first.TaskID, store.ImportTaskSucceeded)
+	waitServiceTask(t, svc, first.TaskID, model.ImportTaskSucceeded)
 
 	// 另一个 Service 用失败替身，验证 retry 工具只重跑失败项。
 	failingTools, failingSvc := importToolFixture(t, &sidecartest.Fake{PhotoStatus: 422})
@@ -140,7 +141,7 @@ func TestImportTaskToolsCancelAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failed := waitServiceTask(t, failingSvc, failedTask.TaskID, store.ImportTaskFailed)
+	failed := waitServiceTask(t, failingSvc, failedTask.TaskID, model.ImportTaskFailed)
 	if failed.Failed != 2 {
 		t.Fatalf("应有两项失败：%+v", failed)
 	}
@@ -153,7 +154,7 @@ func TestImportTaskToolsCancelAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range items {
-		if item.RetryCount != 1 || item.State != store.ImportItemFailed && item.State != store.ImportItemPending && item.State != store.ImportItemRunning {
+		if item.RetryCount != 1 || item.State != model.ImportItemFailed && item.State != model.ImportItemPending && item.State != model.ImportItemRunning {
 			t.Fatalf("重试应更新同一条失败明细：%+v", items)
 		}
 	}

@@ -23,6 +23,7 @@ ark/
 │   ├── app/                服务层与跨进程事件
 │   ├── agent/              检索工具与对话运行器（adk-go 事件桥接）
 │   ├── llm/                对话模型供应商注册表
+│   ├── model/              领域类型与常量（照片、人物、消息、导入任务）
 │   ├── pipeline/           把一张照片加工成记忆（看图描述 → 向量化 → 入库）
 │   ├── sidecar/            本地 Python 服务的守护与客户端（含测试用的替身 sidecartest）
 │   └── store/              SQLite schema 与存储层

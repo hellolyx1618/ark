@@ -15,7 +15,7 @@ import (
 
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestProcessPhotoStoresOneMemory(t *testing.T) {
 	ctx := context.Background()
 	st := newStore(t)
 	fake := &sidecartest.Fake{Caption: "青岛栈桥上和妈妈的合影", OCRText: "栈桥"}
-	added, err := pipeline.ProcessPhoto(ctx, st, fake.Start(t), pipeline.Photo{Path: "/photos/a.jpg"})
+	added, err := pipeline.ProcessPhoto(ctx, st.Photos, fake.Start(t), pipeline.Photo{Path: "/photos/a.jpg"})
 	if err != nil {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestProcessPhotoStoresOneMemory(t *testing.T) {
 	}
 
 	// 用写入时的向量去检索，应取回同一张照片，各字段与本地服务返回的一致。
-	got, err := st.SearchPhotos(ctx, sidecartest.Vector(3), 5)
+	got, err := st.Photos.SearchPhotos(ctx, sidecartest.Vector(3), 5)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("检索应返回 1 条，实际 %+v, %v", got, err)
 	}
@@ -68,11 +68,11 @@ func TestProcessPhotoStoresFaceEmbeddings(t *testing.T) {
 	st := newStore(t)
 	face := sidecar.Face{Box: [4]int{1, 2, 3, 4}, Embedding: sidecartest.FaceVector(1)}
 	fake := &sidecartest.Fake{Caption: "合影", Faces: []sidecar.Face{face}}
-	added, err := pipeline.ProcessPhoto(ctx, st, fake.Start(t), pipeline.Photo{Path: "/photos/faces.jpg"})
+	added, err := pipeline.ProcessPhoto(ctx, st.Photos, fake.Start(t), pipeline.Photo{Path: "/photos/faces.jpg"})
 	if err != nil {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
-	faces, err := st.ListFaceEmbeddings(ctx)
+	faces, err := st.Photos.ListFaceEmbeddings(ctx)
 	if err != nil || len(faces) != 1 || faces[0].PhotoID != added.ID {
 		t.Fatalf("应保存 1 张人脸并关联新记忆：%+v, %v", faces, err)
 	}
@@ -86,13 +86,13 @@ func TestProcessPhotoKeepsShootingInfo(t *testing.T) {
 	st := newStore(t)
 	takenAt := time.Date(2023, 7, 14, 18, 30, 0, 0, time.FixedZone("CST", 8*3600))
 	lat, lng := 36.06, 120.32
-	added, err := pipeline.ProcessPhoto(ctx, st, (&sidecartest.Fake{Caption: "青岛栈桥上和妈妈的合影"}).Start(t), pipeline.Photo{
+	added, err := pipeline.ProcessPhoto(ctx, st.Photos, (&sidecartest.Fake{Caption: "青岛栈桥上和妈妈的合影"}).Start(t), pipeline.Photo{
 		Path: "/photos/a.jpg", TakenAt: &takenAt, Latitude: &lat, Longitude: &lng, PlaceName: "青岛栈桥",
 	})
 	if err != nil {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
-	got, err := st.SearchPhotos(ctx, sidecartest.Vector(3), 5)
+	got, err := st.Photos.SearchPhotos(ctx, sidecartest.Vector(3), 5)
 	if err != nil || len(got) != 1 || got[0].ID != added.ID {
 		t.Fatalf("检索应返回条目 %d，实际 %+v, %v", added.ID, got, err)
 	}
@@ -114,11 +114,11 @@ func TestProcessPhotoUsesSidecarShootingInfo(t *testing.T) {
 	fake := &sidecartest.Fake{
 		Caption: "青岛栈桥上和妈妈的合影", TakenAt: &takenAt, Latitude: &lat, Longitude: &lng,
 	}
-	added, err := pipeline.ProcessPhoto(ctx, st, fake.Start(t), pipeline.Photo{Path: "/photos/exif.jpg"})
+	added, err := pipeline.ProcessPhoto(ctx, st.Photos, fake.Start(t), pipeline.Photo{Path: "/photos/exif.jpg"})
 	if err != nil {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
-	got, err := st.SearchPhotos(ctx, sidecartest.Vector(3), 5)
+	got, err := st.Photos.SearchPhotos(ctx, sidecartest.Vector(3), 5)
 	if err != nil || len(got) != 1 || got[0].ID != added.ID {
 		t.Fatalf("检索应返回条目 %d，实际 %+v, %v", added.ID, got, err)
 	}
@@ -135,11 +135,11 @@ func TestProcessPhotoWithoutShootingInfo(t *testing.T) {
 	st := newStore(t)
 	client := (&sidecartest.Fake{Caption: "海边日落"}).Start(t)
 
-	added, err := pipeline.ProcessPhoto(context.Background(), st, client, pipeline.Photo{Path: "/photos/b.jpg"})
+	added, err := pipeline.ProcessPhoto(context.Background(), st.Photos, client, pipeline.Photo{Path: "/photos/b.jpg"})
 	if err != nil {
 		t.Fatalf("ProcessPhoto: %v", err)
 	}
-	got, err := st.SearchPhotos(context.Background(), sidecartest.Vector(3), 5)
+	got, err := st.Photos.SearchPhotos(context.Background(), sidecartest.Vector(3), 5)
 	if err != nil || len(got) != 1 || got[0].ID != added.ID {
 		t.Fatalf("检索应返回新条目 %d，实际 %+v, %v", added.ID, got, err)
 	}
@@ -163,14 +163,14 @@ func TestProcessPhotoFailuresLeaveNothingStored(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			st := newStore(t)
-			_, err := pipeline.ProcessPhoto(context.Background(), st, c.fake.Start(t), pipeline.Photo{Path: "/photos/a.jpg"})
+			_, err := pipeline.ProcessPhoto(context.Background(), st.Photos, c.fake.Start(t), pipeline.Photo{Path: "/photos/a.jpg"})
 			if err == nil {
 				t.Fatal("应返回错误")
 			}
 			if c.want != nil && !errors.Is(err, c.want) {
 				t.Errorf("错误应为 %v，实际 %v", c.want, err)
 			}
-			if stored, err := st.SearchPhotos(context.Background(), sidecartest.Vector(3), 10); err != nil || len(stored) != 0 {
+			if stored, err := st.Photos.SearchPhotos(context.Background(), sidecartest.Vector(3), 10); err != nil || len(stored) != 0 {
 				t.Errorf("出错时不应写入任何记忆，实际 %+v, %v", stored, err)
 			}
 		})
@@ -180,7 +180,7 @@ func TestProcessPhotoFailuresLeaveNothingStored(t *testing.T) {
 func TestProcessPhotoRejectsEmptyPath(t *testing.T) {
 	st := newStore(t)
 	// 不启动替身：路径为空时不应发出任何请求。
-	if _, err := pipeline.ProcessPhoto(context.Background(), st, sidecar.NewClient(1), pipeline.Photo{}); !errors.Is(err, sidecar.ErrRejected) {
+	if _, err := pipeline.ProcessPhoto(context.Background(), st.Photos, sidecar.NewClient(1), pipeline.Photo{}); !errors.Is(err, sidecar.ErrRejected) {
 		t.Errorf("路径为空时应为 ErrRejected，实际 %v", err)
 	}
 }

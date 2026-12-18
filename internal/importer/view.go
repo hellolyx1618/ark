@@ -58,7 +58,7 @@ func newTaskSection(m *Model) {
 				menu.Item("照片（可多选）").OnClick(func() { m.pick("photos") })
 				menu.Item("文件夹（可多选）").OnClick(func() { m.pick("folders") })
 			}).Key("pick-menu").Style(addBtn, s.Padding(s.Pad(6, 12)), s.MinWidth(112)).
-				Disabled(func() bool { return m.svc == nil || m.picking })
+				Disabled(func() bool { return m.imports == nil || m.picking })
 			ui.Column().Style(s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Text("新建导入任务").Style(s.FontWeight(s.Semibold))
 				ui.Text("照片或文件夹可多选，按顺序执行。").
@@ -270,7 +270,7 @@ func taskDetail(m *Model) {
 							if t == nil {
 								return
 							}
-							m.runAction(func(ctx context.Context) error { return m.svc.HideImportTask(ctx, t.ID) })
+							m.runAction(func(ctx context.Context) error { return m.imports.HideImportTask(ctx, t.ID) })
 						})
 					})
 				})
@@ -395,22 +395,22 @@ func taskActions(m *Model) {
 			t := m.activeTask()
 			return t != nil && t.Status == service.StoreTaskRunning
 		}, func() {
-			action("暂停", "task-pause", func(ctx context.Context, id string) error { return m.svc.PauseImportTask(ctx, id) })
-			action("取消任务", "task-cancel-running", func(ctx context.Context, id string) error { return m.svc.CancelImportTask(ctx, id) })
+			action("暂停", "task-pause", func(ctx context.Context, id string) error { return m.imports.PauseImportTask(ctx, id) })
+			action("取消任务", "task-cancel-running", func(ctx context.Context, id string) error { return m.imports.CancelImportTask(ctx, id) })
 		})
 		ui.Show(func() bool {
 			t := m.activeTask()
 			return t != nil && t.Status == service.StoreTaskPaused
 		}, func() {
-			action("继续", "task-resume", func(ctx context.Context, id string) error { return m.svc.ResumeImportTask(ctx, id) }, primaryBtn)
-			action("取消任务", "task-cancel-paused", func(ctx context.Context, id string) error { return m.svc.CancelImportTask(ctx, id) })
+			action("继续", "task-resume", func(ctx context.Context, id string) error { return m.imports.ResumeImportTask(ctx, id) }, primaryBtn)
+			action("取消任务", "task-cancel-paused", func(ctx context.Context, id string) error { return m.imports.CancelImportTask(ctx, id) })
 		})
 		ui.Show(func() bool {
 			t := m.activeTask()
 			return t != nil && t.Status == service.StoreTaskQueued
 		}, func() {
-			action("立即开始", "task-start", func(ctx context.Context, id string) error { return m.svc.StartImportTask(ctx, id) }, primaryBtn)
-			action("取消任务", "task-cancel-queued", func(ctx context.Context, id string) error { return m.svc.CancelImportTask(ctx, id) })
+			action("立即开始", "task-start", func(ctx context.Context, id string) error { return m.imports.StartImportTask(ctx, id) }, primaryBtn)
+			action("取消任务", "task-cancel-queued", func(ctx context.Context, id string) error { return m.imports.CancelImportTask(ctx, id) })
 		})
 		ui.Show(func() bool {
 			t := m.activeTask()
@@ -427,10 +427,10 @@ func taskActions(m *Model) {
 				if t == nil {
 					return
 				}
-				m.runAction(func(ctx context.Context) error { return m.svc.RetryImportTask(ctx, t.ID, nil) })
+				m.runAction(func(ctx context.Context) error { return m.imports.RetryImportTask(ctx, t.ID, nil) })
 			})
 			action("忽略失败项", "task-ignore-failed", func(ctx context.Context, id string) error {
-				_, err := m.svc.IgnoreFailedImportItems(ctx, id)
+				_, err := m.imports.IgnoreFailedImportItems(ctx, id)
 				return err
 			})
 		})

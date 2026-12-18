@@ -12,18 +12,18 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/model"
 	"ark/internal/personal"
 	"ark/internal/service"
-	"ark/internal/store"
 	"ark/internal/thumbs"
 )
 
 // Item 是一个人物。
-type Item = store.Person
+type Item = model.Person
 
 // Model 是人物模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	svc      *service.Service
+	photos   *service.PhotoService
 	personal *personal.Store
 	thumbs   *thumbs.Cache
 
@@ -42,10 +42,10 @@ type Model struct {
 	OpenMedia func(name string)
 }
 
-// NewModel 创建人物模块。svc 与 ps 都可以为 nil：没有服务时不能聚类，没有个人目录时不能设本人。
-func NewModel(svc *service.Service, ps *personal.Store, cache *thumbs.Cache) *Model {
+// NewModel 创建人物模块。photos 与 ps 都可以为 nil：没有照片服务时不能聚类，没有个人目录时不能设本人。
+func NewModel(photos *service.PhotoService, ps *personal.Store, cache *thumbs.Cache) *Model {
 	return &Model{
-		svc:        svc,
+		photos:     photos,
 		personal:   ps,
 		thumbs:     cache,
 		Items:      ui.NewSignalFunc([]Item(nil), sameItems),
@@ -62,12 +62,12 @@ func NewModel(svc *service.Service, ps *personal.Store, cache *thumbs.Cache) *Mo
 
 // Refresh 在后台读取人物，并通过 c.Post 把结果送回主线程。必须在主线程调用。
 func (m *Model) Refresh() {
-	if m.svc == nil {
+	if m.photos == nil {
 		return
 	}
 	c := ui.Current()
 	go func() {
-		people, err := m.svc.ListPeople(context.Background())
+		people, err := m.photos.ListPeople(context.Background())
 		c.Post(func() {
 			if err != nil {
 				m.Error.Set(err.Error())
@@ -131,7 +131,7 @@ func (m *Model) setOwner(id int64, name string) {
 func (m *Model) add() {
 	name := nextName(m.Items.Peek())
 	m.runAction(func() error {
-		_, err := m.svc.AddPerson(context.Background(), name)
+		_, err := m.photos.AddPerson(context.Background(), name)
 		return err
 	})
 }
@@ -145,7 +145,7 @@ func (m *Model) commitRename(id int64) {
 	m.Editing.Set(0)
 	m.Draft.Set("")
 	m.runAction(func() error {
-		return m.svc.RenamePerson(context.Background(), id, name)
+		return m.photos.RenamePerson(context.Background(), id, name)
 	})
 }
 
@@ -174,20 +174,20 @@ func (m *Model) mergeSelected() {
 	m.Merging.Set(false)
 	m.Selected.Set(nil)
 	m.runAction(func() error {
-		return m.svc.MergePeople(context.Background(), from, target)
+		return m.photos.MergePeople(context.Background(), from, target)
 	})
 }
 
 func (m *Model) ignore(id int64) {
 	m.Selected.Set(nil)
 	m.runAction(func() error {
-		return m.svc.IgnorePerson(context.Background(), id, true)
+		return m.photos.IgnorePerson(context.Background(), id, true)
 	})
 }
 
 // recluster 在后台对全库人脸重新聚类，完成后回到主线程刷新人物。
 func (m *Model) recluster() {
-	if m.svc == nil || m.Clustering.Peek() {
+	if m.photos == nil || m.Clustering.Peek() {
 		return
 	}
 	m.Clustering.Set(true)
@@ -195,7 +195,7 @@ func (m *Model) recluster() {
 	m.Notice.Set("")
 	c := ui.Current()
 	go func() {
-		result, err := m.svc.ReclusterFaces(context.Background())
+		result, err := m.photos.ReclusterFaces(context.Background())
 		c.Post(func() {
 			m.Clustering.Set(false)
 			if err != nil {
@@ -214,7 +214,7 @@ func (m *Model) recluster() {
 
 // runAction 在后台执行人物管理动作，并把错误或刷新结果送回主线程。
 func (m *Model) runAction(fn func() error) {
-	if m.svc == nil {
+	if m.photos == nil {
 		return
 	}
 	c := ui.Current()

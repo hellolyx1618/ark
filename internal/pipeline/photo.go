@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"ark/internal/model"
 	"ark/internal/sidecar"
 	"ark/internal/store"
 )
@@ -32,26 +33,26 @@ type Photo struct {
 //
 // 照片不存在或无法读取时返回包装了 sidecar.ErrRejected 的错误，这类照片应标记为失败；
 // 本地服务暂不可用时返回包装了 sidecar.ErrUnavailable 的错误，可以稍后重试。
-func ProcessPhoto(ctx context.Context, st *store.Store, client *sidecar.Client, photo Photo) (store.Photo, error) {
+func ProcessPhoto(ctx context.Context, st *store.PhotoStore, client *sidecar.Client, photo Photo) (model.Photo, error) {
 	if strings.TrimSpace(photo.Path) == "" {
-		return store.Photo{}, fmt.Errorf("ark/pipeline: 照片路径为空：%w", sidecar.ErrRejected)
+		return model.Photo{}, fmt.Errorf("ark/pipeline: 照片路径为空：%w", sidecar.ErrRejected)
 	}
 	result, err := client.ProcessPhoto(ctx, sidecar.ProcessPhotoRequest{Path: photo.Path})
 	if err != nil {
-		return store.Photo{}, fmt.Errorf("ark/pipeline: 加工照片 %s：%w", photo.Path, err)
+		return model.Photo{}, fmt.Errorf("ark/pipeline: 加工照片 %s：%w", photo.Path, err)
 	}
 	if strings.TrimSpace(result.Caption) == "" {
-		return store.Photo{}, fmt.Errorf("ark/pipeline: 加工照片 %s：本地服务没有返回画面描述", photo.Path)
+		return model.Photo{}, fmt.Errorf("ark/pipeline: 加工照片 %s：本地服务没有返回画面描述", photo.Path)
 	}
 	// 用来检索的文本：画面描述，加上照片里认出来的文字（招牌、票据）。
 	text := strings.TrimSpace(result.Caption + "\n" + result.OCRText)
 	vectors, err := client.Embed(ctx, []string{text}, sidecar.PriorityIndex)
 	if err != nil {
-		return store.Photo{}, fmt.Errorf("ark/pipeline: 描述向量化：%w", err)
+		return model.Photo{}, fmt.Errorf("ark/pipeline: 描述向量化：%w", err)
 	}
-	if len(vectors) != 1 || len(vectors[0]) != store.EmbeddingDim {
-		return store.Photo{}, fmt.Errorf("ark/pipeline: 嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个",
-			store.EmbeddingDim, len(vectors))
+	if len(vectors) != 1 || len(vectors[0]) != model.EmbeddingDim {
+		return model.Photo{}, fmt.Errorf("ark/pipeline: 嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个",
+			model.EmbeddingDim, len(vectors))
 	}
 	// 调用方显式传入的信息优先；为空时用 sidecar 从 EXIF 解析出的结果补齐。
 	takenAt, latitude, longitude := photo.TakenAt, photo.Latitude, photo.Longitude
@@ -64,7 +65,7 @@ func ProcessPhoto(ctx context.Context, st *store.Store, client *sidecar.Client, 
 	if longitude == nil {
 		longitude = result.Longitude
 	}
-	stored := store.Photo{
+	stored := model.Photo{
 		OriginPath:   photo.Path,
 		TsStart:      takenAt,
 		Latitude:     latitude,
@@ -76,13 +77,13 @@ func ProcessPhoto(ctx context.Context, st *store.Store, client *sidecar.Client, 
 		ImportTaskID: photo.TaskID,
 		ImportItemID: photo.ImportItemID,
 	}
-	faces := make([]store.Face, 0, len(result.Faces))
+	faces := make([]model.Face, 0, len(result.Faces))
 	for _, face := range result.Faces {
-		faces = append(faces, store.Face{Embedding: face.Embedding, Box: face.Box, ModelVersion: store.FaceEmbeddingModelVersion})
+		faces = append(faces, model.Face{Embedding: face.Embedding, Box: face.Box, ModelVersion: model.FaceEmbeddingModelVersion})
 	}
 	id, err := st.AddPhotoWithFaces(ctx, stored, vectors[0], faces)
 	if err != nil {
-		return store.Photo{}, fmt.Errorf("ark/pipeline: 写入照片：%w", err)
+		return model.Photo{}, fmt.Errorf("ark/pipeline: 写入照片：%w", err)
 	}
 	stored.ID = id
 	return stored, nil

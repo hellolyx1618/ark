@@ -11,8 +11,7 @@ import (
 	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
-	"google.golang.org/adk/v2/artifact"
-	"google.golang.org/adk/v2/model"
+	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/platform"
 	"google.golang.org/adk/v2/plugin"
 	"google.golang.org/adk/v2/plugin/loggingplugin"
@@ -23,43 +22,51 @@ import (
 	"ark/internal/agent/agui"
 	"ark/internal/idutil"
 	"ark/internal/llm"
+	"ark/internal/model"
 	"ark/internal/personal"
 	"ark/internal/service"
-	"ark/internal/store"
 )
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
+// RunnerDeps 是对话运行器需要注入的具体服务。
+type RunnerDeps struct {
+	Photos        *service.PhotoService
+	Conversations *service.ConversationService
+	Artifacts     *service.ArtifactService
+	Settings      *service.SettingsService
+	Imports       *service.ImportService
+	Files         *service.FileService
+	Registry      *llm.Registry
+	Personal      *personal.Store
+}
+
 type Runner struct {
-	store     *store.Store
-	sessions  session.Service
-	artifacts artifact.Service
-	tools     *Tools
-	registry  *llm.Registry
-	model     model.LLM // 非空时覆盖注册表配置，主要给测试注入替身
-	personal  *personal.Store
+	conversations *service.ConversationService
+	sessions      session.Service
+	artifacts     *service.ArtifactService
+	settings      *service.SettingsService
+	tools         *Tools
+	registry      *llm.Registry
+	model         adkmodel.LLM // 非空时覆盖注册表配置，主要给测试注入替身
+	personal      *personal.Store
 
 	langfusePlugins  []*plugin.Plugin // Langfuse 追踪插件，未接入时为空
 	langfuseShutdown func(context.Context) error
 }
 
 // NewRunner 用显式依赖创建对话运行器。提供方与密钥从本机设置读取，默认 DeepSeek。
-// 工具集由 NewRunner 按 embedder 与服务层构造，调用方无需直接创建 Tools。
-func NewRunner(
-	st *store.Store,
-	sessions session.Service,
-	artifacts artifact.Service,
-	emb Embedder,
-	svc *service.Service,
-	registry *llm.Registry,
-	ps *personal.Store,
-) *Runner {
+// 工具集由 NewRunner 构造，调用方无需直接创建 Tools。
+func NewRunner(deps RunnerDeps) *Runner {
 	r := &Runner{
-		store:     st,
-		sessions:  sessions,
-		artifacts: artifacts,
-		tools:     NewTools(st, emb, svc, ps),
-		registry:  registry,
-		personal:  ps,
+		conversations: deps.Conversations,
+		artifacts:     deps.Artifacts,
+		settings:      deps.Settings,
+		tools:         NewTools(deps.Photos, deps.Imports, deps.Files, deps.Personal),
+		registry:      deps.Registry,
+		personal:      deps.Personal,
+	}
+	if deps.Conversations != nil {
+		r.sessions = deps.Conversations.SessionService()
 	}
 	// ~/.myark/langfuse.json 提供凭据时接入追踪；未配置时为空操作。
 	// 接入失败不影响运行器构造，追踪只是可选能力。
@@ -67,17 +74,6 @@ func NewRunner(
 		log.Printf("接入 Langfuse 失败：%v", err)
 	}
 	return r
-}
-
-// NewRunnerWithModel 注入一个模型实例，供测试绕过网络。
-func NewRunnerWithModel(st *store.Store, emb Embedder, mdl model.LLM) *Runner {
-	return &Runner{
-		store:     st,
-		sessions:  st.SessionService(),
-		artifacts: st.ArtifactService(),
-		tools:     NewTools(st, emb, nil, nil),
-		model:     mdl,
-	}
 }
 
 // ThinkingMode 是本轮对话的思考模式。
@@ -145,7 +141,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	plugins := []*plugin.Plugin{loggingPlugin}
 	plugins = append(plugins, r.langfusePlugins...)
 	ar, err := adkrunner.New(adkrunner.Config{
-		AppName:         store.AgentAppName,
+		AppName:         model.AgentAppName,
 		Agent:           a,
 		SessionService:  r.sessions,
 		ArtifactService: r.artifacts,
@@ -185,7 +181,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 		sessionID := strings.TrimSpace(in.SessionID)
 		msg := genai.NewContentFromText(strings.TrimSpace(in.Prompt), genai.RoleUser)
 		cfg := agent.RunConfig{StreamingMode: agent.StreamingModeSSE}
-		for ev, err := range ar.Run(ctx, store.AgentUserID, sessionID, msg, cfg) {
+		for ev, err := range ar.Run(ctx, model.AgentUserID, sessionID, msg, cfg) {
 			// 取消优先于错误：ctx 取消后框架多半会再吐一个 error，
 			// 那是「用户停了」而不是「这一轮失败了」。交给 streamAGUI
 			// 转成 user_stop 的 interrupt 终态。

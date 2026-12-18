@@ -27,9 +27,11 @@ const collapsedSessionLimit = 6
 // 外部依赖（服务、Runner、缩略图）和纯界面状态放在这里，不污染 State。
 type Model struct {
 	*State
-	svc    *service.Service
-	runner Runner
-	thumbs *thumbs.Cache
+	photos        *service.PhotoService
+	artifacts     *service.ArtifactService
+	conversations *service.ConversationService
+	runner        Runner
+	thumbs        *thumbs.Cache
 
 	// 由 app 注入的跨模块协作。
 	Navigate   func()
@@ -56,10 +58,12 @@ type Model struct {
 }
 
 // NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
-func NewModel(svc *service.Service, runner Runner, cache *thumbs.Cache) *Model {
+func NewModel(photos *service.PhotoService, artifacts *service.ArtifactService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache) *Model {
 	m := &Model{
 		State:                 NewState(),
-		svc:                   svc,
+		photos:                photos,
+		artifacts:             artifacts,
+		conversations:         conversations,
 		runner:                runner,
 		thumbs:                cache,
 		Draft:                 ui.NewSignal(""),
@@ -99,8 +103,8 @@ func NewModel(svc *service.Service, runner Runner, cache *thumbs.Cache) *Model {
 // loadSessions 从本机数据库恢复会话列表；没有历史时建一个草稿会话。
 func (m *Model) loadSessions() {
 	var sessions []*Session
-	if m.svc != nil {
-		conversations, err := m.svc.ListConversations(context.Background())
+	if m.conversations != nil {
+		conversations, err := m.conversations.ListConversations(context.Background())
 		if err == nil {
 			for _, c := range conversations {
 				sessions = append(sessions, NewSession(c.ID, c.Title))
@@ -243,8 +247,8 @@ func (m *Model) deleteSession(id string) {
 	c := ui.Current()
 	go func() {
 		var err error
-		if id != draftSessionID && m.svc != nil {
-			err = m.svc.DeleteConversation(context.Background(), id)
+		if id != draftSessionID && m.conversations != nil {
+			err = m.conversations.DeleteConversation(context.Background(), id)
 		}
 		c.Post(func() {
 			if err != nil {
@@ -310,8 +314,8 @@ func (m *Model) commitSessionRename(id string) {
 	c := ui.Current()
 	go func() {
 		var err error
-		if m.svc != nil {
-			err = m.svc.RenameConversation(context.Background(), id, title)
+		if m.conversations != nil {
+			err = m.conversations.RenameConversation(context.Background(), id, title)
 		}
 		c.Post(func() {
 			if err != nil {
@@ -382,7 +386,7 @@ func (m *Model) Send(feed *chatFeed) {
 		m.realAnswer(c, s, turn, q, feed)
 		return
 	}
-	if m.svc != nil {
+	if m.photos != nil {
 		m.localSearch(c, s, turn, q, feed)
 		return
 	}

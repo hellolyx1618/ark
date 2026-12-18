@@ -77,13 +77,21 @@ type Store struct {
 	dir string
 }
 
-// New 创建指定目录下的个人记忆存储。测试传 t.TempDir()，
-// 生产代码传 Dir() 的结果。
-func New(dir string) *Store {
-	if strings.TrimSpace(dir) == "" {
-		panic("ark/personal: 目录不能为空")
+// New 按全局配置创建个人记忆存储，目录为数据目录下的 personal 子目录。
+func New() (*Store, error) {
+	dir, err := Dir()
+	if err != nil {
+		return nil, err
 	}
-	return &Store{dir: filepath.Clean(dir)}
+	return NewAt(dir)
+}
+
+// NewAt 创建指定目录下的个人记忆存储，主要供测试使用。
+func NewAt(dir string) (*Store, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, errors.New("ark/personal: 目录不能为空")
+	}
+	return &Store{dir: filepath.Clean(dir)}, nil
 }
 
 // Dir 返回当前存储目录，供界面显示文件位置。

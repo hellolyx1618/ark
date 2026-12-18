@@ -24,7 +24,8 @@ import (
 // 缓存本身只在主线程读写（视图与事件处理器里），后台 goroutine 只负责解码，
 // 因此不需要加锁。Version / ArtifactVersion 在有新图写入时递增，触发依赖它们的视图重画。
 type Cache struct {
-	svc *service.Service
+	photos    *service.PhotoService
+	artifacts *service.ArtifactService
 
 	Version         *ui.Signal[int] // 照片缩略图写入后递增
 	ArtifactVersion *ui.Signal[int] // 生成物缩略图写入后递增
@@ -36,10 +37,11 @@ type Cache struct {
 	sem             chan struct{} // 限制同时解码的图片数
 }
 
-// New 创建缓存。svc 可以为 nil：此时只做本地解码，HEIC 转码与生成物读取不可用。
-func New(svc *service.Service) *Cache {
+// New 创建缓存。photos 或 artifacts 可以为 nil：对应的 HEIC 转码或生成物读取不可用。
+func New(photos *service.PhotoService, artifacts *service.ArtifactService) *Cache {
 	return &Cache{
-		svc:             svc,
+		photos:          photos,
+		artifacts:       artifacts,
 		Version:         ui.NewSignal(0),
 		ArtifactVersion: ui.NewSignal(0),
 		photoThumbs:     map[string]*ui.Bitmap{},
@@ -69,10 +71,10 @@ func (c *Cache) Load(path string) {
 		var bitmap *ui.Bitmap
 		if err == nil {
 			bitmap, err = ui.DecodeBitmap(data)
-			if err != nil && c.svc != nil {
+			if err != nil && c.photos != nil {
 				ext := strings.ToLower(filepath.Ext(path))
 				if ext == ".heic" || ext == ".heif" {
-					converted, thumbErr := c.svc.PhotoThumb(context.Background(), path, 512)
+					converted, thumbErr := c.photos.PhotoThumb(context.Background(), path, 512)
 					if thumbErr == nil {
 						bitmap, err = ui.DecodeBitmap(converted)
 					}
@@ -93,7 +95,7 @@ func (c *Cache) Load(path string) {
 // LoadArtifact 在后台从 artifact.Service 读回图片并解码；缓存通过 c.Post 回主线程写入。
 // 必须在主线程调用（内部要取 ui.Current）。
 func (c *Cache) LoadArtifact(threadID, name string, version int64) {
-	if c.svc == nil || threadID == "" || name == "" {
+	if c.artifacts == nil || threadID == "" || name == "" {
 		return
 	}
 	key := ArtifactKey(threadID, name, version)
@@ -104,7 +106,7 @@ func (c *Cache) LoadArtifact(threadID, name string, version int64) {
 	ctx := ui.Current()
 	go func() {
 		c.sem <- struct{}{}
-		data, err := c.svc.LoadArtifact(context.Background(), threadID, name, &version)
+		data, err := c.artifacts.LoadArtifact(context.Background(), threadID, name, &version)
 		var bitmap *ui.Bitmap
 		if err == nil {
 			bitmap, err = ui.DecodeBitmap(data.Data)

@@ -1,4 +1,4 @@
-package store
+package service_test
 
 import (
 	"context"
@@ -6,26 +6,30 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/session"
+
+	"ark/internal/model"
+	"ark/internal/service"
+	"ark/internal/store"
 )
 
 func TestSettingsRoundTrip(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ctx := context.Background()
 
-	if v, err := st.GetSetting(ctx, "llm.provider"); err != nil || v != "" {
+	if v, err := st.Settings.GetSetting(ctx, "llm.provider"); err != nil || v != "" {
 		t.Fatalf("未保存的设置应返回空串：%q, %v", v, err)
 	}
-	if err := st.SetSetting(ctx, "llm.provider", "deepseek"); err != nil {
+	if err := st.Settings.SetSetting(ctx, "llm.provider", "deepseek"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetSetting(ctx, "llm.provider", "ollama"); err != nil {
+	if err := st.Settings.SetSetting(ctx, "llm.provider", "ollama"); err != nil {
 		t.Fatal(err)
 	}
-	v, err := st.GetSetting(ctx, "llm.provider")
+	v, err := st.Settings.GetSetting(ctx, "llm.provider")
 	if err != nil || v != "ollama" {
 		t.Fatalf("设置未更新：%q, %v", v, err)
 	}
@@ -44,24 +48,24 @@ func assertUUIDv7(t *testing.T, id string) {
 	}
 }
 
-func newSession(t *testing.T, st *Store, ctx context.Context, title string) string {
+func newSession(t *testing.T, st *store.Store, ctx context.Context, title string) string {
 	t.Helper()
-	resp, err := st.SessionService().Create(ctx, &session.CreateRequest{
-		AppName: AgentAppName,
-		UserID:  AgentUserID,
+	resp, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName,
+		UserID:  model.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := resp.Session.ID()
-	if err := st.SetConversationTitle(ctx, id, title); err != nil {
+	if err := st.Sessions.SetConversationTitle(ctx, id, title); err != nil {
 		t.Fatal(err)
 	}
 	return id
 }
 
 func TestListConversations(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +79,7 @@ func TestListConversations(t *testing.T) {
 	if firstID == secondID {
 		t.Fatalf("两个会话 ID 不应相同：%q", firstID)
 	}
-	convs, err := st.ListConversations(ctx)
+	convs, err := st.Sessions.ListConversations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +89,7 @@ func TestListConversations(t *testing.T) {
 }
 
 func TestConversationMessagesRoundTrip(t *testing.T) {
-	st, err := Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,14 +98,14 @@ func TestConversationMessagesRoundTrip(t *testing.T) {
 
 	id := newSession(t, st, ctx, "测试对话")
 	assertUUIDv7(t, id)
-	if err := st.EnsureConversation(ctx, id, "不应覆盖"); err != nil {
+	if err := st.Sessions.EnsureConversation(ctx, id, "不应覆盖"); err != nil {
 		t.Fatal(err)
 	}
-	userID, err := st.AppendMessage(ctx, id, "user", "你好", "")
+	userID, err := st.Sessions.AppendMessage(ctx, id, "user", "你好", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	assistantID, err := st.AppendMessage(ctx, id, "assistant", "你好呀", `["search_photos"]`)
+	assistantID, err := st.Sessions.AppendMessage(ctx, id, "assistant", "你好呀", `["search_photos"]`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +114,7 @@ func TestConversationMessagesRoundTrip(t *testing.T) {
 	if userID == assistantID {
 		t.Fatalf("两条消息应有不同的事件 ID：%q, %q", userID, assistantID)
 	}
-	msgs, err := st.RecentMessages(ctx, id, 10)
+	msgs, err := st.Sessions.RecentMessages(ctx, id, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +127,7 @@ func TestConversationMessagesRoundTrip(t *testing.T) {
 	if msgs[1].ToolCalls != `["search_photos"]` {
 		t.Fatalf("工具调用没有落库：%q", msgs[1].ToolCalls)
 	}
-	convs, err := st.ListConversations(ctx)
+	convs, err := st.Sessions.ListConversations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

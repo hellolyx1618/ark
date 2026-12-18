@@ -19,7 +19,7 @@ func artifactSidebarTestArtifact(name string, version int64, content string) *Ar
 }
 
 func TestArtifactSidebarShowsLatestAndLoadsContent(t *testing.T) {
-	m := NewModel(nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, nil)
 	s := NewSession("s1", "测试")
 	a1 := artifactSidebarTestArtifact("a.txt", 1, "第一版")
 	a2 := artifactSidebarTestArtifact("a.txt", 2, "第二版")

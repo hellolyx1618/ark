@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/service"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 	"ark/internal/uitest"
@@ -78,13 +77,13 @@ func TestWindowTitleBarProcessUsageIndicator(t *testing.T) {
 }
 
 func TestSidebarDividerDrag(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	fake := &sidecartest.Fake{}
-	a := newTestApp(service.NewService(st, fake.Start(t)), nil)
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
 	tt := ui.NewTesterWith(mount(a), 1000, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()

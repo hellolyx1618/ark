@@ -165,17 +165,17 @@ func View(m *Model) {
 									return state != sidecar.StateStopped && state != sidecar.StateError
 								}).
 								OnClick(func() {
-									m.runAction("本地服务已启动", func(ctx context.Context) error { return m.svc.StartLocalService(ctx) })
+									m.runAction("本地服务已启动", func(ctx context.Context) error { return m.local.StartLocalService(ctx) })
 								})
 							ui.Button("关闭").Key("local-service-stop").Style(localSecondaryBtn, s.Grow(1)).
 								Disabled(func() bool { return m.ServiceState.Get() != sidecar.StateReady }).
 								OnClick(func() {
-									m.runAction("本地服务已关闭", func(context.Context) error { return m.svc.StopLocalService() })
+									m.runAction("本地服务已关闭", func(context.Context) error { return m.local.StopLocalService() })
 								})
 							ui.Button("重启").Key("local-service-restart").Style(localSecondaryBtn, s.Grow(1)).
 								Disabled(func() bool { return m.ServiceState.Get() != sidecar.StateReady }).
 								OnClick(func() {
-									m.runAction("本地服务已重启", func(ctx context.Context) error { return m.svc.RestartLocalService(ctx) })
+									m.runAction("本地服务已重启", func(ctx context.Context) error { return m.local.RestartLocalService(ctx) })
 								})
 						})
 						ui.Text(func() string {
