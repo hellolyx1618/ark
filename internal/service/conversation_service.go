@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 type ConversationService struct {
 	sessions   *store.SessionStore
 	workspaces *store.WorkspaceStore
+	files      *store.SessionFileStore
 	adk        session.Service
 }
 
@@ -25,6 +27,7 @@ func NewConversationService(st *store.Store) *ConversationService {
 	return &ConversationService{
 		sessions:   st.Sessions,
 		workspaces: st.Workspaces,
+		files:      st.SessionFiles,
 		adk:        NewSessionService(st),
 	}
 }
@@ -37,6 +40,24 @@ func (s *ConversationService) SessionService() session.Service {
 // ListConversations 返回本机保存的对话列表。
 func (s *ConversationService) ListConversations(ctx context.Context) ([]model.Conversation, error) {
 	return s.sessions.ListConversations(ctx)
+}
+
+// SessionFiles 返回当前会话的 Agent 生成物索引；Missing 表示磁盘上文件已不存在。
+// 不扫描目录、不补入用户自己创建的文件。
+func (s *ConversationService) SessionFiles(ctx context.Context, sessionID string) ([]model.SessionFile, error) {
+	if s == nil || s.files == nil || strings.TrimSpace(sessionID) == "" {
+		return nil, nil
+	}
+	files, err := s.files.SessionFiles(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range files {
+		if _, err := os.Stat(files[i].Path); err != nil {
+			files[i].Missing = true
+		}
+	}
+	return files, nil
 }
 
 // RecentMessages 返回某个会话最近的消息。
@@ -55,6 +76,11 @@ func (s *ConversationService) DeleteConversation(ctx context.Context, convID str
 		SessionID: convID,
 	}); err != nil {
 		return err
+	}
+	if s.files != nil {
+		if err := s.files.DeleteSessionFiles(ctx, convID); err != nil {
+			return err
+		}
 	}
 	return s.workspaces.DeleteSessionWorkspace(ctx, convID)
 }

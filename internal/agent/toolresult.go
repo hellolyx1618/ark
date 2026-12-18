@@ -22,6 +22,7 @@ const (
 	ToolReadFile         = "read_file"
 	ToolWriteFile        = "write_file"
 	ToolEditFile         = "edit_file"
+	ToolGenerateImage    = "generate_image"
 	ToolCreateImportTask = "create_import_task"
 	ToolGetImportTask    = "get_import_task"
 	ToolListImportTasks  = "list_import_tasks"
@@ -112,19 +113,25 @@ type ReadFileResult struct {
 
 // WriteFileResult 是 write_file 的返回结构。
 type WriteFileResult struct {
-	Path            string `json:"path"`
-	ArtifactName    string `json:"artifactName,omitempty"`
-	ArtifactVersion int64  `json:"artifactVersion"`
-	Size            int64  `json:"size"`
+	Path   string `json:"path"`
+	FileID string `json:"fileId,omitempty"`
+	Size   int64  `json:"size"`
+	// ConfirmationRequired 为 true 表示目标在当前会话目录之外、本次未写入，
+	// 需要用户确认后由模型带 confirmed=true 重试。
+	ConfirmationRequired bool   `json:"confirmationRequired,omitempty"`
+	Message              string `json:"message,omitempty"`
 }
 
 // EditFileResult 是 edit_file 的返回结构。
 type EditFileResult struct {
-	Path            string `json:"path"`
-	Replacements    int    `json:"replacements"`
-	Size            int64  `json:"size"`
-	ArtifactName    string `json:"artifactName,omitempty"`
-	ArtifactVersion int64  `json:"artifactVersion,omitempty"`
+	Path         string `json:"path"`
+	Replacements int    `json:"replacements"`
+	Size         int64  `json:"size"`
+	FileID       string `json:"fileId,omitempty"`
+	// ConfirmationRequired 为 true 表示目标在当前会话目录之外、本次未编辑，
+	// 需要用户确认后由模型带 confirmed=true 重试。
+	ConfirmationRequired bool   `json:"confirmationRequired,omitempty"`
+	Message              string `json:"message,omitempty"`
 }
 
 // ImportItemSummary 是导入任务里单个文件的状态。

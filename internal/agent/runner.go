@@ -116,11 +116,11 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
-	instruction := r.instruction()
+	instruction := r.instruction(sessionID)
 	log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", sessionID, instruction)
 	a, err := llmagent.New(llmagent.Config{
 		Name:        "ark_agent",
-		Description: "基于本机照片库回答私人问题的助理。",
+		Description: "帮助用户处理本机个人资料与个人事务的私人助手。",
 		Model:       mdl,
 		// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
 		InstructionProvider: func(_ agent.ReadonlyContext) (string, error) {

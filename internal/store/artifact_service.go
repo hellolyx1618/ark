@@ -293,6 +293,9 @@ func (s *WorkspaceStore) deleteSessionWorkspace(ctx context.Context, sessionID s
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_artifacts WHERE session_id=?`, sessionID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_session_files WHERE session_id=?`, sessionID); err != nil {
+		return err
+	}
 	if found {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM agent_workspaces WHERE session_id=?`, sessionID); err != nil {
 			return err

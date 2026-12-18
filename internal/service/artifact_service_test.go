@@ -358,6 +358,11 @@ func TestDeleteSessionWorkspaceRemovesDirectoryAndIndex(t *testing.T) {
 	if err := os.WriteFile(shared, []byte("shared"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.SessionFiles.UpsertSessionFile(ctx, model.SessionFile{
+		ID: "sf-1", SessionID: "s1", Path: shared, Name: "shared.txt", MimeType: "text/plain", Size: 6,
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := st.Workspaces.DeleteSessionWorkspace(ctx, "s1"); err != nil {
 		t.Fatalf("删除会话工作区：%v", err)
@@ -365,15 +370,18 @@ func TestDeleteSessionWorkspaceRemovesDirectoryAndIndex(t *testing.T) {
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("会话目录应被删除：%v", err)
 	}
-	var artifacts, workspaces int
+	var artifacts, workspaces, sessionFiles int
 	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_artifacts WHERE session_id='s1'`).Scan(&artifacts); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_workspaces WHERE session_id='s1'`).Scan(&workspaces); err != nil {
 		t.Fatal(err)
 	}
-	if artifacts != 0 || workspaces != 0 {
-		t.Fatalf("索引应清空：artifacts=%d workspaces=%d", artifacts, workspaces)
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_session_files WHERE session_id='s1'`).Scan(&sessionFiles); err != nil {
+		t.Fatal(err)
+	}
+	if artifacts != 0 || workspaces != 0 || sessionFiles != 0 {
+		t.Fatalf("索引应清空：artifacts=%d workspaces=%d sessionFiles=%d", artifacts, workspaces, sessionFiles)
 	}
 	for _, path := range []string{metaA.Path, metaShared.Path} {
 		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {

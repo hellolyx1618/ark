@@ -67,8 +67,24 @@ func (s *ArtifactService) LoadArtifact(ctx context.Context, sessionID, name stri
 	return ArtifactData{Data: []byte(resp.Part.Text), MimeType: "text/plain"}, nil
 }
 
+//ADK 的 load_artifacts 工具还会把当前会话的 artifact 文件名列表加入模型指令，帮助模型知道有哪些文件可以加载。
+
 // Save 把每个版本写成独立的不可变快照。用户可见的交付文件由文件工具负责，
 // 这里只负责生成物版本存储，不再覆盖会话目录里的真实文件。
+//
+// 状态说明：当前方案 A 已停用生成物的 artifact 保存链路。文件工具只写真实文件并登记
+// agent_session_files 索引；本实现保留作历史数据、旧测试和后续独立 artifact 场景的参考。
+//
+// 注意：这是底层 artifact.Service 实现，不持有 Agent 事件上下文，看不到也不会
+// 修改 ev.Actions.StateDelta / ArtifactDelta，只返回版本号。
+// ArtifactDelta 是事件级的「文件名 -> 版本」索引，用于 ADK 客户端、会话回放和
+// 聊天 UI 发现生成物版本变化；它不保存内容，也不等同于 StateDelta。
+// 工具应通过 ctx.Artifacts().Save 调用，由 ADK 的 trackedArtifacts 包装层把版本写入
+// ArtifactDelta；若直接调用本方法，调用方需要自行记录并处理并发合并。
+//
+// ADK 的 llmagent.Config.OutputArtifact 也会调用本服务：配置值作为 FileName，Agent
+// 最终文本回复保存为这个 artifact，随后 llmagent 把事件正文替换成
+// `Saved artifact "<name>" (version N).`，因此正文不再随会话历史回放。
 func (s *ArtifactService) Save(ctx context.Context, req *artifact.SaveRequest) (*artifact.SaveResponse, error) {
 	if req == nil {
 		return nil, errors.New("ark/service: SaveRequest 不能为空")

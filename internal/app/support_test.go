@@ -96,7 +96,7 @@ func newTestApp(svc *testServices, ps *personal.Store) *App {
 		LocalModels: local,
 		Sidecar:     sidecarReady,
 		Thumbs:      cache,
-		Chat:        chat.NewModel(photos, artifacts, conversations, nil, cache),
+		Chat:        chat.NewModel(photos, conversations, nil, cache),
 		Media:       media.NewModel(photos, cache),
 		People:      people.NewModel(photos, ps, cache),
 		Importer:    importer.NewModel(imports, photos, local, sidecarReady),

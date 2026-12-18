@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"google.golang.org/adk/v2/agent"
-	"google.golang.org/genai"
 
 	"ark/internal/personal"
 	"ark/internal/service"
@@ -20,6 +19,8 @@ type writeFileArgs struct {
 	Path      string `json:"path"`
 	Content   string `json:"content"`
 	Overwrite bool   `json:"overwrite,omitempty"`
+	// Confirmed 表示用户已确认写入当前会话目录之外的文件；首次调用不设置。
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 type readFileArgs struct {
@@ -59,14 +60,10 @@ func readUserFile(ctx context.Context, files *service.FileService, sessionID str
 	if files == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
 	}
-
-	var data service.UserFileData
-	var err error
-	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
-		data, err = files.ReadUserFileAnywhere(ctx, rawPath)
-	} else {
-		data, err = files.ReadUserFile(ctx, sessionID, rawPath)
+	if !filepath.IsAbs(rawPath) {
+		return ReadFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 	}
+	data, err := files.ReadUserFileAnywhere(ctx, rawPath)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
@@ -79,10 +76,10 @@ func readUserFile(ctx context.Context, files *service.FileService, sessionID str
 //     仅通过 personal.Store 写真实文件（含白名单校验与原子替换），不留生成物快照。
 //     默认不覆盖已有文件（返回错误），args.Overwrite 为 true 时才整份替换。
 //
-//  2. 普通文件：先经 FileService 写盘——绝对路径或 ~/ 前缀只能写到用户主目录内，
-//     相对路径写入当前会话目录；同样默认不覆盖。写盘成功后再按文件名把内容存为
-//     会话生成物（同名文件用 artifact 版本号区分，不改 artifact 名），
-//     返回真实路径、生成物名、版本号与字节数，供 UI 展示交付物。
+//  2. 普通文件：路径必须是绝对路径，且位于当前会话目录或用户主目录内（相对路径
+//     与主目录之外的路径拒绝）。位于会话目录之外时，首次调用不写盘，返回需要用户
+//     确认；用户明确同意后由模型带 confirmed=true 重试才写盘。写盘成功后登记
+//     agent_session_files 索引，返回真实路径、索引 ID 与字节数，不再保存 artifact 快照。
 //
 // 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
 func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, files *service.FileService, sessionID string, ps *personal.Store, args writeFileArgs) (WriteFileResult, error) {
@@ -106,33 +103,33 @@ func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, files *servic
 		return WriteFileResult{Path: path, Size: int64(len(args.Content))}, nil
 	}
 
-	if arts == nil || files == nil {
+	if files == nil {
 		return WriteFileResult{}, service.ErrNotImplemented
 	}
-	var userFile service.UserFileResult
-	var err error
-	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
-		userFile, err = files.WriteUserFileInHome(ctx, rawPath, strings.NewReader(args.Content), args.Overwrite)
-	} else {
-		userFile, err = files.WriteUserFile(ctx, sessionID, rawPath, strings.NewReader(args.Content), args.Overwrite)
+	_ = arts // ADK artifact 保存已停用，保留参数供旧调用过渡。
+	if !filepath.IsAbs(rawPath) {
+		return WriteFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 	}
+	resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
+	if err != nil {
+		return WriteFileResult{}, err
+	}
+	if !resolved.InSession && !args.Confirmed {
+		return WriteFileResult{
+			Path:                 resolved.Path,
+			ConfirmationRequired: true,
+			Message:              fmt.Sprintf("写入目标在当前会话目录之外，需要用户确认。请把完整路径（%s）告诉用户，用户明确同意后使用相同参数和 confirmed=true 重试。", resolved.Path),
+		}, nil
+	}
+	userFile, err := files.WriteUserFilePath(ctx, sessionID, rawPath, strings.NewReader(args.Content), args.Overwrite)
 	if err != nil {
 		return WriteFileResult{}, err
 	}
 
-	name := artifactName(filepath.Base(userFile.Path))
-	resp, err := arts.Save(ctx, name, genai.NewPartFromText(args.Content))
-	if err != nil {
-		return WriteFileResult{}, err
-	}
-	if resp == nil {
-		return WriteFileResult{}, errors.New("ark/agent: 保存生成物未返回版本")
-	}
 	return WriteFileResult{
-		Path:            userFile.Path,
-		ArtifactName:    name,
-		ArtifactVersion: resp.Version,
-		Size:            userFile.Size,
+		Path:   userFile.Path,
+		FileID: userFile.FileID,
+		Size:   userFile.Size,
 	}, nil
 }
 
@@ -145,6 +142,8 @@ type fileEdit struct {
 type editFileArgs struct {
 	Path  string     `json:"path"`
 	Edits []fileEdit `json:"edits"`
+	// Confirmed 表示用户已确认编辑当前会话目录之外的文件；首次调用不设置。
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 func previewEditText(s string) string {
@@ -189,13 +188,26 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 	if rawPath == "" || len(args.Edits) == 0 {
 		return EditFileResult{}, ErrInvalidArgs
 	}
-	// 编辑是先读后写：非个人文件的绝对路径或 ~/ 路径在读之前就要求落在用户
-	// 主目录内，与写回时的 WriteUserFileInHome 约束一致；个人文件由
-	// personal.Store 的路径白名单管理，不走主目录校验。
-	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal &&
-		(filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/")) {
-		if err := service.EnsureUserPathInHome(rawPath); err != nil {
+	// 编辑是先读后写：非个人文件在读取前就要求是会话目录或主目录内的绝对路径，
+	// 与写回时的 WriteUserFilePath 约束一致；会话目录之外的目标首次不读不写，
+	// 先由用户确认。个人文件由 personal.Store 的路径白名单管理，不需要确认。
+	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal {
+		if arts == nil || files == nil {
+			return EditFileResult{}, service.ErrNotImplemented
+		}
+		if !filepath.IsAbs(rawPath) {
+			return EditFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
+		}
+		resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
+		if err != nil {
 			return EditFileResult{}, err
+		}
+		if !resolved.InSession && !args.Confirmed {
+			return EditFileResult{
+				Path:                 resolved.Path,
+				ConfirmationRequired: true,
+				Message:              fmt.Sprintf("编辑目标在当前会话目录之外，需要用户确认。请把完整路径（%s）告诉用户，用户明确同意后使用相同参数和 confirmed=true 重试。", resolved.Path),
+			}, nil
 		}
 	}
 	current, err := readUserFile(ctx, files, sessionID, ps, readFileArgs{Path: rawPath})
@@ -217,33 +229,20 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 		}
 		return EditFileResult{Path: path, Replacements: replacements, Size: int64(len(next))}, nil
 	}
-	if arts == nil || files == nil {
+	if files == nil {
 		return EditFileResult{}, service.ErrNotImplemented
 	}
+	_ = arts // ADK artifact 保存已停用，保留参数供旧调用过渡。
 
-	var userFile service.UserFileResult
-	if filepath.IsAbs(rawPath) || rawPath == "~" || strings.HasPrefix(rawPath, "~/") {
-		userFile, err = files.WriteUserFileInHome(ctx, rawPath, strings.NewReader(next), true)
-	} else {
-		userFile, err = files.WriteUserFile(ctx, sessionID, rawPath, strings.NewReader(next), true)
-	}
+	userFile, err := files.WriteUserFilePath(ctx, sessionID, rawPath, strings.NewReader(next), true)
 	if err != nil {
 		return EditFileResult{}, err
-	}
-	name := artifactName(filepath.Base(userFile.Path))
-	resp, err := arts.Save(ctx, name, genai.NewPartFromText(next))
-	if err != nil {
-		return EditFileResult{}, err
-	}
-	if resp == nil {
-		return EditFileResult{}, errors.New("ark/agent: 保存生成物未返回版本")
 	}
 	return EditFileResult{
-		Path:            userFile.Path,
-		Replacements:    replacements,
-		Size:            userFile.Size,
-		ArtifactName:    name,
-		ArtifactVersion: resp.Version,
+		Path:         userFile.Path,
+		Replacements: replacements,
+		Size:         userFile.Size,
+		FileID:       userFile.FileID,
 	}, nil
 }
 

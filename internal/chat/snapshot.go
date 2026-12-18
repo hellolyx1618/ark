@@ -10,13 +10,13 @@ import (
 
 // ActivitySnapshot 是 ActivityState 的纯值快照，不含界面信号。
 type ActivitySnapshot struct {
-	ID          string   `json:"id"`
-	Action      string   `json:"action"`
-	ActionName  string   `json:"actionName,omitempty"`
-	Detail      string   `json:"detail"`
-	Status      string   `json:"status"`
-	Decision    string   `json:"decision"`
-	ArtifactIDs []string `json:"artifactIds"`
+	ID         string   `json:"id"`
+	Action     string   `json:"action"`
+	ActionName string   `json:"actionName,omitempty"`
+	Detail     string   `json:"detail"`
+	Status     string   `json:"status"`
+	Decision   string   `json:"decision"`
+	FileIDs    []string `json:"fileIds"`
 }
 
 // StepSnapshot 是 StepState 的纯值快照。
@@ -30,37 +30,34 @@ type StepSnapshot struct {
 
 // TurnSnapshot 是一轮对话的纯值快照，写到 sessions 目录时一行一个。
 type TurnSnapshot struct {
-	ID          string              `json:"id"`
-	Prompt      string              `json:"prompt"`
-	Started     time.Time           `json:"started"`
-	Final       string              `json:"final"`
-	Error       TurnError           `json:"error"`
-	Steps       []StepSnapshot      `json:"steps"`
-	Status      string              `json:"status"`
-	ArtifactIDs []string            `json:"artifactIds"`
-	Usage       []events.TokenUsage `json:"usage"`
+	ID      string              `json:"id"`
+	Prompt  string              `json:"prompt"`
+	Started time.Time           `json:"started"`
+	Final   string              `json:"final"`
+	Error   TurnError           `json:"error"`
+	Steps   []StepSnapshot      `json:"steps"`
+	Status  string              `json:"status"`
+	FileIDs []string            `json:"fileIds"`
+	Usage   []events.TokenUsage `json:"usage"`
 }
 
-// ArtifactSnapshot 是 Artifact 的纯值快照。
-type ArtifactSnapshot struct {
+// FileSnapshot 是当前会话生成物文件索引的纯值快照。
+type FileSnapshot struct {
 	ID       string `json:"id"`
-	Version  int64  `json:"version"`
-	Kind     string `json:"kind"`
+	Path     string `json:"path"`
 	Name     string `json:"name"`
 	MimeType string `json:"mimeType,omitempty"`
-	Path     string `json:"path,omitempty"`
-	Content  string `json:"content,omitempty"`
-	Status   string `json:"status"`
 	Size     int64  `json:"size"`
+	Status   string `json:"status"`
 }
 
 // SessionSnapshot 是整个会话的纯值快照。
 type SessionSnapshot struct {
-	ID        string             `json:"id"`
-	Title     string             `json:"title"`
-	Running   bool               `json:"running"`
-	Turns     []TurnSnapshot     `json:"turns"`
-	Artifacts []ArtifactSnapshot `json:"artifacts"`
+	ID      string         `json:"id"`
+	Title   string         `json:"title"`
+	Running bool           `json:"running"`
+	Turns   []TurnSnapshot `json:"turns"`
+	Files   []FileSnapshot `json:"files"`
 }
 
 // StateSnapshot 是整个聊天状态的纯值快照。
@@ -75,13 +72,13 @@ func (a *ActivityState) ToSnapshot() ActivitySnapshot {
 		return ActivitySnapshot{}
 	}
 	return ActivitySnapshot{
-		ID:          a.ID,
-		Action:      a.Action,
-		ActionName:  a.ActionName,
-		Detail:      snapshotSignalValue(a.Detail),
-		Status:      activityStatusName(snapshotSignalValue(a.Status)),
-		Decision:    approvalDecisionName(snapshotSignalValue(a.Decision)),
-		ArtifactIDs: copyStrings(a.ArtifactIDs),
+		ID:         a.ID,
+		Action:     a.Action,
+		ActionName: a.ActionName,
+		Detail:     snapshotSignalValue(a.Detail),
+		Status:     activityStatusName(snapshotSignalValue(a.Status)),
+		Decision:   approvalDecisionName(snapshotSignalValue(a.Decision)),
+		FileIDs:    copyStrings(snapshotSignalValue(a.FileIDs)),
 	}
 }
 
@@ -113,15 +110,15 @@ func (t *Turn) ToSnapshot() TurnSnapshot {
 	}
 	steps := snapshotSignalValue(t.Steps)
 	out := TurnSnapshot{
-		ID:          t.ID,
-		Prompt:      t.Prompt,
-		Started:     t.Started,
-		Final:       snapshotSignalValue(t.Final),
-		Error:       snapshotSignalValue(t.Error),
-		Steps:       make([]StepSnapshot, 0, len(steps)),
-		Status:      turnStatusName(snapshotSignalValue(t.Status)),
-		ArtifactIDs: copyStrings(t.ArtifactIDs),
-		Usage:       append([]events.TokenUsage{}, snapshotSignalValue(t.Usage)...),
+		ID:      t.ID,
+		Prompt:  t.Prompt,
+		Started: t.Started,
+		Final:   snapshotSignalValue(t.Final),
+		Error:   snapshotSignalValue(t.Error),
+		Steps:   make([]StepSnapshot, 0, len(steps)),
+		Status:  turnStatusName(snapshotSignalValue(t.Status)),
+		FileIDs: copyStrings(snapshotSignalValue(t.FileIDs)),
+		Usage:   append([]events.TokenUsage{}, snapshotSignalValue(t.Usage)...),
 	}
 	for _, step := range steps {
 		if step != nil {
@@ -131,21 +128,18 @@ func (t *Turn) ToSnapshot() TurnSnapshot {
 	return out
 }
 
-// ToSnapshot 导出生成物当前的值。
-func (a *Artifact) ToSnapshot() ArtifactSnapshot {
-	if a == nil {
-		return ArtifactSnapshot{}
+// ToSnapshot 导出生成物文件索引当前的值。
+func (f *GeneratedFile) ToSnapshot() FileSnapshot {
+	if f == nil {
+		return FileSnapshot{}
 	}
-	return ArtifactSnapshot{
-		ID:       a.ID,
-		Version:  a.Version,
-		Kind:     artifactKindName(snapshotSignalValue(a.Kind)),
-		Name:     a.Name,
-		MimeType: snapshotSignalValue(a.MimeType),
-		Path:     snapshotSignalValue(a.Path),
-		Content:  snapshotSignalValue(a.Content),
-		Status:   artifactStatusName(snapshotSignalValue(a.Status)),
-		Size:     snapshotSignalValue(a.Size),
+	return FileSnapshot{
+		ID:       f.ID,
+		Path:     f.Path,
+		Name:     f.Name,
+		MimeType: snapshotSignalValue(f.MimeType),
+		Size:     snapshotSignalValue(f.Size),
+		Status:   fileStatusName(snapshotSignalValue(f.Status)),
 	}
 }
 
@@ -155,22 +149,22 @@ func (s *Session) ToSnapshot() SessionSnapshot {
 		return SessionSnapshot{}
 	}
 	turns := snapshotSignalValue(s.Turns)
-	artifacts := snapshotSignalValue(s.Artifacts)
+	files := snapshotSignalValue(s.Files)
 	out := SessionSnapshot{
-		ID:        s.ID,
-		Title:     snapshotSignalValue(s.Title),
-		Running:   snapshotSignalValue(s.Running),
-		Turns:     make([]TurnSnapshot, 0, len(turns)),
-		Artifacts: make([]ArtifactSnapshot, 0, len(artifacts)),
+		ID:      s.ID,
+		Title:   snapshotSignalValue(s.Title),
+		Running: snapshotSignalValue(s.Running),
+		Turns:   make([]TurnSnapshot, 0, len(turns)),
+		Files:   make([]FileSnapshot, 0, len(files)),
 	}
 	for _, t := range turns {
 		if t != nil {
 			out.Turns = append(out.Turns, t.ToSnapshot())
 		}
 	}
-	for _, a := range artifacts {
-		if a != nil {
-			out.Artifacts = append(out.Artifacts, a.ToSnapshot())
+	for _, f := range files {
+		if f != nil {
+			out.Files = append(out.Files, f.ToSnapshot())
 		}
 	}
 	return out
@@ -266,34 +260,13 @@ func approvalDecisionName(v ApprovalDecision) string {
 	}
 }
 
-func artifactKindName(v ArtifactKind) string {
+func fileStatusName(v FileStatus) string {
 	switch v {
-	case ArtifactFile:
-		return "file"
-	case ArtifactImage:
-		return "image"
-	case ArtifactCode:
-		return "code"
-	case ArtifactDiff:
-		return "diff"
-	case ArtifactLink:
-		return "link"
-	case ArtifactUnknown:
-		return "unknown"
-	default:
-		return fmt.Sprintf("artifact_kind(%d)", int(v))
-	}
-}
-
-func artifactStatusName(v ArtifactStatus) string {
-	switch v {
-	case ArtifactGenerating:
-		return "generating"
-	case ArtifactComplete:
+	case FileComplete:
 		return "complete"
-	case ArtifactFailed:
+	case FileFailed:
 		return "failed"
 	default:
-		return fmt.Sprintf("artifact_status(%d)", int(v))
+		return fmt.Sprintf("file_status(%d)", int(v))
 	}
 }

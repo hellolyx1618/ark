@@ -22,13 +22,10 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	total := int64(12)
 	turn.Usage.Set([]events.TokenUsage{{TotalTokens: &total}})
 
-	artifact := NewArtifact("report.md@2", ArtifactFile, "report.md", "text/markdown")
-	artifact.Version = 2
-	artifact.Path.Set("/tmp/report.md")
-	artifact.Status.Set(ArtifactComplete)
-	artifact.Size.Set(123)
+	turn.FileIDs.Set([]string{"file-1"})
+	file := NewGeneratedFile("file-1", "/tmp/report.md", "report.md", "text/markdown", 123, false)
 	session.Turns.Set([]*Turn{turn})
-	session.Artifacts.Set([]*Artifact{artifact})
+	session.Files.Set([]*GeneratedFile{file})
 	session.Running.Set(true)
 
 	snap := turn.ToSnapshot()
@@ -58,10 +55,13 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 
 	sessionSnap := session.ToSnapshot()
 	if sessionSnap.Title != "原标题" || !sessionSnap.Running || len(sessionSnap.Turns) != 1 ||
-		len(sessionSnap.Artifacts) != 1 || sessionSnap.Artifacts[0].Version != 2 ||
-		sessionSnap.Artifacts[0].Path != "/tmp/report.md" ||
-		sessionSnap.Artifacts[0].Status != "complete" {
+		len(sessionSnap.Files) != 1 || sessionSnap.Files[0].ID != "file-1" ||
+		sessionSnap.Files[0].Path != "/tmp/report.md" ||
+		sessionSnap.Files[0].Status != "complete" {
 		t.Fatalf("会话快照不正确：%+v", sessionSnap)
+	}
+	if len(snap.FileIDs) != 1 || snap.FileIDs[0] != "file-1" {
+		t.Fatalf("轮次文件引用快照不正确：%+v", snap)
 	}
 
 	state := NewState()

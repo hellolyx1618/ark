@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/imagegen"
 	"ark/internal/llm"
 	"ark/internal/personal"
 	"ark/internal/service"
@@ -34,16 +35,22 @@ type Model struct {
 	// Sidecar 是本地服务是否就绪的共享信号：本模块与导入模块都会写它，由组装方创建后注入。
 	Sidecar *ui.Signal[bool]
 
-	Provider    *ui.Signal[string]
-	APIKey      *ui.Signal[string]
-	BaseURL     *ui.Signal[string]
-	Model       *ui.Signal[string]
-	Status      *ui.Signal[string]
-	Tab         *ui.Signal[int] // 0 对话模型，1 本地模型，2 个性化
-	Identity    *ui.Signal[string]
-	Soul        *ui.Signal[string]
-	Memory      *ui.Signal[string]
-	PersonalMsg *ui.Signal[string]
+	Provider *ui.Signal[string]
+	APIKey   *ui.Signal[string]
+	BaseURL  *ui.Signal[string]
+	Model    *ui.Signal[string]
+	Status   *ui.Signal[string]
+	Tab      *ui.Signal[int] // 0 对话模型，1 本地模型，2 个性化，3 图像生成
+
+	ImageProvider *ui.Signal[string]
+	ImageAPIKey   *ui.Signal[string]
+	ImageBaseURL  *ui.Signal[string]
+	ImageModel    *ui.Signal[string]
+	ImageStatus   *ui.Signal[string]
+	Identity      *ui.Signal[string]
+	Soul          *ui.Signal[string]
+	Memory        *ui.Signal[string]
+	PersonalMsg   *ui.Signal[string]
 
 	LocalModels   *ui.Signal[[]service.LocalModelView]
 	ServiceState  *ui.Signal[sidecar.State]
@@ -62,13 +69,19 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 	hfEndpoint := ""
 	defaults := llm.NewRegistry().Default()
 	provider, apiKey, baseURL, model := string(defaults.ID), "", defaults.DefaultBaseURL, defaults.DefaultModel
+	imageDefaults := imagegen.DefaultConfig()
+	imageProvider, imageAPIKey, imageBaseURL, imageModel := imageDefaults.Provider, "", imageDefaults.BaseURL, imageDefaults.Model
 	if settings != nil {
 		hfEndpoint, _ = settings.HFEndpoint(ctx)
 		for key, dst := range map[string]*string{
-			llm.SettingProvider: &provider,
-			llm.SettingAPIKey:   &apiKey,
-			llm.SettingBaseURL:  &baseURL,
-			llm.SettingModel:    &model,
+			llm.SettingProvider:      &provider,
+			llm.SettingAPIKey:        &apiKey,
+			llm.SettingBaseURL:       &baseURL,
+			llm.SettingModel:         &model,
+			imagegen.SettingProvider: &imageProvider,
+			imagegen.SettingAPIKey:   &imageAPIKey,
+			imagegen.SettingBaseURL:  &imageBaseURL,
+			imagegen.SettingModel:    &imageModel,
 		} {
 			if v, err := settings.GetSetting(ctx, key); err == nil && v != "" {
 				*dst = v
@@ -89,25 +102,30 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		localErrText = localServiceErr.Error()
 	}
 	return &Model{
-		settings:     settings,
-		local:        local,
-		personal:     ps,
-		Sidecar:      sidecarReady,
-		Provider:     ui.NewSignal(provider),
-		APIKey:       ui.NewSignal(apiKey),
-		BaseURL:      ui.NewSignal(baseURL),
-		Model:        ui.NewSignal(model),
-		Status:       ui.NewSignal(""),
-		Tab:          ui.NewSignal(0),
-		Identity:     ui.NewSignal(""),
-		Soul:         ui.NewSignal(""),
-		Memory:       ui.NewSignal(""),
-		PersonalMsg:  ui.NewSignal(""),
-		LocalModels:  ui.NewSignalFunc(localModels, sameLocalModels),
-		ServiceState: ui.NewSignal(localState),
-		ServiceError: ui.NewSignal(localErrText),
-		MemoryStats:  ui.NewSignal(sidecar.MemoryStats{}),
-		DownloadJobs: ui.NewSignalFunc(localJobs, sameLocalDownloadJobs),
+		settings:      settings,
+		local:         local,
+		personal:      ps,
+		Sidecar:       sidecarReady,
+		Provider:      ui.NewSignal(provider),
+		APIKey:        ui.NewSignal(apiKey),
+		BaseURL:       ui.NewSignal(baseURL),
+		Model:         ui.NewSignal(model),
+		Status:        ui.NewSignal(""),
+		Tab:           ui.NewSignal(0),
+		ImageProvider: ui.NewSignal(imageProvider),
+		ImageAPIKey:   ui.NewSignal(imageAPIKey),
+		ImageBaseURL:  ui.NewSignal(imageBaseURL),
+		ImageModel:    ui.NewSignal(imageModel),
+		ImageStatus:   ui.NewSignal(""),
+		Identity:      ui.NewSignal(""),
+		Soul:          ui.NewSignal(""),
+		Memory:        ui.NewSignal(""),
+		PersonalMsg:   ui.NewSignal(""),
+		LocalModels:   ui.NewSignalFunc(localModels, sameLocalModels),
+		ServiceState:  ui.NewSignal(localState),
+		ServiceError:  ui.NewSignal(localErrText),
+		MemoryStats:   ui.NewSignal(sidecar.MemoryStats{}),
+		DownloadJobs:  ui.NewSignalFunc(localJobs, sameLocalDownloadJobs),
 
 		EndpointMode:  ui.NewSignal(endpointMode(hfEndpoint)),
 		EndpointValue: ui.NewSignal(endpointCustomValue(hfEndpoint)),
@@ -205,6 +223,31 @@ func (m *Model) saveConversation() {
 			}
 		}
 		c.Post(func() { m.Status.Set(status) })
+	}()
+}
+
+// saveImage 把图像生成后端的连接信息写入本机设置。
+func (m *Model) saveImage() {
+	if m.settings == nil {
+		m.ImageStatus.Set("未接入服务，设置未保存")
+		return
+	}
+	c := ui.Current()
+	values := []struct{ key, value string }{
+		{imagegen.SettingProvider, m.ImageProvider.Peek()},
+		{imagegen.SettingModel, m.ImageModel.Peek()},
+		{imagegen.SettingBaseURL, m.ImageBaseURL.Peek()},
+		{imagegen.SettingAPIKey, m.ImageAPIKey.Peek()},
+	}
+	go func() {
+		status := "已保存到本机设置"
+		for _, kv := range values {
+			if err := m.settings.SetSetting(context.Background(), kv.key, kv.value); err != nil {
+				status = "保存失败：" + err.Error()
+				break
+			}
+		}
+		c.Post(func() { m.ImageStatus.Set(status) })
 	}()
 }
 

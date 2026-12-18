@@ -240,6 +240,21 @@ CREATE TABLE IF NOT EXISTS agent_artifacts (
   UNIQUE (session_id, file_name, version)
 );
 
+-- 会话生成物索引：只记录 Agent 生成或编辑过的真实文件，不记录内容、版本与快照。
+-- 用户自己放进会话目录的文件不会自动补入；文件内容始终以磁盘为准。
+CREATE TABLE IF NOT EXISTS agent_session_files (
+  id          TEXT PRIMARY KEY,
+  session_id  TEXT NOT NULL,
+  path        TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  mime_type   TEXT NOT NULL DEFAULT '',
+  size        INTEGER NOT NULL DEFAULT 0,
+  created_at  TIMESTAMP NOT NULL,
+  updated_at  TIMESTAMP NOT NULL,
+  UNIQUE (session_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_session_files_session ON agent_session_files(session_id, created_at);
+
 -- ---------------------------------------------------------------------------
 -- 设置与密钥（仅存本机）
 -- ---------------------------------------------------------------------------

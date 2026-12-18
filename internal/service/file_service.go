@@ -8,24 +8,31 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
 
+	"ark/internal/idutil"
 	"ark/internal/model"
 	"ark/internal/store"
 )
 
+// errOutsideSessionDir 表示路径不在当前会话目录内，供文件工具判断能否回退到主目录规则。
+var errOutsideSessionDir = errors.New("ark/service: 路径不在当前会话目录内")
+
 // FileService 负责用户可见文件的读写与复制；会话内文件以工作区目录为边界。
 type FileService struct {
 	workspaces *store.WorkspaceStore
+	files      *store.SessionFileStore
 }
 
 // NewFileService 创建文件服务。st 提供会话工作区映射。
 func NewFileService(st *store.Store) *FileService {
-	return &FileService{workspaces: st.Workspaces}
+	return &FileService{workspaces: st.Workspaces, files: st.SessionFiles}
 }
 
 // UserFileResult 是写盘工具返回给 agent 的结果摘要。
@@ -33,6 +40,8 @@ type UserFileResult struct {
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// FileID 是 agent_session_files 索引中的当前文件 ID；所有文件工具结果用它关联对话生成物。
+	FileID string `json:"fileId,omitempty"`
 }
 
 // UserFileData 是读取工具返回给 agent 的文本内容。
@@ -94,7 +103,14 @@ func (s *FileService) WriteUserFile(ctx context.Context, sessionID, rawTarget st
 	if err != nil {
 		return UserFileResult{}, err
 	}
-	return writeUserFileToTarget(target, rawTarget, src, overwrite)
+	result, err := writeUserFileToTarget(target, rawTarget, src, overwrite)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	if err := s.indexSessionFile(ctx, sessionID, &result); err != nil {
+		return UserFileResult{}, err
+	}
+	return result, nil
 }
 
 // WriteUserFileInHome 按用户明确给出的绝对路径或 ~/ 路径写文件，
@@ -108,6 +124,67 @@ func (s *FileService) WriteUserFileInHome(_ context.Context, rawTarget string, s
 		return UserFileResult{}, err
 	}
 	return writeUserFileToTarget(target, rawTarget, src, overwrite)
+}
+
+// UserFilePath 是文件工具解析后的绝对路径。
+type UserFilePath struct {
+	Path      string // 规范化后的绝对路径
+	InSession bool   // 是否位于当前会话目录内；否则位于用户主目录内
+}
+
+// SessionDir 返回 sessionID 对应的会话目录绝对路径，必要时创建。
+// 供系统提示词把当前会话目录告诉模型。
+func (s *FileService) SessionDir(sessionID string) (string, error) {
+	return s.workspaces.WorkspaceDir(sessionID)
+}
+
+// ResolveUserFilePath 解析文件工具传入的路径。路径必须是绝对路径，目标必须位于
+// 当前会话目录或当前用户主目录内；相对路径、主目录之外的路径与符号链接目标一律拒绝。
+// 位于会话目录内时 InSession 为 true，位于主目录其他位置时为 false。
+func (s *FileService) ResolveUserFilePath(sessionID, raw string) (UserFilePath, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.ContainsAny(raw, "\x00") {
+		return UserFilePath{}, errors.New("ark/service: 文件路径不能为空或包含 NUL")
+	}
+	dir, err := s.workspaces.WorkspaceDir(sessionID)
+	if err != nil {
+		return UserFilePath{}, err
+	}
+	if !filepath.IsAbs(raw) {
+		return UserFilePath{}, fmt.Errorf("ark/service: 文件路径必须是绝对路径（当前会话目录：%s）：%s", dir, raw)
+	}
+	target, err := resolveUserPath(dir, raw)
+	if err == nil {
+		return UserFilePath{Path: target, InSession: true}, nil
+	}
+	if !errors.Is(err, errOutsideSessionDir) {
+		return UserFilePath{}, err
+	}
+	target, err = resolveAnyUserPath(raw)
+	if err != nil {
+		return UserFilePath{}, err
+	}
+	if err := ensureWriteInHome(target); err != nil {
+		return UserFilePath{}, fmt.Errorf("ark/service: 只能访问当前会话目录（%s）或用户主目录内的文件：%s", dir, raw)
+	}
+	return UserFilePath{Path: target}, nil
+}
+
+// WriteUserFilePath 按文件工具的路径规则写入绝对路径：目标必须位于当前会话目录或
+// 用户主目录内，相对路径拒绝；其余约束与 WriteUserFile 一致。
+func (s *FileService) WriteUserFilePath(ctx context.Context, sessionID, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
+	resolved, err := s.ResolveUserFilePath(sessionID, rawTarget)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	result, err := writeUserFileToTarget(resolved.Path, rawTarget, src, overwrite)
+	if err != nil {
+		return UserFileResult{}, err
+	}
+	if err := s.indexSessionFile(ctx, sessionID, &result); err != nil {
+		return UserFileResult{}, err
+	}
+	return result, nil
 }
 
 // EnsureUserPathInHome 校验用户给出的绝对路径或 ~/ 路径位于当前用户主目录内，
@@ -267,6 +344,76 @@ func (s *FileService) CopyUserFile(ctx context.Context, sessionID, rawSource, ra
 	return s.WriteUserFile(ctx, sessionID, rawTarget, file, overwrite)
 }
 
+// indexSessionFile 在当前文件写入成功后登记会话生成物索引。索引只记录当前文件，
+// 不保存内容或版本；写入失败不会留下记录。
+func (s *FileService) indexSessionFile(ctx context.Context, sessionID string, result *UserFileResult) error {
+	if s.files == nil {
+		return errors.New("ark/service: 会话文件索引服务未初始化")
+	}
+	id, err := idutil.NewUUIDv7()
+	if err != nil {
+		return fmt.Errorf("ark/service: 生成会话文件 ID：%w", err)
+	}
+	record, err := s.files.UpsertSessionFile(ctx, model.SessionFile{
+		ID:        id,
+		SessionID: sessionID,
+		Path:      result.Path,
+		Name:      filepath.Base(result.Path),
+		MimeType:  sessionFileMime(result.Path),
+		Size:      result.Size,
+	})
+	if err != nil {
+		return err
+	}
+	result.FileID = record.ID
+	return nil
+}
+
+var sessionFileMIMETypes = map[string]string{
+	".md":       "text/markdown",
+	".markdown": "text/markdown",
+	".txt":      "text/plain",
+	".log":      "text/plain",
+	".csv":      "text/csv",
+	".json":     "application/json",
+	".jsonl":    "application/json",
+	".yaml":     "text/yaml",
+	".yml":      "text/yaml",
+	".toml":     "text/toml",
+	".xml":      "application/xml",
+	".html":     "text/html",
+	".htm":      "text/html",
+	".css":      "text/css",
+	".js":       "text/javascript",
+	".ts":       "text/plain",
+	".go":       "text/plain",
+	".py":       "text/plain",
+	".sh":       "text/plain",
+}
+
+// sessionFileMime 先按扩展名判断，未知扩展名再嗅探文件头；结果用于 UI 预览类型。
+func sessionFileMime(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	if value := sessionFileMIMETypes[ext]; value != "" {
+		return value
+	}
+	if value := mime.TypeByExtension(ext); value != "" {
+		if i := strings.Index(value, ";"); i >= 0 {
+			value = value[:i]
+		}
+		return value
+	}
+	f, err := os.Open(path)
+	if err == nil {
+		defer f.Close()
+		buf := make([]byte, 512)
+		if n, readErr := f.Read(buf); readErr == nil || n > 0 {
+			return http.DetectContentType(buf[:n])
+		}
+	}
+	return "application/octet-stream"
+}
+
 func resolveUserPath(base, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsAny(raw, "\x00") {
@@ -281,7 +428,7 @@ func resolveUserPath(base, raw string) (string, error) {
 		target = filepath.Join(baseAbs, target)
 	}
 	if target == baseAbs || !withinUserBase(baseAbs, target) {
-		return "", fmt.Errorf("ark/service: 路径不在当前会话目录内：%s", raw)
+		return "", fmt.Errorf("%w：%s", errOutsideSessionDir, raw)
 	}
 	resolvedBase, err := resolveExistingDir(baseAbs)
 	if err != nil {
@@ -293,7 +440,7 @@ func resolveUserPath(base, raw string) (string, error) {
 		return "", err
 	}
 	if !withinUserBase(resolvedBase, resolvedParent) {
-		return "", fmt.Errorf("ark/service: 路径经符号链接越界：%s", raw)
+		return "", fmt.Errorf("%w（经符号链接越界）：%s", errOutsideSessionDir, raw)
 	}
 	target = filepath.Join(resolvedParent, filepath.Base(target))
 	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {

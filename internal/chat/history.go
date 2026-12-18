@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"time"
 
@@ -85,9 +84,8 @@ func (m *Model) applyHistory(s *Session, history []*session.Event) {
 		}
 	}
 	s.Turns.Set(turns)
-	s.Artifacts.Set(slices.Clone(temp.Artifacts.Peek()))
 	m.sessionRt[s.ID] = newSessionRuntime(s)
-	m.loadPendingArtifactMeta(s)
+	m.loadSessionFiles(s)
 }
 
 func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
@@ -136,7 +134,7 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 			break
 		}
 		for _, aev := range conv.Convert(ev) {
-			applyTurnEvent(s, turn, rt, aev)
+			applyTurnEvent(turn, rt, aev)
 		}
 	}
 	if turn.Status.Peek() == TurnRunning {

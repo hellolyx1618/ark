@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
@@ -110,17 +109,30 @@ func toolActivity(t *Turn, rt *turnRuntime, callID, name string) *ActivityState 
 	return act
 }
 
-// toolResultFailed 从工具结果 JSON 里判断是否失败（顶层 error 非空）。
-func addActivityArtifact(act *ActivityState, id string) {
-	if act == nil || id == "" {
+func addTurnFile(t *Turn, id string) {
+	if t == nil || t.FileIDs == nil || id == "" {
 		return
 	}
-	for _, existing := range act.ArtifactIDs {
+	for _, existing := range t.FileIDs.Peek() {
 		if existing == id {
 			return
 		}
 	}
-	act.ArtifactIDs = append(act.ArtifactIDs, id)
+	ids := append(slices.Clone(t.FileIDs.Peek()), id)
+	t.FileIDs.Set(ids)
+}
+
+func addActivityFile(act *ActivityState, id string) {
+	if act == nil || act.FileIDs == nil || id == "" {
+		return
+	}
+	for _, existing := range act.FileIDs.Peek() {
+		if existing == id {
+			return
+		}
+	}
+	ids := append(slices.Clone(act.FileIDs.Peek()), id)
+	act.FileIDs.Set(ids)
 }
 
 func toolResultFailed(raw string) bool {
@@ -137,96 +149,6 @@ func toolResultFailed(raw string) bool {
 
 func terminalStatus(s TurnStatus) bool {
 	return s == TurnCompleted || s == TurnFailed || s == TurnCancelled
-}
-
-func artifactID(name string, version int64) string {
-	return fmt.Sprintf("%s@%d", name, version)
-}
-
-func addArtifact(s *Session, t *Turn, name string, version int64) {
-	if name == "" {
-		return
-	}
-	id := artifactID(name, version)
-
-	// 本轮已经出现更高版本的同一生成物时，忽略迟到的旧版本。
-	for _, existingID := range t.ArtifactIDs {
-		if oldVersion, ok := artifactIDVersion(existingID, name); ok && oldVersion > version {
-			return
-		}
-	}
-
-	// 本轮只引用同名生成物的最新版本；旧版本仍留在 Session.Artifacts 中，
-	// 供其他轮次或历史快照使用。
-	ids := make([]string, 0, len(t.ArtifactIDs)+1)
-	found := false
-	for _, existingID := range t.ArtifactIDs {
-		if existingID == id {
-			found = true
-			ids = append(ids, existingID)
-			continue
-		}
-		if oldVersion, ok := artifactIDVersion(existingID, name); ok && oldVersion < version {
-			continue
-		}
-		ids = append(ids, existingID)
-	}
-	if !found {
-		ids = append(ids, id)
-	}
-	t.ArtifactIDs = ids
-
-	existing := false
-	for _, a := range s.Artifacts.Peek() {
-		if a.ID == id {
-			existing = true
-			break
-		}
-	}
-	if !existing {
-		a := NewArtifact(id, ArtifactUnknown, name, "")
-		a.Version = version
-		a.Status.Set(ArtifactComplete)
-		s.Artifacts.Set(append(slices.Clone(s.Artifacts.Peek()), a))
-		return
-	}
-	s.Artifacts.Set(slices.Clone(s.Artifacts.Peek()))
-}
-
-// artifactIDVersion 从 "name@version" 里取出指定生成物的版本。
-func artifactIDVersion(id, name string) (int64, bool) {
-	prefix := name + "@"
-	if !strings.HasPrefix(id, prefix) {
-		return 0, false
-	}
-	version, err := strconv.ParseInt(strings.TrimPrefix(id, prefix), 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return version, true
-}
-
-func applyArtifactCustom(s *Session, t *Turn, e *events.CustomEvent) {
-	if e.Name != "artifact_delta" {
-		return
-	}
-	raw, err := json.Marshal(e.Value)
-	if err != nil {
-		return
-	}
-	var entries []struct {
-		ArtifactName    string `json:"artifactName"`
-		ArtifactVersion int64  `json:"artifactVersion"`
-	}
-	if err := json.Unmarshal(raw, &entries); err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if entry.ArtifactName == "" {
-			continue
-		}
-		addArtifact(s, t, entry.ArtifactName, entry.ArtifactVersion)
-	}
 }
 
 func closeThinkActivities(t *Turn) {
@@ -264,10 +186,9 @@ func failTurn(t *Turn, rt *turnRuntime, message, code string) {
 	t.Status.Set(TurnFailed)
 }
 
-// applyTurnEvent 把一条 AG-UI 事件折叠进新的 Session/Turn/StepState/ActivityState 模型。
-// s 只用于把 artifact_delta 登记到会话级 Artifacts；不持有任何界面依赖。
-func applyTurnEvent(s *Session, t *Turn, rt *turnRuntime, ev events.Event) {
-	if s == nil || t == nil || rt == nil || ev == nil {
+// applyTurnEvent 把一条 AG-UI 事件折叠进当前 Turn/StepState/ActivityState 模型。
+func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
+	if t == nil || rt == nil || ev == nil {
 		return
 	}
 	if terminalStatus(t.Status.Peek()) {
@@ -322,16 +243,16 @@ func applyTurnEvent(s *Session, t *Turn, rt *turnRuntime, ev events.Event) {
 			name = key
 		}
 		act.Detail.Set(summarizeToolResult(name, e.Content))
-		if id, ok := toolResultArtifactID(e.Content); ok {
-			addActivityArtifact(act, id)
+		// 新生成物链路：工具结果只给出 agent_session_files 的文件 ID，不再解析 artifact 版本。
+		if ref, ok := toolResultFileRef(e.Content); ok {
+			addActivityFile(act, ref.ID)
+			addTurnFile(t, ref.ID)
 		}
 		if toolResultFailed(e.Content) {
 			act.Status.Set(ActivityFailed)
 		} else {
 			act.Status.Set(ActivityCompleted)
 		}
-	case *events.CustomEvent:
-		applyArtifactCustom(s, t, e)
 	case *events.RunFinishedEvent:
 		if e.Usage != nil {
 			t.Usage.Set(e.Usage)

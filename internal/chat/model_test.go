@@ -65,7 +65,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 		events.NewTextMessageEndEvent("msg-1"),
 		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
 	}}
-	m := NewModel(nil, nil, nil, runner, nil)
+	m := NewModel(nil, nil, runner, nil)
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -135,19 +135,18 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 }
 
 func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
-	s := NewSession("s1", "测试")
 	turn := NewTurn("t1", "查一下北京的相册")
 	rt := newTurnRuntime(turn)
 
-	applyTurnEvent(s, turn, rt, events.NewRunStartedEvent("s1", "r1"))
-	applyTurnEvent(s, turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
-	applyTurnEvent(s, turn, rt, events.NewTextMessageContentEvent("msg-1", "先查一下。"))
-	applyTurnEvent(s, turn, rt, events.NewToolCallStartEvent("call-1", "search_photos"))
-	applyTurnEvent(s, turn, rt, events.NewToolCallArgsEvent("call-1", `{"query":"北京"}`))
-	applyTurnEvent(s, turn, rt, events.NewToolCallEndEvent("call-1"))
-	applyTurnEvent(s, turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`))
-	applyTurnEvent(s, turn, rt, events.NewTextMessageContentEvent("msg-2", "最后回答。"))
-	applyTurnEvent(s, turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome()))
+	applyTurnEvent(turn, rt, events.NewRunStartedEvent("s1", "r1"))
+	applyTurnEvent(turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
+	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "先查一下。"))
+	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "search_photos"))
+	applyTurnEvent(turn, rt, events.NewToolCallArgsEvent("call-1", `{"query":"北京"}`))
+	applyTurnEvent(turn, rt, events.NewToolCallEndEvent("call-1"))
+	applyTurnEvent(turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`))
+	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-2", "最后回答。"))
+	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome()))
 
 	if turn.Status.Peek() != TurnCompleted {
 		t.Fatalf("轮次状态 = %v", turn.Status.Peek())
@@ -212,22 +211,11 @@ func TestBuildHistoryTurnUsesNewModel(t *testing.T) {
 	}
 }
 
-func TestTurnFoldArtifactsAndErrors(t *testing.T) {
-	s := NewSession("s1", "测试")
+func TestTurnFoldRunError(t *testing.T) {
 	turn := NewTurn("t1", "写报告")
 	rt := newTurnRuntime(turn)
 
-	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"artifactName": "report.md", "artifactVersion": 2},
-	})))
-	if len(s.Artifacts.Peek()) != 1 || len(turn.ArtifactIDs) != 1 {
-		t.Fatalf("生成物应登记到会话与该轮：session=%d turn=%v", len(s.Artifacts.Peek()), turn.ArtifactIDs)
-	}
-	if got := s.Artifacts.Peek()[0]; got.Name != "report.md" || got.ID != "report.md@2" {
-		t.Fatalf("生成物字段不正确：%+v", got)
-	}
-
-	applyTurnEvent(s, turn, rt, events.NewRunErrorEvent("模型炸了", events.WithErrorCode("E_MODEL")))
+	applyTurnEvent(turn, rt, events.NewRunErrorEvent("模型炸了", events.WithErrorCode("E_MODEL")))
 	if turn.Status.Peek() != TurnFailed {
 		t.Fatalf("错误后轮次状态 = %v", turn.Status.Peek())
 	}
@@ -240,10 +228,9 @@ func TestTurnFoldArtifactsAndErrors(t *testing.T) {
 }
 
 func TestRunInterruptDoesNotDependOnReason(t *testing.T) {
-	s := NewSession("s1", "测试")
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(s, turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1",
+	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1",
 		events.WithInterruptOutcome([]types.Interrupt{{Reason: "incomplete"}})))
 	if turn.Status.Peek() != TurnWaitingApproval {
 		t.Fatalf("interrupt 应进入等待审批状态，而不解析 Reason：%v", turn.Status.Peek())
@@ -251,15 +238,14 @@ func TestRunInterruptDoesNotDependOnReason(t *testing.T) {
 }
 
 func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
-	s := NewSession("s1", "测试")
 	turn := NewTurn("t1", "查一下")
 	rt := newTurnRuntime(turn)
 
-	applyTurnEvent(s, turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
-	applyTurnEvent(s, turn, rt, events.NewTextMessageContentEvent("msg-1", "部分回答。"))
-	applyTurnEvent(s, turn, rt, events.NewToolCallStartEvent("call-1", "search_photos"))
-	applyTurnEvent(s, turn, rt, events.NewTextMessageContentEvent("msg-2", "错误前的输出。"))
-	applyTurnEvent(s, turn, rt, events.NewRunErrorEvent("模型失败了"))
+	applyTurnEvent(turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
+	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "部分回答。"))
+	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "search_photos"))
+	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-2", "错误前的输出。"))
+	applyTurnEvent(turn, rt, events.NewRunErrorEvent("模型失败了"))
 
 	if turn.Status.Peek() != TurnFailed {
 		t.Fatalf("错误后轮次状态 = %v", turn.Status.Peek())
@@ -281,54 +267,5 @@ func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
 	acts := steps[1].Activities.Peek()
 	if len(acts) != 1 || acts[0].Status.Peek() != ActivityFailed {
 		t.Fatalf("仍在运行的工具应标记失败：%+v", acts)
-	}
-}
-
-func TestToolResultLinksActivityArtifact(t *testing.T) {
-	s := NewSession("s1", "测试")
-	turn := NewTurn("t1", "写文件")
-	rt := newTurnRuntime(turn)
-
-	applyTurnEvent(s, turn, rt, events.NewToolCallStartEvent("call-1", "write_file"))
-	applyTurnEvent(s, turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1",
-		`{"path":"/tmp/a.md","artifactName":"a.md","artifactVersion":1,"size":5}`))
-	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"artifactName": "a.md", "artifactVersion": 1},
-	})))
-
-	act := rt.actByID[toolKey("call-1")]
-	if act == nil || len(act.ArtifactIDs) != 1 || act.ArtifactIDs[0] != "a.md@1" {
-		t.Fatalf("工具活动应关联其生成的 artifact：%+v", act)
-	}
-	snap := turn.ToSnapshot()
-	if len(snap.Steps) != 1 || len(snap.Steps[0].Activities) != 1 ||
-		len(snap.Steps[0].Activities[0].ArtifactIDs) != 1 ||
-		snap.Steps[0].Activities[0].ArtifactIDs[0] != "a.md@1" {
-		t.Fatalf("活动快照应带 artifact 引用：%+v", snap.Steps)
-	}
-}
-
-func TestTurnArtifactsKeepLatestVersionPerName(t *testing.T) {
-	s := NewSession("s1", "测试")
-	turn := NewTurn("t1", "写笔记")
-	rt := newTurnRuntime(turn)
-
-	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"artifactName": "今日笔记.md", "artifactVersion": 0},
-		{"artifactName": "今日笔记.md", "artifactVersion": 1},
-	})))
-	if len(turn.ArtifactIDs) != 1 || turn.ArtifactIDs[0] != "今日笔记.md@1" {
-		t.Fatalf("同一轮同名生成物应只引用最新版本：%v", turn.ArtifactIDs)
-	}
-	if len(s.Artifacts.Peek()) != 2 {
-		t.Fatalf("会话应保留该生成物的所有版本：%+v", s.Artifacts.Peek())
-	}
-
-	// 迟到的旧版本不能覆盖已经引用的新版本。
-	applyTurnEvent(s, turn, rt, events.NewCustomEvent("artifact_delta", events.WithValue([]map[string]any{
-		{"artifactName": "今日笔记.md", "artifactVersion": 0},
-	})))
-	if len(turn.ArtifactIDs) != 1 || turn.ArtifactIDs[0] != "今日笔记.md@1" {
-		t.Fatalf("迟到的旧版本不应覆盖最新版本：%v", turn.ArtifactIDs)
 	}
 }

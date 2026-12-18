@@ -28,7 +28,6 @@ const collapsedSessionLimit = 6
 type Model struct {
 	*State
 	photos        *service.PhotoService
-	artifacts     *service.ArtifactService
 	conversations *service.ConversationService
 	runner        Runner
 	thumbs        *thumbs.Cache
@@ -48,33 +47,35 @@ type Model struct {
 	md     markdown.Options
 	loaded map[string]bool
 
-	// 生成物侧栏：默认展开；选中按文件名记录，新版本到达后仍指向同一个文件名的最新版本。
-	artifactPanelOpen    *ui.Signal[bool]
-	artifactSelectedName *ui.Signal[string]
-	activeArtifact       *ui.Memo[*Artifact]
+	// 生成物侧栏：数据来自 agent_session_files 索引，按文件 ID 选择，无版本。
+	filePanelOpen  *ui.Signal[bool]
+	fileSelectedID *ui.Signal[string]
+	activeFile     *ui.Memo[*GeneratedFile]
 
-	// artifactMetaAttempted 防止同一版本重复发起元信息查询。
-	artifactMetaAttempted map[string]bool
+	// fileLoadSeq 保证同一会话较早的异步查询不会覆盖较新的索引结果。
+	fileLoadSeq map[string]int
+	// fileContentAttempted 防止同一文件版本重复读取文本预览。
+	fileContentAttempted map[string]bool
 }
 
 // NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
-func NewModel(photos *service.PhotoService, artifacts *service.ArtifactService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache) *Model {
+func NewModel(photos *service.PhotoService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache) *Model {
 	m := &Model{
-		State:                 NewState(),
-		photos:                photos,
-		artifacts:             artifacts,
-		conversations:         conversations,
-		runner:                runner,
-		thumbs:                cache,
-		Draft:                 ui.NewSignal(""),
-		showAll:               ui.NewSignal(false),
-		renamingID:            ui.NewSignal(""),
-		renameDraft:           ui.NewSignal(""),
-		md:                    markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
-		loaded:                make(map[string]bool),
-		artifactPanelOpen:     ui.NewSignal(true),
-		artifactSelectedName:  ui.NewSignal(""),
-		artifactMetaAttempted: make(map[string]bool),
+		State:                NewState(),
+		photos:               photos,
+		conversations:        conversations,
+		runner:               runner,
+		thumbs:               cache,
+		Draft:                ui.NewSignal(""),
+		showAll:              ui.NewSignal(false),
+		renamingID:           ui.NewSignal(""),
+		renameDraft:          ui.NewSignal(""),
+		md:                   markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
+		loaded:               make(map[string]bool),
+		filePanelOpen:        ui.NewSignal(true),
+		fileSelectedID:       ui.NewSignal(""),
+		fileLoadSeq:          make(map[string]int),
+		fileContentAttempted: make(map[string]bool),
 	}
 	m.visible = ui.NewMemoFunc(func() []*Session {
 		sessions := m.Sessions.Get()
@@ -83,18 +84,18 @@ func NewModel(photos *service.PhotoService, artifacts *service.ArtifactService, 
 		}
 		return sessions[:collapsedSessionLimit]
 	}, nil)
-	m.activeArtifact = ui.NewMemoFunc(func() *Artifact {
-		latest := m.activeArtifacts.Get()
-		if len(latest) == 0 {
+	m.activeFile = ui.NewMemoFunc(func() *GeneratedFile {
+		files := m.activeFiles.Get()
+		if len(files) == 0 {
 			return nil
 		}
-		name := m.artifactSelectedName.Get()
-		for _, a := range latest {
-			if a.Name == name {
-				return a
+		id := m.fileSelectedID.Get()
+		for _, f := range files {
+			if f.ID == id {
+				return f
 			}
 		}
-		return latest[0]
+		return files[0]
 	}, nil)
 	m.loadSessions()
 	return m
@@ -150,7 +151,7 @@ func (m *Model) onChatPage() bool {
 	return m.OnChatPage()
 }
 
-// runtimeFor 返回会话的运行时索引，不存在时按当前 Turns/Artifacts 建立。
+// runtimeFor 返回会话的运行时索引，不存在时按当前 Turns/Files 建立。
 func (m *Model) runtimeFor(s *Session) *sessionRuntime {
 	if rt := m.sessionRt[s.ID]; rt != nil {
 		return rt
@@ -175,6 +176,7 @@ func (m *Model) OpenThread(id string) { m.openSession(id) }
 func (m *Model) RestoreInitialThread() {
 	if s := m.current(); s != nil {
 		m.loadSessionTurns(s)
+		m.loadSessionFiles(s)
 	}
 }
 
@@ -184,6 +186,9 @@ func (m *Model) openSession(id string) {
 		m.navigate()
 	}
 	m.loadSessionTurns(m.sessionsByID[id])
+	if s := m.sessionsByID[id]; s != nil {
+		m.loadSessionFiles(s)
+	}
 }
 
 // startNewChat 创建一个还没有落库的草稿会话；首问发送时才由 agent 创建真实 session。
@@ -203,7 +208,7 @@ func (m *Model) startNewChat() {
 func (m *Model) resetSession(s *Session) {
 	m.stopSession(s)
 	s.Turns.Set(nil)
-	s.Artifacts.Set(nil)
+	s.Files.Set(nil)
 	s.Title.Set("新对话")
 	s.Running.Set(false)
 	m.sessionRt[s.ID] = newSessionRuntime(s)

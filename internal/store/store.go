@@ -34,12 +34,13 @@ type Store struct {
 	workspaceRoot string
 	artifactRoot  string
 
-	Photos      *PhotoStore
-	Sessions    *SessionStore
-	Artifacts   *ArtifactStore
-	ImportTasks *ImportTaskStore
-	Settings    *SettingsStore
-	Workspaces  *WorkspaceStore
+	Photos       *PhotoStore
+	Sessions     *SessionStore
+	Artifacts    *ArtifactStore
+	SessionFiles *SessionFileStore
+	ImportTasks  *ImportTaskStore
+	Settings     *SettingsStore
+	Workspaces   *WorkspaceStore
 }
 
 // Init 初始化默认媒体库：数据库固定为 config.DataDir()/ark.db，应用 schema 并建立连接。
@@ -134,6 +135,7 @@ func openStore(path, root string) (*Store, error) {
 		Photos:        &PhotoStore{db: db},
 		Sessions:      &SessionStore{db: db},
 		Artifacts:     artifacts,
+		SessionFiles:  &SessionFileStore{db: db},
 		ImportTasks:   &ImportTaskStore{db: db},
 		Settings:      &SettingsStore{db: db},
 		Workspaces:    &WorkspaceStore{db: db, workspaceRoot: root, artifacts: artifacts},

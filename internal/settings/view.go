@@ -96,7 +96,7 @@ var (
 	localDetailLink   = s.Of(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 )
 
-// View 画设置页：三个标签页分别是对话模型、本地模型与个性化。
+// View 画设置页：四个标签页分别是对话模型、本地模型、个性化与图像生成。
 func View(m *Model) {
 	showKey := ui.NewSignal(false)
 	field := func(label string, value *ui.Signal[string], placeholder string) {
@@ -111,7 +111,7 @@ func View(m *Model) {
 			ui.Row().Style(settingsSecretWrap).Children(func() {
 				input := ui.TextInput(value).Placeholder(placeholder).Password(func() bool { return !showKey.Get() })
 				input.Key("settings-" + label).Style(settingsSecretText)
-				ui.ToggleBase(showKey).Key("settings-api-key-visible").Label("显示 API Key").
+				ui.ToggleBase(showKey).Key("settings-" + label + "-visible").Label("显示 " + label).
 					Style(settingsRevealBtn).Children(func() {
 					ui.Icon(func() *ui.SVG {
 						if showKey.Get() {
@@ -272,13 +272,33 @@ func View(m *Model) {
 			})
 		})
 	}
+	imagePanel := func() {
+		ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
+			ui.Column().Label("图像生成配置").Style(localCard, s.Width(s.Fill), s.MaxWidth(640),
+				s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(20), s.Gap(18)).Children(func() {
+				ui.Column().Style(s.Gap(4)).Children(func() {
+					ui.Text("图像生成").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+					ui.Text("用于 generate_image 工具；与对话模型分开配置，默认使用 OpenAI 兼容 Images API。").Style(localMutedText)
+				})
+				field("图像供应商", m.ImageProvider, "openai")
+				field("图像模型", m.ImageModel, "gpt-image-1")
+				field("图像接口地址", m.ImageBaseURL, "https://api.openai.com/v1")
+				secretField("图像 API Key", m.ImageAPIKey, "sk-...")
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
+					s.Padding(s.Pad(16, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+					ui.Text(m.ImageStatus).Label("图像设置保存状态").Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					ui.PrimaryButton("保存图像设置").Key("settings-image-save").Style(settingsSaveBtn).OnClick(func() { m.saveImage() })
+				})
+			})
+		})
+	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 			ui.Text("设置").Style(s.FontSize(20), s.FontWeight(s.Medium))
 		})
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(1080), s.Padding(s.Pad(16, 20)), s.Gap(14)).Children(func() {
-			ui.Tabs(m.Tab, "对话模型", "本地模型", "个性化")
-			ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel)
+			ui.Tabs(m.Tab, "对话模型", "本地模型", "个性化", "图像生成")
+			ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel, imagePanel)
 		})
 	})
 }

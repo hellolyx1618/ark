@@ -17,6 +17,8 @@ import (
 var (
 	chevronDownIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	chevronRightIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
+	// fileSidebarIcon 是带侧栏分隔线的方形图标，用来打开/提示右侧生成物栏。
+	fileSidebarIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.8 2.5v11"/></svg>`))
 )
 
 var stepIcons = map[string]*ui.SVG{
@@ -32,54 +34,61 @@ var replyIcons = map[string]*ui.SVG{
 // ---------- 页面 ----------
 
 // View 画对话页：标题栏、轮次流、可收起的右侧生成物栏与输入框。
+// 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
 	feed := &chatFeed{}
-	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(func() string {
-				if c := m.Current(); c != nil {
-					return c.Title.Get()
-				}
-				return "新对话"
-			}).Style(s.FontSize(20), s.FontWeight(s.Medium))
-			ui.Spacer().Style(s.Grow(1))
-			ui.Show(func() bool { return len(m.activeArtifacts.Get()) > 0 }, func() {
-				ui.ButtonBase().Label("切换生成物侧栏").Key("toggle-artifacts").
-					Style(artifactToggleStyle).OnClick(func() {
-					m.artifactPanelOpen.Set(!m.artifactPanelOpen.Peek())
-				}).Children(func() {
-					ui.Text(func() string {
-						if m.artifactPanelOpen.Get() {
-							return "收起生成物"
-						}
-						return "生成物"
-					}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				})
-			})
-		})
-		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+	ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(func() string {
+					if c := m.Current(); c != nil {
+						return c.Title.Get()
+					}
+					return "新对话"
+				}).Style(s.FontSize(20), s.FontWeight(s.Medium))
+				ui.Spacer().Style(s.Grow(1))
 				ui.Show(func() bool {
-					c := m.Current()
-					return c != nil && len(c.Turns.Get()) > 0
+					return len(m.activeFiles.Get()) > 0
 				}, func() {
-					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-						ui.Dynamic(func() { chatView(m, feed) })
-					})
-					composer(m, feed)
-				}, func() {
-					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Padding(s.Pad(20, 24))).Children(func() {
-						emptyChatWelcome(m, feed)
-						composer(m, feed)
+					ui.ButtonBase().Label(func() string {
+						if m.filePanelOpen.Get() {
+							return "收起生成物侧栏"
+						}
+						return "打开生成物侧栏"
+					}).Key("open-files").
+						Style(fileToggleStyle, s.Background(func() s.Color {
+							if m.filePanelOpen.Get() {
+								return s.Palette.SurfaceHover
+							}
+							return s.Transparent
+						})).OnClick(func() {
+						m.filePanelOpen.Set(!m.filePanelOpen.Peek())
+					}).Children(func() {
+						ui.Icon(fileSidebarIcon).Label("生成物侧栏图标").
+							Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.Text))
 					})
 				})
 			})
 			ui.Show(func() bool {
-				return m.artifactPanelOpen.Get() && len(m.activeArtifacts.Get()) > 0
+				c := m.Current()
+				return c != nil && len(c.Turns.Get()) > 0
 			}, func() {
-				artifactSidebar(m)
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+					ui.Dynamic(func() { chatView(m, feed) })
+				})
+				composer(m, feed)
+			}, func() {
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Padding(s.Pad(20, 24))).Children(func() {
+					emptyChatWelcome(m, feed)
+					composer(m, feed)
+				})
 			})
+		})
+		ui.Show(func() bool {
+			return m.filePanelOpen.Get() && len(m.activeFiles.Get()) > 0
+		}, func() {
+			fileSidebar(m)
 		})
 	})
 }
@@ -279,6 +288,7 @@ func hasAssistantContent(turn *Turn) bool {
 		strings.TrimSpace(err.Code) != "" ||
 		st == TurnCancelled || st == TurnWaitingApproval ||
 		len(turn.Steps.Get()) > 0 ||
+		len(turn.FileIDs.Get()) > 0 ||
 		len(turn.Usage.Get()) > 0
 }
 
@@ -324,7 +334,7 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 		finalView(m, turn)
 		errorView(turn)
 		statusNotice(turn)
-		turnArtifactsView(m, sess, turn)
+		turnFilesView(m, sess, turn)
 		replyFooter(m, turn)
 	})
 }
@@ -504,46 +514,61 @@ func finalView(m *Model, turn *Turn) {
 	})
 }
 
-// turnArtifacts 返回这一轮引用的生成物，读取会话级 Artifacts 信号以便生成物到达时刷新。
-func turnArtifacts(s *Session, turn *Turn) []*Artifact {
-	if s == nil || len(turn.ArtifactIDs) == 0 {
+// turnFiles 返回这一轮引用的生成物文件，从当前会话的 agent_session_files 索引解析。
+func turnFiles(s *Session, turn *Turn) []*GeneratedFile {
+	if s == nil || turn == nil || turn.FileIDs == nil {
 		return nil
 	}
-	arts := s.Artifacts.Get()
-	byID := make(map[string]*Artifact, len(arts))
-	for _, a := range arts {
-		byID[a.ID] = a
+	ids := turn.FileIDs.Get()
+	if len(ids) == 0 {
+		return nil
 	}
-	out := make([]*Artifact, 0, len(turn.ArtifactIDs))
-	for _, id := range turn.ArtifactIDs {
-		if a := byID[id]; a != nil {
-			out = append(out, a)
+	files := s.Files.Get()
+	byID := make(map[string]*GeneratedFile, len(files))
+	for _, f := range files {
+		if f != nil {
+			byID[f.ID] = f
+		}
+	}
+	out := make([]*GeneratedFile, 0, len(ids))
+	for _, id := range ids {
+		if f := byID[id]; f != nil {
+			out = append(out, f)
 		}
 	}
 	return out
 }
 
-func turnArtifactsView(m *Model, sess *Session, turn *Turn) {
-	ui.Show(func() bool { return len(turnArtifacts(sess, turn)) > 0 }, func() {
+var fileCardStyle = s.Of(
+	s.Width(s.Fill), s.Gap(10), s.Padding(8), s.Radius(10),
+	s.Background(s.Palette.Surface), s.Align(s.Center),
+	s.BorderWidth(0), s.Cursor(s.CursorPointer), s.TextColor(s.Palette.Text),
+	s.Hover(s.Background(s.Palette.SurfaceHover)),
+	s.Pressed(s.Background(s.Palette.SurfacePressed)),
+)
+
+func turnFilesView(m *Model, sess *Session, turn *Turn) {
+	ui.Show(func() bool { return len(turnFiles(sess, turn)) > 0 }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Margin(s.Pad(4, 0, 0))).Children(func() {
 			ui.Text("生成物").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			ui.For(func() []*Artifact { return turnArtifacts(sess, turn) }, func(a *Artifact) string { return a.ID }, func(a *Artifact) {
-				artifactCard(a)
+			ui.For(func() []*GeneratedFile { return turnFiles(sess, turn) }, func(f *GeneratedFile) string { return f.ID }, func(f *GeneratedFile) {
+				fileCard(m, f)
 			})
 		})
 	})
 }
 
-func artifactCard(a *Artifact) {
-	ui.Row().Label(func() string { return "生成物卡片：" + a.Name }).Style(s.Width(s.Fill), s.Gap(10), s.Padding(8), s.Radius(10),
-		s.Background(s.Palette.Surface), s.Align(s.Center)).Children(func() {
+func fileCard(m *Model, f *GeneratedFile) {
+	ui.ButtonBase().Label(func() string { return "生成物卡片：" + f.Name }).Key("file-card-" + f.ID).
+		Style(fileCardStyle).OnClick(func() {
+		m.fileSelectedID.Set(f.ID)
+		m.filePanelOpen.Set(true)
+	}).Children(func() {
 		ui.Icon(stepIcons["check"]).Label("生成物图标").Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(func() string {
-				return a.Name + " · v" + strconv.FormatInt(a.Version, 10)
-			}).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0)).Label("生成物名称")
-			ui.Show(func() bool { return strings.TrimSpace(a.MimeType.Get()) != "" }, func() {
-				ui.Text(a.MimeType).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).Label("生成物类型")
+			ui.Text(f.Name).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0)).Label("生成物名称")
+			ui.Show(func() bool { return strings.TrimSpace(f.MimeType.Get()) != "" }, func() {
+				ui.Text(f.MimeType).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).Label("生成物类型")
 			})
 		})
 	})

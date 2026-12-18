@@ -163,7 +163,7 @@ func newApp(rt *runtime) *app.App {
 		LocalModels: rt.local,
 		Sidecar:     sidecarReady,
 		Thumbs:      cache,
-		Chat:        chat.NewModel(rt.photos, rt.artifacts, rt.conversations, rt.runner, cache),
+		Chat:        chat.NewModel(rt.photos, rt.conversations, rt.runner, cache),
 		Media:       media.NewModel(rt.photos, cache),
 		People:      people.NewModel(rt.photos, rt.personal, cache),
 		Importer:    importer.NewModel(rt.imports, rt.photos, rt.local, sidecarReady),

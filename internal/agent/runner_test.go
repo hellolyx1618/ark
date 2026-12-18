@@ -470,10 +470,11 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"不要编造",
 		"信息不足时先说明缺什么，再决定是否追问，不要硬答",
 		"只创建任务并提示到导入页查看进度",
+		"文件工具的 path 一律使用绝对路径",
 		"写入位置只允许当前会话目录和用户主目录内",
-		"默认不覆盖，重名就换名",
-		"用户没给路径时直接起简洁安全的文件名写入当前会话目录，不要反问",
-		"源路径必须来自用户原话",
+		"默认不覆盖，写入因文件已存在失败时换一个不冲突的文件名重试",
+		"用户没给路径时，在当前会话目录下起简洁安全的文件名，用绝对路径写入，不要反问",
+		"confirmed=true",
 		"只有需要核对、引用或比较内容时才读取",
 		"不要只凭文件名猜测",
 		"文件已改名或删除时，明确告诉用户“文件已丢失”",
@@ -522,9 +523,8 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		descriptions[tl.Name()] = tl.Description()
 	}
 	wantOrder := []string{
-		"search_photos", "query_people", "read_file", "edit_file", "write_file",
+		"search_photos", "query_people", "read_file", "edit_file", "write_file", "generate_image",
 		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
-		"load_artifacts",
 	}
 	if got := strings.Join(names, ","); got != strings.Join(wantOrder, ",") {
 		t.Errorf("工具顺序应为 %v，实际 %v", wantOrder, names)
@@ -532,8 +532,8 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 	if _, ok := descriptions["save_artifact"]; ok {
 		t.Error("save_artifact 不应再注册为独立工具")
 	}
-	if _, ok := descriptions["load_artifacts"]; !ok {
-		t.Error("load_artifacts 应注册为内置工具")
+	if _, ok := descriptions["load_artifacts"]; ok {
+		t.Error("方案 A 不再注册 load_artifacts")
 	}
 	if d, ok := descriptions["search_photos"]; !ok {
 		t.Error("search_photos 应注册为照片检索工具")
@@ -549,13 +549,13 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		}
 	}
 	read := descriptions["read_file"]
-	for _, want := range []string{"当前会话目录内的相对路径", "绝对路径", "个人上下文文件的路径由每轮提示词提供"} {
+	for _, want := range []string{"必须是绝对路径", "当前会话目录", "用户主目录", "个人上下文文件的路径由每轮提示词提供"} {
 		if !strings.Contains(read, want) {
 			t.Errorf("read_file 描述应包含 %q：%q", want, read)
 		}
 	}
 	edit := descriptions["edit_file"]
-	for _, want := range []string{"先 read_file", "唯一命中", "replace_all", "不产生生成物"} {
+	for _, want := range []string{"必须是绝对路径", "先 read_file", "唯一命中", "replace_all", "不产生生成物", "需要确认", "confirmed=true"} {
 		if !strings.Contains(edit, want) {
 			t.Errorf("edit_file 描述应包含 %q：%q", want, edit)
 		}
@@ -564,9 +564,15 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		t.Error("edit_memory 不应注册为专用工具")
 	}
 	d := descriptions["write_file"]
-	for _, want := range []string{"可回读生成物", "不产生生成物", "相对路径按当前会话目录解析", "绝对路径", "主目录", "字符上限", "默认不覆盖"} {
+	for _, want := range []string{"生成物索引", "不产生生成物", "必须是绝对路径", "主目录", "字符上限", "默认不覆盖", "需要确认", "confirmed=true"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("write_file 描述应包含 %q：%q", want, d)
+		}
+	}
+	imageDesc := descriptions["generate_image"]
+	for _, want := range []string{"生成图片", "prompt", "绝对路径", "默认不覆盖", "需要确认", "confirmed=true"} {
+		if !strings.Contains(imageDesc, want) {
+			t.Errorf("generate_image 描述应包含 %q：%q", want, imageDesc)
 		}
 	}
 }
@@ -596,29 +602,57 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Path != target || res.ArtifactName != "report.md" || res.ArtifactVersion != 1 || res.Size != 5 {
+	if !res.ConfirmationRequired || res.Path != target {
+		t.Fatalf("会话目录外首次写入应返回需要确认：%+v", res)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("用户确认前不应写入文件：%v", err)
+	}
+	res, err = writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: target, Content: "hello", Confirmed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Path != target || res.FileID == "" || res.Size != 5 {
 		t.Fatalf("写入结果不正确：%+v", res)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "hello" {
 		t.Fatalf("指定路径内容不正确：%q / %v", got, err)
 	}
-	if arts.files[res.ArtifactName] != "hello" {
-		t.Fatalf("生成物快照不正确：%+v", arts.files)
+	if len(arts.files) != 0 {
+		t.Fatalf("不应再保存 artifact 快照：%+v", arts.files)
 	}
 
 	other := filepath.Join(root, "other", "report.md")
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res2, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: other, Content: "world"})
+	res2, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: other, Content: "world", Confirmed: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res2.ArtifactName != "report.md" {
-		t.Fatalf("同名生成物应沿用原 artifact 名，实际 %q", res2.ArtifactName)
+	if res2.FileID == "" || res2.FileID == res.FileID {
+		t.Fatalf("不同路径应有不同文件索引 ID：原始=%q 新=%q", res.FileID, res2.FileID)
 	}
-	if res2.ArtifactVersion != 2 {
-		t.Fatalf("同名生成物应递增版本，实际 v%d", res2.ArtifactVersion)
+
+	// 编辑会话目录外的文件同样需要确认，确认前不读取也不修改。
+	editArgs := editFileArgs{Path: target, Edits: []fileEdit{{Old: "hello", New: "hi"}}}
+	pendingEdit, err := editUserFile(ctx, arts, svc.FileService, "s1", nil, editArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pendingEdit.ConfirmationRequired || pendingEdit.Path != target {
+		t.Fatalf("会话目录外首次编辑应返回需要确认：%+v", pendingEdit)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "hello" {
+		t.Fatalf("用户确认前不应修改文件：%q / %v", got, err)
+	}
+	editArgs.Confirmed = true
+	edited, err := editUserFile(ctx, arts, svc.FileService, "s1", nil, editArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Replacements != 1 || edited.FileID != res.FileID {
+		t.Fatalf("确认后编辑应沿用同一文件索引：%+v", edited)
 	}
 
 	outside := t.TempDir()
@@ -626,6 +660,11 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 		Path: filepath.Join(outside, "report.md"), Content: "bad",
 	}); err == nil {
 		t.Error("主目录之外的绝对路径应拒绝")
+	}
+	if _, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{
+		Path: "notes/relative.md", Content: "bad",
+	}); !errors.Is(err, ErrInvalidArgs) {
+		t.Errorf("相对路径应拒绝，实际 %v", err)
 	}
 	if _, err := editUserFile(ctx, arts, svc.FileService, "s1", nil, editFileArgs{
 		Path:  filepath.Join(outside, "report.md"),
@@ -644,7 +683,7 @@ func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Runner{personal: ps}
-	instruction := r.instruction()
+	instruction := r.instruction("")
 	if !strings.Contains(instruction, systemInstruction) {
 		t.Fatal("硬规则应完整保留")
 	}
@@ -732,8 +771,8 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Path != path || res.ArtifactName != "" || res.ArtifactVersion != 0 {
-		t.Fatalf("个人状态更新不应产生生成物：%+v", res)
+	if res.Path != path || res.FileID != "" {
+		t.Fatalf("个人状态更新不应登记生成物：%+v", res)
 	}
 	if len(arts.files) != 0 {
 		t.Fatalf("个人状态更新不应写入生成物仓库：%+v", arts.files)
@@ -749,7 +788,7 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if edited.Replacements != 1 || edited.ArtifactName != "" || edited.ArtifactVersion != 0 {
+	if edited.Replacements != 1 || edited.FileID != "" {
 		t.Fatalf("个人文件局部编辑结果不正确：%+v", edited)
 	}
 	read, err = readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: path})
@@ -805,7 +844,7 @@ func TestEditFileExactReplacementRules(t *testing.T) {
 	}
 }
 
-func TestEditGeneratedFileCreatesArtifactVersion(t *testing.T) {
+func TestEditGeneratedFileUpdatesIndex(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
 	if err != nil {
@@ -816,42 +855,47 @@ func TestEditGeneratedFileCreatesArtifactVersion(t *testing.T) {
 	arts := &fakeArtifactStore{}
 	ctx := context.Background()
 
+	dir, err := st.Workspaces.WorkspaceDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "notes", "a.md")
 	if _, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{
-		Path: "notes/a.md", Content: "alpha\nbeta\n",
+		Path: path, Content: "alpha\nbeta\n",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	edited, err := editUserFile(ctx, arts, svc.FileService, "s1", nil, editFileArgs{
-		Path:  "notes/a.md",
+		Path:  path,
 		Edits: []fileEdit{{Old: "beta", New: "gamma"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if edited.Replacements != 1 || edited.ArtifactName != "a.md" || edited.ArtifactVersion != 2 {
+	if edited.Replacements != 1 || edited.FileID == "" {
 		t.Fatalf("交付文件局部编辑结果不正确：%+v", edited)
-	}
-	dir, err := st.Workspaces.WorkspaceDir("s1")
-	if err != nil {
-		t.Fatal(err)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, "notes", "a.md"))
 	if err != nil || string(content) != "alpha\ngamma\n" {
 		t.Fatalf("交付文件未更新：%q, %v", content, err)
 	}
-	if arts.files["a.md"] != "alpha\ngamma\n" {
-		t.Fatalf("生成物快照未更新：%+v", arts.files)
+	if len(arts.files) != 0 {
+		t.Fatalf("不应再保存 artifact 快照：%+v", arts.files)
+	}
+	rows, err := st.SessionFiles.SessionFiles(ctx, "s1")
+	if err != nil || len(rows) != 1 || rows[0].Path != edited.Path {
+		t.Fatalf("编辑后应仍只有一条文件索引：%+v / %v", rows, err)
 	}
 }
 
 // writeToolCallModel 第一轮返回 write_file 函数调用，第二轮返回最终文本。
-type writeToolCallModel struct{}
+type writeToolCallModel struct{ path string }
 
 func (*writeToolCallModel) Name() string { return "fake-write-tool" }
 
 func (*writeToolCallModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (*writeToolCallModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+func (m *writeToolCallModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		for _, c := range req.Contents {
 			for _, p := range c.Parts {
@@ -868,7 +912,7 @@ func (*writeToolCallModel) GenerateContent(_ context.Context, req *adkmodel.LLMR
 			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
 				FunctionCall: &genai.FunctionCall{
 					Name: "write_file",
-					Args: map[string]any{"path": "日记.md", "content": "今天天气不错"},
+					Args: map[string]any{"path": m.path, "content": "今天天气不错"},
 				},
 			}}},
 			TurnComplete: true,
@@ -876,7 +920,7 @@ func (*writeToolCallModel) GenerateContent(_ context.Context, req *adkmodel.LLMR
 	}
 }
 
-func TestStreamWriteRelativePathUsesSession(t *testing.T) {
+func TestStreamWriteAbsolutePathToSession(t *testing.T) {
 	t.Setenv("ARK_DATA_DIR", t.TempDir())
 	root := t.TempDir()
 	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
@@ -887,18 +931,18 @@ func TestStreamWriteRelativePathUsesSession(t *testing.T) {
 	ctx := context.Background()
 
 	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
-	r.model = &writeToolCallModel{}
 	convID, err := r.CreateSession(ctx, "写日记")
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if msg := streamError(runStream(t, r, ctx, convID, "帮我写一篇日记")); msg != "" {
-		t.Fatalf("write_file 工具报错：%s", msg)
-	}
 	dir, err := st.Workspaces.WorkspaceDir(convID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	r.model = &writeToolCallModel{path: filepath.Join(dir, "日记.md")}
+
+	if msg := streamError(runStream(t, r, ctx, convID, "帮我写一篇日记")); msg != "" {
+		t.Fatalf("write_file 工具报错：%s", msg)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "日记.md"))
 	if err != nil || string(data) != "今天天气不错" {

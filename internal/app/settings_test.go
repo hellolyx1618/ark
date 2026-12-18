@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/imagegen"
 	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/sidecar"
@@ -675,6 +676,41 @@ func TestLocalModelLinkStaysSingleLineWhenNarrow(t *testing.T) {
 	}
 	if link.Y+link.H > memory.Y+1 {
 		t.Errorf("仓库链接与内存说明重叠：链接 %v，内存 %v", link, memory)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestSettingsImageProviderTabSaves(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := newTestService(t, st, (&sidecartest.Fake{}).Start(t))
+	a := newTestApp(svc, nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("图像生成"); err != nil {
+		t.Fatal(err)
+	}
+	if a.Settings.Tab.Peek() != 3 {
+		t.Fatalf("点击图像生成后标签 = %d，期望 3", a.Settings.Tab.Peek())
+	}
+	if !tt.HasText("图像生成配置") || !tt.HasText("图像 API Key") {
+		t.Fatal("图像生成页应显示配置卡片和 API Key 输入")
+	}
+	a.Settings.ImageModel.Set("gpt-image-1-test")
+	if err := tt.Click("保存图像设置"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return strings.Contains(a.Settings.ImageStatus.Peek(), "已保存") })
+	got, err := svc.SettingsService.GetSetting(context.Background(), imagegen.SettingModel)
+	if err != nil || got != "gpt-image-1-test" {
+		t.Fatalf("图像模型设置应保存：%q / %v", got, err)
 	}
 	uitest.CheckClean(t, tt)
 }

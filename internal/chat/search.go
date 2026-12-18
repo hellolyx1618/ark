@@ -111,14 +111,22 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 	if trt == nil {
 		trt = rt.addTurn(turn)
 	}
-	applyTurnEvent(s, turn, trt, ev)
+	applyTurnEvent(turn, trt, ev)
 }
 
 func (m *Model) applyGUIEvents(s *Session, turn *Turn, evs []events.Event) {
+	needFiles := false
 	for _, ev := range evs {
+		if e, ok := ev.(*events.ToolCallResultEvent); ok {
+			if _, ok := toolResultFileRef(e.Content); ok {
+				needFiles = true
+			}
+		}
 		m.applyGUIEvent(s, turn, ev)
 	}
-	m.loadPendingArtifactMeta(s)
+	if needFiles {
+		m.loadSessionFiles(s)
+	}
 	m.logTurnIfDone(s, turn)
 }
 
@@ -145,6 +153,7 @@ func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, feed *c
 				turn.Status.Set(TurnCompleted)
 			}
 		}
+		m.loadSessionFiles(s)
 		m.logTurnIfDone(s, turn)
 		if feed != nil {
 			feed.scrollToEnd()

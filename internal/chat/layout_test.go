@@ -11,7 +11,7 @@ import (
 
 // 轮次列表应限制在输入框上方并在其中滚动，不能把标题栏顶掉、把输入框挤出窗口。
 func TestChatFeedFitsWindowAndScrollsToOlderTurns(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil)
 	sess := m.Current()
 	var turns []*Turn
 	for i := 0; i < 6; i++ {

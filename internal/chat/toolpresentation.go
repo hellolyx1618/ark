@@ -24,6 +24,8 @@ func toolDisplayName(name string) string {
 		return "编辑文件"
 	case agent.ToolWriteFile:
 		return "写文件"
+	case agent.ToolGenerateImage:
+		return "生成图片"
 	case agent.ToolCreateImportTask:
 		return "创建导入任务"
 	case agent.ToolGetImportTask:
@@ -34,23 +36,25 @@ func toolDisplayName(name string) string {
 		return "取消导入任务"
 	case agent.ToolRetryImportTask:
 		return "重试导入任务"
-	case agent.ToolLoadArtifacts:
-		return "读取生成物"
 	}
 	return name
 }
 
-// toolResultArtifactID 从工具结果里取出生成的 artifact 引用。
-// write_file / edit_file 会返回 artifactName 与 version；没有生成物的工具返回 false。
-func toolResultArtifactID(raw string) (string, bool) {
+// toolFileRef 是工具结果里的生成物文件索引引用。ID 来自 agent_session_files 的当前文件行。
+type toolFileRef struct {
+	ID string
+}
+
+// toolResultFileRef 从工具结果中取出 agent_session_files 索引 ID。只有返回 fileId 的结果
+// 才关联到生成物；read_file 等只带 path 的工具不会误关联。它不解析 artifact 版本。
+func toolResultFileRef(raw string) (toolFileRef, bool) {
 	var ref struct {
-		ArtifactName    string `json:"artifactName"`
-		ArtifactVersion int64  `json:"artifactVersion"`
+		FileID string `json:"fileId"`
 	}
-	if !decodePayload([]byte(raw), &ref) || ref.ArtifactName == "" {
-		return "", false
+	if !decodePayload([]byte(raw), &ref) || ref.FileID == "" {
+		return toolFileRef{}, false
 	}
-	return artifactID(ref.ArtifactName, ref.ArtifactVersion), true
+	return toolFileRef{ID: ref.FileID}, true
 }
 
 // summarizeToolResult 把工具结果 JSON 摘要成一行可读文本。
@@ -64,7 +68,9 @@ func summarizeToolResult(name, raw string) string {
 	case agent.ToolEditFile:
 		return summarizeEditFileResult(b)
 	case agent.ToolWriteFile:
-		return summarizeArtifactResult(b)
+		return summarizeWriteFileResult(b)
+	case agent.ToolGenerateImage:
+		return summarizeGenerateImageResult(b)
 	case agent.ToolCreateImportTask, agent.ToolGetImportTask, agent.ToolListImportTasks,
 		agent.ToolCancelImportTask, agent.ToolRetryImportTask:
 		return summarizeTaskResult(b)
@@ -103,18 +109,17 @@ func summarizeEditFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
+	if result.ConfirmationRequired {
+		return "等待确认 " + briefText(result.Path, 32)
+	}
 	detail := "已编辑 " + briefText(result.Path, 32)
 	if result.Replacements > 0 {
-		detail += "（" + strconv.Itoa(result.Replacements) + " 处"
-		if result.ArtifactVersion > 0 {
-			detail += "，v" + strconv.FormatInt(result.ArtifactVersion, 10)
-		}
-		return detail + "）"
+		detail += "（" + strconv.Itoa(result.Replacements) + " 处）"
 	}
 	return detail
 }
 
-func summarizeArtifactResult(raw []byte) string {
+func summarizeWriteFileResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
@@ -122,10 +127,24 @@ func summarizeArtifactResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	if result.ArtifactVersion > 0 {
-		return "已保存 " + briefText(result.Path, 24) + "（v" + strconv.FormatInt(result.ArtifactVersion, 10) + "）"
+	if result.ConfirmationRequired {
+		return "等待确认 " + briefText(result.Path, 24)
 	}
 	return "已保存 " + briefText(result.Path, 24)
+}
+
+func summarizeGenerateImageResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var result agent.GenerateImageResult
+	if !decodePayload(raw, &result) || result.Path == "" {
+		return summarizeResult(raw)
+	}
+	if result.ConfirmationRequired {
+		return "需要确认：" + result.Message
+	}
+	return "已生成 " + briefText(result.Path, 32)
 }
 
 func summarizeTaskResult(raw []byte) string {
