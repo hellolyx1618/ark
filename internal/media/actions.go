@@ -203,31 +203,3 @@ func (m *Model) restoreTrash(c *ui.Context, id int64) {
 		})
 	}()
 }
-
-// allSelectedVisible 报告当前结果是否已经全部选中（批量条用）。
-func (m *Model) allSelectedVisible() bool {
-	items := m.visibleItems()
-	if len(items) == 0 {
-		return false
-	}
-	sel := m.Selected.Peek()
-	for _, item := range items {
-		if !sel[item.ID] {
-			return false
-		}
-	}
-	return true
-}
-
-// selectedVisibleCount 报告当前选择集里仍在可见结果内的数量（用于显示）。
-func (m *Model) selectedVisibleCount() int {
-	items := m.visibleItems()
-	sel := m.Selected.Peek()
-	n := 0
-	for _, item := range items {
-		if sel[item.ID] {
-			n++
-		}
-	}
-	return n
-}

@@ -112,3 +112,45 @@ func TestPhotoTrashHidesAndRestoreReturns(t *testing.T) {
 		}
 	}
 }
+
+func TestPhotoTrashExcludesPeopleQueries(t *testing.T) {
+	st, ctx := newClusterStore(t)
+	one, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "合影", People: []string{"妈妈", "爸爸"}}, testPhotoVector())
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "妈妈", People: []string{"妈妈"}}, testPhotoVector())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Photos.TrashPhotos(ctx, []int64{one}); err != nil {
+		t.Fatal(err)
+	}
+	people, err := st.Photos.ListPeople(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int64{}
+	for _, p := range people {
+		counts[p.Name] = p.Count
+	}
+	if counts["妈妈"] != 1 || counts["爸爸"] != 0 {
+		t.Fatalf("最近删除的照片不应算进人物数量：%v", counts)
+	}
+	byMom, err := st.Photos.QueryPhotosByPerson(ctx, "妈妈")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byMom) != 1 || byMom[0].ID != two {
+		t.Fatalf("按人物查询应排除最近删除：%v", idsOf(byMom))
+	}
+	if err := st.Photos.RestorePhotos(ctx, []int64{one}); err != nil {
+		t.Fatal(err)
+	}
+	people, _ = st.Photos.ListPeople(ctx)
+	for _, p := range people {
+		if p.Name == "妈妈" && p.Count != 2 {
+			t.Fatalf("恢复后妈妈的数量应回到 2：%+v", p)
+		}
+	}
+}

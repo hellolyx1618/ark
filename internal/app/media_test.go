@@ -26,7 +26,9 @@ func openMediaPage(t *testing.T, a *App, tt *ui.Tester) {
 	if err := tt.Click("媒体库"); err != nil {
 		t.Fatal(err)
 	}
-	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("还没有符合条件的照片和视频") || tt.HasText("2023 年") })
+	uitest.WaitUntil(t, tt, func() bool {
+		return len(a.Media.Items.Peek()) > 0 || tt.HasText("还没有符合条件的照片和视频")
+	})
 }
 
 func TestMediaTimelineGroupsByDay(t *testing.T) {
@@ -821,5 +823,53 @@ func TestMediaFavoriteAndTrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool { return !a.Media.DetailOpen.Peek() && !hasMediaItem(a, 1) })
+	uitest.CheckClean(t, tt)
+}
+
+func TestMediaNarrowWindow(t *testing.T) {
+	st := seedMediaSnapshotStore(t)
+	defer st.Close()
+	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 940, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openMediaPage(t, a, tt)
+	uitest.WaitUntil(t, tt, func() bool { return a.thumbs.Version.Peek() >= 4 })
+	tt.Frame()
+
+	if !tt.HasText("12 月 10 日 · 周四") || !tt.HasText("北京 · 故宫") {
+		t.Fatal("940 宽的窗口下时间轴应仍能显示日期与地点")
+	}
+	if r, ok := tt.Find("照片 1"); !ok {
+		t.Fatal("找不到第一张照片")
+	} else if ratio := r.W / r.H; ratio < 1.25 || ratio > 1.45 {
+		t.Fatalf("两张照片的 4:3 比例在窄窗口下应保持，实际 W/H = %.2f", ratio)
+	}
+	if err := tt.Click("添加筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("筛选年份：2026 年") {
+		t.Fatal("窄窗口下筛选面板应可打开")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Focus("搜索媒体库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("试试这样搜") {
+		t.Fatal("窄窗口下搜索建议应可打开")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.DetailOpen.Peek() || !tt.HasText("这张照片的画面描述") {
+		t.Fatal("窄窗口下照片详情应可打开")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	uitest.CheckClean(t, tt)
 }
