@@ -388,6 +388,15 @@ func (s *PhotoStore) peopleFor(ctx context.Context, ids []int64) (map[int64][]st
 
 // ListPeople 返回人物页可见的人物，按关联照片数倒序。被忽略的人物不返回。
 func (s *PhotoStore) ListPeople(ctx context.Context) ([]model.Person, error) {
+	return s.listPeople(ctx, false)
+}
+
+// ListIgnoredPeople 返回被忽略的人物，供人物页的“已忽略”列表恢复。
+func (s *PhotoStore) ListIgnoredPeople(ctx context.Context) ([]model.Person, error) {
+	return s.listPeople(ctx, true)
+}
+
+func (s *PhotoStore) listPeople(ctx context.Context, ignored bool) ([]model.Person, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.name, COUNT(mp.photo_id),
 		COALESCE((SELECT mi.id FROM source_people m2
 			JOIN source_photos mi ON mi.id = m2.photo_id
@@ -398,13 +407,17 @@ func (s *PhotoStore) ListPeople(ctx context.Context) ([]model.Person, error) {
 			JOIN source_photos mi ON mi.id = m2.photo_id
 			WHERE m2.person_id = p.id
 			  AND NOT EXISTS (SELECT 1 FROM photo_flags f WHERE f.photo_id = mi.id AND f.deleted_at IS NOT NULL)
-			ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC LIMIT 1), '')
+			ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC LIMIT 1), ''),
+		(SELECT MAX(mi.ts_start) FROM source_people m2
+			JOIN source_photos mi ON mi.id = m2.photo_id
+			WHERE m2.person_id = p.id
+			  AND NOT EXISTS (SELECT 1 FROM photo_flags f WHERE f.photo_id = mi.id AND f.deleted_at IS NOT NULL))
 		FROM people p
 		LEFT JOIN source_people mp ON mp.person_id = p.id
 		  AND NOT EXISTS (SELECT 1 FROM photo_flags f WHERE f.photo_id = mp.photo_id AND f.deleted_at IS NOT NULL)
-		WHERE p.ignored = 0
+		WHERE p.ignored = ?
 		GROUP BY p.id
-		ORDER BY COUNT(mp.photo_id) DESC, p.id`)
+		ORDER BY COUNT(mp.photo_id) DESC, p.id`, boolArg(ignored))
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 列出人物：%w", err)
 	}
@@ -414,13 +427,118 @@ func (s *PhotoStore) ListPeople(ctx context.Context) ([]model.Person, error) {
 		var p model.Person
 		var repID sql.NullInt64
 		var repPath sql.NullString
-		if err := rows.Scan(&p.ID, &p.Name, &p.Count, &repID, &repPath); err != nil {
+		var last sql.NullInt64
+		if err := rows.Scan(&p.ID, &p.Name, &p.Count, &repID, &repPath, &last); err != nil {
 			return nil, err
 		}
 		p.RepresentativePhotoID, p.RepresentativePath = repID.Int64, repPath.String
+		p.LastPhotoAt = timePtrFromNullMillis(last)
+		p.Ignored = ignored
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.fillRepresentativeFaceBoxes(ctx, out); err != nil {
+		return nil, err
+	}
+	if err := s.fillTogether(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// fillTogether 给人物补上“最常同框的人”。忽略的人与已移入最近删除的照片不参与。
+func (s *PhotoStore) fillTogether(ctx context.Context, people []model.Person) error {
+	if len(people) == 0 {
+		return nil
+	}
+	known := map[int64]bool{}
+	for _, p := range people {
+		known[p.ID] = true
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT a.person_id, b.person_id, bp.name, COUNT(DISTINCT a.photo_id)
+		FROM source_people a
+		JOIN source_people b ON b.photo_id = a.photo_id AND b.person_id <> a.person_id
+		JOIN people bp ON bp.id = b.person_id AND bp.ignored = 0
+		WHERE a.photo_id IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM photo_flags f WHERE f.photo_id = a.photo_id AND f.deleted_at IS NOT NULL)
+		GROUP BY a.person_id, b.person_id
+		ORDER BY a.person_id, COUNT(DISTINCT a.photo_id) DESC, b.person_id`)
+	if err != nil {
+		return fmt.Errorf("ark/store: 读取人物同框：%w", err)
+	}
+	defer rows.Close()
+	filled := map[int64]bool{}
+	for rows.Next() {
+		var personID, otherID, n int64
+		var otherName string
+		if err := rows.Scan(&personID, &otherID, &otherName, &n); err != nil {
+			return err
+		}
+		if !known[personID] || filled[personID] {
+			continue
+		}
+		filled[personID] = true
+		for i := range people {
+			if people[i].ID == personID {
+				people[i].TogetherName, people[i].TogetherCount = otherName, n
+				break
+			}
+		}
+	}
+	return rows.Err()
+}
+
+// fillRepresentativeFaceBoxes 给已查出的每个人物补上代表照片中最大的人脸检测框。
+// 框以原图像素记；页面用它把方形头像的取景对到脸上。
+func (s *PhotoStore) fillRepresentativeFaceBoxes(ctx context.Context, people []model.Person) error {
+	if len(people) == 0 {
+		return nil
+	}
+	photoIDs := make([]any, 0, len(people))
+	seen := map[int64]bool{}
+	for _, p := range people {
+		if p.RepresentativePhotoID > 0 && !seen[p.RepresentativePhotoID] {
+			seen[p.RepresentativePhotoID] = true
+			photoIDs = append(photoIDs, p.RepresentativePhotoID)
+		}
+	}
+	if len(photoIDs) == 0 {
+		return nil
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(photoIDs)), ",")
+	rows, err := s.db.QueryContext(ctx, `SELECT person_id, photo_id, box_x, box_y, box_w, box_h
+		FROM people_faces WHERE photo_id IN (`+ph+`) AND person_id IS NOT NULL`, photoIDs...)
+	if err != nil {
+		return fmt.Errorf("ark/store: 读取人物头像人脸框：%w", err)
+	}
+	defer rows.Close()
+	type key struct{ person, photo int64 }
+	boxes := map[key][4]int{}
+	for rows.Next() {
+		var personID, photoID int64
+		var box [4]int
+		if err := rows.Scan(&personID, &photoID, &box[0], &box[1], &box[2], &box[3]); err != nil {
+			return err
+		}
+		if box[2] <= 0 || box[3] <= 0 {
+			continue
+		}
+		k := key{personID, photoID}
+		if old, ok := boxes[k]; !ok || box[2]*box[3] > old[2]*old[3] {
+			boxes[k] = box
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range people {
+		if box, ok := boxes[key{people[i].ID, people[i].RepresentativePhotoID}]; ok {
+			people[i].RepresentativeFaceBox = box
+		}
+	}
+	return nil
 }
 
 // AddPerson 手动创建一位人物。

@@ -102,6 +102,11 @@ func (s *PhotoService) ListPeople(ctx context.Context) ([]model.Person, error) {
 	return s.photos.ListPeople(ctx)
 }
 
+// ListIgnoredPeople 返回被忽略的人物，供人物页的“已忽略”列表恢复。
+func (s *PhotoService) ListIgnoredPeople(ctx context.Context) ([]model.Person, error) {
+	return s.photos.ListIgnoredPeople(ctx)
+}
+
 // AddPerson 手动创建一位人物，返回新人物 ID。
 func (s *PhotoService) AddPerson(ctx context.Context, name string) (int64, error) {
 	return s.photos.AddPerson(ctx, name)
@@ -115,6 +120,16 @@ func (s *PhotoService) RenamePerson(ctx context.Context, id int64, name string) 
 // IgnorePerson 忽略或恢复一位人物。
 func (s *PhotoService) IgnorePerson(ctx context.Context, id int64, ignored bool) error {
 	return s.photos.IgnorePerson(ctx, id, ignored)
+}
+
+// MergePeopleWithUndo 合并人物并返回可撤销的快照。
+func (s *PhotoService) MergePeopleWithUndo(ctx context.Context, fromIDs []int64, toID int64) (*model.PeopleMergeUndo, error) {
+	return s.photos.MergePeopleWithUndo(ctx, fromIDs, toID)
+}
+
+// UndoPeopleMerge 撤销刚才的合并。
+func (s *PhotoService) UndoPeopleMerge(ctx context.Context, undo *model.PeopleMergeUndo) error {
+	return s.photos.UndoPeopleMerge(ctx, undo)
 }
 
 // MergePeople 把若干人物合并到目标人物。

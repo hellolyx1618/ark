@@ -79,14 +79,22 @@ func TestPeoplePageClustersFaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("重新聚类") {
-		t.Fatal("人物页缺少重新聚类入口")
+	if !tt.HasText("更多人物操作") {
+		t.Fatal("人物页缺少更多人物操作入口")
 	}
-	if err := tt.Click("重新聚类"); err != nil {
+	if err := tt.Click("更多人物操作"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("重新聚类人物"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("开始重新聚类"); err != nil {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool { return len(a.People.Items.Peek()) == 1 })
-	if !tt.HasText("人物 A") || !tt.HasText("2 张") {
+	if !tt.HasText("人物 A") || !tt.HasText("2 张照片") {
 		t.Errorf("聚类后应显示新人物及照片数：%+v", a.People.Items.Peek())
 	}
 	uitest.CheckClean(t, tt)
@@ -100,10 +108,13 @@ func TestPeoplePageListsAndOpensTimeline(t *testing.T) {
 	defer tt.Close()
 	openPeoplePage(t, a, tt)
 
-	for _, want := range []string{"妈妈", "爸爸", "1 张", "手动添加"} {
+	for _, want := range []string{"妈妈", "爸爸", "1 张照片", "全部", "待命名", "我", "已忽略"} {
 		if !tt.HasText(want) {
 			t.Errorf("人物页缺少 %q", want)
 		}
+	}
+	if tt.HasText("手动添加") {
+		t.Fatal("人物页不应再有手动添加入口")
 	}
 
 	if err := tt.Click("妈妈"); err != nil {
@@ -162,10 +173,16 @@ func TestPeoplePageShowsConflictNotice(t *testing.T) {
 	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{Clusters: []int{0, 0}}).Start(t)), nil)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
-	if err := tt.Click("人物"); err != nil {
+	openPeoplePage(t, a, tt)
+	if err := tt.Click("更多人物操作"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("重新聚类"); err != nil {
+	tt.Frame()
+	if err := tt.Click("重新聚类人物"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("开始重新聚类"); err != nil {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool { return a.People.Notice.Peek() != "" })
@@ -188,6 +205,10 @@ func TestPeoplePageSetsOwner(t *testing.T) {
 	defer tt.Close()
 	openPeoplePage(t, a, tt)
 
+	if err := tt.Click("更多操作：妈妈"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("设为我：妈妈"); err != nil {
 		t.Fatal(err)
 	}

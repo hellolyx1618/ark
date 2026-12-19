@@ -43,12 +43,19 @@ type Photo struct {
 
 // Person 是人物页展示的一位人物。
 type Person struct {
-	ID                    int64  `json:"id"`
-	Name                  string `json:"name"`
-	Count                 int64  `json:"count"`
-	RepresentativePhotoID int64  `json:"representativePhotoId"`
-	RepresentativePath    string `json:"representativePath"`
-	Ignored               bool   `json:"ignored,omitempty"`
+	ID                    int64      `json:"id"`
+	Name                  string     `json:"name"`
+	Count                 int64      `json:"count"`
+	RepresentativePhotoID int64      `json:"representativePhotoId"`
+	RepresentativePath    string     `json:"representativePath"`
+	Ignored               bool       `json:"ignored,omitempty"`
+	LastPhotoAt           *time.Time `json:"lastPhotoAt,omitempty"`
+	// RepresentativeFaceBox 是代表照片里此人的最大检测框（x, y, w, h，原图像素）。
+	// 没有可用人脸框时为零值，界面退化为照片中心取景。
+	RepresentativeFaceBox [4]int `json:"representativeFaceBox,omitempty"`
+	// TogetherName/Count 是出现次数最多的同框人物；为 0 表示暂无同框人物。
+	TogetherName  string `json:"togetherName,omitempty"`
+	TogetherCount int64  `json:"togetherCount,omitempty"`
 }
 
 // Face 是一张照片里检测到的人脸，保存向量、原始检测框与模型版本。
@@ -86,4 +93,38 @@ type Place struct {
 	Latitude  float64 `json:"latitude"`
 	Longitude float64 `json:"longitude"`
 	Count     int64   `json:"count"`
+}
+
+// PeopleMergeUndo 是一次人物合并前存下的最小快照。它只在当前窗口的
+// 「撤销」提示有效期内使用，不写进数据库。
+type PeopleMergeUndo struct {
+	ToID       int64
+	ToPhotoIDs []int64
+	People     []PeopleMergePerson
+	Links      []PeopleMergeLink
+	Faces      []PeopleMergeFace
+}
+
+// PeopleMergePerson 是合并前要保留下来的一位人物（源人物）。
+type PeopleMergePerson struct {
+	ID        int64
+	Name      string
+	FaceCount int64
+	Ignored   bool
+	CreatedAt *time.Time
+	UpdatedAt *time.Time
+}
+
+// PeopleMergeLink 是 source_people 的一行：合并前某个人物关联的照片。
+type PeopleMergeLink struct {
+	PersonID  int64
+	PhotoID   int64
+	VideoID   int64
+	FromFaces bool
+}
+
+// PeopleMergeFace 是合并前去向某个源人物的人脸。
+type PeopleMergeFace struct {
+	ID       int64
+	PersonID int64
 }
