@@ -6,6 +6,7 @@ package media
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -23,25 +24,25 @@ type Model struct {
 	photos *service.PhotoService
 	thumbs *thumbs.Cache
 
-	Items  *ui.Signal[[]Item]
-	Tab    *ui.Signal[string] // timeline | map
-	Year   *ui.Signal[string]
-	Place  *ui.Signal[string]
-	Person *ui.Signal[string]
-	Query  *ui.Signal[string]
+	Items      *ui.Signal[[]Item]
+	Tab        *ui.Signal[string] // timeline | map
+	Filters    *ui.Signal[FilterSet]
+	Query      *ui.Signal[string]
+	FilterOpen *ui.Signal[bool]
+	Expanded   *ui.Signal[map[int64]bool]
 }
 
 // NewModel 创建媒体库模块。photos 可以为 nil：此时没有可读的媒体库，页面显示空态。
 func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 	return &Model{
-		photos: photos,
-		thumbs: cache,
-		Items:  ui.NewSignalFunc([]Item(nil), sameItems),
-		Tab:    ui.NewSignal("timeline"),
-		Year:   ui.NewSignal("全部"),
-		Place:  ui.NewSignal("全部"),
-		Person: ui.NewSignal("全部"),
-		Query:  ui.NewSignal(""),
+		photos:     photos,
+		thumbs:     cache,
+		Items:      ui.NewSignalFunc([]Item(nil), sameItems),
+		Tab:        ui.NewSignal("timeline"),
+		Filters:    ui.NewSignalFunc(FilterSet{}, sameFilterSet),
+		Query:      ui.NewSignal(""),
+		FilterOpen: ui.NewSignal(false),
+		Expanded:   ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
 	}
 }
 
@@ -71,10 +72,94 @@ func (m *Model) loadThumbs() {
 
 // ShowPerson 只留下人物筛选：人物页点开某个人物时由 app 调用。
 func (m *Model) ShowPerson(name string) {
-	m.Person.Set(name)
-	m.Year.Set("全部")
-	m.Place.Set("全部")
+	m.Filters.Set(FilterSet{People: []string{name}})
 	m.Query.Set("")
+}
+
+// sameIDSet 比较两个「ID → 是否」集合；map 不可比较，需要逐个键看。
+func sameIDSet(a, b map[int64]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for id, on := range a {
+		if b[id] != on {
+			return false
+		}
+	}
+	return true
+}
+
+// setFilters 复制一份 FilterSet 后修改，避免就地改切片。
+func (m *Model) setFilters(fn func(*FilterSet)) {
+	m.Filters.Update(func(f FilterSet) FilterSet {
+		f.People = append([]string(nil), f.People...)
+		fn(&f)
+		if len(f.People) < 2 {
+			f.PeopleMatch = PeopleMatchAny
+		}
+		return f
+	})
+}
+
+func (m *Model) pickYear(year string) {
+	m.setFilters(func(f *FilterSet) { f.Year = year })
+}
+
+func (m *Model) pickPlace(place string) {
+	m.setFilters(func(f *FilterSet) { f.Place = place })
+}
+
+func (m *Model) togglePersonFilter(name string) {
+	m.setFilters(func(f *FilterSet) {
+		for i, existing := range f.People {
+			if existing == name {
+				f.People = append(f.People[:i], f.People[i+1:]...)
+				return
+			}
+		}
+		f.People = append(f.People, name)
+	})
+}
+
+func (m *Model) setPeopleMatch(match PeopleMatch) {
+	m.setFilters(func(f *FilterSet) {
+		if len(f.People) >= 2 {
+			f.PeopleMatch = match
+		}
+	})
+}
+
+// filterByPerson 是点时间轴里人物名字的入口：加到人物筛选里，已有就不重复加。
+func (m *Model) filterByPerson(name string) {
+	m.setFilters(func(f *FilterSet) {
+		if !slices.Contains(f.People, name) {
+			f.People = append(f.People, name)
+		}
+	})
+}
+
+func (m *Model) clearFilters() {
+	m.Filters.Set(FilterSet{})
+}
+
+func (m *Model) clearAll() {
+	m.Filters.Set(FilterSet{})
+	m.Query.Set("")
+}
+
+func (m *Model) toggleExpanded(id int64) {
+	m.Expanded.Update(func(expanded map[int64]bool) map[int64]bool {
+		next := make(map[int64]bool, len(expanded)+1)
+		for key, value := range expanded {
+			next[key] = value
+		}
+		if next[id] {
+			delete(next, id)
+		} else {
+			next[id] = true
+		}
+		return next
+	})
 }
 
 // sameItems 比较时间轴需要感知的字段；条目没有就地修改，ID 和字段一致即可认为没变。
@@ -84,11 +169,18 @@ func sameItems(a, b []Item) bool {
 	}
 	for i := range a {
 		if a[i].ID != b[i].ID || a[i].Caption != b[i].Caption || a[i].PlaceName != b[i].PlaceName ||
-			!sameTime(a[i].TsStart, b[i].TsStart) {
+			a[i].OCRText != b[i].OCRText || !slices.Equal(a[i].People, b[i].People) ||
+			!slices.Equal(a[i].Tags, b[i].Tags) || !sameTime(a[i].TsStart, b[i].TsStart) {
 			return false
 		}
 	}
 	return true
+}
+
+// visibleItems 是经过当前筛选和搜索后的记录；必须在绑定 / 事件处理器里调用，
+// 这样它读到的信号才会被追踪。
+func (m *Model) visibleItems() []Item {
+	return filterItems(m.Items.Get(), m.Filters.Get(), m.Query.Get())
 }
 
 func sameTime(a, b *time.Time) bool {

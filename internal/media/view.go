@@ -2,7 +2,7 @@ package media
 
 import (
 	"fmt"
-	"sort"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -14,51 +14,76 @@ import (
 	"ark/internal/uikit"
 )
 
-type dayGroup struct {
-	Date  time.Time
-	Items []Item
-}
-
-type yearGroup struct {
-	Key   string
-	Label string
-	Days  []dayGroup
-}
-
 var weekdayCN = []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+// 媒体库页面的局部颜色：都走 LightDark，深浅主题各自成立。
+var (
+	mediaAccentSoft  = s.LightDark(s.Hex("#fdf3e5"), s.Hex("#3a2a0c"))
+	mediaAccentLine  = s.LightDark(s.Hex("#ecd2b0"), s.Hex("#6b4a24"))
+	mediaAccentInk   = s.LightDark(s.Hex("#7a3c0b"), s.Hex("#f6c98e"))
+	mediaSubtle      = s.LightDark(s.Hex("#f3f5f7"), s.Hex("#232832"))
+	mediaSubtleHover = s.LightDark(s.Hex("#eef0f4"), s.Hex("#2b303a"))
+)
+
+var (
+	mediaCardStyle = s.Of(
+		s.Width(s.Fill), s.Padding(s.Pad(16, 18)), s.Radius(16), s.Gap(16),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Align(s.Start),
+	)
+	mediaChipStyle = s.Of(
+		s.Height(28), s.Padding(s.Pad(3, 9)), s.Gap(5), s.Align(s.Center),
+		s.Radius(999), s.Background(mediaAccentSoft), s.BorderWidth(1), s.BorderColor(mediaAccentLine),
+		s.FontSize(12), s.TextColor(mediaAccentInk), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(mediaAccentSoft), s.BorderColor(s.Palette.Accent.Alpha(0.55))),
+	)
+	mediaAddFilterStyle = s.Of(
+		s.Height(28), s.Padding(s.Pad(3, 10)), s.Gap(4), s.Align(s.Center),
+		s.Radius(999), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(mediaSubtle), s.TextColor(s.Palette.Text)),
+	)
+	mediaLinkStyle = s.Of(
+		s.Padding(s.Pad(2, 4)), s.Radius(6), s.FontSize(12), s.TextColor(s.Palette.Accent),
+		s.Cursor(s.CursorPointer), s.Hover(s.TextColor(s.Palette.AccentHover)),
+	)
+	mediaIconButtonStyle = s.Of(
+		s.Width(28), s.Height(28), s.Radius(8), s.Align(s.Center), s.Justify(s.Center),
+		s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(mediaSubtle), s.TextColor(s.Palette.Text)),
+	)
+	mediaPrimaryStyle = s.Of(
+		s.Padding(s.Pad(6, 12)), s.Radius(8), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
+		s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.AccentHover)),
+		s.Pressed(s.Background(s.Palette.AccentPressed)),
+	)
+	mediaPlaceStyle = s.Of(
+		s.Padding(s.Pad(3, 7)), s.Gap(4), s.Align(s.Center), s.Radius(7),
+		s.FontSize(12), s.TextColor(s.Palette.Text), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(mediaSubtle), s.TextColor(mediaAccentInk)),
+	)
+	mediaPersonStyle = s.Of(
+		s.Padding(s.Pad(2, 8)), s.Gap(4), s.Align(s.Center), s.Radius(999),
+		s.Background(mediaSubtle), s.FontSize(12), s.TextColor(s.Palette.Text), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(mediaAccentSoft), s.TextColor(mediaAccentInk)),
+	)
+	mediaOptionBase = s.Of(
+		s.Padding(s.Pad(5, 10)), s.Radius(8), s.Background(mediaSubtle), s.BorderWidth(1),
+		s.BorderColor(mediaSubtle), s.FontSize(12), s.TextColor(s.Palette.Text),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(mediaSubtleHover)),
+	)
+)
+
+func filterOptionSelected() []s.Attr {
+	return []s.Attr{s.Background(mediaAccentSoft), s.BorderColor(mediaAccentLine), s.TextColor(mediaAccentInk)}
+}
 
 // View 画媒体库页：标题与搜索、视图切换、筛选条与时间轴。
 func View(m *Model) {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-			ui.Text("媒体库").Style(s.Grow(1), s.FontSize(20), s.FontWeight(s.Medium))
-			ui.TextInput(m.Query).Placeholder("搜索媒体库").Key("media-search").Style(uikit.FilterInputStyle)
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(10, 20, 0)), s.Gap(6)).Children(func() {
-			for _, tab := range []struct{ ID, Label string }{{"timeline", "时间轴"}, {"map", "地图"}} {
-				tab := tab
-				ui.Button(tab.Label).Key("media-tab-"+tab.ID).Style(s.Padding(s.Pad(5, 12)), s.Radius(999), s.FontSize(12), s.Background(func() s.Color {
-					if m.Tab.Get() == tab.ID {
-						return uikit.NavOn
-					}
-					return s.Transparent
-				}), s.FontWeight(func() s.Weight {
-					if m.Tab.Get() == tab.ID {
-						return s.Semibold
-					}
-					return s.Regular
-				})).OnClick(func() { m.Tab.Set(tab.ID) })
-			}
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 20, 12)), s.Gap(8)).Children(func() {
-			filter := func(label, key string, sig *ui.Signal[string], options func() []string) {
-				ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Align(s.Center))
-				ui.Select(sig, options).Key("media-filter-" + key).Label(label).Style(uikit.FilterStyle)
-			}
-			filter("年份", "year", m.Year, func() []string { return m.options("year") })
-			filter("地点", "place", m.Place, func() []string { return m.options("place") })
-			filter("人物", "person", m.Person, func() []string { return m.options("person") })
-		})
+		pageHeader(m)
+		filterBar(m)
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(s.Pad(0, 20, 20))).Children(func() {
 			ui.Dynamic(func() {
 				// 缩略图异步加载完成后只递增这个版本，由这里触发重画。
@@ -75,184 +100,385 @@ func View(m *Model) {
 	})
 }
 
+func pageHeader(m *Model) {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20, 10, 20)), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Text("媒体库").Style(s.FontSize(22), s.FontWeight(s.Semibold))
+		ui.Text(func() string {
+			items := m.Items.Get()
+			return fmt.Sprintf("%d 张照片 · %d 个地点", len(items), len(placeFacets(items)))
+		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("媒体库统计")
+		viewTabs(m)
+		ui.Spacer().Style(s.Grow(1))
+		ui.TextInput(m.Query).Placeholder("搜索媒体库").Label("搜索媒体库").Key("media-search").Style(uikit.FilterInputStyle, s.Width(280))
+	})
+}
+
+func viewTabs(m *Model) {
+	ui.Row().Style(s.Gap(2), s.Padding(3), s.Radius(9), s.Background(uikit.NavOn)).Children(func() {
+		for _, tab := range []struct{ ID, Label string }{{"timeline", "时间轴"}, {"map", "地图"}} {
+			tab := tab
+			ui.Button(tab.Label).Key("media-tab-"+tab.ID).Style(
+				s.Padding(s.Pad(4, 10)), s.Radius(7), s.FontSize(12), s.Cursor(s.CursorPointer),
+				s.Background(func() s.Color {
+					if m.Tab.Get() == tab.ID {
+						return s.Palette.Surface
+					}
+					return s.Transparent
+				}),
+				s.TextColor(func() s.Color {
+					if m.Tab.Get() == tab.ID {
+						return s.Palette.Text
+					}
+					return s.Palette.TextMuted
+				}),
+				s.FontWeight(func() s.Weight {
+					if m.Tab.Get() == tab.ID {
+						return s.Semibold
+					}
+					return s.Regular
+				}),
+			).OnClick(func() { m.Tab.Set(tab.ID) })
+		}
+	})
+}
+
+func filterBar(m *Model) {
+	var anchor ui.Element
+	ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 20, 10, 20)), s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Dynamic(func() { filterChips(m) })
+		anchor = ui.Button("").Label("添加筛选").Key("media-add-filter").Style(mediaAddFilterStyle).
+			OnClick(func() { m.FilterOpen.Set(!m.FilterOpen.Peek()) }).Children(func() {
+			ui.Icon(icons.Plus()).Style(s.Width(13), s.Height(13), s.NoShrink(true))
+			ui.Text("添加筛选")
+		})
+		ui.Spacer().Style(s.Grow(1))
+		ui.Dynamic(func() { filterSummary(m) })
+	})
+	ui.Popover(anchor, m.FilterOpen, func(panel ui.Element) {
+		panel.Style(s.Width(580), s.Padding(s.Pad(14, 16)), s.Radius(14),
+			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		ui.Dynamic(func() { filterPanelBody(m) })
+	}, ui.Placement{Side: ui.SideBottom, Offset: 8})
+}
+
+func filterChips(m *Model) {
+	f := m.Filters.Get()
+	query := strings.TrimSpace(m.Query.Get())
+	if query != "" {
+		ui.Button("").Label("清除搜索").Style(mediaChipStyle).OnClick(func() { m.Query.Set("") }).Children(func() {
+			ui.Icon(icons.Search()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+			ui.Text("“" + query + "”").Style(s.MaxLines(1))
+			ui.Icon(icons.X()).Style(s.Width(11), s.Height(11), s.NoShrink(true))
+		})
+	}
+	if f.Year != "" {
+		year := f.Year
+		ui.Button("").Label("移除年份：" + year + " 年").Style(mediaChipStyle).OnClick(func() { m.pickYear("") }).Children(func() {
+			ui.Icon(icons.Calendar()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+			ui.Text(year + " 年")
+			ui.Icon(icons.X()).Style(s.Width(11), s.Height(11), s.NoShrink(true))
+		})
+	}
+	for _, name := range f.People {
+		name := name
+		ui.Button("").Label("移除人物：" + name).Style(mediaChipStyle).OnClick(func() { m.togglePersonFilter(name) }).Children(func() {
+			ui.Icon(icons.Users()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+			ui.Text(name).Style(s.MaxLines(1))
+			ui.Icon(icons.X()).Style(s.Width(11), s.Height(11), s.NoShrink(true))
+		})
+	}
+	if f.Place != "" {
+		place := f.Place
+		ui.Button("").Label("移除地点：" + place).Style(mediaChipStyle).OnClick(func() { m.pickPlace("") }).Children(func() {
+			ui.Icon(icons.MapPin()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+			ui.Text(place).Style(s.MaxLines(1))
+			ui.Icon(icons.X()).Style(s.Width(11), s.Height(11), s.NoShrink(true))
+		})
+	}
+	if len(f.People) > 1 {
+		modeLabel := "任一人"
+		if f.PeopleMatch == PeopleMatchAll {
+			modeLabel = "同框"
+		}
+		ui.Button("").Label("切换人物匹配方式，当前：" + modeLabel).Style(mediaChipStyle).OnClick(func() {
+			if m.Filters.Peek().PeopleMatch == PeopleMatchAll {
+				m.setPeopleMatch(PeopleMatchAny)
+			} else {
+				m.setPeopleMatch(PeopleMatchAll)
+			}
+		}).Children(func() {
+			ui.Icon(icons.Users()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+			ui.Text(modeLabel)
+		})
+	}
+}
+
+func filterSummary(m *Model) {
+	total := len(m.Items.Get())
+	shown := len(m.visibleItems())
+	active := m.Filters.Get().Active() || strings.TrimSpace(m.Query.Get()) != ""
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		if active {
+			ui.Text(fmt.Sprintf("当前 %d 张 / 共 %d 张", shown, total)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Button("清空筛选").Label("清空筛选").Style(mediaLinkStyle).OnClick(func() { m.clearAll() })
+		} else {
+			ui.Text(fmt.Sprintf("共 %d 张", total)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		}
+	})
+}
+
+func filterPanelBody(m *Model) {
+	all := m.Items.Get()
+	f := m.Filters.Get()
+
+	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text("筛选").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+			ui.Text("可多选，条件会叠加").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Button("").Label("关闭筛选").Style(mediaIconButtonStyle).OnClick(func() { m.FilterOpen.Set(false) }).Children(func() {
+				ui.Icon(icons.X()).Style(s.Width(15), s.Height(15))
+			})
+		})
+		filterDivider()
+
+		filterSectionLabel("年份", "")
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+			ui.Button("不限").Label("筛选年份：不限").Style(optionStyle(f.Year == "")...).OnClick(func() { m.pickYear("") })
+			for _, opt := range yearFacets(all) {
+				opt := opt
+				ui.Button(opt.Value + " 年 · " + strconv.Itoa(opt.Count)).Label("筛选年份：" + opt.Value + " 年").
+					Style(optionStyle(f.Year == opt.Value)...).OnClick(func() { m.pickYear(opt.Value) })
+			}
+		})
+
+		filterSectionLabel("人物", "可多选")
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+			for _, opt := range peopleFacets(all) {
+				opt := opt
+				active := false
+				for _, picked := range f.People {
+					if picked == opt.Value {
+						active = true
+						break
+					}
+				}
+				ui.Button(opt.Value + " · " + strconv.Itoa(opt.Count) + " 张").Label("筛选面板人物：" + opt.Value).
+					Style(optionStyle(active)...).OnClick(func() { m.togglePersonFilter(opt.Value) })
+			}
+			if len(peopleFacets(all)) == 0 {
+				ui.Text("还没有识别到人物").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			}
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text("匹配方式").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			disabled := len(f.People) < 2
+			ui.Button("任一人").Label("人物匹配：任一人").Disabled(disabled).
+				Style(optionStyle(f.PeopleMatch == PeopleMatchAny)...).
+				OnClick(func() { m.setPeopleMatch(PeopleMatchAny) })
+			ui.Button("同框").Label("人物匹配：同框").Disabled(disabled).
+				Style(optionStyle(f.PeopleMatch == PeopleMatchAll)...).
+				OnClick(func() { m.setPeopleMatch(PeopleMatchAll) })
+			help := "选择两位及以上人物后可切换"
+			if !disabled {
+				help = "出现所选人物中的任意一位"
+				if f.PeopleMatch == PeopleMatchAll {
+					help = "照片中需要同时出现所选人物"
+				}
+			}
+			ui.Text(help).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		})
+
+		filterSectionLabel("地点", "")
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+			ui.Button("不限").Label("筛选地点：不限").Style(optionStyle(f.Place == "")...).OnClick(func() { m.pickPlace("") })
+			for _, opt := range placeFacets(all) {
+				opt := opt
+				ui.Button(opt.Value + " · " + strconv.Itoa(opt.Count)).Label("筛选面板地点：" + opt.Value).
+					Style(optionStyle(f.Place == opt.Value)...).OnClick(func() { m.pickPlace(opt.Value) })
+			}
+		})
+
+		filterDivider()
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(fmt.Sprintf("符合条件 %d 张", len(m.visibleItems()))).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Button("重置").Label("重置筛选").Style(mediaLinkStyle).OnClick(func() { m.clearFilters() })
+			ui.Button("查看 " + strconv.Itoa(len(m.visibleItems())) + " 张结果").Label("查看筛选结果").Style(mediaPrimaryStyle).
+				OnClick(func() { m.FilterOpen.Set(false) })
+		})
+	})
+}
+
+func optionStyle(selected bool) []s.Attr {
+	if selected {
+		return append([]s.Attr{mediaOptionBase}, filterOptionSelected()...)
+	}
+	return []s.Attr{mediaOptionBase}
+}
+
+func filterSectionLabel(label, hint string) {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		if hint != "" {
+			ui.Text(hint).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		}
+	})
+}
+
+func filterDivider() {
+	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+}
+
 func timeline(m *Model) {
-	groups := m.visibleGroups()
+	groups := groupTimeline(m.visibleItems())
+	expanded := m.Expanded.Get()
 	if len(groups) == 0 {
 		ui.Column().Style(s.Width(s.Fill), s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
 			ui.Text("还没有符合条件的照片和视频").Style(s.FontSize(16), s.FontWeight(s.Medium))
 			ui.Text("先在“导入”页添加照片或视频，或者调整搜索和筛选条件。").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+			if m.Filters.Peek().Active() || strings.TrimSpace(m.Query.Peek()) != "" {
+				ui.Button("清空筛选").Label("清空筛选").Style(mediaLinkStyle).OnClick(func() { m.clearAll() })
+			}
 		})
 		return
 	}
 	for _, year := range groups {
-		y := year
-		ui.Text(y.Label).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.Padding(s.Pad(4, 0, 8)))
-		ui.For(y.Days, func(d dayGroup) string { return d.Date.Format("2006-01-02") }, func(d dayGroup) {
-			dayCard(m, d)
+		year := year
+		count := 0
+		for _, day := range year.Days {
+			count += len(day.Items)
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 0, 6, 0)), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(year.Label).Style(s.FontSize(18), s.FontWeight(s.Semibold))
+			ui.Text(strconv.Itoa(count)+" 张照片").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
+		for _, day := range year.Days {
+			day := day
+			dayCard(m, day, expanded)
+		}
 	}
 }
 
-func dayCard(m *Model, d dayGroup) {
-	ui.Column().Style(uikit.DayCardStyle).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(dayLabel(d.Date)).Style(s.FontWeight(s.Semibold))
-			if place := joinedPlaces(d.Items); place != "" {
-				ui.Text(place).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			}
-			if people := joinedPeople(d.Items); people != "" {
-				ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
-					ui.Icon(icons.Users()).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent))
-					ui.Text(people).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
-				})
-			}
-			ui.Text(dayCount(d.Items)).Style(s.Grow(1), s.Align(s.End), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+func dayCard(m *Model, d dayGroup, expanded map[int64]bool) {
+	ui.Row().Style(mediaCardStyle).Children(func() {
+		dateColumn(d)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(9)).Children(func() {
+			momentHeader(m, d)
+			photoGrid(m, d.Items, expanded)
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-			for i, item := range d.Items {
-				if i == 8 {
-					rest := len(d.Items) - 8
-					ui.Text("+"+strconv.Itoa(rest)).Key("media-more").Style(s.Width(56), s.Height(56), s.Radius(6),
-						s.Background(s.Palette.Border), s.Align(s.Center), s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-					break
-				}
-				ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Cover).Key("media-thumb-"+strconv.FormatInt(item.ID, 10)).
-					Style(s.Width(56), s.Height(56), s.Radius(6))
-			}
+	})
+}
+
+func dateColumn(d dayGroup) {
+	if d.Date.IsZero() {
+		ui.Column().Style(s.Width(108), s.MinWidth(108), s.Padding(s.Pad(0, 12, 0, 0)), s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			ui.Text("时间未知").Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
 		})
-		if summary := d.Items[0].Caption; strings.TrimSpace(summary) != "" {
-			ui.Text(uikit.Truncate(summary, 60)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		return
+	}
+	ui.Column().Style(s.Width(108), s.MinWidth(108), s.Padding(s.Pad(0, 12, 0, 0)), s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border), s.Gap(4)).
+		Label(dayLabel(d.Date)).Children(func() {
+		ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+			ui.Text(strconv.Itoa(d.Date.Day())).Style(s.FontSize(36), s.FontWeight(s.Semibold), s.LineHeight(1.0))
+			ui.Column().Style(s.Gap(1)).Children(func() {
+				ui.Text(strconv.Itoa(int(d.Date.Month()))+" 月").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+				ui.Text(weekdayCN[int(d.Date.Weekday())]).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			})
+		})
+		if span := timeRangeText(d.Items); span != "" {
+			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.Clock()).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(span).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))
+			})
 		}
 	})
 }
 
-func (m *Model) visibleGroups() []yearGroup {
-	year, place, person := m.Year.Get(), m.Place.Get(), m.Person.Get()
-	query := strings.ToLower(strings.TrimSpace(m.Query.Get()))
-	byYear := map[int]*yearGroup{}
-	var order []int
-	for _, item := range m.Items.Get() {
-		if year != "全部" && (item.TsStart == nil || strconv.Itoa(item.TsStart.Year()) != year) {
-			continue
+func momentHeader(m *Model, d dayGroup) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		for _, place := range uniquePlaces(d.Items) {
+			place := place
+			ui.Button("").Label("筛选地点：" + place).Style(mediaPlaceStyle).OnClick(func() { m.pickPlace(place) }).Children(func() {
+				ui.Icon(icons.MapPin()).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(place).Style(s.FontSize(12))
+			})
 		}
-		if place != "全部" && item.PlaceName != place {
-			continue
+		for _, person := range uniquePeople(d.Items) {
+			person := person
+			ui.Button("").Label("筛选人物：" + person).Style(mediaPersonStyle).OnClick(func() { m.filterByPerson(person) }).Children(func() {
+				ui.Icon(icons.Users()).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(person).Style(s.FontSize(12))
+			})
 		}
-		if person != "全部" && !contains(item.People, person) {
-			continue
-		}
-		if query != "" && !strings.Contains(strings.ToLower(item.Caption), query) {
-			continue
-		}
-		y := 0
-		if item.TsStart != nil {
-			y = item.TsStart.Year()
-		}
-		g, ok := byYear[y]
-		if !ok {
-			label := "时间未知"
-			if y != 0 {
-				label = strconv.Itoa(y) + " 年"
+		ui.Spacer().Style(s.Grow(1))
+		ui.Text(strconv.Itoa(len(d.Items))+" 张").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+	})
+}
+
+func photoGrid(m *Model, items []Item, expanded map[int64]bool) {
+	if len(items) == 1 {
+		photoCard(m, items[0], true, expanded[items[0].ID])
+		return
+	}
+	for i := 0; i < len(items); i += 2 {
+		i := i
+		ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start)).Children(func() {
+			photoCard(m, items[i], false, expanded[items[i].ID])
+			if i+1 < len(items) {
+				photoCard(m, items[i+1], false, expanded[items[i+1].ID])
+			} else {
+				ui.Spacer().Style(s.Grow(1), s.Basis(0))
 			}
-			g = &yearGroup{Key: label, Label: label}
-			byYear[y] = g
-			order = append(order, y)
+		})
+	}
+}
+
+func photoCard(m *Model, item Item, wide bool, expanded bool) {
+	style := []s.Attr{s.Grow(1), s.Basis(0), s.MinWidth(0)}
+	if wide {
+		style = []s.Attr{s.Width(s.Fill), s.MinWidth(0)}
+	}
+	ui.Column().Style(style...).Children(func() {
+		ratio := float32(4) / 3
+		if wide {
+			ratio = float32(16) / 9
 		}
-		day := time.Time{}
-		key := "unknown"
-		if item.TsStart != nil {
-			local := item.TsStart.Local()
-			day = time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
-			key = day.Format("2006-01-02")
-		}
-		if len(g.Days) == 0 || key != g.Days[len(g.Days)-1].Date.Format("2006-01-02") {
-			g.Days = append(g.Days, dayGroup{Date: day, Items: []Item{item}})
+		ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Cover).
+			Style(s.Width(s.Fill), s.AspectRatio(ratio), s.Radius(12)).
+			Label(fmt.Sprintf("照片 %d", item.ID))
+
+		caption := strings.TrimSpace(item.Caption)
+		needsToggle := caption != "" && len([]rune(caption)) > 44
+		if caption == "" {
+			ui.Text("暂无描述").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label(fmt.Sprintf("照片 %d 暂无描述", item.ID))
 		} else {
-			g.Days[len(g.Days)-1].Items = append(g.Days[len(g.Days)-1].Items, item)
+			textStyle := []s.Attr{s.Grow(1), s.MinWidth(0), s.FontSize(12), s.LineHeight(1.55), s.TextColor(s.Palette.TextMuted)}
+			if !expanded {
+				textStyle = append(textStyle, s.MaxLines(2))
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Start)).Children(func() {
+				ui.Icon(icons.Sparkles()).Style(s.Width(13), s.Height(13), s.TextColor(mediaAccentLine), s.NoShrink(true), s.MarginTop(2))
+				ui.Text(caption).Style(textStyle...).Label(fmt.Sprintf("照片 %d 的描述", item.ID))
+			})
 		}
-	}
-	// 时间未知的分组排到最后。
-	sort.SliceStable(order, func(i, j int) bool {
-		if order[i] == 0 {
-			return false
-		}
-		if order[j] == 0 {
-			return true
-		}
-		return order[i] > order[j]
-	})
-	groups := make([]yearGroup, 0, len(order))
-	for _, y := range order {
-		groups = append(groups, *byYear[y])
-	}
-	return groups
-}
 
-func (m *Model) options(kind string) []string {
-	seen := map[string]bool{"全部": true}
-	for _, item := range m.Items.Peek() {
-		switch kind {
-		case "year":
+		ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
 			if item.TsStart != nil {
-				seen[strconv.Itoa(item.TsStart.Year())] = true
+				ui.Text(item.TsStart.Local().Format("15:04")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				ui.Text("·").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 			}
-		case "place":
-			if item.PlaceName != "" {
-				seen[item.PlaceName] = true
+			ui.Text(filepath.Base(item.OriginPath)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(1), s.MinWidth(0), s.Grow(1))
+			if needsToggle {
+				action := "展开"
+				if expanded {
+					action = "收起"
+				}
+				ui.Button(action).Label(action + fmt.Sprintf("照片 %d 的描述", item.ID)).Style(mediaLinkStyle).
+					OnClick(func() { m.toggleExpanded(item.ID) })
 			}
-		case "person":
-			for _, p := range item.People {
-				seen[p] = true
-			}
-		}
-	}
-	values := make([]string, 0, len(seen))
-	for v := range seen {
-		if v != "全部" {
-			values = append(values, v)
-		}
-	}
-	sort.Strings(values)
-	return append([]string{"全部"}, values...)
-}
-
-func contains(values []string, want string) bool {
-	for _, v := range values {
-		if v == want {
-			return true
-		}
-	}
-	return false
-}
-
-func joinedPlaces(items []Item) string {
-	seen := map[string]bool{}
-	var places []string
-	for _, item := range items {
-		if item.PlaceName != "" && !seen[item.PlaceName] {
-			seen[item.PlaceName] = true
-			places = append(places, item.PlaceName)
-		}
-	}
-	return strings.Join(places, " · ")
-}
-
-func joinedPeople(items []Item) string {
-	seen := map[string]bool{}
-	var people []string
-	for _, item := range items {
-		for _, p := range item.People {
-			if !seen[p] {
-				seen[p] = true
-				people = append(people, p)
-			}
-		}
-	}
-	return strings.Join(people, " · ")
-}
-
-func dayCount(items []Item) string {
-	return fmt.Sprintf("共 %d 张", len(items))
+		})
+	})
 }
 
 func dayLabel(day time.Time) string {

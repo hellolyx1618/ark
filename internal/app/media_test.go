@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/media"
 	"ark/internal/model"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
@@ -54,10 +55,200 @@ func TestMediaTimelineGroupsByDay(t *testing.T) {
 	defer tt.Close()
 	openMediaPage(t, a, tt)
 
-	for _, want := range []string{"2023 年", "7 月 14 日 · 周五", "青岛", "妈妈", "共 10 张", "+2", "海边日落"} {
+	for _, want := range []string{"2023 年", "7 月 14 日 · 周五", "青岛", "妈妈", "共 10 张", "10 张照片", "海边日落", "第 9 张", moment.Local().Format("15:04")} {
 		if !tt.HasText(want) {
 			t.Errorf("时间轴缺少 %q", want)
 		}
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestMediaFilterChipsAndPeopleMatch(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	add := func(day time.Time, caption, place string, people ...string) {
+		t.Helper()
+		item := model.Photo{
+			OriginPath: "/photos/" + caption + ".jpg",
+			Caption:    caption,
+			TsStart:    &day,
+			PlaceName:  place,
+			People:     people,
+		}
+		if _, err := st.Photos.AddPhoto(ctx, item, sidecartest.Vector(3)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(time.Date(2023, 7, 14, 10, 30, 0, 0, time.Local), "海边的合影", "青岛", "妈妈", "爸爸")
+	add(time.Date(2023, 7, 13, 10, 30, 0, 0, time.Local), "湖边的散步", "杭州", "妈妈")
+	add(time.Date(2022, 1, 1, 10, 30, 0, 0, time.Local), "山上的日出", "青岛", "爸爸")
+
+	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openMediaPage(t, a, tt)
+	if !tt.HasText("共 3 张") {
+		t.Fatal("初始应显示共 3 张")
+	}
+
+	if err := tt.Click("筛选人物：妈妈"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.Media.Filters.Peek().People; len(got) != 1 || got[0] != "妈妈" {
+		t.Fatalf("点人物后筛选 = %v", got)
+	}
+	for _, want := range []string{"当前 2 张 / 共 3 张", "移除人物：妈妈"} {
+		if !tt.HasText(want) {
+			t.Errorf("人物筛选后缺少 %q", want)
+		}
+	}
+
+	if err := tt.Click("添加筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("筛选面板人物：爸爸"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.Media.Filters.Peek().People; len(got) != 2 {
+		t.Fatalf("多选人物应为 2 位，得到 %v", got)
+	}
+	// 任一人：妈妈或爸爸都算，3 张。
+	if !tt.HasText("当前 3 张 / 共 3 张") {
+		t.Error("任一人应显示 3 张")
+	}
+	if err := tt.Click("人物匹配：同框"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Media.Filters.Peek().PeopleMatch != media.PeopleMatchAll {
+		t.Fatal("同框模式没有生效")
+	}
+	if !tt.HasText("当前 1 张 / 共 3 张") {
+		t.Error("同框应只剩同时出现两位人物的 1 张")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("移除人物：爸爸"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	f := a.Media.Filters.Peek()
+	if len(f.People) != 1 || f.PeopleMatch != media.PeopleMatchAny {
+		t.Fatalf("移除到只剩一位人物后应回到任一人：%+v", f)
+	}
+	if !tt.HasText("当前 2 张 / 共 3 张") {
+		t.Error("只剩妈妈后应显示 2 张")
+	}
+
+	if err := tt.Click("清空筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("共 3 张") || a.Media.Filters.Peek().Active() {
+		t.Fatalf("清空筛选后应回到 3 张：%+v", a.Media.Filters.Peek())
+	}
+
+	if err := tt.Focus("搜索媒体库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("海边")
+	tt.Frame()
+	if !tt.HasText("当前 1 张 / 共 3 张") || !tt.HasText("清除搜索") {
+		t.Fatalf("搜索词应成为可移除的 chip 并收窄结果：%q", a.Media.Query.Peek())
+	}
+	if tt.HasText("湖边的散步") {
+		t.Fatal("搜索“海边”后不应再显示湖边那条")
+	}
+	if err := tt.Click("清除搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Media.Query.Peek() != "" || !tt.HasText("共 3 张") {
+		t.Fatal("点搜索 chip 的 × 应清掉搜索词并恢复 3 张")
+	}
+
+	if err := tt.Click("添加筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("筛选年份：2023 年"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("当前 2 张 / 共 3 张") {
+		t.Error("年份筛选后应显示 2 张")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("移除年份：2023 年"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("共 3 张") {
+		t.Error("移除年份后应回到 3 张")
+	}
+
+	if err := tt.Click("筛选地点：青岛"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("当前 2 张 / 共 3 张") || !tt.HasText("移除地点：青岛") {
+		t.Error("点地点后应筛出青岛的 2 张")
+	}
+	if err := tt.Click("移除地点：青岛"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("共 3 张") {
+		t.Error("移除地点后应回到 3 张")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestMediaCaptionExpand(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
+	long := "海边的日落非常漂亮，两个人并肩坐在礁石上，一直等到天色慢慢暗下来，远处的灯塔也亮了起来。海风很大，浪一阵一阵拍过来。"
+	id, err := st.Photos.AddPhoto(context.Background(), model.Photo{
+		OriginPath: "/photos/long-caption.jpg", Caption: long, TsStart: &moment,
+	}, sidecartest.Vector(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openMediaPage(t, a, tt)
+
+	expand := fmt.Sprintf("展开照片 %d 的描述", id)
+	collapse := fmt.Sprintf("收起照片 %d 的描述", id)
+	if !tt.HasText(expand) {
+		t.Fatalf("长描述应有展开按钮，texts=%v", tt.Texts())
+	}
+	if err := tt.Click(expand); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.Expanded.Peek()[id] || !tt.HasText(collapse) {
+		t.Fatal("点展开后应记录展开态并显示收起")
+	}
+	if err := tt.Click(collapse); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Media.Expanded.Peek()[id] {
+		t.Fatal("点收起后应取消展开态")
 	}
 	uitest.CheckClean(t, tt)
 }

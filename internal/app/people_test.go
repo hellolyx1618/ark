@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,7 +110,7 @@ func TestPeoplePageListsAndOpensTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool {
-		return a.Page.Peek() == "media" && a.Media.Person.Peek() == "妈妈" && tt.HasText("和妈妈的合影")
+		return a.Page.Peek() == "media" && slices.Contains(a.Media.Filters.Peek().People, "妈妈") && tt.HasText("和妈妈的合影")
 	})
 	uitest.CheckClean(t, tt)
 }
