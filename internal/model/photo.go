@@ -36,6 +36,9 @@ type Photo struct {
 	CaptionModel string     `json:"captionModel,omitempty"`
 	ImportTaskID string     `json:"importTaskId,omitempty"`
 	ImportItemID int64      `json:"importItemId,omitempty"`
+	// Favorite 与 DeletedAt 来自 photo_flags。已删除的照片不会出现在 ListPhotos 等常规结果里。
+	Favorite  bool       `json:"favorite,omitempty"`
+	DeletedAt *time.Time `json:"deletedAt,omitempty"`
 }
 
 // Person 是人物页展示的一位人物。

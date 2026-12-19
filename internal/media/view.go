@@ -126,6 +126,8 @@ func View(m *Model) {
 		})
 		batchBar(m)
 		photoDetail(m)
+		deleteConfirmDialog(m)
+		trashDialog(m)
 	})
 }
 
@@ -374,6 +376,13 @@ func filterPanelBody(m *Model) {
 			ui.Button("查看 " + strconv.Itoa(len(m.visibleItems())) + " 张结果").Label("查看筛选结果").Style(mediaPrimaryStyle).
 				OnClick(func() { m.FilterOpen.Set(false) })
 		})
+		filterDivider()
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Button("最近删除").Label("打开最近删除").Style(mediaLinkStyle).
+				OnClick(func() { m.openTrash(ui.Current()) })
+			ui.Spacer().Style(s.Grow(1))
+			ui.Text("只改媒体库标记，不删除原文件").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		})
 	})
 }
 
@@ -571,11 +580,11 @@ func photoCard(m *Model, item Item, wide bool, expanded, selected bool) {
 		if wide {
 			ratio = float32(16) / 9
 		}
-		ui.Box().Style(s.Width(s.Fill), s.Position(s.Relative), s.Radius(12), s.Overflow(s.Clip)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.AspectRatio(ratio), s.Position(s.Relative), s.Radius(12), s.Overflow(s.Clip)).Children(func() {
 			ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Cover).
-				Style(s.Width(s.Fill), s.AspectRatio(ratio)).
+				Style(s.Width(s.Fill), s.Height(s.Fill)).
 				Label(fmt.Sprintf("照片 %d", item.ID))
-			ui.Show(func() bool { return hovered.Get() || selected }, func() {
+			ui.Show(func() bool { return hovered.Get() || selected || item.Favorite }, func() {
 				photoHoverControls(m, item, selected)
 			})
 		})
@@ -613,18 +622,28 @@ func photoCard(m *Model, item Item, wide bool, expanded, selected bool) {
 	})
 }
 
-// photoHoverControls 是悬停 / 选中时盖在照片上的两个入口。整块浮层本身也接
-// 「点照片」的同一个动作，避免点到空白处时被浮层吃掉。
+// photoHoverControls 是悬停 / 选中 / 已收藏时盖在照片上的入口。整块浮层的空白处
+// 让指针穿过去，落回照片主体；里面的按钮仍然各自接自己的点击。
 func photoHoverControls(m *Model, item Item, selected bool) {
 	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
 		s.Padding(s.Pad(10)), s.Background(s.RGBA(0, 0, 0, 0.18)), s.Align(s.Start)).
-		OnClick(func() { m.photoClicked(item.ID) }).Children(func() {
+		PassThrough(true).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
 			ui.Button("").Label(fmt.Sprintf("选择照片 %d", item.ID)).Style(photoPickStyle(selected)...).
 				OnClick(func() { m.toggleSelected(item.ID) }).Children(func() {
 				ui.Icon(icons.Check()).Style(s.Width(14), s.Height(14), s.NoShrink(true))
 			})
 			ui.Spacer().Style(s.Grow(1))
+			favLabel := fmt.Sprintf("收藏照片 %d", item.ID)
+			favStyle := []s.Attr{mediaHoverButton}
+			if item.Favorite {
+				favLabel = fmt.Sprintf("取消收藏照片 %d", item.ID)
+				favStyle = append(favStyle, s.TextColor(s.Palette.Accent))
+			}
+			ui.Button("").Label(favLabel).Style(favStyle...).
+				OnClick(func() { m.toggleFavorite(ui.Current(), item.ID) }).Children(func() {
+				ui.Icon(icons.Heart()).Style(s.Width(15), s.Height(15), s.NoShrink(true))
+			})
 			ui.Button("").Label(fmt.Sprintf("查看照片 %d 的详情", item.ID)).Style(mediaHoverButton).
 				OnClick(func() { m.openDetail(item.ID) }).Children(func() {
 				ui.Icon(icons.ArrowUpRight()).Style(s.Width(15), s.Height(15), s.NoShrink(true))

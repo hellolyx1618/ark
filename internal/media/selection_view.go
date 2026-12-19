@@ -12,10 +12,11 @@ import (
 )
 
 var (
-	mediaBarBg    = s.LightDark(s.Hex("#191c22"), s.Hex("#f3f4f6"))
-	mediaBarFg    = s.LightDark(s.Hex("#f3f4f6"), s.Hex("#16181d"))
-	mediaBarMuted = s.LightDark(s.Hex("#a9b0bc"), s.Hex("#5d6573"))
-	mediaBarHover = s.LightDark(s.Hex("#2a2f38"), s.Hex("#e4e7ec"))
+	mediaBarBg     = s.LightDark(s.Hex("#191c22"), s.Hex("#f3f4f6"))
+	mediaBarFg     = s.LightDark(s.Hex("#f3f4f6"), s.Hex("#16181d"))
+	mediaBarMuted  = s.LightDark(s.Hex("#a9b0bc"), s.Hex("#5d6573"))
+	mediaBarHover  = s.LightDark(s.Hex("#2a2f38"), s.Hex("#e4e7ec"))
+	mediaBarDanger = s.LightDark(s.Hex("#ffb0a7"), s.Hex("#b84b3d"))
 
 	mediaBarStyle = s.Of(
 		s.Padding(s.Pad(8, 10)), s.Radius(14), s.Background(mediaBarBg), s.Align(s.Center), s.Gap(4),
@@ -26,7 +27,8 @@ var (
 		s.FontSize(12), s.TextColor(mediaBarFg),
 		s.Cursor(s.CursorPointer), s.Hover(s.Background(mediaBarHover)),
 	)
-	detailNavStyle = s.Of(
+	mediaBarDangerButton = s.Of(mediaBarButton, s.TextColor(mediaBarDanger))
+	detailNavStyle       = s.Of(
 		s.Padding(s.Pad(5, 10)), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Background(s.Palette.Surface), s.FontSize(12), s.TextColor(s.Palette.Text),
 		s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover)),
@@ -60,6 +62,15 @@ func batchBarBody(m *Model) {
 		PassThrough(true).Children(func() {
 		ui.Row().Style(mediaBarStyle).Children(func() {
 			ui.Text(fmt.Sprintf("已选 %d 张", n)).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(mediaBarFg))
+			ui.Box().Style(s.Width(1), s.Height(16), s.Background(mediaBarMuted), s.Margin(s.Pad(0, 6)))
+			ui.Button("").Label("收藏所选照片").Style(mediaBarButton).OnClick(func() { m.favoriteSelected(ui.Current()) }).Children(func() {
+				ui.Icon(icons.Heart()).Style(s.Width(14), s.Height(14), s.NoShrink(true))
+				ui.Text("收藏").Style(s.FontSize(12), s.TextColor(mediaBarFg))
+			})
+			ui.Button("").Label("删除所选照片").Style(mediaBarDangerButton).OnClick(func() { m.askTrashSelected() }).Children(func() {
+				ui.Icon(icons.Trash2()).Style(s.Width(14), s.Height(14), s.NoShrink(true))
+				ui.Text("删除").Style(s.FontSize(12), s.TextColor(mediaBarDanger))
+			})
 			ui.Box().Style(s.Width(1), s.Height(16), s.Background(mediaBarMuted), s.Margin(s.Pad(0, 6)))
 			if !all {
 				ui.Button(fmt.Sprintf("全选当前 %d 张", len(items))).Label("全选当前结果").
@@ -130,6 +141,16 @@ func detailBody(m *Model) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 				ui.Text("照片 · 来自本机媒体库").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				ui.Spacer().Style(s.Grow(1))
+				heartLabel := fmt.Sprintf("收藏照片 %d", item.ID)
+				heartStyle := []s.Attr{mediaIconButtonStyle}
+				if item.Favorite {
+					heartLabel = fmt.Sprintf("取消收藏照片 %d", item.ID)
+					heartStyle = append(heartStyle, s.TextColor(s.Palette.Accent))
+				}
+				ui.Button("").Label(heartLabel).Style(heartStyle...).
+					OnClick(func() { m.toggleFavorite(ui.Current(), item.ID) }).Children(func() {
+					ui.Icon(icons.Heart()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+				})
 				ui.Button("").Label("关闭照片详情").Style(mediaIconButtonStyle).
 					OnClick(func() { m.closeDetail() }).Children(func() {
 					ui.Icon(icons.X()).Style(s.Width(17), s.Height(17), s.NoShrink(true))
@@ -195,6 +216,8 @@ func detailBody(m *Model) {
 				if index >= 0 {
 					ui.Text(fmt.Sprintf("第 %d / %d 张", index+1, total)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				}
+				ui.Button("移到最近删除").Label("移到最近删除").Style(detailNavStyle, s.TextColor(s.Palette.Danger)).
+					OnClick(func() { m.askTrashOne(item.ID) })
 			})
 		})
 	})

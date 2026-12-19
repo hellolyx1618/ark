@@ -37,6 +37,13 @@ type Model struct {
 	DetailOpen *ui.Signal[bool]
 	DetailID   *ui.Signal[int64]
 
+	// 批量写入（第 4 批）：删除确认、最近删除列表。
+	DeleteConfirmOpen *ui.Signal[bool]
+	DeleteIDs         *ui.Signal[[]int64]
+	TrashOpen         *ui.Signal[bool]
+	TrashItems        *ui.Signal[[]Item]
+	TrashLoading      *ui.Signal[bool]
+
 	// 以下字段只在主线程读写，用来取消防抖、在途请求并丢弃过期结果。
 	searchSeq         int
 	searchTimerCancel func()
@@ -46,19 +53,24 @@ type Model struct {
 // NewModel 创建媒体库模块。photos 可以为 nil：此时没有可读的媒体库，页面显示空态。
 func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 	return &Model{
-		photos:     photos,
-		thumbs:     cache,
-		Items:      ui.NewSignalFunc([]Item(nil), sameItems),
-		Tab:        ui.NewSignal("timeline"),
-		Filters:    ui.NewSignalFunc(FilterSet{}, sameFilterSet),
-		Query:      ui.NewSignal(""),
-		Search:     ui.NewSignalFunc(SearchState{}, sameSearchState),
-		SearchOpen: ui.NewSignal(false),
-		FilterOpen: ui.NewSignal(false),
-		Expanded:   ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
-		Selected:   ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
-		DetailOpen: ui.NewSignal(false),
-		DetailID:   ui.NewSignal(int64(0)),
+		photos:            photos,
+		thumbs:            cache,
+		Items:             ui.NewSignalFunc([]Item(nil), sameItems),
+		Tab:               ui.NewSignal("timeline"),
+		Filters:           ui.NewSignalFunc(FilterSet{}, sameFilterSet),
+		Query:             ui.NewSignal(""),
+		Search:            ui.NewSignalFunc(SearchState{}, sameSearchState),
+		SearchOpen:        ui.NewSignal(false),
+		FilterOpen:        ui.NewSignal(false),
+		Expanded:          ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
+		Selected:          ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
+		DetailOpen:        ui.NewSignal(false),
+		DetailID:          ui.NewSignal(int64(0)),
+		DeleteConfirmOpen: ui.NewSignal(false),
+		DeleteIDs:         ui.NewSignalFunc([]int64(nil), sameIDs),
+		TrashOpen:         ui.NewSignal(false),
+		TrashItems:        ui.NewSignalFunc([]Item(nil), sameItems),
+		TrashLoading:      ui.NewSignal(false),
 	}
 }
 
@@ -94,6 +106,8 @@ func (m *Model) ShowPerson(name string) {
 }
 
 // sameIDSet 比较两个「ID → 是否」集合；map 不可比较，需要逐个键看。
+func sameIDs(a, b []int64) bool { return slices.Equal(a, b) }
+
 func sameIDSet(a, b map[int64]bool) bool {
 	if len(a) != len(b) {
 		return false
@@ -189,8 +203,9 @@ func sameItems(a, b []Item) bool {
 	}
 	for i := range a {
 		if a[i].ID != b[i].ID || a[i].Caption != b[i].Caption || a[i].PlaceName != b[i].PlaceName ||
-			a[i].OCRText != b[i].OCRText || !slices.Equal(a[i].People, b[i].People) ||
-			!slices.Equal(a[i].Tags, b[i].Tags) || !sameTime(a[i].TsStart, b[i].TsStart) {
+			a[i].OCRText != b[i].OCRText || a[i].Favorite != b[i].Favorite ||
+			!slices.Equal(a[i].People, b[i].People) || !slices.Equal(a[i].Tags, b[i].Tags) ||
+			!sameTime(a[i].TsStart, b[i].TsStart) || !sameTime(a[i].DeletedAt, b[i].DeletedAt) {
 			return false
 		}
 	}

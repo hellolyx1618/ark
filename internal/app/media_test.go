@@ -657,3 +657,169 @@ func TestMediaSelectionAndDetail(t *testing.T) {
 	}
 	uitest.CheckClean(t, tt)
 }
+
+func itemFavorite(a *App, id int64) bool {
+	for _, item := range a.Media.Items.Peek() {
+		if item.ID == id {
+			return item.Favorite
+		}
+	}
+	return false
+}
+
+func hasMediaItem(a *App, id int64) bool {
+	for _, item := range a.Media.Items.Peek() {
+		if item.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func TestMediaFavoriteAndTrash(t *testing.T) {
+	st := seedSearchStore(t)
+	defer st.Close()
+	fake := &sidecartest.Fake{}
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openMediaPage(t, a, tt)
+
+	// 单张收藏：hover 的心形按钮 → 服务写入 → 本地列表与按钮状态更新。
+	if err := tt.Hover("照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("收藏照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return itemFavorite(a, 1) })
+	if !tt.HasText("取消收藏照片 1") {
+		t.Fatal("收藏后按钮应变成取消收藏")
+	}
+	if err := tt.Click("取消收藏照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return !itemFavorite(a, 1) })
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+
+	// 批量收藏：选两张 → 收藏所选照片 → 选中集清空。
+	if err := tt.Hover("照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("选择照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("照片 2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("已选 2 张") {
+		t.Fatal("应已选中 2 张")
+	}
+	if err := tt.Click("收藏所选照片"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return itemFavorite(a, 1) && itemFavorite(a, 2) })
+	tt.Frame()
+	if len(a.Media.Selected.Peek()) != 0 || !tt.HasText("共 3 张") {
+		t.Fatal("批量收藏后应清空选择并保持 3 张")
+	}
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+
+	// 批量删除：确认框可取消，确认后从时间轴移除并清空选择。
+	if err := tt.Hover("照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("选择照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("照片 2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("删除所选照片"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.DeleteConfirmOpen.Peek() || !tt.HasText("移入最近删除？") {
+		t.Fatal("点删除应出现确认框")
+	}
+	if err := tt.Click("取消删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Media.DeleteConfirmOpen.Peek() || len(a.Media.Items.Peek()) != 3 {
+		t.Fatal("取消删除不应改动照片")
+	}
+	if err := tt.Click("删除所选照片"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("确认移入最近删除"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return len(a.Media.Items.Peek()) == 1 })
+	if len(a.Media.Selected.Peek()) != 0 || hasMediaItem(a, 1) || hasMediaItem(a, 2) {
+		t.Fatalf("删除后列表应只剩第 3 张：%+v", a.Media.Items.Peek())
+	}
+	if !hasMediaItem(a, 3) {
+		t.Fatal("删除第 1、2 张不应影响第 3 张")
+	}
+
+	// 最近删除：从筛选面板进入，能看到刚删的两张并逐张恢复。
+	if err := tt.Click("添加筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("打开最近删除"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		return a.Media.TrashOpen.Peek() && !a.Media.TrashLoading.Peek() && len(a.Media.TrashItems.Peek()) == 2
+	})
+	tt.Frame()
+	if !tt.HasText("最近删除") || !tt.HasText("恢复照片 1") || !tt.HasText("恢复照片 2") {
+		t.Fatalf("最近删除应列出两张并带恢复按钮：%v", tt.Texts())
+	}
+	if err := tt.Click("恢复照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		return hasMediaItem(a, 1) && len(a.Media.TrashItems.Peek()) == 1
+	})
+	if len(a.Media.TrashItems.Peek()) != 1 || a.Media.TrashItems.Peek()[0].ID != 2 {
+		t.Fatalf("恢复后最近删除里应只剩第 2 张：%+v", a.Media.TrashItems.Peek())
+	}
+	if err := tt.Click("关闭最近删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Media.TrashOpen.Peek() {
+		t.Fatal("关闭最近删除应按掉对话框")
+	}
+
+	// 详情里的删除入口也走同一个确认与软删除流程。
+	if err := tt.Click("照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.DetailOpen.Peek() {
+		t.Fatal("应打开照片 1 的详情")
+	}
+	if err := tt.Click("移到最近删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("确认移入最近删除"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return !a.Media.DetailOpen.Peek() && !hasMediaItem(a, 1) })
+	uitest.CheckClean(t, tt)
+}

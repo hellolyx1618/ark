@@ -129,6 +129,10 @@ func (s *PhotoStore) searchPhotos(ctx context.Context, queryVec []float32, limit
 		return nil, err
 	}
 	rows.Close()
+	ids, err = s.withoutDeletedIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -165,6 +169,10 @@ func (s *PhotoStore) QueryPhotoTimeline(ctx context.Context, start, end time.Tim
 		return nil, err
 	}
 	rows.Close()
+	ids, err = s.withoutDeletedIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -207,6 +215,10 @@ func (s *PhotoStore) QueryPhotosByPerson(ctx context.Context, person string) ([]
 		return nil, err
 	}
 	rows.Close()
+	ids, err = s.withoutDeletedIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -223,7 +235,8 @@ func (s *PhotoStore) QueryPhotosByPerson(ctx context.Context, person string) ([]
 // CountPhotos 返回照片总数。
 func (s *PhotoStore) CountPhotos(ctx context.Context) (int64, error) {
 	var n int64
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM source_photos").Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM source_photos p
+		WHERE NOT EXISTS (SELECT 1 FROM photo_flags f WHERE f.photo_id = p.id AND f.deleted_at IS NOT NULL)`).Scan(&n); err != nil {
 		return 0, fmt.Errorf("ark/store: 统计照片：%w", err)
 	}
 	return n, nil
@@ -251,6 +264,10 @@ func (s *PhotoStore) ListPhotos(ctx context.Context) ([]model.Photo, error) {
 		return nil, err
 	}
 	rows.Close()
+	ids, err = s.withoutDeletedIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -282,10 +299,12 @@ func (s *PhotoStore) photosByIDs(ctx context.Context, ids []int64) ([]model.Phot
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, origin_path, ts_start, latitude, longitude,
-		place_name, caption, ocr_text, tags, caption_model,
-		import_task_id, import_item_id
-		FROM source_photos WHERE id IN (`+ph+`)`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.origin_path, p.ts_start, p.latitude, p.longitude,
+		p.place_name, p.caption, p.ocr_text, p.tags, p.caption_model,
+		p.import_task_id, p.import_item_id,
+		COALESCE(f.favorite_at, 0), f.deleted_at
+		FROM source_photos p LEFT JOIN photo_flags f ON f.photo_id = p.id
+		WHERE p.id IN (`+ph+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 读取照片：%w", err)
 	}
@@ -297,10 +316,11 @@ func (s *PhotoStore) photosByIDs(ctx context.Context, ids []int64) ([]model.Phot
 		var importTaskID sql.NullString
 		var importItemID sql.NullInt64
 		var tsStart sql.NullInt64
+		var favoriteAt, deletedAt sql.NullInt64
 		var lat, lng sql.NullFloat64
 		dest := []any{&photo.ID, &originPath, &tsStart, &lat, &lng, &placeName,
 			&caption, &ocrText, &tags, &captionModel,
-			&importTaskID, &importItemID}
+			&importTaskID, &importItemID, &favoriteAt, &deletedAt}
 		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
@@ -311,6 +331,8 @@ func (s *PhotoStore) photosByIDs(ctx context.Context, ids []int64) ([]model.Phot
 		photo.ImportTaskID, photo.ImportItemID = importTaskID.String, importItemID.Int64
 		photo.TsStart = timePtrFromNullMillis(tsStart)
 		photo.Latitude, photo.Longitude = floatPtr(lat), floatPtr(lng)
+		photo.Favorite = favoriteAt.Valid && favoriteAt.Int64 > 0
+		photo.DeletedAt = timePtrFromNullMillis(deletedAt)
 		if err := json.Unmarshal([]byte(tags.String), &photo.Tags); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("ark/store: 照片 %d 的 tags 不是 JSON 数组：%w", photo.ID, err)
@@ -370,13 +392,16 @@ func (s *PhotoStore) ListPeople(ctx context.Context) ([]model.Person, error) {
 		COALESCE((SELECT mi.id FROM source_people m2
 			JOIN source_photos mi ON mi.id = m2.photo_id
 			WHERE m2.person_id = p.id
+			  AND NOT EXISTS (SELECT 1 FROM photo_flags f WHERE f.photo_id = mi.id AND f.deleted_at IS NOT NULL)
 			ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC LIMIT 1), 0),
 		COALESCE((SELECT mi.origin_path FROM source_people m2
 			JOIN source_photos mi ON mi.id = m2.photo_id
 			WHERE m2.person_id = p.id
+			  AND NOT EXISTS (SELECT 1 FROM photo_flags f WHERE f.photo_id = mi.id AND f.deleted_at IS NOT NULL)
 			ORDER BY mi.ts_start IS NULL, mi.ts_start DESC, mi.id DESC LIMIT 1), '')
 		FROM people p
 		LEFT JOIN source_people mp ON mp.person_id = p.id
+		  AND NOT EXISTS (SELECT 1 FROM photo_flags f WHERE f.photo_id = mp.photo_id AND f.deleted_at IS NOT NULL)
 		WHERE p.ignored = 0
 		GROUP BY p.id
 		ORDER BY COUNT(mp.photo_id) DESC, p.id`)

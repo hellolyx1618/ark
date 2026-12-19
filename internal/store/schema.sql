@@ -30,6 +30,15 @@ CREATE TABLE IF NOT EXISTS source_photos (
 CREATE INDEX IF NOT EXISTS idx_source_photos_ts ON source_photos(ts_start);
 CREATE INDEX IF NOT EXISTS idx_source_photos_geo ON source_photos(latitude, longitude);
 
+-- 照片的轻量状态：收藏与最近删除。单独成表，已有本地库执行 schema 时也能补上这张表，
+-- 不需要改 source_photos 的列。时间仍存 UTC 毫秒；NULL 表示未收藏 / 未删除。
+CREATE TABLE IF NOT EXISTS photo_flags (
+  photo_id    INTEGER PRIMARY KEY REFERENCES source_photos(id) ON DELETE CASCADE,
+  favorite_at INTEGER,
+  deleted_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_photo_flags_deleted ON photo_flags(deleted_at);
+
 -- 视频来源主表：一个视频一条记录，关键帧与音轨转写落在同一行。
 CREATE TABLE IF NOT EXISTS source_videos (
   id              INTEGER PRIMARY KEY,

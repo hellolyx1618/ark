@@ -77,6 +77,26 @@ func (s *PhotoService) ListPhotos(ctx context.Context) ([]model.Photo, error) {
 	return s.photos.ListPhotos(ctx)
 }
 
+// SetPhotosFavorite 设置或取消这些照片的收藏标记。
+func (s *PhotoService) SetPhotosFavorite(ctx context.Context, ids []int64, favorite bool) error {
+	return s.photos.SetPhotosFavorite(ctx, ids, favorite)
+}
+
+// TrashPhotos 把照片移入最近删除（只写媒体库标记，不删除原文件）。
+func (s *PhotoService) TrashPhotos(ctx context.Context, ids []int64) error {
+	return s.photos.TrashPhotos(ctx, ids)
+}
+
+// RestorePhotos 把最近删除里的照片恢复到媒体库。
+func (s *PhotoService) RestorePhotos(ctx context.Context, ids []int64) error {
+	return s.photos.RestorePhotos(ctx, ids)
+}
+
+// ListTrashedPhotos 返回最近删除里的照片。
+func (s *PhotoService) ListTrashedPhotos(ctx context.Context) ([]model.Photo, error) {
+	return s.photos.ListTrashedPhotos(ctx)
+}
+
 // ListPeople 返回人物页可见的人物。
 func (s *PhotoService) ListPeople(ctx context.Context) ([]model.Person, error) {
 	return s.photos.ListPeople(ctx)
