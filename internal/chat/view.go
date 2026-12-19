@@ -9,28 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"ark/internal/icons"
 	"ark/internal/uikit"
 )
-
-// ---------- 图标 ----------
-
-var (
-	chevronDownIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
-	chevronRightIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
-	// fileSidebarIcon 是带侧栏分隔线的方形图标，用来打开/提示右侧生成物栏。
-	fileSidebarIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.8 2.5v11"/></svg>`))
-	computerIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="11" height="7" rx="1.2"/><path d="M6 13h4M8 10v3"/></svg>`))
-)
-
-var stepIcons = map[string]*ui.SVG{
-	"check": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
-	"error": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>`)),
-	"stop":  ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="none" stroke="#000" stroke-width="1.5"/></svg>`)),
-}
-
-var replyIcons = map[string]*ui.SVG{
-	"copy": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="#000" stroke-width="1.3"/><path d="M10.5 3.5h-7a1 1 0 0 0-1 1v7" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
-}
 
 // ---------- 页面 ----------
 
@@ -69,7 +50,7 @@ func View(m *Model) {
 						})).OnClick(func() {
 						m.filePanelOpen.Set(!m.filePanelOpen.Peek())
 					}).Children(func() {
-						ui.Icon(fileSidebarIcon).Label("生成物侧栏图标").
+						ui.Icon(icons.PanelRight()).Label("生成物侧栏图标").
 							Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.Text))
 					})
 				})
@@ -111,7 +92,8 @@ func SidebarNewChat(m *Model) {
 		m.startNewChat()
 		m.navigate()
 	}).Children(func() {
-		ui.Text("＋ 新对话")
+		ui.Icon(icons.Plus()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+		ui.Text("新对话")
 	})
 }
 
@@ -157,20 +139,26 @@ func SidebarThreads(m *Model) {
 						}).
 						Style(s.Grow(1), s.MinWidth(0), s.Padding(s.Pad(4, 6)), s.Radius(6), s.Background(s.Palette.Surface), s.FontSize(14)).
 						AutoFocus()
-					ui.Button("✓").Key("rename-save-"+sess.ID).Label("保存重命名").
-						Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.Success)).
-						OnClick(func() { m.commitSessionRename(sess.ID) })
-					ui.Button("×").Key("rename-cancel-"+sess.ID).Label("取消重命名").
-						Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.FontSize(12), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted)).
-						OnClick(func() { m.cancelSessionRename() })
+					ui.Button("").Key("rename-save-"+sess.ID).Label("保存重命名").
+						Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.Background(s.Transparent), s.TextColor(s.Palette.Success)).
+						OnClick(func() { m.commitSessionRename(sess.ID) }).Children(func() {
+						ui.Icon(icons.Check()).Style(s.Width(14), s.Height(14))
+					})
+					ui.Button("").Key("rename-cancel-"+sess.ID).Label("取消重命名").
+						Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Padding(0), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted)).
+						OnClick(func() { m.cancelSessionRename() }).Children(func() {
+						ui.Icon(icons.X()).Style(s.Width(14), s.Height(14))
+					})
 				})
 				menuOpen := ui.NewSignal(false)
 				menu := ui.MenuBase(menuOpen)
 				menu.Trigger.Label(func() string { return "会话操作：" + sess.Title.Get() }).Key("session-menu-"+sess.ID).
-					Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Padding(0), s.FontSize(14),
+					Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Padding(0),
 						s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted),
 						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
-					Children(func() { ui.Text("⋯") })
+					Children(func() {
+						ui.Icon(icons.Ellipsis()).Style(s.Width(16), s.Height(16))
+					})
 				menu.Popup(func(panel ui.Element) {
 					panel.Style(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 						s.Radius(10), s.Padding(s.Pad(4)), s.Width(160), s.Gap(2))
@@ -207,12 +195,12 @@ func SidebarThreads(m *Model) {
 					}
 					return "查看更多 (" + strconv.Itoa(len(m.Sessions.Get())-collapsedSessionLimit) + ")"
 				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-				ui.Text(func() string {
+				ui.Icon(func() *ui.SVG {
 					if m.showAll.Get() {
-						return "⌃"
+						return icons.ChevronUp()
 					}
-					return "⌄"
-				}).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+					return icons.ChevronDown()
+				}).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 			})
 		})
 	})
@@ -320,7 +308,7 @@ func promptView(turn *Turn) {
 					copied.Set(true)
 					ui.Current().After(2*time.Second, func() { copied.Set(false) })
 				}).Children(func() {
-					ui.Icon(replyIcons["copy"]).Label("复制提问图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+					ui.Icon(icons.Copy()).Label("复制提问图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 					ui.Text(func() string {
 						if copied.Get() {
 							return "已复制"
@@ -391,9 +379,9 @@ func thinkStepView(m *Model, turn *Turn, step *StepState) {
 			}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)).Label("思考过程标题")
 			ui.Icon(func() *ui.SVG {
 				if open.Get() {
-					return chevronDownIcon
+					return icons.ChevronDown()
 				}
-				return chevronRightIcon
+				return icons.ChevronRight()
 			}).Label("展开图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		})
 		co.Panel(func(panel ui.Element) {
@@ -427,9 +415,9 @@ func toolsStepView(m *Model, turn *Turn, step *StepState) {
 			}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)).Label("执行过程标题")
 			ui.Icon(func() *ui.SVG {
 				if open.Get() {
-					return chevronDownIcon
+					return icons.ChevronDown()
 				}
-				return chevronRightIcon
+				return icons.ChevronRight()
 			}).Label("展开图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		})
 		co.Panel(func(panel ui.Element) {
@@ -451,7 +439,7 @@ func activityRow(turn *Turn, act *ActivityState) {
 					ui.Spinner().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("步骤进行中")
 					return
 				}
-				ui.Icon(stepIcons["stop"]).Label("步骤中断图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
+				ui.Icon(icons.Square()).Label("步骤中断图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
 				return
 			}
 			icon, label := activityIcon(st)
@@ -476,13 +464,13 @@ func activityRow(turn *Turn, act *ActivityState) {
 func activityIcon(st ActivityStatus) (*ui.SVG, string) {
 	switch st {
 	case ActivityCompleted:
-		return stepIcons["check"], "步骤完成图标"
+		return icons.Check(), "步骤完成图标"
 	case ActivityFailed:
-		return stepIcons["error"], "步骤失败图标"
+		return icons.X(), "步骤失败图标"
 	case ActivityTimeout:
-		return stepIcons["stop"], "步骤中断图标"
+		return icons.Square(), "步骤中断图标"
 	default:
-		return stepIcons["check"], "步骤图标"
+		return icons.Check(), "步骤图标"
 	}
 }
 
@@ -576,10 +564,10 @@ func fileCard(m *Model, f *GeneratedFile) {
 		m.fileSelectedID.Set(f.ID)
 		m.filePanelOpen.Set(true)
 	}).Children(func() {
-		ui.Icon(stepIcons["check"]).Label("生成物图标").Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+		ui.Icon(icons.Check()).Label("生成物图标").Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		ui.Text(f.Name).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Label("生成物名称")
 		ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
-			ui.Icon(computerIcon).Label("生成物文件路径图标").Tooltip(f.Path).
+			ui.Icon(icons.Monitor()).Label("生成物文件路径图标").Tooltip(f.Path).
 				Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		})
 	})
@@ -597,7 +585,7 @@ func replyFooter(m *Model, turn *Turn) {
 				copied.Set(true)
 				ui.Current().After(2*time.Second, func() { copied.Set(false) })
 			}).Children(func() {
-				ui.Icon(replyIcons["copy"]).Label("复制图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+				ui.Icon(icons.Copy()).Label("复制图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 				ui.Text(func() string {
 					if copied.Get() {
 						return "已复制"
@@ -664,11 +652,15 @@ func composer(m *Model, feed *chatFeed) {
 			sess := m.Current()
 			return sess != nil && sess.Running.Get()
 		}, func() {
-			ui.Button("■").Key("stop").Label("停止生成").Style(composerBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text),
-				s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() { m.Stop() })
+			ui.Button("").Key("stop").Label("停止生成").Style(composerBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text),
+				s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() { m.Stop() }).Children(func() {
+				ui.Icon(icons.Square()).Style(s.Width(14), s.Height(14))
+			})
 		}, func() {
-			ui.PrimaryButton("↵").Key("send").Label("发送").Style(composerBtn).
-				OnClick(func() { m.Send(feed) })
+			ui.PrimaryButton("").Key("send").Label("发送").Style(composerBtn).
+				OnClick(func() { m.Send(feed) }).Children(func() {
+				ui.Icon(icons.CornerDownLeft()).Style(s.Width(18), s.Height(18))
+			})
 		})
 	})
 }

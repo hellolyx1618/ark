@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/icons"
 	"ark/internal/uikit"
 )
 
@@ -100,7 +101,10 @@ func dayCard(m *Model, d dayGroup) {
 				ui.Text(place).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			}
 			if people := joinedPeople(d.Items); people != "" {
-				ui.Text("● "+people).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
+				ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
+					ui.Icon(icons.Users()).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent))
+					ui.Text(people).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
+				})
 			}
 			ui.Text(dayCount(d.Items)).Style(s.Grow(1), s.Align(s.End), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
@@ -244,7 +248,7 @@ func joinedPeople(items []Item) string {
 			}
 		}
 	}
-	return strings.Join(people, " ● ")
+	return strings.Join(people, " · ")
 }
 
 func dayCount(items []Item) string {

@@ -82,7 +82,7 @@ func waitTaskStatus(t *testing.T, a *App, tt *ui.Tester, status string) {
 
 func chooseImportSource(t *testing.T, tt *ui.Tester, item string) {
 	t.Helper()
-	if err := tt.Click("＋ 选择"); err != nil {
+	if err := tt.Click("选择照片或文件夹"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.ChooseMenuItem(item); err != nil {
@@ -231,7 +231,7 @@ func TestImportNewTaskSectionLayout(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到创建任务按钮")
 	}
-	pick, ok := tt.Find("＋ 选择")
+	pick, ok := tt.Find("选择照片或文件夹")
 	if !ok {
 		t.Fatal("找不到选择按钮")
 	}

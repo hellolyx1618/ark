@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/icons"
 	"ark/internal/uikit"
 )
 
@@ -15,7 +16,10 @@ func View(m *Model) {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 			ui.Text("人物").Label("页面标题").Style(s.Grow(1), s.FontSize(20), s.FontWeight(s.Medium))
 			ui.TextInput(m.Query).Placeholder("搜索人物").Key("people-search").Style(uikit.FilterInputStyle)
-			ui.Button("＋ 手动添加").Key("people-add").Style(uikit.AddBtn).OnClick(func() { m.add() })
+			ui.Button("").Label("手动添加").Key("people-add").Style(uikit.AddBtn).OnClick(func() { m.add() }).Children(func() {
+				ui.Icon(icons.Plus()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+				ui.Text("手动添加")
+			})
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(10, 20, 0)), s.Gap(8)).Children(func() {
 			ui.Button("合并所选").Key("people-merge").Disabled(func() bool {

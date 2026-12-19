@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ark/internal/chat"
+	"ark/internal/icons"
 	"ark/internal/importer"
 	"ark/internal/media"
 	"ark/internal/people"
@@ -19,17 +20,17 @@ const (
 	minContentWidth     float32 = 420
 )
 
-// nav 是侧栏的导航项，顺序即展示顺序。
-var nav = []struct{ ID, Label string }{
-	{"chat", "对话"}, {"media", "媒体库"}, {"people", "人物"}, {"import", "导入"}, {"settings", "设置"},
-}
-
-var navIcons = map[string]*ui.SVG{
-	"chat":     ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6L4 13v-2.5H2.5z" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/></svg>`)),
-	"media":    ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2.5 2.5h5v5h-5zM8.5 2.5h5v5h-5zM2.5 8.5h5v5h-5zM8.5 8.5h5v5h-5z" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/></svg>`)),
-	"people":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2.2a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6ZM3 13.5c0-2.4 2.2-3.8 5-3.8s5 1.4 5 3.8" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
-	"import":   ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2v8M4.8 6.8 8 10l3.2-3.2M3 12.5h10" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`)),
-	"settings": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10M6 2.5v3M10 6.5v3M5.5 10.5v3" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></svg>`)),
+// nav 是侧栏的导航项，顺序即展示顺序。图标函数放在这里而不是全局注册表里，
+// 这样没用到的 Lucide 图标不会进入程序。
+var nav = []struct {
+	ID, Label string
+	Icon      func() *ui.SVG
+}{
+	{"chat", "对话", icons.MessageSquare},
+	{"media", "媒体库", icons.Images},
+	{"people", "人物", icons.Users},
+	{"import", "导入", icons.Upload},
+	{"settings", "设置", icons.SlidersHorizontal},
 }
 
 var navItem = s.Of(
@@ -106,7 +107,7 @@ func sidebar(a *App) {
 			})).OnClick(func() {
 				a.show(n.ID)
 			}).Children(func() {
-				ui.Icon(navIcons[n.ID]).Style(s.Width(16), s.Height(16))
+				ui.Icon(n.Icon()).Style(s.Width(16), s.Height(16))
 				ui.Text(n.Label).Style(s.SingleLine(true), s.MinWidth(0))
 			})
 		}

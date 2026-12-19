@@ -20,6 +20,7 @@ ark/
 ├── mygo.json               MyGo 配置（应用名、标识符、版本）
 ├── internal/               Go 侧
 │   ├── gui/                原生界面：MyGo 原生 UI，纯 Go 绘制，不使用网页
+│   ├── icons/              Lucide 图标函数（自动生成）与生成器
 │   ├── app/                服务层与跨进程事件
 │   ├── agent/              检索工具与对话运行器（adk-go 事件桥接）
 │   ├── llm/                对话模型供应商注册表
@@ -49,6 +50,31 @@ go test ./...         # Go 测试
 
 测试用到的文件型数据库固定写在各测试包目录下的 `ark.db`（例如 `internal/store/ark.db`），
 都在项目目录内并已被 `.gitignore` 忽略；每次测试前清理，结束后自动删除。内存库测试不受影响。
+
+### 图标
+
+界面图标统一使用 [Lucide](https://lucide.dev)，全部生成在
+[`internal/icons/icons_gen.go`](internal/icons/icons_gen.go)。每个图标是一个独立函数
+（如 `icons.Search`、`icons.ChevronRight`），第一次使用时才解析并缓存；没有全量图标
+注册表，所以程序里没用到的图标不会进入最终二进制。导航、按钮、菜单、状态与路径图标
+都用 Lucide，不再用文字符号或 emoji 代替图标。
+
+```go
+ui.Icon(icons.Search()).Style(
+    s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted),
+)
+```
+
+宽度、高度和颜色都接受 MyGo 的信号或函数，因此可以随布局和主题变化。重新生成图标：
+
+```bash
+go generate ./internal/icons   # 下载固定版本的 lucide-static，离线时用 -src 指向本地图标目录
+```
+
+Lucide 版本在 `internal/icons/gen/main.go` 的 `defaultVersion` 中固定。图标许可证见
+[`internal/icons/LICENSE`](internal/icons/LICENSE)。少数 Lucide 别名会映射出相同的 Go
+名称（如 `arrow-down-0-1` 和 `arrow-down-01`），生成器会给后者加 `Alias` 后缀以保证
+两者都能访问。
 
 ## 在应用里导入照片
 

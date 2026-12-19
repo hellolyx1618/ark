@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/icons"
 	"ark/internal/service"
 	"ark/internal/uikit"
 )
@@ -54,11 +55,17 @@ func newTaskSection(m *Model) {
 	ui.Column().Label("新建任务卡片").Style(s.Width(s.Fill), s.Padding(s.Pad(14, 16)), s.Radius(10),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Gap(12), s.Padding(s.Pad(7, 0)), s.Align(s.Center)).Children(func() {
-			ui.MenuButton("＋ 选择", func(menu *ui.Menu) {
-				menu.Item("照片（可多选）").OnClick(func() { m.pick("photos") })
-				menu.Item("文件夹（可多选）").OnClick(func() { m.pick("folders") })
-			}).Key("pick-menu").Style(addBtn, s.Padding(s.Pad(6, 12)), s.MinWidth(112)).
-				Disabled(func() bool { return m.imports == nil || m.picking })
+			ui.Button("").Label("选择照片或文件夹").Key("pick-menu").
+				Style(addBtn, s.Padding(s.Pad(6, 12)), s.MinWidth(112)).
+				Disabled(func() bool { return m.imports == nil || m.picking }).
+				Menu(func(menu *ui.Menu) {
+					menu.Item("照片（可多选）").OnClick(func() { m.pick("photos") })
+					menu.Item("文件夹（可多选）").OnClick(func() { m.pick("folders") })
+				}).Children(func() {
+				ui.Icon(icons.Plus()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+				ui.Text("选择")
+				ui.Icon(icons.ChevronDown()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+			})
 			ui.Column().Style(s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Text("新建导入任务").Style(s.FontWeight(s.Semibold))
 				ui.Text("照片或文件夹可多选，按顺序执行。").
@@ -73,7 +80,7 @@ func newTaskSection(m *Model) {
 			ui.For(m.SelectedPaths, func(path string) string { return path }, func(path string) {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Radius(8),
 					s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
-					ui.Text(selectedPathIcon(path))
+					ui.Icon(selectedPathIcon(path)).Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 						ui.Text(filepath.Base(path)).Style(s.SingleLine(true), s.FontWeight(s.Medium))
 						ui.Text(uikit.ShortPath(path)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
@@ -190,12 +197,7 @@ func taskCard(m *Model, t service.ImportTask) {
 			}
 			return taskCardOff
 		})).Children(func() {
-		ui.Text(func() string {
-			if t.SourceKind == "agent" {
-				return "🤖"
-			}
-			return "📁"
-		})
+		ui.Icon(taskSourceIcon(t)).Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 			ui.Text(t.ID).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
 			ui.Text(func() string { return sourceLabel(t) }).
@@ -301,7 +303,7 @@ func taskDetail(m *Model) {
 				return t != nil && t.CurrentPath != ""
 			}, func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Text("●").Style(s.FontSize(10), s.TextColor(s.Palette.Accent))
+					ui.Icon(icons.Dot()).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.Accent))
 					ui.Text(func() string {
 						t := m.activeTask()
 						if t == nil {
@@ -359,12 +361,9 @@ func taskDetail(m *Model) {
 }
 
 func taskFileRow(it service.ImportTaskItem) {
-	mark := map[string]string{
-		service.StoreItemSucceeded: "✓", service.StoreItemFailed: "!", service.StoreItemRunning: "…",
-	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(9, 10)), s.Radius(8), s.Background(s.Palette.Surface),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
-		ui.Text(mark[it.State]).Style(s.Width(16), s.TextAlign(s.Center), s.TextColor(itemStateColor(it.State)))
+		ui.Icon(itemStateIcon(it.State)).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(itemStateColor(it.State)))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Text(filepath.Base(it.Path)).Style(s.SingleLine(true), s.FontWeight(s.Medium))
 			ui.Text(func() string {
@@ -445,12 +444,19 @@ func notice[V ui.StringValue](text V, color s.Color) {
 
 // ---------- 展示文案 ----------
 
-func selectedPathIcon(path string) string {
+func selectedPathIcon(path string) *ui.SVG {
 	info, err := os.Stat(path)
 	if err == nil && info.IsDir() {
-		return "📁"
+		return icons.Folder()
 	}
-	return "🖼️"
+	return icons.FileImage()
+}
+
+func taskSourceIcon(t service.ImportTask) *ui.SVG {
+	if t.SourceKind == "agent" {
+		return icons.Bot()
+	}
+	return icons.Folder()
 }
 
 func statusLabel(status string) string {
@@ -519,6 +525,23 @@ func itemStateColor(state string) s.Color {
 		return s.Palette.Accent
 	}
 	return s.Palette.TextMuted
+}
+
+func itemStateIcon(state string) *ui.SVG {
+	switch state {
+	case service.StoreItemSucceeded:
+		return icons.Check()
+	case service.StoreItemFailed:
+		return icons.CircleAlert()
+	case service.StoreItemRunning:
+		return icons.LoaderCircle()
+	case service.StoreItemSkipped:
+		return icons.CircleMinus()
+	case service.StoreItemCanceled:
+		return icons.CircleX()
+	default:
+		return icons.Clock()
+	}
 }
 
 func taskCanHide(status string) bool {

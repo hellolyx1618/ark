@@ -7,15 +7,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/icons"
 	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/uikit"
-)
-
-var (
-	eyeIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8s-2.4 4.2-6.5 4.2S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2.1"/></svg>`))
-	eyeOffIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.2 6.5-4.2c1.6 0 2.9.6 3.9 1.4M14.5 8s-2.4 4.2-6.5 4.2c-1.6 0-2.9-.6-3.9-1.4"/><path d="m2.5 13.5 11-11"/></svg>`))
 )
 
 var (
@@ -115,9 +111,9 @@ func View(m *Model) {
 					Style(settingsRevealBtn).Children(func() {
 					ui.Icon(func() *ui.SVG {
 						if showKey.Get() {
-							return eyeOffIcon
+							return icons.EyeOff()
 						}
-						return eyeIcon
+						return icons.Eye()
 					}).Style(s.Width(16), s.Height(16))
 				})
 			})

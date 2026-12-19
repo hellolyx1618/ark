@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/icons"
 	"ark/internal/uikit"
 )
 
@@ -95,7 +96,7 @@ func fileSidebarPreview(m *Model) {
 				ui.Text(f.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).
 					Label("生成物名称")
 				ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
-					ui.Icon(computerIcon).Label("文件路径图标").Tooltip(f.Path).
+					ui.Icon(icons.Monitor()).Label("文件路径图标").Tooltip(f.Path).
 						Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 				})
 			})
