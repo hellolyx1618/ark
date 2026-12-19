@@ -14,12 +14,15 @@ import (
 	"testing"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/artifact"
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
+	agentagui "ark/internal/agent/agui"
 	"ark/internal/model"
 	"ark/internal/personal"
 	"ark/internal/service"
@@ -35,6 +38,26 @@ func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error
 		out[i][0] = 1
 	}
 	return out, nil
+}
+
+// confirmationTestContext 给直接调用工具函数的测试提供人工确认能力。
+type confirmationTestContext struct {
+	context.Context
+	confirmation *toolconfirmation.ToolConfirmation
+	hints        []string
+	payloads     []map[string]any
+}
+
+func (c *confirmationTestContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
+	return c.confirmation
+}
+
+func (c *confirmationTestContext) RequestConfirmation(hint string, payload any) error {
+	c.hints = append(c.hints, hint)
+	if m, ok := payload.(map[string]any); ok {
+		c.payloads = append(c.payloads, m)
+	}
+	return nil
 }
 
 type fakeArtifactStore struct {
@@ -177,6 +200,21 @@ func runRunner(t *testing.T, r *Runner, ctx context.Context, sessionID, text str
 	t.Helper()
 	var got []events.Event
 	for ev, err := range r.Run(ctx, RunInput{SessionID: sessionID, Prompt: text}) {
+		if err != nil {
+			return got, err
+		}
+		if ev != nil {
+			got = append(got, ev)
+		}
+	}
+	return got, nil
+}
+
+// runResume 走 Runner.Run 的审批恢复入口并收集事件。
+func runResume(t *testing.T, r *Runner, ctx context.Context, sessionID string, entries []aguitypes.ResumeEntry) ([]events.Event, error) {
+	t.Helper()
+	var got []events.Event
+	for ev, err := range r.Run(ctx, RunInput{SessionID: sessionID, Resume: entries}) {
 		if err != nil {
 			return got, err
 		}
@@ -331,6 +369,23 @@ func streamError(evs []events.Event) string {
 	return ""
 }
 
+// interruptOutcomeOf 取 RUN_FINISHED 的 interrupt 列表。
+func interruptOutcomeOf(t *testing.T, evs []events.Event) []aguitypes.Interrupt {
+	t.Helper()
+	for _, ev := range evs {
+		finished, ok := ev.(*events.RunFinishedEvent)
+		if !ok || finished.Outcome == nil {
+			continue
+		}
+		if finished.Outcome.Type != events.RunFinishedOutcomeTypeInterrupt {
+			continue
+		}
+		return finished.Outcome.Interrupts
+	}
+	t.Fatal("事件流没有 RUN_FINISHED 的 interrupt 终态")
+	return nil
+}
+
 func TestGenerateSessionTitle(t *testing.T) {
 	st, err := store.InitAt(":memory:")
 	if err != nil {
@@ -474,7 +529,8 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"写入位置只允许当前会话目录和用户主目录内",
 		"默认不覆盖，写入因文件已存在失败时换一个不冲突的文件名重试",
 		"用户没给路径时，在当前会话目录下起简洁安全的文件名，用绝对路径写入，不要反问",
-		"confirmed=true",
+		"工具会自动请求用户批准",
+		"不要自行设置确认标志",
 		"只有需要核对、引用或比较内容时才读取",
 		"不要只凭文件名猜测",
 		"文件已改名或删除时，明确告诉用户“文件已丢失”",
@@ -555,7 +611,7 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		}
 	}
 	edit := descriptions["edit_file"]
-	for _, want := range []string{"必须是绝对路径", "先 read_file", "唯一命中", "replace_all", "不产生生成物", "需要确认", "confirmed=true"} {
+	for _, want := range []string{"必须是绝对路径", "先 read_file", "唯一命中", "replace_all", "不产生生成物", "请求用户批准", "不要自行设置确认标志"} {
 		if !strings.Contains(edit, want) {
 			t.Errorf("edit_file 描述应包含 %q：%q", want, edit)
 		}
@@ -564,13 +620,13 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		t.Error("edit_memory 不应注册为专用工具")
 	}
 	d := descriptions["write_file"]
-	for _, want := range []string{"生成物索引", "不产生生成物", "必须是绝对路径", "主目录", "字符上限", "默认不覆盖", "需要确认", "confirmed=true"} {
+	for _, want := range []string{"生成物索引", "不产生生成物", "必须是绝对路径", "主目录", "字符上限", "默认不覆盖", "请求用户批准", "不要自行设置确认标志"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("write_file 描述应包含 %q：%q", want, d)
 		}
 	}
 	imageDesc := descriptions["generate_image"]
-	for _, want := range []string{"生成图片", "prompt", "绝对路径", "默认不覆盖", "需要确认", "confirmed=true"} {
+	for _, want := range []string{"生成图片", "prompt", "绝对路径", "默认不覆盖", "请求用户批准", "不要自行设置确认标志"} {
 		if !strings.Contains(imageDesc, want) {
 			t.Errorf("generate_image 描述应包含 %q：%q", want, imageDesc)
 		}
@@ -598,17 +654,22 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	target = filepath.Join(resolvedDir, filepath.Base(target))
-	res, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: target, Content: "hello"})
+	pendingCtx := &confirmationTestContext{Context: ctx}
+	res, err := writeGeneratedFile(pendingCtx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: target, Content: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.ConfirmationRequired || res.Path != target {
-		t.Fatalf("会话目录外首次写入应返回需要确认：%+v", res)
+	if res.Path != target || len(pendingCtx.hints) != 1 {
+		t.Fatalf("会话目录外首次写入应请求用户确认：%+v / %v", res, pendingCtx.hints)
 	}
 	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("用户确认前不应写入文件：%v", err)
 	}
-	res, err = writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: target, Content: "hello", Confirmed: true})
+	approvedCtx := &confirmationTestContext{
+		Context:      ctx,
+		confirmation: &toolconfirmation.ToolConfirmation{Confirmed: true},
+	}
+	res, err = writeGeneratedFile(approvedCtx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: target, Content: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +687,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res2, err := writeGeneratedFile(ctx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: other, Content: "world", Confirmed: true})
+	res2, err := writeGeneratedFile(approvedCtx, arts, svc.FileService, "s1", nil, writeFileArgs{Path: other, Content: "world"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,18 +697,22 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 
 	// 编辑会话目录外的文件同样需要确认，确认前不读取也不修改。
 	editArgs := editFileArgs{Path: target, Edits: []fileEdit{{Old: "hello", New: "hi"}}}
-	pendingEdit, err := editUserFile(ctx, arts, svc.FileService, "s1", nil, editArgs)
+	editPendingCtx := &confirmationTestContext{Context: ctx}
+	pendingEdit, err := editUserFile(editPendingCtx, arts, svc.FileService, "s1", nil, editArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pendingEdit.ConfirmationRequired || pendingEdit.Path != target {
-		t.Fatalf("会话目录外首次编辑应返回需要确认：%+v", pendingEdit)
+	if pendingEdit.Path != target || len(editPendingCtx.hints) != 1 {
+		t.Fatalf("会话目录外首次编辑应请求用户确认：%+v / %v", pendingEdit, editPendingCtx.hints)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "hello" {
 		t.Fatalf("用户确认前不应修改文件：%q / %v", got, err)
 	}
-	editArgs.Confirmed = true
-	edited, err := editUserFile(ctx, arts, svc.FileService, "s1", nil, editArgs)
+	editApprovedCtx := &confirmationTestContext{
+		Context:      ctx,
+		confirmation: &toolconfirmation.ToolConfirmation{Confirmed: true},
+	}
+	edited, err := editUserFile(editApprovedCtx, arts, svc.FileService, "s1", nil, editArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -911,6 +976,7 @@ func (m *writeToolCallModel) GenerateContent(_ context.Context, req *adkmodel.LL
 		yield(&adkmodel.LLMResponse{
 			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
 				FunctionCall: &genai.FunctionCall{
+					ID:   "call_write_1",
 					Name: "write_file",
 					Args: map[string]any{"path": m.path, "content": "今天天气不错"},
 				},
@@ -947,6 +1013,138 @@ func TestStreamWriteAbsolutePathToSession(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "日记.md"))
 	if err != nil || string(data) != "今天天气不错" {
 		t.Fatalf("会话目录内文件未写入：%q / %v", data, err)
+	}
+}
+
+func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
+	t.Setenv("ARK_DATA_DIR", t.TempDir())
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
+	convID, err := r.CreateSession(ctx, "审批写入")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "outside", "approved.md")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.model = &writeToolCallModel{path: target}
+
+	evs := runStream(t, r, ctx, convID, "帮我写一篇日记")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("等待审批时不应报错：%s", msg)
+	}
+	interrupts := interruptOutcomeOf(t, evs)
+	if len(interrupts) != 1 {
+		t.Fatalf("应有一个待审批 interrupt，实际 %+v", interrupts)
+	}
+	intr := interrupts[0]
+	if intr.Reason != "tool_call" || intr.ToolCallID != "call_write_1" {
+		t.Fatalf("interrupt 没指向原始工具调用：%+v", intr)
+	}
+	if intr.ID == "" || intr.Metadata["toolName"] != "write_file" {
+		t.Fatalf("interrupt 缺少恢复 ID 或工具信息：%+v", intr)
+	}
+	if !strings.Contains(intr.Message, target) {
+		t.Fatalf("审批提示应包含目标路径：%q", intr.Message)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("用户批准前不应写入文件：%v", err)
+	}
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case *events.ToolCallResultEvent:
+			if e.ToolCallID == "call_write_1" {
+				t.Fatal("审批前的占位结果不应作为工具完成事件送出")
+			}
+		case *events.ToolCallStartEvent:
+			if e.ToolCallName == "adk_request_confirmation" {
+				t.Fatal("确认包装不应作为普通工具调用送出")
+			}
+		}
+	}
+
+	start, ok := evs[0].(*events.RunStartedEvent)
+	if !ok {
+		t.Fatalf("首事件应为 RUN_STARTED，实际 %T", evs[0])
+	}
+	invocationID, _ := start.BaseEvent.Metadata[agentagui.InvocationIDMetadataKey].(string)
+	if invocationID == "" {
+		t.Fatal("RUN_STARTED 应携带 ADK invocation ID 元数据")
+	}
+	if start.RunID() == invocationID {
+		t.Fatalf("AG-UI runId 应与 ADK invocationID 解耦：%q", start.RunID())
+	}
+
+	resumed, err := runResume(t, r, ctx, convID, []aguitypes.ResumeEntry{{
+		InterruptID: intr.ID,
+		Status:      aguitypes.ResumeStatusResolved,
+		Payload:     map[string]any{"confirmed": true},
+	}})
+	if err != nil {
+		t.Fatalf("恢复审批失败：%v", err)
+	}
+	if msg := streamError(resumed); msg != "" {
+		t.Fatalf("批准后运行失败：%s", msg)
+	}
+	if _, ok := resumed[len(resumed)-1].(*events.RunFinishedEvent); !ok {
+		t.Fatalf("恢复后应以 RUN_FINISHED 结束，实际 %T", resumed[len(resumed)-1])
+	}
+	rstart, ok := resumed[0].(*events.RunStartedEvent)
+	if !ok {
+		t.Fatalf("恢复轮首事件应为 RUN_STARTED，实际 %T", resumed[0])
+	}
+	if rstart.RunID() == start.RunID() {
+		t.Fatalf("恢复是新 run，runId 不应复用：%q", rstart.RunID())
+	}
+	rinvocationID, _ := rstart.BaseEvent.Metadata[agentagui.InvocationIDMetadataKey].(string)
+	if rinvocationID != invocationID {
+		t.Fatalf("恢复轮应复用 ADK invocationID：得到 %q，期望 %q", rinvocationID, invocationID)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != "今天天气不错" {
+		t.Fatalf("批准后文件未写入：%q / %v", data, err)
+	}
+
+	rejectTarget := filepath.Join(root, "outside", "rejected.md")
+	rejectConv, err := r.CreateSession(ctx, "审批拒绝")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.model = &writeToolCallModel{path: rejectTarget}
+	first := runStream(t, r, ctx, rejectConv, "再写一篇")
+	rejectIntr := interruptOutcomeOf(t, first)[0]
+	rejected, err := runResume(t, r, ctx, rejectConv, []aguitypes.ResumeEntry{{
+		InterruptID: rejectIntr.ID,
+		Status:      aguitypes.ResumeStatusResolved,
+		Payload:     map[string]any{"confirmed": false},
+	}})
+	if err != nil {
+		t.Fatalf("拒绝审批失败：%v", err)
+	}
+	if msg := streamError(rejected); msg != "" {
+		t.Fatalf("拒绝后运行不应失败：%s", msg)
+	}
+	if _, err := os.Stat(rejectTarget); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("拒绝后不应写入文件：%v", err)
+	}
+	rejectedResult := false
+	for _, ev := range rejected {
+		result, ok := ev.(*events.ToolCallResultEvent)
+		if ok && result.ToolCallID == "call_write_1" && strings.Contains(result.Content, "rejected") {
+			rejectedResult = true
+		}
+	}
+	if !rejectedResult {
+		t.Fatal("拒绝后应向模型返回工具拒绝结果")
 	}
 }
 

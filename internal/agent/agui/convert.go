@@ -7,7 +7,22 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"google.golang.org/adk/v2/session"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
+)
+
+// InvocationIDMetadataKey 是 RUN_STARTED 元数据里携带 ADK invocation ID 的键。
+// AG-UI 的 runId 标识一次 run，ADK 的 invocation ID 则可能跨审批暂停/恢复复用，
+// 两者不是同一个东西：界面用这个值归并逻辑轮次，用 runId 标识当前这一轮流。
+const InvocationIDMetadataKey = "invocationId"
+
+// AG-UI 的 Interrupt.Reason 是协议定义的分类路由，核心值见官方 Interrupts 文档。
+// 它不是状态机本身：Turn 是否进入等待由 RUN_FINISHED 的 outcome 决定，reason
+// 只用来分派这一项中断该走哪种交互（工具审批、表单输入等）。
+const (
+	InterruptReasonToolCall      = "tool_call"
+	InterruptReasonInputRequired = "input_required"
+	InterruptReasonUserStop      = "user_stop"
 )
 
 // ArtifactDeltaEntry 是生成物增量事件里的一项：只带确定的 artifactName 与 artifactVersion。
@@ -37,8 +52,14 @@ type partialFlags struct {
 // 在同一条调用链上顺序进行。
 type Converter struct {
 	threadID string
-	// runID 是本轮的 runID：取首条 ADK 事件带的 invocationID；零事件轮次为空。
+	// runID 是本轮 AG-UI run 的 ID：每次 Run 一个，恢复也是新 run。
 	runID string
+	// invocationID 是 ADK invocation ID：审批恢复时可能复用，只用于轮次归属。
+	invocationID string
+
+	// pending 是尚未被回答的 interrupt，按请求出现的顺序保存。
+	pending      []types.Interrupt
+	pendingIndex map[string]int
 
 	// usage：本轮用量累计器。
 	usage       []events.TokenUsage
@@ -56,8 +77,9 @@ type Converter struct {
 // threadID 是 AG-UI threadId = ADK sessionID。
 func NewConverter(threadID string) *Converter {
 	return &Converter{
-		threadID:    threadID,
-		partialSeen: map[string]partialFlags{},
+		threadID:     threadID,
+		pendingIndex: map[string]int{},
+		partialSeen:  map[string]partialFlags{},
 	}
 }
 
@@ -101,6 +123,11 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 
 			// Handle function responses (tool results)
 			if part.FunctionResponse != nil {
+				// 工具确认暂停前会先落一条原工具的占位结果；它不代表工具真的
+				// 执行完成，不能把它送成 TOOL_CALL_RESULT。
+				if _, placeholder := ev.Actions.RequestedToolConfirmations[part.FunctionResponse.ID]; placeholder {
+					continue
+				}
 				out = append(out, c.handleFunctionResponse(part.FunctionResponse)...)
 			}
 		}
@@ -140,8 +167,11 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 	return out
 }
 
-// SetRunID 设置本轮 runID（取首条 ADK 事件的 invocationID）。
+// SetRunID 设置本轮 AG-UI runId。每次 Run 应由调用方生成独立的 ID。
 func (c *Converter) SetRunID(runID string) { c.runID = runID }
+
+// SetInvocationID 设置本轮 ADK invocation ID，写到 RUN_STARTED 的元数据里。
+func (c *Converter) SetInvocationID(invocationID string) { c.invocationID = invocationID }
 
 // AddUsage 累计一条 ADK 事件的用量。
 func (c *Converter) AddUsage(ev *session.Event) {
@@ -150,7 +180,11 @@ func (c *Converter) AddUsage(ev *session.Event) {
 
 // StartRun generates the RUN_STARTED event
 func (c *Converter) StartRun() events.Event {
-	return events.NewRunStartedEvent(c.threadID, c.runID)
+	ev := events.NewRunStartedEvent(c.threadID, c.runID)
+	if c.invocationID != "" {
+		ev.BaseEvent.Metadata = types.Metadata{InvocationIDMetadataKey: c.invocationID}
+	}
+	return ev
 }
 
 // closeOpenMessages 关闭仍打开的思考/正文消息。
@@ -182,6 +216,19 @@ func (c *Converter) FinishRun() []events.Event {
 	return result
 }
 
+// FinishRunInterrupted 生成等待人工处理的终态。待处理的确认请求都来自
+// adk_request_confirmation，客户端用 RUN_FINISHED 里的 interrupt 列表恢复。
+func (c *Converter) FinishRunInterrupted() []events.Event {
+	interrupts := c.PendingInterrupts()
+	if len(interrupts) == 0 {
+		return c.FinishRun()
+	}
+	result := c.closeOpenMessages()
+	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
+		events.WithInterruptOutcome(interrupts), events.WithUsage(c.usage)))
+	return result
+}
+
 // FinishRunStopped 生成用户主动停止的终态：关闭仍打开的消息，并以 interrupt
 // outcome（reason=user_stop）结束本轮。用户停止不是 RUN_ERROR。
 func (c *Converter) FinishRunStopped() []events.Event {
@@ -189,7 +236,7 @@ func (c *Converter) FinishRunStopped() []events.Event {
 	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
 		events.WithInterruptOutcome([]types.Interrupt{{
 			ID:      "ark_stop_" + c.runID,
-			Reason:  "user_stop",
+			Reason:  InterruptReasonUserStop,
 			Message: "用户停止了这一轮",
 		}})))
 	return result
@@ -293,6 +340,12 @@ func (c *Converter) handleFunctionCall(ev *session.Event, call *genai.FunctionCa
 	if ev.Partial || len(call.PartialArgs) > 0 {
 		return nil
 	}
+	// adk_request_confirmation 是 ADK 的确认包装，不是真正的工具调用：
+	// 它不能让界面多出一张工具卡，而是记录成待恢复的 interrupt。
+	if call.Name == toolconfirmation.FunctionCallName {
+		c.collectConfirmation(call)
+		return nil
+	}
 	var out []events.Event
 	// 工具卡前先封思考段与正文段。
 	if c.reasoningMessageStarted {
@@ -324,6 +377,10 @@ func (c *Converter) handleFunctionCall(ev *session.Event, call *genai.FunctionCa
 
 // handleFunctionResponse 产工具结果事件。
 func (c *Converter) handleFunctionResponse(resp *genai.FunctionResponse) []events.Event {
+	if resp.Name == toolconfirmation.FunctionCallName {
+		c.removePending(resp.ID)
+		return nil
+	}
 	if resp.ID == "" {
 		return nil
 	}
@@ -333,6 +390,106 @@ func (c *Converter) handleFunctionResponse(resp *genai.FunctionResponse) []event
 	}
 	content := string(raw)
 	return []events.Event{events.NewToolCallResultEvent(toolResultMessageID(resp.ID), resp.ID, content)}
+}
+
+// collectConfirmation 把 adk_request_confirmation 包装记录成 AG-UI interrupt。
+func (c *Converter) collectConfirmation(call *genai.FunctionCall) {
+	intr := types.Interrupt{
+		ID:     call.ID,
+		Reason: InterruptReasonToolCall,
+	}
+	tc := toolConfirmationFromArgs(call.Args)
+	intr.Message = tc.Hint
+	if intr.Message == "" {
+		intr.Message = "该操作需要你的确认"
+	}
+	metadata := types.Metadata{
+		"adkFunctionCallName": call.Name,
+	}
+	if original, err := toolconfirmation.OriginalCallFrom(call); err == nil && original != nil {
+		intr.ToolCallID = original.ID
+		metadata["toolName"] = original.Name
+		metadata["toolCallId"] = original.ID
+		if intr.ID == "" {
+			intr.ID = original.ID
+		}
+	}
+	if tc.Payload != nil {
+		metadata["payload"] = tc.Payload
+	}
+	intr.Metadata = metadata
+	if idx, ok := c.pendingIndex[intr.ID]; ok {
+		c.pending[idx] = intr
+		return
+	}
+	c.pendingIndex[intr.ID] = len(c.pending)
+	c.pending = append(c.pending, intr)
+}
+
+// toolConfirmationFromArgs 解出确认参数。进程内事件里它可能是结构体值，
+// 经 JSON 往返后则是 map，两种都接受。
+func toolConfirmationFromArgs(args map[string]any) toolconfirmation.ToolConfirmation {
+	value, ok := args["toolConfirmation"]
+	if !ok || value == nil {
+		return toolconfirmation.ToolConfirmation{}
+	}
+	switch v := value.(type) {
+	case toolconfirmation.ToolConfirmation:
+		return v
+	case *toolconfirmation.ToolConfirmation:
+		if v != nil {
+			return *v
+		}
+		return toolconfirmation.ToolConfirmation{}
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return toolconfirmation.ToolConfirmation{}
+	}
+	var tc toolconfirmation.ToolConfirmation
+	if err := json.Unmarshal(raw, &tc); err != nil {
+		return toolconfirmation.ToolConfirmation{}
+	}
+	return tc
+}
+
+// PendingInterrupts 返回当前尚未被回答的 interrupt 副本，按请求顺序排列。
+func (c *Converter) PendingInterrupts() []types.Interrupt {
+	if len(c.pending) == 0 {
+		return nil
+	}
+	out := make([]types.Interrupt, len(c.pending))
+	copy(out, c.pending)
+	return out
+}
+
+// AcknowledgeResume 用恢复消息里的 FunctionResponse 清掉已解决的 interrupt。
+// 历史重建不会把用户恢复消息转换给界面，但仍需要用它们判断审批是否还悬着。
+func (c *Converter) AcknowledgeResume(ev *session.Event) {
+	if ev == nil || ev.Content == nil {
+		return
+	}
+	for _, part := range ev.Content.Parts {
+		if part == nil || part.FunctionResponse == nil {
+			continue
+		}
+		c.removePending(part.FunctionResponse.ID)
+	}
+}
+
+func (c *Converter) removePending(id string) {
+	if id == "" {
+		return
+	}
+	idx, ok := c.pendingIndex[id]
+	if !ok {
+		return
+	}
+	c.pending = append(c.pending[:idx], c.pending[idx+1:]...)
+	delete(c.pendingIndex, id)
+	for i := idx; i < len(c.pending); i++ {
+		c.pendingIndex[c.pending[i].ID] = i
+	}
 }
 
 // handleStateDelta 把状态增量转成 JSON Patch 事件。

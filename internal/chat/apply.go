@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
+
+	agentagui "ark/internal/agent/agui"
 )
 
 func toolKey(id string) string { return strings.TrimPrefix(id, "tool-") }
@@ -186,6 +189,44 @@ func failTurn(t *Turn, rt *turnRuntime, message, code string) {
 	t.finish(TurnFailed)
 }
 
+// applyApprovalInterrupts 按协议的 reason 路由出工具审批：tool_call 变成审批活动，
+// 并记录本轮仍需用户回答的 interrupt ID。Turn 是否等待由 RUN_FINISHED 的 outcome
+// 决定；reason 只决定中断走哪种交互，不参与状态迁移。
+func applyApprovalInterrupts(t *Turn, rt *turnRuntime, interrupts []types.Interrupt) {
+	if t == nil || rt == nil {
+		return
+	}
+	ids := make([]string, 0, len(interrupts))
+	for _, intr := range interrupts {
+		if intr.ID == "" {
+			continue
+		}
+		if intr.Reason != agentagui.InterruptReasonToolCall {
+			continue
+		}
+		if act := rt.actByID[intr.ID]; act != nil {
+			if act.Decision != nil && act.Decision.Peek() == ApprovalPending {
+				ids = append(ids, intr.ID)
+			}
+			continue
+		}
+		toolName, _ := intr.Metadata["toolName"].(string)
+		act := NewActivity(intr.ID, toolName)
+		if toolName != "" {
+			act.ActionName = toolDisplayName(toolName)
+		} else {
+			act.ActionName = "人工审批"
+		}
+		act.Detail.Set(intr.Message)
+		// 所有确认都由同一轮的最后一次 interrupt outcome 带来时，合并进同一个
+		// “需要审批”步骤。
+		step := groupStep(t, rt, StepApproval, "approval-"+intr.ID, "需要审批")
+		appendActivity(rt, step, act)
+		ids = append(ids, intr.ID)
+	}
+	t.PendingInterrupts.Set(ids)
+}
+
 // applyTurnEvent 把一条 AG-UI 事件折叠进当前 Turn/StepState/ActivityState 模型。
 func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 	if t == nil || rt == nil || ev == nil {
@@ -264,8 +305,9 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		}
 		if e.Outcome.Type == events.RunFinishedOutcomeTypeInterrupt {
 			// 用户停止由 Stop() 直接把 Turn 置为 TurnCancelled 并取消 ctx，
-			// 这里只处理运行暂停等待外部输入/审批的情况。Interrupt.Reason
-			// 是自由字符串，不用来驱动状态机。
+			// 这里只处理运行暂停等待外部输入/审批的情况。Turn 状态只看 outcome
+			// 类型；每个 Interrupt.Reason 由 applyApprovalInterrupts 分派交互。
+			applyApprovalInterrupts(t, rt, e.Outcome.Interrupts)
 			t.Status.Set(TurnWaitingApproval)
 			return
 		}

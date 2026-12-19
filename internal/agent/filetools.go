@@ -19,8 +19,6 @@ type writeFileArgs struct {
 	Path      string `json:"path"`
 	Content   string `json:"content"`
 	Overwrite bool   `json:"overwrite,omitempty"`
-	// Confirmed 表示用户已确认写入当前会话目录之外的文件；首次调用不设置。
-	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 type readFileArgs struct {
@@ -77,9 +75,18 @@ func readUserFile(ctx context.Context, files *service.FileService, sessionID str
 //     默认不覆盖已有文件（返回错误），args.Overwrite 为 true 时才整份替换。
 //
 //  2. 普通文件：路径必须是绝对路径，且位于当前会话目录或用户主目录内（相对路径
-//     与主目录之外的路径拒绝）。位于会话目录之外时，首次调用不写盘，返回需要用户
-//     确认；用户明确同意后由模型带 confirmed=true 重试才写盘。写盘成功后登记
-//     agent_session_files 索引，返回真实路径、索引 ID 与字节数，不再保存 artifact 快照。
+//     与主目录之外的路径拒绝）。位于会话目录之外时，工具通过 ADK 的
+//     RequestConfirmation 请求用户批准，首次调用不写盘；批准后 ADK 会用同样的
+//     参数重新调用工具才写盘。写盘成功后登记 agent_session_files 索引，返回真实
+//     路径、索引 ID 与字节数，不再保存 artifact 快照。
+//
+// 审批流程（仅会话目录之外的普通文件）：
+//  1. 首次调用 requestApproval 调 RequestConfirmation 后立刻返回，不写盘；
+//  2. ADK 发出 adk_request_confirmation 并暂停本轮，适配层把它作为 interrupt 交给界面；
+//  3. 用户批准或拒绝，界面用 interrupt ID + {"confirmed": bool} 构造 Resume，在同一
+//     会话重新调用 Runner.Run；
+//  4. ADK 用相同参数再次调用本函数：批准时 ToolConfirmation.Confirmed 为 true 才写盘；
+//     拒绝时 functiontool 在进入本函数前就返回 ErrConfirmationRejected。
 //
 // 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
 func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, files *service.FileService, sessionID string, ps *personal.Store, args writeFileArgs) (WriteFileResult, error) {
@@ -114,12 +121,24 @@ func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, files *servic
 	if err != nil {
 		return WriteFileResult{}, err
 	}
-	if !resolved.InSession && !args.Confirmed {
-		return WriteFileResult{
-			Path:                 resolved.Path,
-			ConfirmationRequired: true,
-			Message:              fmt.Sprintf("写入目标在当前会话目录之外，需要用户确认。请把完整路径（%s）告诉用户，用户明确同意后使用相同参数和 confirmed=true 重试。", resolved.Path),
-		}, nil
+	if !resolved.InSession {
+		hint := fmt.Sprintf("写入会话目录外的文件：%s", resolved.Path)
+		if args.Overwrite {
+			hint = fmt.Sprintf("覆盖会话目录外的文件：%s", resolved.Path)
+		}
+		approved, pending, err := requestApproval(ctx, hint, map[string]any{
+			"path":      resolved.Path,
+			"overwrite": args.Overwrite,
+		})
+		if err != nil {
+			return WriteFileResult{}, err
+		}
+		if pending {
+			return WriteFileResult{Path: resolved.Path}, nil
+		}
+		if !approved {
+			return WriteFileResult{}, fmt.Errorf("ark/agent: 用户拒绝了写入：%s", resolved.Path)
+		}
 	}
 	userFile, err := files.WriteUserFilePath(ctx, sessionID, rawPath, strings.NewReader(args.Content), args.Overwrite)
 	if err != nil {
@@ -142,8 +161,6 @@ type fileEdit struct {
 type editFileArgs struct {
 	Path  string     `json:"path"`
 	Edits []fileEdit `json:"edits"`
-	// Confirmed 表示用户已确认编辑当前会话目录之外的文件；首次调用不设置。
-	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 func previewEditText(s string) string {
@@ -202,12 +219,20 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 		if err != nil {
 			return EditFileResult{}, err
 		}
-		if !resolved.InSession && !args.Confirmed {
-			return EditFileResult{
-				Path:                 resolved.Path,
-				ConfirmationRequired: true,
-				Message:              fmt.Sprintf("编辑目标在当前会话目录之外，需要用户确认。请把完整路径（%s）告诉用户，用户明确同意后使用相同参数和 confirmed=true 重试。", resolved.Path),
-			}, nil
+		if !resolved.InSession {
+			approved, pending, err := requestApproval(ctx, fmt.Sprintf("编辑会话目录外的文件：%s（%d 处修改）", resolved.Path, len(args.Edits)), map[string]any{
+				"path":  resolved.Path,
+				"edits": len(args.Edits),
+			})
+			if err != nil {
+				return EditFileResult{}, err
+			}
+			if pending {
+				return EditFileResult{Path: resolved.Path}, nil
+			}
+			if !approved {
+				return EditFileResult{}, fmt.Errorf("ark/agent: 用户拒绝了编辑：%s", resolved.Path)
+			}
 		}
 	}
 	current, err := readUserFile(ctx, files, sessionID, ps, readFileArgs{Path: rawPath})

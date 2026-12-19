@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,25 +15,58 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
 	"ark/internal/agent"
+	agentagui "ark/internal/agent/agui"
 	"ark/internal/uikit"
 	"ark/internal/uitest"
 )
 
 type fakeChatRunner struct {
 	events []events.Event
+	// batches 非空时按第 n 次 Run 取对应事件；events 是旧的单批写法。
+	batches [][]events.Event
+
+	mu     sync.Mutex
+	calls  int
+	inputs []agent.RunInput
 }
 
-func (f *fakeChatRunner) Run(_ context.Context, _ agent.RunInput) iter.Seq2[events.Event, error] {
+func (f *fakeChatRunner) Run(_ context.Context, in agent.RunInput) iter.Seq2[events.Event, error] {
+	f.mu.Lock()
+	index := f.calls
+	f.calls++
+	f.inputs = append(f.inputs, in)
+	f.mu.Unlock()
+
+	batch := f.events
+	if index < len(f.batches) {
+		batch = f.batches[index]
+	}
 	return func(yield func(events.Event, error) bool) {
-		for _, ev := range f.events {
+		for _, ev := range batch {
 			if !yield(ev, nil) {
 				return
 			}
 		}
 	}
+}
+
+func (f *fakeChatRunner) inputAt(index int) (agent.RunInput, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if index < 0 || index >= len(f.inputs) {
+		return agent.RunInput{}, false
+	}
+	return f.inputs[index], true
+}
+
+func runStartedWithInvocation(threadID, runID, invocationID string) *events.RunStartedEvent {
+	start := events.NewRunStartedEvent(threadID, runID)
+	start.BaseEvent.Metadata = types.Metadata{agentagui.InvocationIDMetadataKey: invocationID}
+	return start
 }
 
 func mountChat(m *Model) func() {
@@ -134,6 +168,119 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("ARK_DATA_DIR", dataDir)
+
+	meta := agent.NewSessionMetaEvent(agent.SessionMeta{ThreadID: "session-1", Title: "审批测试"})
+	interrupt := types.Interrupt{
+		ID:         "intr-1",
+		Reason:     "tool_call",
+		Message:    "写入会话目录外的文件：/tmp/report.md",
+		ToolCallID: "call-1",
+		Metadata:   types.Metadata{"toolName": "write_file"},
+	}
+	first := []events.Event{
+		meta,
+		runStartedWithInvocation("session-1", "run-1", "inv-1"),
+		events.NewToolCallStartEvent("call-1", "write_file"),
+		events.NewToolCallArgsEvent("call-1", `{"path":"/tmp/report.md"}`),
+		events.NewToolCallEndEvent("call-1"),
+		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithInterruptOutcome([]types.Interrupt{interrupt})),
+	}
+	second := []events.Event{
+		runStartedWithInvocation("session-1", "run-2", "inv-1"),
+		events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":{"path":"/tmp/report.md"}}`),
+		events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
+		events.NewTextMessageContentEvent("msg-1", "已写入"),
+		events.NewTextMessageEndEvent("msg-1"),
+		events.NewRunFinishedEventWithOptions("session-1", "run-2", events.WithSuccessOutcome()),
+	}
+	runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
+	m := NewModel(nil, nil, runner, nil)
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Focus("问点什么"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("写报告")
+	tt.Frame()
+	if err := tt.Click("发送"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		s := m.Current()
+		if s == nil || s.ID != "session-1" {
+			return false
+		}
+		turns := s.Turns.Peek()
+		return len(turns) == 1 && turns[0].Status.Peek() == TurnWaitingApproval
+	})
+
+	s := m.Current()
+	turn := s.Turns.Peek()[0]
+	if turn.ID != "inv-1" {
+		t.Fatalf("轮次应按 ADK invocationID 归并，实际 %q", turn.ID)
+	}
+	if pending := turn.PendingInterrupts.Peek(); len(pending) != 1 || pending[0] != "intr-1" {
+		t.Fatalf("待审批 interrupt 不正确：%v", pending)
+	}
+	var approval *ActivityState
+	for _, step := range turn.Steps.Peek() {
+		if step.Kind != StepApproval {
+			continue
+		}
+		for _, act := range step.Activities.Peek() {
+			if act.ID == "intr-1" {
+				approval = act
+			}
+		}
+	}
+	if approval == nil || approval.Decision.Peek() != ApprovalPending || approval.Detail.Peek() != interrupt.Message {
+		t.Fatalf("审批活动不正确：%+v", approval)
+	}
+
+	if err := tt.Click("批准"); err != nil {
+		t.Fatalf("点击批准失败：%v", err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		s := m.Current()
+		if s == nil {
+			return false
+		}
+		turns := s.Turns.Peek()
+		return len(turns) == 1 && turns[0].Status.Peek() == TurnCompleted
+	})
+	if approval.Decision.Peek() != ApprovalApproved {
+		t.Fatalf("审批决定应记录为批准：%v", approval.Decision.Peek())
+	}
+	if pending := turn.PendingInterrupts.Peek(); len(pending) != 0 {
+		t.Fatalf("恢复后待审批列表应清空：%v", pending)
+	}
+	turn = s.Turns.Peek()[0]
+	if turn.ID != "inv-1" || turn.Prompt != "写报告" || turn.Final.Peek() != "已写入" {
+		t.Fatalf("恢复后应仍为同一轮次：%+v / %q", turn, turn.Final.Peek())
+	}
+
+	in, ok := runner.inputAt(1)
+	if !ok {
+		t.Fatal("没有发出恢复请求")
+	}
+	if in.SessionID != "session-1" || len(in.Resume) != 1 {
+		t.Fatalf("恢复请求不正确：%+v", in)
+	}
+	entry := in.Resume[0]
+	if entry.InterruptID != "intr-1" || entry.Status != types.ResumeStatusResolved {
+		t.Fatalf("恢复条目不正确：%+v", entry)
+	}
+	if payload, ok := entry.Payload.(map[string]any); !ok || payload["confirmed"] != true {
+		t.Fatalf("恢复载荷不正确：%#v", entry.Payload)
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	turn := NewTurn("t1", "查一下北京的相册")
 	rt := newTurnRuntime(turn)
@@ -217,6 +364,109 @@ func TestBuildHistoryTurnUsesNewModel(t *testing.T) {
 	}
 }
 
+func TestBuildHistoryTurnRestoresPendingApproval(t *testing.T) {
+	s := NewSession("s1", "测试")
+	original := &genai.FunctionCall{ID: "call-1", Name: "write_file", Args: map[string]any{"path": "/tmp/x"}}
+	wrapper := &genai.FunctionCall{
+		ID:   "conf-1",
+		Name: toolconfirmation.FunctionCallName,
+		Args: map[string]any{
+			"originalFunctionCall": original,
+			"toolConfirmation": toolconfirmation.ToolConfirmation{
+				Hint:    "写入会话目录外的文件：/tmp/x",
+				Payload: map[string]any{"path": "/tmp/x"},
+			},
+		},
+	}
+	evs := []*session.Event{
+		{
+			ID: "u1", InvocationID: "inv-1", Author: "user", Timestamp: time.Unix(1700000000, 0),
+			Content: genai.NewContentFromText("写文件", genai.RoleUser),
+		},
+		{
+			ID: "a1", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000001, 0),
+			Content: &genai.Content{
+				Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: original}},
+			},
+		},
+		{
+			ID: "a2", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000002, 0),
+			Content: &genai.Content{
+				Role: genai.RoleUser,
+				Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
+					ID: "call-1", Name: "write_file", Response: map[string]any{"path": "/tmp/x"},
+				}}},
+			},
+			Actions: session.EventActions{
+				RequestedToolConfirmations: map[string]toolconfirmation.ToolConfirmation{
+					"call-1": {Hint: "写入会话目录外的文件：/tmp/x"},
+				},
+			},
+		},
+		{
+			ID: "a3", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000003, 0),
+			Content: &genai.Content{
+				Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: wrapper}},
+			},
+		},
+	}
+	turn := buildHistoryTurn(s, invocationGroup{InvocationID: "inv-1", Events: evs})
+	if turn == nil {
+		t.Fatal("历史应重建出等待审批的一轮")
+	}
+	if turn.Status.Peek() != TurnWaitingApproval {
+		t.Fatalf("历史中的未回复审批应为等待状态：%v", turn.Status.Peek())
+	}
+	if pending := turn.PendingInterrupts.Peek(); len(pending) != 1 || pending[0] != "conf-1" {
+		t.Fatalf("历史应恢复待审批 interrupt：%v", pending)
+	}
+	var approval *ActivityState
+	for _, step := range turn.Steps.Peek() {
+		if step.Kind != StepApproval {
+			continue
+		}
+		for _, act := range step.Activities.Peek() {
+			approval = act
+		}
+	}
+	if approval == nil || approval.ID != "conf-1" || approval.ActionName != "写文件" ||
+		approval.Detail.Peek() != "写入会话目录外的文件：/tmp/x" || approval.Decision.Peek() != ApprovalPending {
+		t.Fatalf("历史审批卡片不正确：%+v", approval)
+	}
+
+	// 追加用户的恢复消息和最终回答后，同一 invocation 的历史应收口为完成。
+	evs = append(evs,
+		&session.Event{
+			ID: "u2", InvocationID: "inv-1", Author: "user", Timestamp: time.Unix(1700000004, 0),
+			Content: &genai.Content{Role: genai.RoleUser, Parts: []*genai.Part{{
+				FunctionResponse: &genai.FunctionResponse{
+					ID: "conf-1", Name: toolconfirmation.FunctionCallName,
+					Response: map[string]any{"confirmed": true},
+				},
+			}}},
+		},
+		&session.Event{
+			ID: "a4", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000005, 0),
+			Content: &genai.Content{
+				Role: genai.RoleModel, Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
+					ID: "call-1", Name: "write_file", Response: map[string]any{"path": "/tmp/x"},
+				}}},
+			},
+		},
+		&session.Event{
+			ID: "a5", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000006, 0),
+			Content: genai.NewContentFromText("已写入", genai.RoleModel),
+		},
+	)
+	turn = buildHistoryTurn(s, invocationGroup{InvocationID: "inv-1", Events: evs})
+	if turn.Status.Peek() != TurnCompleted {
+		t.Fatalf("已恢复的历史轮次应为完成：%v", turn.Status.Peek())
+	}
+	if pending := turn.PendingInterrupts.Peek(); len(pending) != 0 {
+		t.Fatalf("已恢复的历史轮次不应还有待审批：%v", pending)
+	}
+}
+
 func TestTurnFoldRunError(t *testing.T) {
 	turn := NewTurn("t1", "写报告")
 	rt := newTurnRuntime(turn)
@@ -233,13 +483,63 @@ func TestTurnFoldRunError(t *testing.T) {
 	}
 }
 
-func TestRunInterruptDoesNotDependOnReason(t *testing.T) {
+func TestRunInterruptStatusDoesNotDependOnReason(t *testing.T) {
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
 	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1",
 		events.WithInterruptOutcome([]types.Interrupt{{Reason: "incomplete"}})))
 	if turn.Status.Peek() != TurnWaitingApproval {
 		t.Fatalf("interrupt 应进入等待审批状态，而不解析 Reason：%v", turn.Status.Peek())
+	}
+}
+
+func TestInterruptRoutingUsesReason(t *testing.T) {
+	// 状态仍然是 outcome 决定的等待；自定义 reason 不生成工具审批卡片。
+	turn := NewTurn("t1", "问题")
+	rt := newTurnRuntime(turn)
+	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1",
+		events.WithInterruptOutcome([]types.Interrupt{{
+			ID:         "custom-1",
+			Reason:     "custom",
+			ToolCallID: "call-1",
+			Metadata:   types.Metadata{"toolName": "write_file"},
+		}})))
+	if turn.Status.Peek() != TurnWaitingApproval {
+		t.Fatalf("任意 interrupt 都应进入等待状态：%v", turn.Status.Peek())
+	}
+	if pending := turn.PendingInterrupts.Peek(); len(pending) != 0 {
+		t.Fatalf("非 tool_call 的 interrupt 不应进入工具审批：%v", pending)
+	}
+	for _, step := range turn.Steps.Peek() {
+		if step.Kind == StepApproval {
+			t.Fatal("非 tool_call 的 interrupt 不应生成审批步骤")
+		}
+	}
+
+	// tool_call 只看 reason 就会路由到工具审批；展示细节可以来自 metadata。
+	approvalTurn := NewTurn("t2", "问题")
+	approvalRT := newTurnRuntime(approvalTurn)
+	applyTurnEvent(approvalTurn, approvalRT, events.NewRunFinishedEventWithOptions("s1", "r2",
+		events.WithInterruptOutcome([]types.Interrupt{{
+			ID:         "approval-1",
+			Reason:     "tool_call",
+			Message:    "写入文件",
+			ToolCallID: "call-2",
+		}})))
+	if pending := approvalTurn.PendingInterrupts.Peek(); len(pending) != 1 || pending[0] != "approval-1" {
+		t.Fatalf("tool_call 应进入工具审批：%v", pending)
+	}
+	var approval *ActivityState
+	for _, step := range approvalTurn.Steps.Peek() {
+		if step.Kind != StepApproval {
+			continue
+		}
+		for _, act := range step.Activities.Peek() {
+			approval = act
+		}
+	}
+	if approval == nil || approval.ID != "approval-1" || approval.ActionName != "人工审批" || approval.Detail.Peek() != "写入文件" {
+		t.Fatalf("tool_call 审批卡片不正确：%+v", approval)
 	}
 }
 

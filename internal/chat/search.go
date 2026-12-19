@@ -13,12 +13,19 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ark/internal/agent"
+	agentagui "ark/internal/agent/agui"
 	"ark/internal/model"
 	"ark/internal/service"
 )
 
 // realAnswer 用 Agent Runner 生成一轮回答，事件在后台产出、批量送回主线程折叠。
 func (m *Model) realAnswer(c *ui.Context, s *Session, turn *Turn, query string, feed *chatFeed) {
+	m.streamTurn(c, s, turn, agent.RunInput{SessionID: s.ID, Prompt: query}, feed)
+}
+
+// streamTurn 用给定的 RunInput 跑一轮并把事件折回同一 Turn。普通新消息与
+// 审批恢复共用这条链路，区别只在 RunInput 带的是 Prompt 还是 Resume。
+func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunInput, feed *chatFeed) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	go func() {
@@ -27,7 +34,7 @@ func (m *Model) realAnswer(c *ui.Context, s *Session, turn *Turn, query string, 
 		runErr := make(chan error, 1)
 		go func() {
 			defer close(stream)
-			for ev, err := range m.runner.Run(ctx, agent.RunInput{SessionID: s.ID, Prompt: query}) {
+			for ev, err := range m.runner.Run(ctx, in) {
 				if err != nil {
 					select {
 					case runErr <- err:
@@ -104,7 +111,13 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 		return
 	}
 	if e, ok := ev.(*events.RunStartedEvent); ok {
-		m.useRunID(s, turn, e.RunID())
+		invocationID := e.RunID()
+		if base := e.GetBaseEvent(); base != nil {
+			if id, ok := base.Metadata[agentagui.InvocationIDMetadataKey].(string); ok && id != "" {
+				invocationID = id
+			}
+		}
+		m.useInvocationID(s, turn, invocationID)
 	}
 	rt := m.runtimeFor(s)
 	trt := rt.turnRt[turn.ID]

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	adkmodel "google.golang.org/adk/v2/model"
@@ -92,6 +93,11 @@ type RunInput struct {
 	SessionID string // AG-UI threadId；agent 侧对应 ADK sessionID；为空表示首轮，由 agent 创建
 	Prompt    string
 	Thinking  ThinkingMode
+	// RunID 是本次 AG-UI run 的 ID；为空时生成新的 UUIDv7。审批恢复是一次新
+	// run，因此也必须用新的 RunID，不能复用 ADK invocationID。
+	RunID string
+	// Resume 非空表示恢复因工具审批暂停的 run。恢复时 Prompt 必须为空。
+	Resume []aguitypes.ResumeEntry
 }
 
 // newADKRunner 为当前轮构造 ADK runner；只在 ADK 事件流内部调用，不对外暴露 runner 对象。
@@ -100,7 +106,7 @@ type RunInput struct {
 // 进入运行期后的失败由 ADK 事件流透出并由 streamAGUI 转成 RUN_ERROR。
 func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runner, error) {
 	text := strings.TrimSpace(in.Prompt)
-	if text == "" {
+	if len(in.Resume) == 0 && text == "" {
 		return nil, errors.New("ark/agent: 消息不能为空")
 	}
 	sessionID := strings.TrimSpace(in.SessionID)
@@ -180,7 +186,11 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 		// 先后顺序；随机 v4 会让同一轮里的顺序随机。
 		ctx = platform.WithUUIDProvider(ctx, idutil.UUIDv7Provider())
 		sessionID := strings.TrimSpace(in.SessionID)
-		msg := genai.NewContentFromText(strings.TrimSpace(in.Prompt), genai.RoleUser)
+		msg, err := buildRunMessage(in)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
 		cfg := agent.RunConfig{StreamingMode: agent.StreamingModeSSE}
 		for ev, err := range ar.Run(ctx, model.AgentUserID, sessionID, msg, cfg) {
 			// 取消优先于错误：ctx 取消后框架多半会再吐一个 error，
@@ -206,6 +216,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *SessionMeta)
 	return func(yield func(aguiev.Event, error) bool) {
 		e := agui.NewEmitter(func(ev aguiev.Event) bool { return yield(ev, nil) })
 		c := agui.NewConverter(in.SessionID)
+		c.SetRunID(in.RunID)
 		started := false
 		for ev, err := range r.streamADK(ctx, in) {
 			if err != nil {
@@ -227,7 +238,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *SessionMeta)
 				continue
 			}
 			if !started {
-				c.SetRunID(ev.InvocationID)
+				c.SetInvocationID(ev.InvocationID)
 				if !e.Emit(c.StartRun()) {
 					return
 				}
@@ -256,7 +267,11 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *SessionMeta)
 		if !started {
 			return
 		}
-		e.Emit(c.FinishRun()...)
+		if len(c.PendingInterrupts()) > 0 {
+			e.Emit(c.FinishRunInterrupted()...)
+		} else {
+			e.Emit(c.FinishRun()...)
+		}
 	}
 }
 
@@ -268,9 +283,47 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *SessionMeta)
 // 失败一律在事件流里表达为 RUN_ERROR。
 func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, error] {
 	return func(yield func(aguiev.Event, error) bool) {
-		prompt := in.Prompt
-		if strings.TrimSpace(prompt) == "" {
+		resume := len(in.Resume) > 0
+		prompt := strings.TrimSpace(in.Prompt)
+		if !resume && prompt == "" {
 			yield(nil, errors.New("ark/agent: 消息不能为空"))
+			return
+		}
+		if resume && prompt != "" {
+			yield(nil, errors.New("ark/agent: 恢复审批时不能同时发送消息"))
+			return
+		}
+		if resume && strings.TrimSpace(in.SessionID) == "" {
+			yield(nil, errors.New("ark/agent: 恢复审批需要会话 ID"))
+			return
+		}
+		if resume {
+			if err := r.validateResume(ctx, in); err != nil {
+				yield(nil, err)
+				return
+			}
+		}
+		if strings.TrimSpace(in.RunID) == "" {
+			runID, err := idutil.NewUUIDv7()
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			in.RunID = runID
+		}
+		if resume {
+			for ev, err := range r.streamAGUI(ctx, in, nil) {
+				if err != nil {
+					yield(nil, err)
+					return
+				}
+				if ev == nil {
+					continue
+				}
+				if !yield(ev, nil) {
+					return
+				}
+			}
 			return
 		}
 		sessionId := strings.TrimSpace(in.SessionID)

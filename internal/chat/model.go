@@ -340,10 +340,10 @@ func (m *Model) commitSessionRename(id string) {
 	}()
 }
 
-// useRunID 把实时轮次的临时 ID 替换成 AG-UI runId（即 ADK invocation_id），
-// 与历史恢复时使用的 InvocationID 对齐。
-func (m *Model) useRunID(s *Session, turn *Turn, runID string) {
-	if s == nil || turn == nil || runID == "" || turn.ID == runID {
+// useInvocationID 把实时轮次的临时 ID 替换成 ADK invocation_id，与历史恢复
+// 时使用的 InvocationID 对齐。AG-UI 的 runId 每次 run 都不同，不参与轮次标识。
+func (m *Model) useInvocationID(s *Session, turn *Turn, invocationID string) {
+	if s == nil || turn == nil || invocationID == "" || turn.ID == invocationID {
 		return
 	}
 	rt := m.runtimeFor(s)
@@ -351,10 +351,10 @@ func (m *Model) useRunID(s *Session, turn *Turn, runID string) {
 	trt := rt.turnRt[oldID]
 	delete(rt.turns, oldID)
 	delete(rt.turnRt, oldID)
-	turn.ID = runID
-	rt.turns[runID] = turn
+	turn.ID = invocationID
+	rt.turns[invocationID] = turn
 	if trt != nil {
-		rt.turnRt[runID] = trt
+		rt.turnRt[invocationID] = trt
 	}
 	// Turn.ID 是列表 key，改变后唤醒一次轮次列表。
 	s.Turns.Set(slices.Clone(s.Turns.Peek()))
@@ -372,6 +372,10 @@ func (m *Model) Send(feed *chatFeed) {
 		s = m.current()
 	}
 	if s == nil || s.Running.Peek() {
+		return
+	}
+	if hasWaitingTurn(s) {
+		ui.Current().Toast("请先处理等待中的人工审批")
 		return
 	}
 	m.Draft.Set("")

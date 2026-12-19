@@ -109,9 +109,6 @@ func summarizeEditFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	if result.ConfirmationRequired {
-		return "等待确认 " + briefText(result.Path, 32)
-	}
 	detail := "已编辑 " + briefText(result.Path, 32)
 	if result.Replacements > 0 {
 		detail += "（" + strconv.Itoa(result.Replacements) + " 处）"
@@ -127,9 +124,6 @@ func summarizeWriteFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	if result.ConfirmationRequired {
-		return "等待确认 " + briefText(result.Path, 24)
-	}
 	return "已保存 " + briefText(result.Path, 24)
 }
 
@@ -140,9 +134,6 @@ func summarizeGenerateImageResult(raw []byte) string {
 	var result agent.GenerateImageResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
-	}
-	if result.ConfirmationRequired {
-		return "需要确认：" + result.Message
 	}
 	return "已生成 " + briefText(result.Path, 32)
 }

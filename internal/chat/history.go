@@ -127,6 +127,8 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		}
 		usage = agui.AddUsage(usage, ev)
 		if ev.Author == "user" {
+			// 审批恢复消息里的 FunctionResponse 会结束等待中的 interrupt。
+			conv.AcknowledgeResume(ev)
 			continue
 		}
 		if ev.Partial {
@@ -137,6 +139,11 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 			break
 		}
 		for _, aev := range conv.Convert(ev) {
+			applyTurnEvent(turn, rt, aev)
+		}
+	}
+	if turn.Status.Peek() == TurnRunning && len(conv.PendingInterrupts()) > 0 {
+		for _, aev := range conv.FinishRunInterrupted() {
 			applyTurnEvent(turn, rt, aev)
 		}
 	}

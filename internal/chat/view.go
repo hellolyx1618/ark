@@ -329,7 +329,7 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 			ui.Text("Ark").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).Label("回复作者 Ark")
 		})
 		ui.Show(func() bool { return len(turn.Steps.Get()) > 0 }, func() {
-			processView(m, turn)
+			processView(m, sess, turn)
 		})
 		finalView(m, turn)
 		errorView(turn)
@@ -343,7 +343,7 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 //
 // 生成中默认展开，已完成的步骤始终可见；一轮结束后，除非用户主动切换过，
 // 否则收起为一行摘要，把注意力让给最终回答。
-func processView(m *Model, turn *Turn) {
+func processView(m *Model, sess *Session, turn *Turn) {
 	const (
 		processDefault = iota
 		processOpen
@@ -352,6 +352,9 @@ func processView(m *Model, turn *Turn) {
 	choice := ui.NewSignal(processDefault)
 	now := processClock(turn)
 	isOpen := func() bool {
+		if turn.Status.Get() == TurnWaitingApproval {
+			return true
+		}
 		switch choice.Get() {
 		case processOpen:
 			return true
@@ -386,7 +389,7 @@ func processView(m *Model, turn *Turn) {
 				s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border)).
 				Children(func() {
 					ui.For(turn.Steps, func(step *StepState) string { return step.ID }, func(step *StepState) {
-						processStepView(m, turn, step)
+						processStepView(m, sess, turn, step)
 					})
 				})
 		})
@@ -396,7 +399,7 @@ func processView(m *Model, turn *Turn) {
 	})
 }
 
-func processStepView(m *Model, turn *Turn, step *StepState) {
+func processStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
 	switch step.Kind {
 	case StepThink:
 		thinkStepView(m, turn, step)
@@ -408,9 +411,68 @@ func processStepView(m *Model, turn *Turn, step *StepState) {
 				})
 			})
 		})
-	case StepMessage, StepApproval:
+	case StepApproval:
+		approvalStepView(m, sess, turn, step)
+	case StepMessage:
 		stepMessageView(m, step)
 	}
+}
+
+func approvalStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
+	ui.Show(func() bool { return len(step.Activities.Get()) > 0 }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
+				approvalCard(m, sess, turn, act)
+			})
+		})
+	})
+}
+
+func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(s.Pad(10, 12)), s.Radius(10),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string {
+				if act.ActionName != "" {
+					return act.ActionName
+				}
+				if act.Action != "" {
+					return act.Action
+				}
+				return "人工审批"
+			}).Style(s.FontSize(13), s.FontWeight(s.Medium)).Label("审批动作")
+			ui.Spacer().Style(s.Grow(1))
+			ui.Text(func() string {
+				switch act.Decision.Get() {
+				case ApprovalApproved:
+					return "已批准"
+				case ApprovalRejected:
+					return "已拒绝"
+				default:
+					return "待处理"
+				}
+			}).Style(s.FontSize(12), s.TextColor(func() s.Color {
+				if act.Decision.Get() == ApprovalRejected {
+					return s.Palette.Danger
+				}
+				return s.Palette.TextMuted
+			})).Label("审批状态")
+		})
+		ui.Show(func() bool { return strings.TrimSpace(act.Detail.Get()) != "" }, func() {
+			ui.Text(func() string { return act.Detail.Get() }).Style(s.FontSize(13), s.LineHeight(1.5)).
+				Label("审批说明").Selectable()
+		})
+		ui.Show(func() bool {
+			return act.Decision.Get() == ApprovalPending && turn.Status.Get() == TurnWaitingApproval
+		}, func() {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.PrimaryButton("批准").Key("approval-approve-"+act.ID).Label("批准").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
+					OnClick(func() { m.decideApproval(sess, turn, act, true) })
+				ui.Button("拒绝").Key("approval-reject-"+act.ID).Label("拒绝").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
+					OnClick(func() { m.decideApproval(sess, turn, act, false) })
+			})
+		})
+	})
 }
 
 func stepMessageView(m *Model, step *StepState) {
@@ -499,7 +561,7 @@ func processClock(turn *Turn) *ui.Signal[time.Time] {
 }
 
 func processSummary(turn *Turn, now time.Time) string {
-	thoughts, tools, notes := 0, 0, 0
+	thoughts, tools, notes, approvals := 0, 0, 0, 0
 	for _, step := range turn.Steps.Get() {
 		if step == nil {
 			continue
@@ -509,8 +571,10 @@ func processSummary(turn *Turn, now time.Time) string {
 			thoughts += len(step.Activities.Get())
 		case StepTools:
 			tools += len(step.Activities.Get())
-		case StepMessage, StepApproval:
+		case StepMessage:
 			notes++
+		case StepApproval:
+			approvals += len(step.Activities.Get())
 		}
 	}
 	parts := []string{"处理过程"}
@@ -526,7 +590,10 @@ func processSummary(turn *Turn, now time.Time) string {
 	if tools > 0 {
 		parts = append(parts, "工具 "+strconv.Itoa(tools)+" 步")
 	}
-	if thoughts == 0 && tools == 0 && notes > 0 {
+	if approvals > 0 {
+		parts = append(parts, "审批 "+strconv.Itoa(approvals)+" 项")
+	}
+	if thoughts == 0 && tools == 0 && approvals == 0 && notes > 0 {
 		parts = append(parts, "说明 "+strconv.Itoa(notes)+" 段")
 	}
 	if turn.Started.IsZero() {

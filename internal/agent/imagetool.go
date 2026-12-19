@@ -21,7 +21,6 @@ type generateImageArgs struct {
 	Path      string `json:"path,omitempty"`
 	Size      string `json:"size,omitempty"`
 	Overwrite bool   `json:"overwrite,omitempty"`
-	Confirmed bool   `json:"confirmed,omitempty"`
 }
 
 // GenerateImageResult 是 generate_image 的返回结构。path 是用户可见的真实文件路径；
@@ -31,10 +30,6 @@ type GenerateImageResult struct {
 	FileID   string `json:"fileId,omitempty"`
 	Size     int64  `json:"size"`
 	MimeType string `json:"mimeType,omitempty"`
-	// ConfirmationRequired 为 true 表示目标在当前会话目录之外、本次未生成也未写入，
-	// 需要用户确认后由模型带 confirmed=true 重试。
-	ConfirmationRequired bool   `json:"confirmationRequired,omitempty"`
-	Message              string `json:"message,omitempty"`
 }
 
 func (r *Runner) generateImage(ctx agent.Context, args generateImageArgs) (GenerateImageResult, error) {
@@ -59,12 +54,24 @@ func (r *Runner) generateImage(ctx agent.Context, args generateImageArgs) (Gener
 		if err != nil {
 			return GenerateImageResult{}, err
 		}
-		if !resolved.InSession && !args.Confirmed {
-			return GenerateImageResult{
-				Path:                 resolved.Path,
-				ConfirmationRequired: true,
-				Message:              fmt.Sprintf("生成图片目标在当前会话目录之外，需要用户确认。请把完整路径（%s）告诉用户，用户明确同意后使用相同参数和 confirmed=true 重试。", resolved.Path),
-			}, nil
+		if !resolved.InSession {
+			hint := fmt.Sprintf("在会话目录外生成图片：%s", resolved.Path)
+			if args.Overwrite {
+				hint = fmt.Sprintf("覆盖会话目录外的图片：%s", resolved.Path)
+			}
+			approved, pending, err := requestApproval(ctx, hint, map[string]any{
+				"path":      resolved.Path,
+				"overwrite": args.Overwrite,
+			})
+			if err != nil {
+				return GenerateImageResult{}, err
+			}
+			if pending {
+				return GenerateImageResult{Path: resolved.Path}, nil
+			}
+			if !approved {
+				return GenerateImageResult{}, fmt.Errorf("ark/agent: 用户拒绝了生成图片：%s", resolved.Path)
+			}
 		}
 		if !args.Overwrite {
 			if _, err := os.Lstat(resolved.Path); err == nil {

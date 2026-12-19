@@ -116,10 +116,6 @@ type WriteFileResult struct {
 	Path   string `json:"path"`
 	FileID string `json:"fileId,omitempty"`
 	Size   int64  `json:"size"`
-	// ConfirmationRequired 为 true 表示目标在当前会话目录之外、本次未写入，
-	// 需要用户确认后由模型带 confirmed=true 重试。
-	ConfirmationRequired bool   `json:"confirmationRequired,omitempty"`
-	Message              string `json:"message,omitempty"`
 }
 
 // EditFileResult 是 edit_file 的返回结构。
@@ -128,10 +124,6 @@ type EditFileResult struct {
 	Replacements int    `json:"replacements"`
 	Size         int64  `json:"size"`
 	FileID       string `json:"fileId,omitempty"`
-	// ConfirmationRequired 为 true 表示目标在当前会话目录之外、本次未编辑，
-	// 需要用户确认后由模型带 confirmed=true 重试。
-	ConfirmationRequired bool   `json:"confirmationRequired,omitempty"`
-	Message              string `json:"message,omitempty"`
 }
 
 // ImportItemSummary 是导入任务里单个文件的状态。

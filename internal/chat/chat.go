@@ -155,19 +155,22 @@ type Turn struct {
 	Steps   *ui.Signal[[]*StepState]
 	Status  *ui.Signal[TurnStatus]
 	Usage   *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
+	// PendingInterrupts 是当前等待用户决定的 interrupt ID，按请求顺序保存。
+	PendingInterrupts *ui.Signal[[]string]
 }
 
 func NewTurn(id, prompt string) *Turn {
 	return &Turn{
-		ID:      id,
-		Prompt:  prompt,
-		Started: time.Now(),
-		FileIDs: ui.NewSignalFunc([]string{}, nil),
-		Final:   ui.NewSignal(""),
-		Error:   ui.NewSignal(TurnError{}),
-		Steps:   ui.NewSignalFunc([]*StepState{}, nil),
-		Status:  ui.NewSignal(TurnRunning),
-		Usage:   ui.NewSignalFunc([]events.TokenUsage{}, nil),
+		ID:                id,
+		Prompt:            prompt,
+		Started:           time.Now(),
+		FileIDs:           ui.NewSignalFunc([]string{}, nil),
+		Final:             ui.NewSignal(""),
+		Error:             ui.NewSignal(TurnError{}),
+		Steps:             ui.NewSignalFunc([]*StepState{}, nil),
+		Status:            ui.NewSignal(TurnRunning),
+		Usage:             ui.NewSignalFunc([]events.TokenUsage{}, nil),
+		PendingInterrupts: ui.NewSignalFunc([]string{}, nil),
 	}
 }
 

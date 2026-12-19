@@ -8,6 +8,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 )
 
@@ -385,5 +386,116 @@ func TestConvertToolCallWithoutArgsSkipsArgsEvent(t *testing.T) {
 	}
 	if got := c.count(events.EventTypeToolCallStart); got != 1 {
 		t.Fatalf("TOOL_CALL_START 数 = %d，期望 1", got)
+	}
+}
+
+func TestStartRunCarriesRunAndInvocationIDs(t *testing.T) {
+	conv := NewConverter("thread-1")
+	conv.SetRunID("run-1")
+	conv.SetInvocationID("inv-1")
+	start, ok := conv.StartRun().(*events.RunStartedEvent)
+	if !ok {
+		t.Fatal("StartRun 应产出 RUN_STARTED")
+	}
+	if start.RunID() != "run-1" {
+		t.Fatalf("runId = %q，期望 run-1", start.RunID())
+	}
+	if got, _ := start.BaseEvent.Metadata[InvocationIDMetadataKey].(string); got != "inv-1" {
+		t.Fatalf("invocationId 元数据 = %q，期望 inv-1", got)
+	}
+}
+
+func TestConvertConfirmationBecomesInterrupt(t *testing.T) {
+	original := &genai.FunctionCall{
+		ID:   "call-1",
+		Name: "write_file",
+		Args: map[string]any{"path": "/tmp/x", "content": "hello"},
+	}
+	placeholder := &session.Event{
+		ID:           "ev-1",
+		InvocationID: "inv-1",
+		Author:       "ark_agent",
+		Timestamp:    testStart,
+		LLMResponse: model.LLMResponse{Content: &genai.Content{
+			Role: genai.RoleUser,
+			Parts: []*genai.Part{{
+				FunctionResponse: &genai.FunctionResponse{
+					ID:       "call-1",
+					Name:     "write_file",
+					Response: map[string]any{"path": "/tmp/x"},
+				},
+			}},
+		}},
+		Actions: session.EventActions{
+			RequestedToolConfirmations: map[string]toolconfirmation.ToolConfirmation{
+				"call-1": {Hint: "写入 /tmp/x"},
+			},
+		},
+	}
+	confirmation := &session.Event{
+		ID:           "ev-2",
+		InvocationID: "inv-1",
+		Author:       "ark_agent",
+		Timestamp:    testStart,
+		LLMResponse: model.LLMResponse{Content: &genai.Content{
+			Role: genai.RoleModel,
+			Parts: []*genai.Part{{
+				FunctionCall: &genai.FunctionCall{
+					ID:   "conf-1",
+					Name: toolconfirmation.FunctionCallName,
+					Args: map[string]any{
+						"originalFunctionCall": original,
+						"toolConfirmation": toolconfirmation.ToolConfirmation{
+							Hint:    "写入 /tmp/x",
+							Payload: map[string]any{"path": "/tmp/x"},
+						},
+					},
+				},
+			}},
+		}},
+	}
+	c, conv := run(t, placeholder, confirmation)
+	if got := c.count(events.EventTypeToolCallStart); got != 0 {
+		t.Fatalf("确认包装不应变成工具调用，实际 %d 条", got)
+	}
+	if got := c.count(events.EventTypeToolCallResult); got != 0 {
+		t.Fatalf("占位结果不应送出，实际 %d 条", got)
+	}
+	e := NewEmitter(c.yield)
+	e.Emit(conv.FinishRunInterrupted()...)
+	finished, ok := c.find(events.EventTypeRunFinished).(*events.RunFinishedEvent)
+	if !ok || finished.Outcome == nil || finished.Outcome.Type != events.RunFinishedOutcomeTypeInterrupt {
+		t.Fatalf("应以 interrupt 结束：%+v", finished)
+	}
+	if len(finished.Outcome.Interrupts) != 1 {
+		t.Fatalf("interrupt 数 = %d", len(finished.Outcome.Interrupts))
+	}
+	intr := finished.Outcome.Interrupts[0]
+	if intr.ID != "conf-1" || intr.Reason != "tool_call" || intr.ToolCallID != "call-1" {
+		t.Fatalf("interrupt 字段不正确：%+v", intr)
+	}
+	if intr.Message != "写入 /tmp/x" || intr.Metadata["toolName"] != "write_file" {
+		t.Fatalf("interrupt 说明或工具信息不正确：%+v", intr)
+	}
+	if got := conv.PendingInterrupts(); len(got) != 1 || got[0].ID != "conf-1" {
+		t.Fatalf("待恢复 interrupt = %+v", got)
+	}
+
+	conv.AcknowledgeResume(&session.Event{
+		ID:           "ev-3",
+		InvocationID: "inv-1",
+		Author:       "user",
+		Content: &genai.Content{
+			Role: genai.RoleUser,
+			Parts: []*genai.Part{{
+				FunctionResponse: &genai.FunctionResponse{
+					ID:   "conf-1",
+					Name: toolconfirmation.FunctionCallName,
+				},
+			}},
+		},
+	})
+	if got := conv.PendingInterrupts(); len(got) != 0 {
+		t.Fatalf("回答后仍有待处理 interrupt：%+v", got)
 	}
 }
