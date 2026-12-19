@@ -184,7 +184,7 @@ func (t *Turn) finish(status TurnStatus) {
 }
 
 // GeneratedFile 是当前会话生成物索引在界面里的表示。它指向一个真实文件，
-// 没有版本号；内容始终从磁盘读取，不来自 artifact 快照。
+// 没有版本号；内容始终从磁盘读取。
 type GeneratedFile struct {
 	ID       string
 	Path     string

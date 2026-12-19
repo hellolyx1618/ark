@@ -34,7 +34,6 @@ import (
 type RunnerDeps struct {
 	Photos        *service.PhotoService
 	Conversations *service.ConversationService
-	Artifacts     *service.ArtifactService
 	Settings      *service.SettingsService
 	Imports       *service.ImportService
 	Files         *service.FileService
@@ -45,7 +44,6 @@ type RunnerDeps struct {
 type Runner struct {
 	conversations *service.ConversationService
 	sessions      session.Service
-	artifacts     *service.ArtifactService
 	settings      *service.SettingsService
 	tools         *Tools
 	registry      *llm.Registry
@@ -61,7 +59,6 @@ type Runner struct {
 func NewRunner(deps RunnerDeps) *Runner {
 	r := &Runner{
 		conversations: deps.Conversations,
-		artifacts:     deps.Artifacts,
 		settings:      deps.Settings,
 		tools:         NewTools(deps.Photos, deps.Imports, deps.Files, deps.Personal),
 		registry:      deps.Registry,
@@ -134,7 +131,6 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 			return instruction, nil
 		},
 		Tools: tools,
-		//OutputArtifact: "",
 		GenerateContentConfig: &genai.GenerateContentConfig{
 			ThinkingConfig: thinkingConfig(in.Thinking),
 		},
@@ -159,10 +155,9 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	plugins := []*plugin.Plugin{hostContextPlugin, loggingPlugin}
 	plugins = append(plugins, r.langfusePlugins...)
 	ar, err := adkrunner.New(adkrunner.Config{
-		AppName:         model.AgentAppName,
-		Agent:           a,
-		SessionService:  r.sessions,
-		ArtifactService: r.artifacts,
+		AppName:        model.AgentAppName,
+		Agent:          a,
+		SessionService: r.sessions,
 		PluginConfig: adkrunner.PluginConfig{
 			Plugins: plugins,
 		},

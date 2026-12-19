@@ -284,7 +284,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			name = key
 		}
 		act.Detail.Set(summarizeToolResult(name, e.Content))
-		// 新生成物链路：工具结果只给出 agent_session_files 的文件 ID，不再解析 artifact 版本。
+		// 工具结果只给出 agent_session_files 的文件 ID。
 		if ref, ok := toolResultFileRef(e.Content); ok {
 			addActivityFile(act, ref.ID)
 			addTurnFile(t, ref.ID)

@@ -133,7 +133,7 @@ func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
 	content := strings.Repeat("x", 40000) + "END"
 	writeReadPolicyFile(t, path, content)
 
-	if _, err := editUserFile(ctx, &fakeArtifactStore{}, svc.FileService, "s1", ps, editFileArgs{
+	if _, err := editUserFile(ctx, svc.FileService, "s1", ps, editFileArgs{
 		Path:  path,
 		Edits: []fileEdit{{Old: "END", New: "END!"}},
 	}); err != nil {

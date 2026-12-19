@@ -18,6 +18,13 @@ import (
 // chatHeaderHeight 让对话标题栏与右侧生成物页签栏的分隔线对齐。
 const chatHeaderHeight float32 = 56
 
+// 对话正文与输入框共用同一个居中列：中间是 chatColumnWidth 宽的可读区，
+// 两侧的 chatColumnGutter 是留白；右侧留白容纳悬浮滚动条，避免它盖住内容。
+const (
+	chatColumnWidth  float32 = 800
+	chatColumnGutter float32 = 32
+)
+
 // View 画对话页：标题栏、轮次流、可收起的右侧生成物栏与输入框。
 // 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
@@ -59,14 +66,17 @@ func View(m *Model) {
 				c := m.Current()
 				return c != nil && len(c.Turns.Get()) > 0
 			}, func() {
-				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+					s.MaxWidth(chatColumnWidth+2*chatColumnGutter), s.Margin(s.Pad(0, s.AutoMargin))).Children(func() {
 					ui.Dynamic(func() { chatView(m, feed) })
+					composerSlot(m, feed)
 				})
-				composer(m, feed)
 			}, func() {
-				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Padding(s.Pad(20, 24))).Children(func() {
-					emptyChatWelcome(m, feed)
-					composer(m, feed)
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+					s.MaxWidth(chatColumnWidth+2*chatColumnGutter), s.Margin(s.Pad(0, s.AutoMargin)),
+					s.Justify(s.Center), s.Padding(s.Pad(20, 0))).Children(func() {
+					emptyChatWelcome()
+					composerSlot(m, feed)
 				})
 			})
 		})
@@ -223,18 +233,11 @@ var (
 	)
 )
 
-// emptyChatWelcome 画空的新会话欢迎语和建议问题。
-func emptyChatWelcome(m *Model, feed *chatFeed) {
+// emptyChatWelcome 画空的新会话欢迎语。
+func emptyChatWelcome() {
 	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 		ui.Text("Ark").Style(s.FontSize(26), s.FontWeight(s.Bold))
-		ui.Text("你的个人记忆助手").Style(s.TextColor(s.Palette.TextMuted))
-		ui.Spacer().Style(s.Height(18))
-		for i, q := range []string{"我都去过哪些地方？", "2023 年我做了什么？", "找找和妈妈的合照"} {
-			ui.Button(q).Key("suggest-"+strconv.Itoa(i)).Style(s.Width(300), s.Margin(s.Pad(0, 0, 8))).OnClick(func() {
-				m.Draft.Set(q)
-				m.Send(feed)
-			})
-		}
+		ui.Text("你的私人助理").Style(s.TextColor(s.Palette.TextMuted))
 	})
 }
 
@@ -260,11 +263,12 @@ func chatView(m *Model, feed *chatFeed) {
 		return
 	}
 	list := ui.List(c.Turns, func(t *Turn) string { return t.ID }, func(t *Turn, _ ui.ListRow) {
-		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Align(s.Stretch), s.Margin(s.Pad(10, s.AutoMargin))).Children(func() {
+		ui.Column().Label("对话轮次").Style(s.Width(s.Fill), s.Align(s.Stretch), s.Margin(s.Pad(10, 0))).Children(func() {
 			turnView(m, c, t)
 		})
 	}).FollowEnd()
-	list.Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(10, 24)))
+	// 左右留白同时给悬浮滚动条让位：滚动条画在列表的右边缘，落在 padding 里。
+	list.Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(10, chatColumnGutter)))
 	if feed != nil {
 		feed.list = list
 	}
@@ -854,8 +858,15 @@ func turnText(turn *Turn) string {
 
 // ---------- 输入区 ----------
 
+// composerSlot 给输入框套上与正文相同的左右留白，保证两者左右边缘对齐。
+func composerSlot(m *Model, feed *chatFeed) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(0, chatColumnGutter))).Children(func() {
+		composer(m, feed)
+	})
+}
+
 func composer(m *Model, feed *chatFeed) {
-	ui.Row().Label("聊天输入框").Style(s.Width(s.Fill), s.MaxWidth(720), s.Margin(16, s.AutoMargin, 40, s.AutoMargin), s.Gap(10), s.Align(s.Center),
+	ui.Row().Label("聊天输入框").Style(s.Width(s.Fill), s.Margin(s.Pad(16, 0, 40, 0)), s.Gap(10), s.Align(s.Center),
 		s.Padding(s.Pad(14, 16, 14, 18)), s.MinHeight(56), s.Radius(14), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 		ui.TextArea(m.Draft).Placeholder("问点什么……").Lines(1, 6).Label("问点什么").Key("draft").
 			OnKey(func(e ui.KeyEvent) bool {

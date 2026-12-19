@@ -62,7 +62,6 @@ type runtime struct {
 	personal      *personal.Store
 	photos        *service.PhotoService
 	conversations *service.ConversationService
-	artifacts     *service.ArtifactService
 	files         *service.FileService
 	imports       *service.ImportService
 	settings      *service.SettingsService
@@ -103,7 +102,6 @@ func initRuntime() (*runtime, error) {
 	client := manager.Client()
 	photos := service.NewPhotoService(st.Photos, client, nil)
 	conversations := service.NewConversationService(st)
-	artifacts := service.NewArtifactService(st)
 	files := service.NewFileService(st)
 	settings, err := service.NewSettingsService(st, manager)
 	if err != nil {
@@ -117,7 +115,6 @@ func initRuntime() (*runtime, error) {
 	runner := agent.NewRunner(agent.RunnerDeps{
 		Photos:        photos,
 		Conversations: conversations,
-		Artifacts:     artifacts,
 		Settings:      settings,
 		Imports:       imports,
 		Files:         files,
@@ -130,7 +127,6 @@ func initRuntime() (*runtime, error) {
 		personal:      ps,
 		photos:        photos,
 		conversations: conversations,
-		artifacts:     artifacts,
 		files:         files,
 		imports:       imports,
 		settings:      settings,
@@ -156,7 +152,7 @@ func (rt *runtime) shutdown() {
 
 // newApp 组装共享设施与各模块，外壳（app.New）只负责它们之间的接线。
 func newApp(rt *runtime) *app.App {
-	cache := thumbs.New(rt.photos, rt.artifacts)
+	cache := thumbs.New(rt.photos)
 	state, _ := rt.local.LocalServiceStatus()
 	sidecarReady := ui.NewSignal(state == sidecar.StateReady)
 	return app.New(app.Deps{

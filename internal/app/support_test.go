@@ -21,7 +21,6 @@ import (
 type testServices struct {
 	*service.PhotoService
 	*service.ConversationService
-	*service.ArtifactService
 	*service.FileService
 	*service.ImportService
 	*service.SettingsService
@@ -44,7 +43,6 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, mana
 	return &testServices{
 		PhotoService:        photos,
 		ConversationService: service.NewConversationService(st),
-		ArtifactService:     service.NewArtifactService(st),
 		FileService:         service.NewFileService(st),
 		ImportService:       imports,
 		SettingsService:     settings,
@@ -73,19 +71,17 @@ func newTestPersonal(t *testing.T) *personal.Store {
 func newTestApp(svc *testServices, ps *personal.Store) *App {
 	var photos *service.PhotoService
 	var conversations *service.ConversationService
-	var artifacts *service.ArtifactService
 	var imports *service.ImportService
 	var settingsSvc *service.SettingsService
 	var local *service.LocalModelService
 	if svc != nil {
 		photos = svc.PhotoService
 		conversations = svc.ConversationService
-		artifacts = svc.ArtifactService
 		imports = svc.ImportService
 		settingsSvc = svc.SettingsService
 		local = svc.LocalModelService
 	}
-	cache := thumbs.New(photos, artifacts)
+	cache := thumbs.New(photos)
 	ready := false
 	if local != nil {
 		state, _ := local.LocalServiceStatus()

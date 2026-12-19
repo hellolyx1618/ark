@@ -3,11 +3,69 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 
 	"ark/internal/testutil"
 
 	"ark/internal/model"
 )
+
+// TestImportTaskTimesAreUTCMillis 时间列都是整数毫秒：NULL 读回零值；
+// 带时区的开始/结束时间回读为同一绝对时刻（UTC）。
+func TestImportTaskTimesAreUTCMillis(t *testing.T) {
+	st, err := InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	task, err := st.ImportTasks.CreateImportTask(ctx,
+		model.ImportTask{ID: "t-time", Title: "时间", Paths: []string{"/a.jpg"}},
+		[]model.ImportTaskItem{{Path: "/a.jpg"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.CreatedAt.IsZero() || task.CreatedAt.Location() != time.UTC {
+		t.Fatalf("CreatedAt 应为 UTC 时间，实际 %v", task.CreatedAt)
+	}
+
+	got, err := st.ImportTasks.GetImportTask(ctx, "t-time")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.CreatedAt.Equal(task.CreatedAt) || !got.UpdatedAt.Equal(task.UpdatedAt) {
+		t.Fatalf("创建时间回读不一致：%+v / %+v", got, task)
+	}
+	if !got.StartedAt.IsZero() || !got.FinishedAt.IsZero() {
+		t.Fatalf("未开始/未结束的任务时间应为零值，实际 %+v %+v", got.StartedAt, got.FinishedAt)
+	}
+	var createdType string
+	if err := st.db.QueryRow(`SELECT typeof(created_at) FROM import_tasks WHERE id=?`, "t-time").Scan(&createdType); err != nil {
+		t.Fatal(err)
+	}
+	if createdType != "integer" {
+		t.Fatalf("created_at 应存为 INTEGER，实际 %q", createdType)
+	}
+
+	zone := time.FixedZone("UTC+8", 8*3600)
+	started := time.Date(2026, 12, 19, 21, 30, 0, 123000000, zone)
+	finished := started.Add(2 * time.Second)
+	got.StartedAt, got.FinishedAt = started, finished
+	if err := st.ImportTasks.SaveImportTask(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	after, err := st.ImportTasks.GetImportTask(ctx, "t-time")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.StartedAt.Equal(started) || !after.FinishedAt.Equal(finished) {
+		t.Fatalf("开始/结束时间回读应等于写入的绝对时刻，实际 %+v %+v", after.StartedAt, after.FinishedAt)
+	}
+	if after.StartedAt.Location() != time.UTC || after.FinishedAt.Location() != time.UTC {
+		t.Fatalf("开始/结束时间回读应为 UTC，实际 %v %v", after.StartedAt.Location(), after.FinishedAt.Location())
+	}
+}
 
 func TestImportTaskCRUD(t *testing.T) {
 	st, err := InitAt(testutil.DBPath(t))

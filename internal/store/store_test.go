@@ -776,3 +776,36 @@ func TestMergePeopleWithoutClusterTable(t *testing.T) {
 		t.Fatal("person_clusters 表不应存在")
 	}
 }
+
+// TestReopenKeepsExistingData 确认重新打开同一个数据库不会清空已有数据：
+// 启动时只会幂等地执行 CREATE TABLE IF NOT EXISTS，不做任何重建或清表。
+func TestReopenKeepsExistingData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ark.db")
+	ctx := context.Background()
+	st, err := InitAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Settings.SetSetting(ctx, "llm.provider", "deepseek"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Photos.AddPerson(ctx, "妈妈"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err = InitAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got, err := st.Settings.GetSetting(ctx, "llm.provider"); err != nil || got != "deepseek" {
+		t.Fatalf("重新打开后设置丢失：%q, %v", got, err)
+	}
+	var people int
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM people`).Scan(&people); err != nil || people != 1 {
+		t.Fatalf("重新打开后人物数据丢失：%d, %v", people, err)
+	}
+}

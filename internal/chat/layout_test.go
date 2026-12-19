@@ -57,3 +57,41 @@ func TestChatFeedFitsWindowAndScrollsToOlderTurns(t *testing.T) {
 	}
 	uitest.CheckClean(t, tt)
 }
+
+// 对话列与输入框必须在同一条居中列里，左右边缘对齐；窄窗口下也要保持一致。
+func TestChatColumnAlignsWithComposer(t *testing.T) {
+	for _, width := range []float32{1200, 600} {
+		t.Run(fmt.Sprintf("width-%d", int(width)), func(t *testing.T) {
+			m := NewModel(nil, nil, nil, nil)
+			sess := m.Current()
+			turn := NewTurn("t0", "问题 0")
+			turn.Final.Set("回答 0")
+			turn.Status.Set(TurnCompleted)
+			sess.Turns.Set([]*Turn{turn})
+
+			tt := ui.NewTesterWith(mountChat(m), width, 700, ui.TesterOptions{})
+			defer tt.Close()
+			tt.Frame()
+
+			composer, ok := tt.Find("聊天输入框")
+			if !ok {
+				t.Fatal("找不到聊天输入框")
+			}
+			turnBox, ok := tt.Find("对话轮次")
+			if !ok {
+				t.Fatal("找不到对话轮次")
+			}
+			if diff := turnBox.X - composer.X; diff > 0.5 || diff < -0.5 {
+				t.Fatalf("对话列与输入框左边缘未对齐：轮次 %+v，输入框 %+v", turnBox, composer)
+			}
+			turnRight, composerRight := turnBox.X+turnBox.W, composer.X+composer.W
+			if diff := turnRight - composerRight; diff > 0.5 || diff < -0.5 {
+				t.Fatalf("对话列与输入框右边缘未对齐：轮次右 %v，输入框右 %v", turnRight, composerRight)
+			}
+			if width == 1200 && turnBox.W != chatColumnWidth {
+				t.Fatalf("宽窗口下对话列宽应为 %v，实际 %v", chatColumnWidth, turnBox.W)
+			}
+			uitest.CheckClean(t, tt)
+		})
+	}
+}

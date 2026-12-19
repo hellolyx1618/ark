@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/achetronic/adk-utils-go v1.5.0
 	github.com/ag-ui-protocol/ag-ui/sdks/community/go v0.0.0-20261214234754-e1a053f36e67
-	github.com/egoist/mygo v1.0.0-beta.11
+	github.com/egoist/mygo v1.0.0-beta.14
 	github.com/google/uuid v1.6.0
 	google.golang.org/adk/v2 v2.11.0
 	google.golang.org/genai v1.84.0
@@ -19,7 +19,7 @@ require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/cloudflare/circl v1.6.2 // indirect
+	github.com/cloudflare/circl v1.6.5 // indirect
 	github.com/coder/websocket v1.8.17 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect

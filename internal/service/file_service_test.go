@@ -2,27 +2,22 @@ package service
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"google.golang.org/adk/v2/artifact"
-	"google.golang.org/genai"
+	"google.golang.org/adk/v2/session"
 
 	"ark/internal/model"
 	"ark/internal/store"
 )
 
-type artifactTestServices struct {
+type fileTestServices struct {
 	*FileService
-	*ArtifactService
-	*ConversationService
 }
 
-func newArtifactAppService(t *testing.T) (*artifactTestServices, *store.Store) {
+func newFileTestService(t *testing.T) (*fileTestServices, *store.Store) {
 	t.Helper()
 	root := t.TempDir()
 	st, err := store.InitWithWorkspaceRoot(filepath.Join(t.TempDir(), "ark.db"), root)
@@ -30,15 +25,11 @@ func newArtifactAppService(t *testing.T) (*artifactTestServices, *store.Store) {
 		t.Fatalf("打开测试库：%v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return &artifactTestServices{
-		FileService:         NewFileService(st),
-		ArtifactService:     NewArtifactService(st),
-		ConversationService: NewConversationService(st),
-	}, st
+	return &fileTestServices{FileService: NewFileService(st)}, st
 }
 
 func TestWriteUserFileSessionBoundaryAndOverwrite(t *testing.T) {
-	svc, st := newArtifactAppService(t)
+	svc, st := newFileTestService(t)
 	ctx := context.Background()
 	dir, err := st.Workspaces.WorkspaceDir("s1")
 	if err != nil {
@@ -94,7 +85,7 @@ func TestWriteUserFileSessionBoundaryAndOverwrite(t *testing.T) {
 func TestWriteUserFileInHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	svc, _ := newArtifactAppService(t)
+	svc, _ := newFileTestService(t)
 	ctx := context.Background()
 	target := filepath.Join(home, "nested", "note.md")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -166,7 +157,7 @@ func TestEnsureUserPathInHome(t *testing.T) {
 }
 
 func TestCopyUserFile(t *testing.T) {
-	svc, st := newArtifactAppService(t)
+	svc, st := newFileTestService(t)
 	ctx := context.Background()
 	if _, err := svc.WriteUserFile(ctx, "s1", "src.txt", strings.NewReader("source"), false); err != nil {
 		t.Fatal(err)
@@ -187,47 +178,8 @@ func TestCopyUserFile(t *testing.T) {
 	}
 }
 
-func TestLoadArtifactAndSessionEvents(t *testing.T) {
-	svc, st := newArtifactAppService(t)
-	ctx := context.Background()
-	_, err := NewArtifactService(st).Save(ctx, &artifact.SaveRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: "s1",
-		FileName: "report.md", Part: &genai.Part{Text: "report"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := svc.LoadArtifact(ctx, "s1", "report.md", nil)
-	if err != nil || string(data.Data) != "report" || data.MimeType != "text/plain" {
-		t.Fatalf("读取生成物失败：%+v / %v", data, err)
-	}
-
-	sessionID := "session-1"
-	if err := st.Sessions.EnsureConversation(ctx, sessionID, "会话"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Sessions.AppendMessage(ctx, sessionID, "assistant", "你好", ""); err != nil {
-		t.Fatal(err)
-	}
-	events, err := svc.SessionEvents(ctx, sessionID)
-	if err != nil || len(events) != 1 {
-		t.Fatalf("SessionEvents 不正确：%d / %v", len(events), err)
-	}
-
-	if _, err := svc.WriteUserFile(ctx, sessionID, "a.txt", strings.NewReader("a"), false); err != nil {
-		t.Fatal(err)
-	}
-	dir, _ := st.Workspaces.WorkspaceDir(sessionID)
-	if err := svc.DeleteConversation(ctx, sessionID); err != nil {
-		t.Fatalf("删除会话：%v", err)
-	}
-	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("删除会话后工作目录应消失：%v", err)
-	}
-}
-
 func TestReadUserFileSessionBoundaryAndAnywhere(t *testing.T) {
-	svc, st := newArtifactAppService(t)
+	svc, st := newFileTestService(t)
 	ctx := context.Background()
 	if _, err := svc.WriteUserFile(ctx, "s1", "notes/a.md", strings.NewReader("hello"), false); err != nil {
 		t.Fatal(err)
@@ -262,5 +214,53 @@ func TestReadUserFileSessionBoundaryAndAnywhere(t *testing.T) {
 	}
 	if _, err := svc.ReadUserFile(ctx, "s1", "link.md"); err == nil {
 		t.Error("符号链接文件不应被读取")
+	}
+}
+
+// TestDeleteConversationRemovesWorkspaceAndFiles 覆盖删除会话对工作目录和
+// agent_session_files 索引的清理。
+func TestDeleteConversationRemovesWorkspaceAndFiles(t *testing.T) {
+	svc, st := newFileTestService(t)
+	ctx := context.Background()
+	created, err := NewSessionService(st).Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := created.Session.ID()
+	dir, err := st.Workspaces.WorkspaceDir(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.WriteUserFile(ctx, sessionID, "notes/a.md", strings.NewReader("hello"), false); err != nil {
+		t.Fatal(err)
+	}
+	var files int
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_session_files WHERE session_id=?`, sessionID).Scan(&files); err != nil {
+		t.Fatal(err)
+	}
+	if files != 1 {
+		t.Fatalf("写入文件后应有一条会话文件索引，实际 %d", files)
+	}
+
+	if err := NewConversationService(st).DeleteConversation(ctx, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("删除会话后工作目录应消失：%v", err)
+	}
+	var sessionFiles, workspaces, sessions int
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_session_files WHERE session_id=?`, sessionID).Scan(&sessionFiles); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_workspaces WHERE session_id=?`, sessionID).Scan(&workspaces); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM agent_sessions WHERE id=?`, sessionID).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessionFiles != 0 || workspaces != 0 || sessions != 0 {
+		t.Fatalf("会话相关索引应清空：files=%d workspaces=%d sessions=%d", sessionFiles, workspaces, sessions)
 	}
 }

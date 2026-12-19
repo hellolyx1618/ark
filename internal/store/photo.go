@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ark/internal/model"
+	"ark/internal/timeutil"
 )
 
 // PhotoStore 是照片、人物与人脸的存储层实现：只做按向量/条件读写数据，
@@ -56,16 +57,17 @@ func (s *PhotoStore) AddPhotoWithFaces(ctx context.Context, photo model.Photo, v
 	if err != nil {
 		return 0, err
 	}
+	nowMs := timeutil.NowMillis()
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `INSERT INTO source_photos
 		(origin_path, ts_start, latitude, longitude, place_name,
 		 caption, ocr_text, tags, caption_model,
-		 import_task_id, import_item_id, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-		nullable(photo.OriginPath), timeArg(photo.TsStart),
+		 import_task_id, import_item_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		nullable(photo.OriginPath), nullMillisPtr(photo.TsStart),
 		floatArg(photo.Latitude), floatArg(photo.Longitude), nullable(photo.PlaceName),
 		nullable(photo.Caption), nullable(photo.OCRText), string(tags), nullable(photo.CaptionModel),
-		nullable(photo.ImportTaskID), importItemID)
+		nullable(photo.ImportTaskID), importItemID, nowMs, nowMs)
 	if err != nil {
 		return 0, fmt.Errorf("ark/store: 写入照片：%w", err)
 	}
@@ -145,7 +147,7 @@ func (s *PhotoStore) searchPhotos(ctx context.Context, queryVec []float32, limit
 func (s *PhotoStore) QueryPhotoTimeline(ctx context.Context, start, end time.Time) ([]model.Photo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM source_photos
 		WHERE ts_start BETWEEN ? AND ?
-		ORDER BY ts_start, id`, timeArg(&start), timeArg(&end))
+		ORDER BY ts_start, id`, timeutil.ToMillis(start), timeutil.ToMillis(end))
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 按时间查询：%w", err)
 	}
@@ -294,7 +296,7 @@ func (s *PhotoStore) photosByIDs(ctx context.Context, ids []int64) ([]model.Phot
 		var originPath, placeName, caption, ocrText, tags, captionModel sql.NullString
 		var importTaskID sql.NullString
 		var importItemID sql.NullInt64
-		var tsStart sql.NullTime
+		var tsStart sql.NullInt64
 		var lat, lng sql.NullFloat64
 		dest := []any{&photo.ID, &originPath, &tsStart, &lat, &lng, &placeName,
 			&caption, &ocrText, &tags, &captionModel,
@@ -307,7 +309,7 @@ func (s *PhotoStore) photosByIDs(ctx context.Context, ids []int64) ([]model.Phot
 		photo.Caption, photo.OCRText = caption.String, ocrText.String
 		photo.CaptionModel = captionModel.String
 		photo.ImportTaskID, photo.ImportItemID = importTaskID.String, importItemID.Int64
-		photo.TsStart = nullTime(tsStart)
+		photo.TsStart = timePtrFromNullMillis(tsStart)
 		photo.Latitude, photo.Longitude = floatPtr(lat), floatPtr(lng)
 		if err := json.Unmarshal([]byte(tags.String), &photo.Tags); err != nil {
 			rows.Close()
@@ -402,8 +404,9 @@ func (s *PhotoStore) AddPerson(ctx context.Context, name string) (int64, error) 
 	if name == "" {
 		return 0, errors.New("ark/store: 人物名称不能为空")
 	}
+	now := timeutil.NowMillis()
 	res, err := s.db.ExecContext(ctx, `INSERT INTO people(name, face_count, ignored, created_at, updated_at)
-		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
+		VALUES (?, 0, 0, ?, ?)`, name, now, now)
 	if err != nil {
 		return 0, fmt.Errorf("ark/store: 新增人物：%w", err)
 	}
@@ -416,7 +419,7 @@ func (s *PhotoStore) RenamePerson(ctx context.Context, id int64, name string) er
 	if name == "" {
 		return errors.New("ark/store: 人物名称不能为空")
 	}
-	res, err := s.db.ExecContext(ctx, "UPDATE people SET name=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND ignored=0", name, id)
+	res, err := s.db.ExecContext(ctx, "UPDATE people SET name=?, updated_at=? WHERE id=? AND ignored=0", name, timeutil.NowMillis(), id)
 	if err != nil {
 		return fmt.Errorf("ark/store: 改名人物：%w", err)
 	}
@@ -425,7 +428,7 @@ func (s *PhotoStore) RenamePerson(ctx context.Context, id int64, name string) er
 
 // IgnorePerson 忽略或恢复一位人物。忽略后不再出现在人物页与照片的人物字段里。
 func (s *PhotoStore) IgnorePerson(ctx context.Context, id int64, ignored bool) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE people SET ignored=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", boolArg(ignored), id)
+	res, err := s.db.ExecContext(ctx, "UPDATE people SET ignored=?, updated_at=? WHERE id=?", boolArg(ignored), timeutil.NowMillis(), id)
 	if err != nil {
 		return fmt.Errorf("ark/store: 忽略人物：%w", err)
 	}
@@ -464,7 +467,7 @@ func (s *PhotoStore) MergePeople(ctx context.Context, fromIDs []int64, toID int6
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE people SET face_count=(SELECT COUNT(*) FROM people_faces WHERE person_id=people.id),
-		updated_at=CURRENT_TIMESTAMP`); err != nil {
+		updated_at=?`, timeutil.NowMillis()); err != nil {
 		return fmt.Errorf("ark/store: 更新人物计数：%w", err)
 	}
 	return tx.Commit()
@@ -516,8 +519,8 @@ func insertPhotoFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []m
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO people_faces(photo_id, embedding, embedding_model_version, box_x, box_y, box_w, box_h)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, itemID, blob, face.ModelVersion, face.Box[0], face.Box[1], face.Box[2], face.Box[3]); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO people_faces(photo_id, embedding, embedding_model_version, box_x, box_y, box_w, box_h, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, itemID, blob, face.ModelVersion, face.Box[0], face.Box[1], face.Box[2], face.Box[3], timeutil.NowMillis()); err != nil {
 			return fmt.Errorf("ark/store: 写入人脸：%w", err)
 		}
 	}
@@ -644,7 +647,7 @@ func (s *PhotoStore) ApplyFaceClusters(ctx context.Context, assignments []model.
 		return result, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE people SET face_count=(SELECT COUNT(*) FROM people_faces WHERE person_id=people.id),
-		updated_at=CURRENT_TIMESTAMP`); err != nil {
+		updated_at=?`, timeutil.NowMillis()); err != nil {
 		return result, fmt.Errorf("ark/store: 更新人物计数：%w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -659,8 +662,9 @@ func createAutoPersonTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	now := timeutil.NowMillis()
 	res, err := tx.ExecContext(ctx, `INSERT INTO people(name, face_count, ignored, created_at, updated_at)
-		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
+		VALUES (?, 0, 0, ?, ?)`, name, now, now)
 	if err != nil {
 		return 0, fmt.Errorf("ark/store: 创建自动人物：%w", err)
 	}
@@ -786,8 +790,9 @@ func ensurePersonTx(ctx context.Context, tx *sql.Tx, name string) (int64, error)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("ark/store: 查找人物：%w", err)
 	}
+	now := timeutil.NowMillis()
 	res, err := tx.ExecContext(ctx, `INSERT INTO people(name, face_count, ignored, created_at, updated_at)
-		VALUES (?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, name)
+		VALUES (?, 0, 0, ?, ?)`, name, now, now)
 	if err != nil {
 		return 0, fmt.Errorf("ark/store: 创建人物：%w", err)
 	}
@@ -825,21 +830,6 @@ func vecText(v []float32) string {
 	}
 	b.WriteByte(']')
 	return b.String()
-}
-
-func timeArg(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return t.UTC().Format("2006-01-02 15:04:05.999999999-07:00")
-}
-
-func nullTime(t sql.NullTime) *time.Time {
-	if !t.Valid {
-		return nil
-	}
-	v := t.Time
-	return &v
 }
 
 func floatArg(f *float64) any {

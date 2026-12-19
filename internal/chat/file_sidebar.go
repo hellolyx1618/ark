@@ -25,7 +25,7 @@ var fileToggleStyle = s.Of(
 )
 
 // fileSidebar 展示当前会话由 agent_session_files 索引的生成物，每个真实文件一个页签。
-// 内容预览直接读取用户文件，不使用 artifact 快照或版本。
+// 内容预览直接读取用户文件。
 func fileSidebar(m *Model) {
 	ui.Column().Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),

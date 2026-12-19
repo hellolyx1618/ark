@@ -17,6 +17,7 @@ func fileSidebarTestFile(id, name, path, content string) *GeneratedFile {
 
 func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil)
+	m.filePanelOpen.Set(true) // 本用例只看打开后的展示；默认关闭由点击文件的用例覆盖
 	s := NewSession("s1", "测试")
 	a := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "当前内容")
 	b := fileSidebarTestFile("file-b", "b.txt", "/Users/flyme/MyArk/session/b.txt", "b内容")
@@ -105,11 +106,13 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	m.sessionRt[s.ID] = newSessionRuntime(s)
 	m.Sessions.Set([]*Session{s})
 	m.ActiveID.Set(s.ID)
-	m.filePanelOpen.Set(false)
 
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
+	if m.filePanelOpen.Peek() {
+		t.Fatal("生成物侧栏默认应关闭，不能有文件就自动打开")
+	}
 	if tt.HasText("b内容") {
 		t.Fatal("侧栏关闭时不应显示文件内容")
 	}
@@ -134,6 +137,7 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 
 func TestFileSidebarDividerDrag(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil)
+	m.filePanelOpen.Set(true)
 	s := NewSession("s1", "测试")
 	f := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "a内容")
 	s.Files.Set([]*GeneratedFile{f})

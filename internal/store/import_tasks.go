@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"ark/internal/model"
+	"ark/internal/timeutil"
 )
 
 // ImportTaskStore 负责导入任务与明细表的数据访问。
@@ -30,7 +30,7 @@ func scanImportTask(row rowScanner) (model.ImportTask, error) {
 	var sourceRef, currentPath, optionsJSON, taskErr sql.NullString
 	var pathsJSON string
 	var hidden int
-	var created, started, finished, updated sql.NullString
+	var created, started, finished, updated sql.NullInt64
 	err := row.Scan(&t.ID, &t.Title, &t.SourceKind, &sourceRef, &pathsJSON, &t.Status,
 		&t.Total, &t.Done, &t.Success, &t.Failed, &t.Skipped, &currentPath,
 		&optionsJSON, &taskErr, &hidden, &created, &started, &finished, &updated)
@@ -41,39 +41,10 @@ func scanImportTask(row rowScanner) (model.ImportTask, error) {
 		return model.ImportTask{}, fmt.Errorf("ark/store: 任务 %s 的路径不是 JSON 数组：%w", t.ID, err)
 	}
 	t.SourceRef, t.CurrentPath, t.OptionsJSON, t.Error = sourceRef.String, currentPath.String, optionsJSON.String, taskErr.String
-	t.Hidden, t.CreatedAt, t.StartedAt = hidden != 0, parseImportTime(created), parseImportTime(started)
-	t.FinishedAt, t.UpdatedAt = parseImportTime(finished), parseImportTime(updated)
+	t.Hidden = hidden != 0
+	t.CreatedAt, t.StartedAt = timeFromNullMillis(created), timeFromNullMillis(started)
+	t.FinishedAt, t.UpdatedAt = timeFromNullMillis(finished), timeFromNullMillis(updated)
 	return t, nil
-}
-
-func parseImportTime(v sql.NullString) time.Time {
-	if !v.Valid {
-		return time.Time{}
-	}
-	s := strings.TrimSpace(v.String)
-	if s == "" {
-		return time.Time{}
-	}
-	for _, layout := range []string{
-		"2006-01-02 15:04:05.999999999-07:00",
-		"2006-01-02 15:04:05-07:00",
-		"2006-01-02 15:04:05.999999999",
-		"2006-01-02 15:04:05",
-		time.RFC3339Nano,
-		time.RFC3339,
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
-}
-
-func importTimeArg(t time.Time) any {
-	if t.IsZero() {
-		return nil
-	}
-	return t
 }
 
 func nullableID(id int64) any {
@@ -93,7 +64,7 @@ func (s *ImportTaskStore) CreateImportTask(ctx context.Context, task model.Impor
 	if options == "" {
 		options = "{}"
 	}
-	now := time.Now().UTC()
+	now := timeutil.Now()
 	if task.Status == "" {
 		task.Status = model.ImportTaskQueued
 	}
@@ -115,7 +86,7 @@ func (s *ImportTaskStore) CreateImportTask(ctx context.Context, task model.Impor
 		task.ID, task.Title, task.SourceKind, nullable(task.SourceRef), string(paths), task.Status,
 		task.Total, task.Done, task.Success, task.Failed, task.Skipped,
 		nullable(task.CurrentPath), options, nullable(task.Error), 0,
-		task.CreatedAt, importTimeArg(task.StartedAt), importTimeArg(task.FinishedAt), task.UpdatedAt)
+		timeutil.ToMillis(task.CreatedAt), nullMillis(task.StartedAt), nullMillis(task.FinishedAt), timeutil.ToMillis(task.UpdatedAt))
 	if err != nil {
 		return model.ImportTask{}, fmt.Errorf("ark/store: 创建导入任务：%w", err)
 	}
@@ -123,7 +94,7 @@ func (s *ImportTaskStore) CreateImportTask(ctx context.Context, task model.Impor
 		res, err := tx.ExecContext(ctx, `INSERT INTO import_task_items
 			(task_id, path, state, stage, error, retry_count, photo_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			task.ID, items[i].Path, model.ImportItemPending, "", "", 0, nil, now, now)
+			task.ID, items[i].Path, model.ImportItemPending, "", "", 0, nil, timeutil.ToMillis(now), timeutil.ToMillis(now))
 		if err != nil {
 			return model.ImportTask{}, fmt.Errorf("ark/store: 写入导入明细：%w", err)
 		}
@@ -182,14 +153,14 @@ func (s *ImportTaskStore) ListImportTaskItems(ctx context.Context, taskID string
 		var it model.ImportTaskItem
 		var stage, itemErr sql.NullString
 		var photoID sql.NullInt64
-		var created, updated sql.NullString
+		var created, updated sql.NullInt64
 		if err := rows.Scan(&it.ID, &it.TaskID, &it.Path, &it.State, &stage, &itemErr,
 			&it.RetryCount, &photoID, &created, &updated); err != nil {
 			return nil, err
 		}
 		it.Stage, it.Error = stage.String, itemErr.String
 		it.PhotoID = photoID.Int64
-		it.CreatedAt, it.UpdatedAt = parseImportTime(created), parseImportTime(updated)
+		it.CreatedAt, it.UpdatedAt = timeFromNullMillis(created), timeFromNullMillis(updated)
 		items = append(items, it)
 	}
 	return items, rows.Err()
@@ -210,14 +181,14 @@ func (s *ImportTaskStore) ListPendingImportTaskItems(ctx context.Context, taskID
 		var it model.ImportTaskItem
 		var stage, itemErr sql.NullString
 		var photoID sql.NullInt64
-		var created, updated sql.NullString
+		var created, updated sql.NullInt64
 		if err := rows.Scan(&it.ID, &it.TaskID, &it.Path, &it.State, &stage, &itemErr,
 			&it.RetryCount, &photoID, &created, &updated); err != nil {
 			return nil, err
 		}
 		it.Stage, it.Error = stage.String, itemErr.String
 		it.PhotoID = photoID.Int64
-		it.CreatedAt, it.UpdatedAt = parseImportTime(created), parseImportTime(updated)
+		it.CreatedAt, it.UpdatedAt = timeFromNullMillis(created), timeFromNullMillis(updated)
 		items = append(items, it)
 	}
 	return items, rows.Err()
@@ -231,8 +202,8 @@ func (s *ImportTaskStore) SaveImportTask(ctx context.Context, task model.ImportT
 	_, err := s.db.ExecContext(ctx, `UPDATE import_tasks SET status=?, total=?, done=?, success=?, failed=?,
 		skipped=?, current_path=?, error=?, started_at=?, finished_at=?, updated_at=? WHERE id=?`,
 		task.Status, task.Total, task.Done, task.Success, task.Failed, task.Skipped,
-		nullable(task.CurrentPath), nullable(task.Error), importTimeArg(task.StartedAt),
-		importTimeArg(task.FinishedAt), time.Now().UTC(), task.ID)
+		nullable(task.CurrentPath), nullable(task.Error), nullMillis(task.StartedAt),
+		nullMillis(task.FinishedAt), timeutil.NowMillis(), task.ID)
 	return err
 }
 
@@ -241,15 +212,15 @@ func (s *ImportTaskStore) SaveImportTaskItem(ctx context.Context, item model.Imp
 	_, err := s.db.ExecContext(ctx, `UPDATE import_task_items SET state=?, stage=?, error=?,
 		retry_count=?, photo_id=?, updated_at=? WHERE id=?`,
 		item.State, nullable(item.Stage), nullable(item.Error), item.RetryCount,
-		nullableID(item.PhotoID), time.Now().UTC(), item.ID)
+		nullableID(item.PhotoID), timeutil.NowMillis(), item.ID)
 	return err
 }
 
 // ResetFailedImportItems 把失败项改回 pending，用于重试；每项的 retry_count 加一。
 func (s *ImportTaskStore) ResetFailedImportItems(ctx context.Context, taskID string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE import_task_items
-		SET state=?, error=NULL, retry_count=retry_count+1, updated_at=CURRENT_TIMESTAMP
-		WHERE task_id=? AND state=?`, model.ImportItemPending, taskID, model.ImportItemFailed)
+		SET state=?, error=NULL, retry_count=retry_count+1, updated_at=?
+		WHERE task_id=? AND state=?`, model.ImportItemPending, timeutil.NowMillis(), taskID, model.ImportItemFailed)
 	if err != nil {
 		return 0, err
 	}
@@ -259,8 +230,8 @@ func (s *ImportTaskStore) ResetFailedImportItems(ctx context.Context, taskID str
 // IgnoreFailedImportItems 把失败项标记为跳过，只作用于本任务，不写全局忽略清单。
 func (s *ImportTaskStore) IgnoreFailedImportItems(ctx context.Context, taskID string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE import_task_items
-		SET state=?, error=NULL, updated_at=CURRENT_TIMESTAMP
-		WHERE task_id=? AND state=?`, model.ImportItemSkipped, taskID, model.ImportItemFailed)
+		SET state=?, error=NULL, updated_at=?
+		WHERE task_id=? AND state=?`, model.ImportItemSkipped, timeutil.NowMillis(), taskID, model.ImportItemFailed)
 	if err != nil {
 		return 0, err
 	}
@@ -270,14 +241,14 @@ func (s *ImportTaskStore) IgnoreFailedImportItems(ctx context.Context, taskID st
 // CancelPendingImportItems 取消尚未结束的明细；已经入库的记忆保持不变。
 func (s *ImportTaskStore) CancelPendingImportItems(ctx context.Context, taskID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE import_task_items
-		SET state=?, updated_at=CURRENT_TIMESTAMP
-		WHERE task_id=? AND state IN (?, ?)`, model.ImportItemCanceled, taskID, model.ImportItemPending, model.ImportItemRunning)
+		SET state=?, updated_at=?
+		WHERE task_id=? AND state IN (?, ?)`, model.ImportItemCanceled, timeutil.NowMillis(), taskID, model.ImportItemPending, model.ImportItemRunning)
 	return err
 }
 
 // HideImportTask 只是把任务从列表里隐藏，不删除已入库的记忆或明细。
 func (s *ImportTaskStore) HideImportTask(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE import_tasks SET hidden=1, updated_at=CURRENT_TIMESTAMP WHERE id=?", id)
+	_, err := s.db.ExecContext(ctx, "UPDATE import_tasks SET hidden=1, updated_at=? WHERE id=?", timeutil.NowMillis(), id)
 	return err
 }
 
@@ -288,12 +259,12 @@ func (s *ImportTaskStore) RecoverRunningImportTasks(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE import_tasks SET status=?, current_path=NULL, updated_at=CURRENT_TIMESTAMP
-		WHERE status=?`, model.ImportTaskQueued, model.ImportTaskRunning); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE import_tasks SET status=?, current_path=NULL, updated_at=?
+		WHERE status=?`, model.ImportTaskQueued, timeutil.NowMillis(), model.ImportTaskRunning); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE import_task_items SET state=?, updated_at=CURRENT_TIMESTAMP
-		WHERE state=?`, model.ImportItemPending, model.ImportItemRunning); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE import_task_items SET state=?, updated_at=?
+		WHERE state=?`, model.ImportItemPending, timeutil.NowMillis(), model.ImportItemRunning); err != nil {
 		return err
 	}
 	return tx.Commit()

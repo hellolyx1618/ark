@@ -20,6 +20,7 @@ import (
 
 	"ark/internal/idutil"
 	"ark/internal/store"
+	"ark/internal/timeutil"
 )
 
 // NewSessionService 返回基于当前 SQLite 连接的 ADK session.Service。
@@ -128,7 +129,7 @@ func (s *adkSessionService) Create(ctx context.Context, req *session.CreateReque
 			return nil, err
 		}
 	}
-	now := platform.Now(ctx).UTC().Truncate(time.Microsecond)
+	now := timeutil.Truncate(platform.Now(ctx))
 	appDelta, userDelta, sessionState := splitState(req.State)
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -162,7 +163,7 @@ func (s *adkSessionService) Create(ctx context.Context, req *session.CreateReque
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO agent_sessions(app_name,user_id,id,title,state,create_time,update_time) VALUES(?,?,?,?,?,?,?)`,
-		req.AppName, req.UserID, id, "", stateJSON, now, now,
+		req.AppName, req.UserID, id, "", stateJSON, now.UnixMilli(), now.UnixMilli(),
 	); err != nil {
 		return nil, err
 	}
@@ -185,17 +186,18 @@ func (s *adkSessionService) Get(ctx context.Context, req *session.GetRequest) (*
 		return nil, fmt.Errorf("app_name、user_id、session_id 不能为空")
 	}
 	var stateJSON string
-	var updated time.Time
+	var updatedMS int64
 	err := s.db.QueryRowContext(ctx,
 		`SELECT state, update_time FROM agent_sessions WHERE app_name=? AND user_id=? AND id=?`,
 		req.AppName, req.UserID, req.SessionID,
-	).Scan(&stateJSON, &updated)
+	).Scan(&stateJSON, &updatedMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %q", session.ErrNotFound, req.SessionID)
 	}
 	if err != nil {
 		return nil, err
 	}
+	updated := timeutil.FromMillis(updatedMS)
 	sessionState, err := decodeState(stateJSON)
 	if err != nil {
 		return nil, err
@@ -220,7 +222,7 @@ func (s *adkSessionService) Get(ctx context.Context, req *session.GetRequest) (*
 		args := []any{req.AppName, req.UserID, req.SessionID}
 		if !req.After.IsZero() {
 			query += ` AND timestamp >= ?`
-			args = append(args, req.After)
+			args = append(args, timeutil.ToMillis(req.After))
 		}
 		query += ` ORDER BY timestamp DESC, id DESC`
 		if req.NumRecentEvents > 0 {
@@ -294,10 +296,12 @@ func (s *adkSessionService) List(ctx context.Context, req *session.ListRequest) 
 	var found []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.userID, &r.id, &r.stateJSON, &r.updated); err != nil {
+		var updatedMS int64
+		if err := rows.Scan(&r.userID, &r.id, &r.stateJSON, &updatedMS); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		r.updated = timeutil.FromMillis(updatedMS)
 		found = append(found, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -376,7 +380,7 @@ type eventColumns struct {
 	RequestedInput           sql.NullString
 	Branch                   sql.NullString
 	IsolationScope           sql.NullString
-	Timestamp                time.Time
+	Timestamp                int64
 	Content                  sql.NullString
 	Grounding                sql.NullString
 	Custom                   sql.NullString
@@ -479,7 +483,7 @@ func eventFromColumns(c eventColumns) (*session.Event, error) {
 		ID:             c.ID,
 		InvocationID:   c.InvocationID,
 		Author:         c.Author,
-		Timestamp:      c.Timestamp.UTC(),
+		Timestamp:      timeutil.FromMillis(c.Timestamp),
 		Actions:        actions,
 		Branch:         eventString(c.Branch),
 		IsolationScope: eventString(c.IsolationScope),
@@ -548,7 +552,7 @@ func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.
 	if event.Timestamp.IsZero() {
 		event.Timestamp = platform.Now(ctx)
 	}
-	event.Timestamp = event.Timestamp.UTC().Truncate(time.Microsecond)
+	event.Timestamp = timeutil.Truncate(event.Timestamp)
 
 	// temp: 键只在当前会话内可见，不写入数据库，也不随事件持久化。
 	sess.mu.Lock()
@@ -572,17 +576,18 @@ func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.
 	}
 	defer tx.Rollback()
 	var stateJSON string
-	var updated time.Time
+	var updatedMS int64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT state, update_time FROM agent_sessions WHERE app_name=? AND user_id=? AND id=?`,
 		sess.appName, sess.userID, sess.id,
-	).Scan(&stateJSON, &updated); err != nil {
+	).Scan(&stateJSON, &updatedMS); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: %q, cannot apply event", session.ErrNotFound, sess.id)
 		}
 		return err
 	}
-	if storedUpdate := updated.UnixMicro(); storedUpdate > sess.LastUpdateTime().UnixMicro() {
+	updated := timeutil.FromMillis(updatedMS)
+	if storedUpdate := updated.UnixMilli(); storedUpdate > sess.LastUpdateTime().UnixMilli() {
 		return fmt.Errorf("stale session: request %s older than database %s",
 			sess.LastUpdateTime(), updated)
 	}
@@ -606,7 +611,7 @@ func (s *adkSessionService) AppendEvent(ctx context.Context, curSession session.
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE agent_sessions SET state=?, update_time=? WHERE app_name=? AND user_id=? AND id=?`,
-		stateJSON, event.Timestamp, sess.appName, sess.userID, sess.id,
+		stateJSON, timeutil.ToMillis(event.Timestamp), sess.appName, sess.userID, sess.id,
 	); err != nil {
 		return err
 	}
@@ -681,13 +686,13 @@ func saveState(ctx context.Context, tx *sql.Tx, table, appName, userID string, d
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO agent_app_states(app_name,state,update_time) VALUES(?,?,?)
 			 ON CONFLICT(app_name) DO UPDATE SET state=excluded.state, update_time=excluded.update_time`,
-			appName, encoded, now,
+			appName, encoded, timeutil.ToMillis(now),
 		)
 	} else {
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO agent_user_states(app_name,user_id,state,update_time) VALUES(?,?,?,?)
 			 ON CONFLICT(app_name,user_id) DO UPDATE SET state=excluded.state, update_time=excluded.update_time`,
-			appName, userID, encoded, now,
+			appName, userID, encoded, timeutil.ToMillis(now),
 		)
 	}
 	return current, err
@@ -824,7 +829,7 @@ func eventInsertArgs(appName, userID, sessionID string, event *session.Event) ([
 	return []any{
 		appName, userID, sessionID, event.ID, event.InvocationID, event.Author, actions,
 		longRunning, routes, output, nodeInfo, requestedInput,
-		nullableColumn(event.Branch), nullableColumn(event.IsolationScope), event.Timestamp,
+		nullableColumn(event.Branch), nullableColumn(event.IsolationScope), timeutil.ToMillis(event.Timestamp),
 		content, grounding, custom, usage, citation, inputTranscription, outputTranscription,
 		cacheMetadata, boolColumn(event.Partial), boolColumn(event.TurnComplete),
 		nullableColumn(event.ErrorCode), nullableColumn(event.ErrorMessage),
@@ -867,7 +872,6 @@ func trimTempState(event *session.Event) *session.Event {
 	}
 	copied.Actions = event.Actions
 	copied.Actions.StateDelta = delta
-	copied.Actions.ArtifactDelta = maps.Clone(event.Actions.ArtifactDelta)
 	copied.Actions.RequestedToolConfirmations = maps.Clone(event.Actions.RequestedToolConfirmations)
 	copied.Actions.RequestedAuthConfigs = maps.Clone(event.Actions.RequestedAuthConfigs)
 	return &copied

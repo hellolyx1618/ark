@@ -60,11 +60,6 @@ func (s *ConversationService) SessionFiles(ctx context.Context, sessionID string
 	return files, nil
 }
 
-// RecentMessages 返回某个会话最近的消息。
-func (s *ConversationService) RecentMessages(ctx context.Context, convID string, limit int) ([]model.Message, error) {
-	return s.sessions.RecentMessages(ctx, convID, limit)
-}
-
 // DeleteConversation 删除会话及其事件，并清理该会话的工作目录；草稿会话没有落库，无需删除。
 func (s *ConversationService) DeleteConversation(ctx context.Context, convID string) error {
 	if convID == "" {

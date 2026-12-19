@@ -46,7 +46,7 @@ type toolFileRef struct {
 }
 
 // toolResultFileRef 从工具结果中取出 agent_session_files 索引 ID。只有返回 fileId 的结果
-// 才关联到生成物；read_file 等只带 path 的工具不会误关联。它不解析 artifact 版本。
+// 才关联到生成物；read_file 等只带 path 的工具不会误关联。
 func toolResultFileRef(raw string) (toolFileRef, bool) {
 	var ref struct {
 		FileID string `json:"fileId"`

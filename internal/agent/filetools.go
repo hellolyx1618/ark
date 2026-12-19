@@ -10,8 +10,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"google.golang.org/adk/v2/agent"
-
 	"ark/internal/personal"
 	"ark/internal/service"
 )
@@ -166,7 +164,7 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 //     与主目录之外的路径拒绝）。位于会话目录之外时，工具通过 ADK 的
 //     RequestConfirmation 请求用户批准，首次调用不写盘；批准后 ADK 会用同样的
 //     参数重新调用工具才写盘。写盘成功后登记 agent_session_files 索引，返回真实
-//     路径、索引 ID 与字节数，不再保存 artifact 快照。
+//     路径、索引 ID 与字节数。
 //
 // 审批流程（仅会话目录之外的普通文件）：
 //  1. 首次调用 requestApproval 调 RequestConfirmation 后立刻返回，不写盘；
@@ -177,7 +175,7 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 //     拒绝时 functiontool 在进入本函数前就返回 ErrConfirmationRejected。
 //
 // 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
-func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, files *service.FileService, sessionID string, ps *personal.Store, args writeFileArgs) (WriteFileResult, error) {
+func writeGeneratedFile(ctx context.Context, files *service.FileService, sessionID string, ps *personal.Store, args writeFileArgs) (WriteFileResult, error) {
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || strings.TrimSpace(args.Content) == "" {
 		return WriteFileResult{}, ErrInvalidArgs
@@ -201,7 +199,6 @@ func writeGeneratedFile(ctx context.Context, arts agent.Artifacts, files *servic
 	if files == nil {
 		return WriteFileResult{}, service.ErrNotImplemented
 	}
-	_ = arts // ADK artifact 保存已停用，保留参数供旧调用过渡。
 	if !filepath.IsAbs(rawPath) {
 		return WriteFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 	}
@@ -288,7 +285,7 @@ func applyFileEdits(content string, edits []fileEdit) (string, int, error) {
 	return next, replacements, nil
 }
 
-func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.FileService, sessionID string, ps *personal.Store, args editFileArgs) (EditFileResult, error) {
+func editUserFile(ctx context.Context, files *service.FileService, sessionID string, ps *personal.Store, args editFileArgs) (EditFileResult, error) {
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || len(args.Edits) == 0 {
 		return EditFileResult{}, ErrInvalidArgs
@@ -297,7 +294,7 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 	// 与写回时的 WriteUserFilePath 约束一致；会话目录之外的目标首次不读不写，
 	// 先由用户确认。个人文件由 personal.Store 的路径白名单管理，不需要确认。
 	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal {
-		if arts == nil || files == nil {
+		if files == nil {
 			return EditFileResult{}, service.ErrNotImplemented
 		}
 		if !filepath.IsAbs(rawPath) {
@@ -348,7 +345,6 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 	if files == nil {
 		return EditFileResult{}, service.ErrNotImplemented
 	}
-	_ = arts // ADK artifact 保存已停用，保留参数供旧调用过渡。
 
 	userFile, err := files.WriteUserFilePath(ctx, sessionID, rawPath, strings.NewReader(next), true)
 	if err != nil {
@@ -360,19 +356,4 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 		Size:         userFile.Size,
 		FileID:       userFile.FileID,
 	}, nil
-}
-
-// artifactName 根据真实文件名得到 artifact 名。
-//
-// artifact 通过版本号区分同名内容，不再探测冲突改名；这里只负责清理非法名称和
-// 避免 ADK 的 user: 命名空间前缀。
-func artifactName(base string) string {
-	base = strings.TrimSpace(filepath.Base(base))
-	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, "\x00/\\") {
-		base = "artifact.txt"
-	}
-	if strings.HasPrefix(base, "user:") {
-		base = "file-" + base
-	}
-	return base
 }

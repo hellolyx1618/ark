@@ -15,7 +15,6 @@ import (
 type testServices struct {
 	*service.PhotoService
 	*service.ConversationService
-	*service.ArtifactService
 	*service.FileService
 	*service.ImportService
 	*service.SettingsService
@@ -28,7 +27,6 @@ func (s *testServices) runnerDeps(registry *llm.Registry, ps *personal.Store) Ru
 	return RunnerDeps{
 		Photos:        s.PhotoService,
 		Conversations: s.ConversationService,
-		Artifacts:     s.ArtifactService,
 		Settings:      s.SettingsService,
 		Imports:       s.ImportService,
 		Files:         s.FileService,
@@ -50,7 +48,6 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 	return &testServices{
 		PhotoService:        photos,
 		ConversationService: service.NewConversationService(st),
-		ArtifactService:     service.NewArtifactService(st),
 		FileService:         service.NewFileService(st),
 		ImportService:       imports,
 		SettingsService:     settings,

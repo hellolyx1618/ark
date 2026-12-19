@@ -28,7 +28,6 @@ const (
 	ToolListImportTasks  = "list_import_tasks"
 	ToolCancelImportTask = "cancel_import_task"
 	ToolRetryImportTask  = "retry_import_task"
-	ToolLoadArtifacts    = "load_artifacts"
 )
 
 // PhotoHit 是工具返回给模型看的精简照片字段；避免把整条记录和时间指针都塞进 prompt。

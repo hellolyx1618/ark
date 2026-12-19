@@ -132,8 +132,8 @@ func Generate(ctx context.Context, cfg Config, prompt, size string) (Result, err
 		if err != nil {
 			return Result{}, fmt.Errorf("ark/imagegen: 解码图片：%w", err)
 		}
-		if len(data) > model.MaxArtifactSize {
-			return Result{}, fmt.Errorf("ark/imagegen: 图片超过 %d 字节上限", model.MaxArtifactSize)
+		if len(data) > model.MaxFileSize {
+			return Result{}, fmt.Errorf("ark/imagegen: 图片超过 %d 字节上限", model.MaxFileSize)
 		}
 		mime := http.DetectContentType(data)
 		if !strings.HasPrefix(mime, "image/") {
@@ -187,12 +187,12 @@ func fetchImage(ctx context.Context, rawURL string) (Result, error) {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return Result{}, fmt.Errorf("ark/imagegen: 图片下载返回 %s：%s", resp.Status, imageAPIError(body))
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, model.MaxArtifactSize+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, model.MaxFileSize+1))
 	if err != nil {
 		return Result{}, fmt.Errorf("ark/imagegen: 读取图片：%w", err)
 	}
-	if len(data) > model.MaxArtifactSize {
-		return Result{}, fmt.Errorf("ark/imagegen: 图片超过 %d 字节上限", model.MaxArtifactSize)
+	if len(data) > model.MaxFileSize {
+		return Result{}, fmt.Errorf("ark/imagegen: 图片超过 %d 字节上限", model.MaxFileSize)
 	}
 	mime := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
 	mime = strings.ToLower(mime)
@@ -207,7 +207,7 @@ func fetchImage(ctx context.Context, rawURL string) (Result, error) {
 
 func maxResponseBytes() int64 {
 	// base64 会让响应体比实际图片大约 4/3；留出 JSON 包装空间。
-	return int64(model.MaxArtifactSize)*4/3 + 2<<20
+	return int64(model.MaxFileSize)*4/3 + 2<<20
 }
 
 func imageAPIError(body []byte) string {

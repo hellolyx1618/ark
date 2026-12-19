@@ -73,7 +73,7 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		renameDraft:          ui.NewSignal(""),
 		md:                   markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
 		loaded:               make(map[string]bool),
-		filePanelOpen:        ui.NewSignal(true),
+		filePanelOpen:        ui.NewSignal(false),
 		fileSelectedID:       ui.NewSignal(""),
 		fileSidebarWidth:     ui.NewSignal(defaultFileSidebarWidth),
 		fileLoadSeq:          make(map[string]int),

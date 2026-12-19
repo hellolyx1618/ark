@@ -25,15 +25,6 @@ const (
 	InterruptReasonUserStop      = "user_stop"
 )
 
-// ArtifactDeltaEntry 是生成物增量事件里的一项：只带确定的 artifactName 与 artifactVersion。
-//
-// 生成物的路径、MIME、体积会随文件被删、改名、重新生成而变化，
-// 不能塞进事件参与实时/重放的一致性比较，界面按需另行补全。
-type ArtifactDeltaEntry struct {
-	ArtifactName    string `json:"artifactName"`
-	ArtifactVersion int64  `json:"artifactVersion"`
-}
-
 // partialFlags 标记同一事件 ID 的正文/思考是否已经以增量形式推过。
 type partialFlags struct {
 	text    bool
@@ -135,11 +126,6 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 	// Handle state changes
 	if len(ev.Actions.StateDelta) > 0 {
 		out = append(out, c.handleStateDelta(ev.Actions.StateDelta)...)
-	}
-
-	// Handle artifact changes
-	if len(ev.Actions.ArtifactDelta) > 0 {
-		out = append(out, c.handleArtifactDelta(ev.Actions.ArtifactDelta)...)
 	}
 
 	// Handle agent transfer
@@ -508,20 +494,6 @@ func (c *Converter) handleStateDelta(delta map[string]any) []events.Event {
 		})
 	}
 	return []events.Event{events.NewStateDeltaEvent(ops)}
-}
-
-// handleArtifactDelta 把生成物增量转成自定义事件。
-func (c *Converter) handleArtifactDelta(delta map[string]int64) []events.Event {
-	names := make([]string, 0, len(delta))
-	for name := range delta {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	entries := make([]ArtifactDeltaEntry, 0, len(names))
-	for _, name := range names {
-		entries = append(entries, ArtifactDeltaEntry{ArtifactName: name, ArtifactVersion: delta[name]})
-	}
-	return []events.Event{events.NewCustomEvent("artifact_delta", events.WithValue(entries))}
 }
 
 // handleTransferToAgent 转子 agent 切换事件。

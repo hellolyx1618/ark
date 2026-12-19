@@ -230,10 +230,29 @@ func (s *Store) Write(file File, content string) error {
 	return nil
 }
 
-// Block 返回按固定顺序拼好的 <context> 背景块。IDENTITY / SOUL 合并为
+// PathsBlock 返回背景文件的绝对位置块。路径属于工具操作信息，与
+// ContextBlock 里的背景内容分开提供；文件列表和注入状态由本包维护。
+func (s *Store) PathsBlock() string {
+	var b strings.Builder
+	b.WriteString("<paths>\n")
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		b.WriteString("用户主目录：" + home + "\n")
+	}
+	dir := s.Dir()
+	b.WriteString("- Agent 设定：\n")
+	b.WriteString("  IDENTITY.md：" + filepath.Join(dir, string(Identity)) + "（内容已注入）\n")
+	b.WriteString("  SOUL.md：" + filepath.Join(dir, string(Soul)) + "（内容已注入）\n")
+	b.WriteString("- 用户上下文：\n")
+	b.WriteString("  USER.md：" + filepath.Join(dir, string(User)) + "（内容已注入）\n")
+	b.WriteString("  MEMORY.md：" + filepath.Join(dir, string(Memory)) + "（内容未注入，按需读取）\n")
+	b.WriteString("</paths>")
+	return b.String()
+}
+
+// ContextBlock 返回按固定顺序拼好的 <context> 背景块。IDENTITY / SOUL 合并为
 // agent_persona，USER 作为 user_profile 注入，MEMORY 只注入按需读取入口；
 // 缺失时跳过对应内容。系统规则不在这里生成。
-func (s *Store) Block() string {
+func (s *Store) ContextBlock() string {
 	identity, _ := s.Read(Identity)
 	if strings.TrimSpace(identity) == "" {
 		identity = DefaultIdentity

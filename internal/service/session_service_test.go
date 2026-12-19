@@ -236,10 +236,19 @@ func TestAgentEventsCascadeDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Sessions.AppendMessage(ctx, created.Session.ID(), "user", "你好", ""); err != nil {
+	svc := service.NewSessionService(st)
+	if err := svc.AppendEvent(ctx, created.Session, &session.Event{
+		ID:           "ev-cascade",
+		Timestamp:    time.Now().UTC(),
+		Author:       "user",
+		InvocationID: "inv-cascade",
+		LLMResponse: adkmodel.LLMResponse{
+			Content: genai.NewContentFromText("你好", genai.RoleModel),
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.NewSessionService(st).Delete(ctx, &session.DeleteRequest{
+	if err := svc.Delete(ctx, &session.DeleteRequest{
 		AppName:   model.AgentAppName,
 		UserID:    model.AgentUserID,
 		SessionID: created.Session.ID(),
@@ -505,5 +514,78 @@ func TestAgentEventsOrderByTimestampThenID(t *testing.T) {
 	}
 	if events.At(0).ID >= events.At(1).ID {
 		t.Errorf("同一时间戳下应按 id 升序恢复：%q, %q", events.At(0).ID, events.At(1).ID)
+	}
+}
+
+// TestAgentEventTimestampsAreUTCMillis 锁定事件时间列存整数毫秒：
+// 带 +08 时区的时间写入后是同一绝对时刻，回读为 UTC；按时间的 >= 过滤走整数比较。
+func TestAgentEventTimestampsAreUTCMillis(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := testUUIDContext()
+	svc := service.NewSessionService(st)
+	created, err := svc.Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName,
+		UserID:  model.AgentUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	zone := time.FixedZone("UTC+8", 8*3600)
+	base := time.Now().UTC().Truncate(time.Second).Add(time.Minute + 123*time.Millisecond)
+	ts1, ts2 := base.In(zone), base.Add(time.Second).In(zone)
+	for i, ts := range []time.Time{ts1, ts2} {
+		event := &session.Event{
+			ID:           []string{"ev-time-0", "ev-time-1"}[i],
+			Timestamp:    ts,
+			Author:       "ark_agent",
+			InvocationID: "inv-time",
+			LLMResponse: adkmodel.LLMResponse{
+				Content: genai.NewContentFromText("时间测试", genai.RoleModel),
+			},
+		}
+		if err := svc.AppendEvent(ctx, created.Session, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var storedType string
+	var stored int64
+	if err := st.DB().QueryRow(`SELECT typeof(timestamp), timestamp FROM agent_events WHERE id=?`, "ev-time-0").Scan(&storedType, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if storedType != "integer" || stored != ts1.UnixMilli() {
+		t.Fatalf("timestamp 应存为整数 %d，实际 %q %d", ts1.UnixMilli(), storedType, stored)
+	}
+
+	all, err := svc.Get(ctx, &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: created.Session.ID(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := all.Session.Events()
+	if events.Len() != 2 || !events.At(0).Timestamp.Equal(ts1) || !events.At(0).Timestamp.Equal(base) {
+		t.Fatalf("回读时间应等于写入的绝对时刻 %v，实际 %v", ts1, events.At(0).Timestamp)
+	}
+	if events.At(0).Timestamp.Location() != time.UTC {
+		t.Errorf("回读时间应位于 UTC，实际 %v", events.At(0).Timestamp.Location())
+	}
+
+	// After 为带时区的 ts2，库里存的是 UTC 毫秒整数：只有 >= ts2 的事件应被返回。
+	after, err := svc.Get(ctx, &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: created.Session.ID(),
+		After: ts2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered := after.Session.Events()
+	if filtered.Len() != 1 || filtered.At(0).ID != "ev-time-1" {
+		t.Fatalf("After 过滤应只返回 ev-time-1，实际 %d 条", filtered.Len())
 	}
 }

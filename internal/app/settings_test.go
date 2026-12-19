@@ -765,7 +765,33 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 		tt.HasText("USER.md") || tt.HasText("MEMORY.md") {
 		t.Fatal("个性化页不应显示文件名")
 	}
+	for _, tc := range []struct {
+		label string
+		minH  float32
+	}{
+		{"identity-input", 140}, {"soul-input", 180}, {"user-input", 140}, {"memory-input", 200},
+	} {
+		r, ok := tt.Find(tc.label)
+		if !ok || r.H < tc.minH {
+			t.Errorf("%s 输入框应足够高（至少 %v），实际 %+v（找到=%v）", tc.label, tc.minH, r, ok)
+		}
+	}
 
+	// 文本域加高后一屏放不下四个字段：先把目标滚到窗口内再点击。
+	scrollTo := func(label string) {
+		t.Helper()
+		for i := 0; i < 20; i++ {
+			r, ok := tt.Find(label)
+			if ok && r.Y+r.H/2 > 160 && r.Y+r.H/2 < 720 {
+				return
+			}
+			tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 400)
+			tt.Frame()
+		}
+		t.Fatalf("滚动后仍看不到 %q", label)
+	}
+
+	scrollTo("identity-input")
 	if err := tt.Click("identity-input"); err != nil {
 		t.Fatal(err)
 	}
@@ -785,6 +811,7 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 		t.Fatalf("保存身份不应写入长期记忆：%q, %v", content, err)
 	}
 
+	scrollTo("user-input")
 	if err := tt.Click("user-input"); err != nil {
 		t.Fatal(err)
 	}
@@ -802,6 +829,7 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 			strings.Contains(a.Settings.PersonalMsg.Peek(), "用户档案已保存")
 	})
 
+	scrollTo("memory-input")
 	if err := tt.Click("memory-input"); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,10 @@
 -- Ark 媒体库 schema（设计见 docs/design.md §4）。
--- 全部语句可重复执行，Open 时整体执行一次；开发阶段一般不做旧库迁移，
--- 但 agent_artifacts 的版本约束由 store.Open 做一次原地升级。
+-- 全部语句可重复执行，Open 时整体执行一次；开发阶段不做旧库迁移，结构变化直接重建本地库。
+--
+-- 时间列约定：一律存 UTC 毫秒时间戳（INTEGER，Unix epoch milliseconds）。
+-- SQLite 的 TIMESTAMP 只是文本，没有时区，和 Go 的 time.Time 混用会写出
+-- 多种格式；统一成整数后可以直接比较大小、排序，也不受进程时区影响。
+-- 默认值只是兜底，单位与 Go 侧 timeutil.ToMillis 一致。
 
 -- ---------------------------------------------------------------------------
 -- 来源主表与向量
@@ -10,7 +14,7 @@
 CREATE TABLE IF NOT EXISTS source_photos (
   id              INTEGER PRIMARY KEY,
   origin_path     TEXT,                 -- 原始文件路径
-  ts_start        TIMESTAMP,            -- 拍摄时间（EXIF / 文件 mtime）
+  ts_start        INTEGER,              -- 拍摄时间：UTC 毫秒时间戳（EXIF / 文件 mtime）
   latitude        REAL,
   longitude       REAL,
   place_name      TEXT,                 -- 逆地理编码结果（带本地缓存）
@@ -20,8 +24,8 @@ CREATE TABLE IF NOT EXISTS source_photos (
   caption_model   TEXT,                 -- 生成描述的模型
   import_task_id  TEXT,                 -- 来源导入任务
   import_item_id  INTEGER,              -- 来源导入任务明细
-  created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at      TIMESTAMP
+  created_at      INTEGER DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+  updated_at      INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_source_photos_ts ON source_photos(ts_start);
 CREATE INDEX IF NOT EXISTS idx_source_photos_geo ON source_photos(latitude, longitude);
@@ -30,7 +34,7 @@ CREATE INDEX IF NOT EXISTS idx_source_photos_geo ON source_photos(latitude, long
 CREATE TABLE IF NOT EXISTS source_videos (
   id              INTEGER PRIMARY KEY,
   origin_path     TEXT,                 -- 原始文件路径
-  ts_start        TIMESTAMP,            -- 拍摄时间（EXIF / 文件 mtime）
+  ts_start        INTEGER,              -- 拍摄时间：UTC 毫秒时间戳（EXIF / 文件 mtime）
   duration        REAL,                 -- 时长（秒）
   latitude        REAL,
   longitude       REAL,
@@ -44,8 +48,8 @@ CREATE TABLE IF NOT EXISTS source_videos (
   asr_model       TEXT,                 -- 语音识别模型
   import_task_id  TEXT,                 -- 来源导入任务
   import_item_id  INTEGER,              -- 来源导入任务明细
-  created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at      TIMESTAMP
+  created_at      INTEGER DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+  updated_at      INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_source_videos_ts ON source_videos(ts_start);
 CREATE INDEX IF NOT EXISTS idx_source_videos_geo ON source_videos(latitude, longitude);
@@ -78,10 +82,10 @@ CREATE TABLE IF NOT EXISTS import_tasks (
   options_json  TEXT NOT NULL DEFAULT '{}',
   error         TEXT,
   hidden        INTEGER NOT NULL DEFAULT 0,
-  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  started_at    TIMESTAMP,
-  finished_at   TIMESTAMP,
-  updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at    INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+  started_at    INTEGER,
+  finished_at   INTEGER,
+  updated_at    INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER))
 );
 CREATE INDEX IF NOT EXISTS idx_import_tasks_status ON import_tasks(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_import_tasks_source ON import_tasks(source_kind, created_at);
@@ -97,8 +101,8 @@ CREATE TABLE IF NOT EXISTS import_task_items (
   retry_count    INTEGER NOT NULL DEFAULT 0,
   photo_id       INTEGER REFERENCES source_photos(id),
   video_id       INTEGER REFERENCES source_videos(id),
-  created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at     INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+  updated_at     INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
   UNIQUE (task_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_import_task_items_task ON import_task_items(task_id, state);
@@ -113,8 +117,8 @@ CREATE TABLE IF NOT EXISTS people (
   name         TEXT,                  -- 默认 "人物 A"，用户可改 "妈妈"
   face_count   INTEGER DEFAULT 0,
   ignored      INTEGER DEFAULT 0,     -- 用户忽略的路人，不进入人物页与筛选器
-  created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at   TIMESTAMP
+  created_at   INTEGER DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+  updated_at   INTEGER
 );
 
 -- 人脸：保存 insightface 的 512 维向量，聚类后回填 person_id。
@@ -131,7 +135,7 @@ CREATE TABLE IF NOT EXISTS people_faces (
   box_y        INTEGER NOT NULL,
   box_w        INTEGER NOT NULL,
   box_h        INTEGER NOT NULL,
-  created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  created_at   INTEGER DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
   CHECK ((photo_id IS NOT NULL) <> (video_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_people_faces_photo ON people_faces(photo_id);
@@ -163,8 +167,8 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   user_id     TEXT NOT NULL,
   title       TEXT NOT NULL DEFAULT '',
   state       TEXT NOT NULL DEFAULT '{}',
-  create_time TIMESTAMP NOT NULL,
-  update_time TIMESTAMP NOT NULL
+  create_time INTEGER NOT NULL,        -- UTC 毫秒时间戳
+  update_time INTEGER NOT NULL         -- UTC 毫秒时间戳
 );
 
 -- 事件表：id 是 UUIDv7 主键；content_text 是 Ark 的唯一扩展列，作为消息列表的正文投影。
@@ -184,7 +188,7 @@ CREATE TABLE IF NOT EXISTS agent_events (
   requested_input_json       TEXT,
   branch                     TEXT,
   isolation_scope            TEXT,
-  timestamp                  TIMESTAMP NOT NULL,
+  timestamp                  INTEGER NOT NULL,
   content                    TEXT,
   grounding_metadata         TEXT,
   custom_metadata            TEXT,
@@ -206,14 +210,14 @@ CREATE INDEX IF NOT EXISTS idx_agent_events_lookup ON agent_events(session_id, t
 CREATE TABLE IF NOT EXISTS agent_app_states (
   app_name    TEXT PRIMARY KEY,
   state       TEXT NOT NULL DEFAULT '{}',
-  update_time TIMESTAMP NOT NULL
+  update_time INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS agent_user_states (
   app_name    TEXT NOT NULL,
   user_id     TEXT NOT NULL,
   state       TEXT NOT NULL DEFAULT '{}',
-  update_time TIMESTAMP NOT NULL,
+  update_time INTEGER NOT NULL,
   PRIMARY KEY (app_name, user_id)
 );
 
@@ -221,25 +225,8 @@ CREATE TABLE IF NOT EXISTS agent_user_states (
 CREATE TABLE IF NOT EXISTS agent_workspaces (
   session_id TEXT PRIMARY KEY,
   dir_name   TEXT NOT NULL,        -- YYYY-MM-DD-HH-MM-SS，冲突时追加 -2 等后缀
-  created_at TIMESTAMP NOT NULL
+  created_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS agent_artifacts (
-  id              TEXT PRIMARY KEY,        -- UUIDv7
-  session_id      TEXT NOT NULL,
-  app_name        TEXT NOT NULL,           -- ADK 固定值：ark
-  user_id         TEXT NOT NULL,           -- ADK 固定值：local
-  file_name       TEXT NOT NULL,
-  version         INTEGER NOT NULL,
-  storage_path    TEXT NOT NULL,           -- 版本快照完整路径（~/.myark/sessions/<sessionID>/artifacts/<uuid>）
-  kind            TEXT NOT NULL,           -- text | blob
-  mime_type       TEXT NOT NULL,
-  size            INTEGER NOT NULL,
-  sha256          TEXT NOT NULL DEFAULT '',
-  custom_metadata TEXT NOT NULL DEFAULT '{}',
-  create_time     TIMESTAMP NOT NULL,
-  UNIQUE (session_id, file_name, version)
-);
-
 -- 会话生成物索引：只记录 Agent 生成或编辑过的真实文件，不记录内容、版本与快照。
 -- 用户自己放进会话目录的文件不会自动补入；文件内容始终以磁盘为准。
 CREATE TABLE IF NOT EXISTS agent_session_files (
@@ -249,8 +236,8 @@ CREATE TABLE IF NOT EXISTS agent_session_files (
   name        TEXT NOT NULL,
   mime_type   TEXT NOT NULL DEFAULT '',
   size        INTEGER NOT NULL DEFAULT 0,
-  created_at  TIMESTAMP NOT NULL,
-  updated_at  TIMESTAMP NOT NULL,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
   UNIQUE (session_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_agent_session_files_session ON agent_session_files(session_id, created_at);

@@ -99,7 +99,7 @@ func TestStoreRejectsInvalidFilesAndSymlinks(t *testing.T) {
 
 func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 	s := newTestStore(t)
-	block := s.Block()
+	block := s.ContextBlock()
 	if !strings.Contains(block, DefaultIdentity) || !strings.Contains(block, DefaultSoul) {
 		t.Errorf("缺失文件时应使用内置助手身份与表达风格：%q", block)
 	}
@@ -124,13 +124,13 @@ func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 	if err := s.Write(Memory, "   \n"); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(s.Block(), "<long_term_memory>") {
+	if strings.Contains(s.ContextBlock(), "<long_term_memory>") {
 		t.Error("空白长期记忆不应注入入口块")
 	}
 	if err := s.Write(Memory, "## 技术偏好\n- 编程主语言：Go\n"); err != nil {
 		t.Fatal(err)
 	}
-	block = s.Block()
+	block = s.ContextBlock()
 	if !strings.Contains(block, `<user_profile source="USER.md">`) ||
 		!strings.Contains(block, "老李") ||
 		!strings.Contains(block, "<long_term_memory>") || !strings.Contains(block, "需要时 read_file") {
@@ -144,6 +144,31 @@ func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 	}
 	if strings.Index(block, "<agent_persona") > strings.Index(block, "<long_term_memory>") {
 		t.Error("agent_persona 应排在长期记忆之前")
+	}
+}
+
+func TestPathsBlockListsContextFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	s := newTestStore(t)
+	got := s.PathsBlock()
+	for _, want := range []string{
+		"<paths>",
+		"用户主目录：" + home,
+		filepath.Join(s.Dir(), string(Identity)),
+		filepath.Join(s.Dir(), string(Soul)),
+		filepath.Join(s.Dir(), string(User)),
+		filepath.Join(s.Dir(), string(Memory)),
+		"内容已注入",
+		"内容未注入，按需读取",
+		"</paths>",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("PathsBlock 缺少 %q：%q", want, got)
+		}
+	}
+	if strings.Contains(got, "<context>") {
+		t.Error("PathsBlock 不应混入上下文内容")
 	}
 }
 

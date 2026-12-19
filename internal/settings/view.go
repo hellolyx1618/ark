@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"strconv"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -39,6 +40,7 @@ var (
 		s.FontSize(14),
 	)
 	settingsSecretWrap = s.Of(settingsInput, s.Padding(0), s.Align(s.Center))
+	personalTextArea   = s.Of(settingsInput, s.Padding(s.Pad(12, 14)), s.LineHeight(1.6))
 	settingsSecretText = s.Of(
 		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 		s.Padding(s.Pad(9, 12)), s.Background(s.Transparent), s.BorderWidth(0),
@@ -59,9 +61,9 @@ var (
 		s.FontWeight(s.Semibold),
 	)
 	personalSaveBtn = s.Of(
-		s.Height(26),
-		s.Padding(s.Pad(2, 10)),
-		s.Radius(6),
+		s.Height(30),
+		s.Padding(s.Pad(3, 12)),
+		s.Radius(7),
 		s.FontSize(12),
 		s.FontWeight(s.Medium),
 	)
@@ -235,35 +237,43 @@ func View(m *Model) {
 			c := ui.Current()
 			go m.loadPersonal(c)
 		}
-		personalField := func(label, desc, key, name string, file personal.File, value *ui.Signal[string], height float64) {
-			ui.Column().Style(s.Gap(6)).Children(func() {
+		personalField := func(label, desc, key, name string, file personal.File, value *ui.Signal[string], limit, height float64) {
+			ui.Column().Style(s.Gap(8)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-						ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Medium))
-						if desc != "" {
-							ui.Text(desc).Style(localMutedText)
+					ui.Text(label).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+					ui.Spacer().Style(s.Grow(1))
+					ui.Text(func() string {
+						return strconv.Itoa(utf8.RuneCountInString(value.Get())) + " / " + strconv.Itoa(int(limit))
+					}).Style(s.FontSize(12), s.TextColor(func() s.Color {
+						if utf8.RuneCountInString(value.Get()) > int(limit) {
+							return s.Palette.Danger
 						}
-					})
+						return s.Palette.TextMuted
+					}))
 					ui.Button("保存").Key("personal-save-" + key).Label("保存" + name).Style(personalSaveBtn).OnClick(func() {
 						c := ui.Current()
 						m.savePersonal(c, file, value, name)
 					})
 				})
-				ui.TextArea(value).Key("personal-"+key).Label(key+"-input").Style(settingsInput, s.Height(height))
+				if desc != "" {
+					ui.Text(desc).Style(localMutedText)
+				}
+				ui.TextArea(value).Key("personal-"+key).Label(key+"-input").Style(personalTextArea, s.Height(height))
 			})
 		}
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
-				ui.Column().Label("个性化").Style(localCard, s.Width(s.Fill), s.MaxWidth(760),
-					s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(20), s.Gap(14)).Children(func() {
-					ui.Column().Style(s.Gap(4)).Children(func() {
-						ui.Text("个性化").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 24, 24, 24))).Children(func() {
+				ui.Column().Label("个性化").Style(localCard, s.Width(s.Fill), s.MaxWidth(900),
+					s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(24), s.Gap(20)).Children(func() {
+					ui.Column().Style(s.Gap(6)).Children(func() {
+						ui.Text("个性化").Style(s.FontSize(16), s.FontWeight(s.Semibold))
 						ui.Text("管理助手人设、你的档案与长期记忆；这些内容作为背景注入，不覆盖系统规则和工具权限。").Style(localMutedText)
 					})
-					personalField("助手身份（≤200 字符）", "定义助手的名字、身份与整体气质。作为人设背景注入对话，不覆盖系统规则。", "identity", "助手身份", personal.Identity, m.Identity, 48)
-					personalField("表达风格（≤2000 字符）", "调整助手的语气、措辞与回答习惯。属于人设背景，不覆盖系统规则和工具限制。", "soul", "表达风格", personal.Soul, m.Soul, 72)
-					personalField("用户档案（≤1000 字符）", "记录你希望助手长期了解的信息，例如称呼、背景与习惯。每轮作为背景注入对话。", "user", "用户档案", personal.User, m.User, 72)
-					personalField("长期记忆（≤4000 字符）", "跨会话保留的重要信息与结论。助手按需读取，经你明确要求或确认后才写入。", "memory", "长期记忆", personal.Memory, m.Memory, 72)
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+					personalField("助手身份（≤200 字符）", "定义助手的名字、身份与整体气质。作为人设背景注入对话，不覆盖系统规则。", "identity", "助手身份", personal.Identity, m.Identity, personal.IdentityLimit, 150)
+					personalField("表达风格（≤2000 字符）", "调整助手的语气、措辞与回答习惯。属于人设背景，不覆盖系统规则和工具限制。", "soul", "表达风格", personal.Soul, m.Soul, personal.SoulLimit, 190)
+					personalField("用户档案（≤1000 字符）", "记录你希望助手长期了解的信息，例如称呼、背景与习惯。每轮作为背景注入对话。", "user", "用户档案", personal.User, m.User, personal.UserLimit, 150)
+					personalField("长期记忆（≤4000 字符）", "跨会话保留的重要信息与结论。助手按需读取，经你明确要求或确认后才写入。", "memory", "长期记忆", personal.Memory, m.Memory, personal.MemoryLimit, 210)
 					ui.Show(func() bool { return m.PersonalMsg.Get() != "" }, func() {
 						ui.Row().Style(s.Width(s.Fill),
 							s.Padding(s.Pad(12, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {

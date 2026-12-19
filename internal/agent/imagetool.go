@@ -24,7 +24,7 @@ type generateImageArgs struct {
 }
 
 // GenerateImageResult 是 generate_image 的返回结构。path 是用户可见的真实文件路径；
-// fileId 是 agent_session_files 索引中的当前文件 ID，不再另存 artifact 版本快照。
+// fileId 是 agent_session_files 索引中的当前文件 ID。
 type GenerateImageResult struct {
 	Path     string `json:"path"`
 	FileID   string `json:"fileId,omitempty"`

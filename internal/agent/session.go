@@ -140,8 +140,3 @@ func cleanSessionTitle(raw string) string {
 	}
 	return s
 }
-
-// RecentMessages 暴露最近几轮对话，供界面或测试检查历史；历史由 ADK session.Service 持久化。
-func (r *Runner) RecentMessages(ctx context.Context, sessionID string, limit int) ([]model.Message, error) {
-	return r.conversations.RecentMessages(ctx, sessionID, limit)
-}

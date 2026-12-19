@@ -94,8 +94,8 @@ func readUserFileFromPath(source, rawSource string) (UserFileData, error) {
 	if !info.Mode().IsRegular() {
 		return UserFileData{}, fmt.Errorf("ark/service: 只能读取普通文件：%s", rawSource)
 	}
-	if info.Size() > int64(model.MaxArtifactSize) {
-		return UserFileData{}, fmt.Errorf("ark/service: 文件超过 %d 字节上限", model.MaxArtifactSize)
+	if info.Size() > int64(model.MaxFileSize) {
+		return UserFileData{}, fmt.Errorf("ark/service: 文件超过 %d 字节上限", model.MaxFileSize)
 	}
 	data, err := os.ReadFile(source)
 	if err != nil {
@@ -385,7 +385,7 @@ func writeUserFileToTarget(target, rawTarget string, src io.Reader, overwrite bo
 		return UserFileResult{}, fmt.Errorf("ark/service: 创建临时文件：%w", err)
 	}
 	hasher := sha256.New()
-	limit := int64(model.MaxArtifactSize)
+	limit := int64(model.MaxFileSize)
 	size, copyErr := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(src, limit+1))
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil {
@@ -410,7 +410,7 @@ func writeUserFileToTarget(target, rawTarget string, src io.Reader, overwrite bo
 	}, nil
 }
 
-// CopyUserFile 在当前会话目录内复制真实文件，不读取 artifact 版本。
+// CopyUserFile 在当前会话目录内复制真实文件。
 func (s *FileService) CopyUserFile(ctx context.Context, sessionID, rawSource, rawTarget string, overwrite bool) (UserFileResult, error) {
 	dir, err := s.workspaces.WorkspaceDir(sessionID)
 	if err != nil {

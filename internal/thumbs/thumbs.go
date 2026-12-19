@@ -1,4 +1,4 @@
-// Package thumbs 是照片与生成物缩略图的共享缓存。
+// Package thumbs 是照片缩略图的共享缓存。
 //
 // 媒体库、人物、对话三个模块都要显示照片缩略图，缓存与解码并发限制只有一份：
 // 由 main 创建一份 Cache 注入各模块，模块之间不互相持有引用。
@@ -10,7 +10,6 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -22,39 +21,26 @@ import (
 // Cache 缓存已解码的缩略图；解码在后台 goroutine 里做，结果通过 c.Post 回主线程写入。
 //
 // 缓存本身只在主线程读写（视图与事件处理器里），后台 goroutine 只负责解码，
-// 因此不需要加锁。Version / ArtifactVersion 在有新图写入时递增，触发依赖它们的视图重画。
+// 因此不需要加锁。Version 在有新图写入时递增，触发依赖它的视图重画。
 type Cache struct {
-	photos    *service.PhotoService
-	artifacts *service.ArtifactService
+	photos *service.PhotoService
 
-	Version         *ui.Signal[int] // 照片缩略图写入后递增
-	ArtifactVersion *ui.Signal[int] // 生成物缩略图写入后递增
+	Version *ui.Signal[int] // 照片缩略图写入后递增
 
-	photoThumbs     map[string]*ui.Bitmap
-	thumbLoading    map[string]bool
-	artifactThumbs  map[string]*ui.Bitmap
-	artifactLoading map[string]bool
-	sem             chan struct{} // 限制同时解码的图片数
+	photoThumbs  map[string]*ui.Bitmap
+	thumbLoading map[string]bool
+	sem          chan struct{} // 限制同时解码的图片数
 }
 
-// New 创建缓存。photos 或 artifacts 可以为 nil：对应的 HEIC 转码或生成物读取不可用。
-func New(photos *service.PhotoService, artifacts *service.ArtifactService) *Cache {
+// New 创建缓存。photos 可以为 nil：HEIC 转码不可用。
+func New(photos *service.PhotoService) *Cache {
 	return &Cache{
-		photos:          photos,
-		artifacts:       artifacts,
-		Version:         ui.NewSignal(0),
-		ArtifactVersion: ui.NewSignal(0),
-		photoThumbs:     map[string]*ui.Bitmap{},
-		thumbLoading:    map[string]bool{},
-		artifactThumbs:  map[string]*ui.Bitmap{},
-		artifactLoading: map[string]bool{},
-		sem:             make(chan struct{}, 4),
+		photos:       photos,
+		Version:      ui.NewSignal(0),
+		photoThumbs:  map[string]*ui.Bitmap{},
+		thumbLoading: map[string]bool{},
+		sem:          make(chan struct{}, 4),
 	}
-}
-
-// ArtifactKey 把生成物缩略图缓存限定在当前会话与当前版本内。
-func ArtifactKey(threadID, fileName string, version int64) string {
-	return threadID + "\x00" + fileName + "\x00" + strconv.FormatInt(version, 10)
 }
 
 // Load 在后台读取并解码一张照片；解码结果通过 c.Post 回主线程缓存。
@@ -92,36 +78,6 @@ func (c *Cache) Load(path string) {
 	}()
 }
 
-// LoadArtifact 在后台从 artifact.Service 读回图片并解码；缓存通过 c.Post 回主线程写入。
-// 必须在主线程调用（内部要取 ui.Current）。
-func (c *Cache) LoadArtifact(threadID, name string, version int64) {
-	if c.artifacts == nil || threadID == "" || name == "" {
-		return
-	}
-	key := ArtifactKey(threadID, name, version)
-	if c.artifactThumbs[key] != nil || c.artifactLoading[key] {
-		return
-	}
-	c.artifactLoading[key] = true
-	ctx := ui.Current()
-	go func() {
-		c.sem <- struct{}{}
-		data, err := c.artifacts.LoadArtifact(context.Background(), threadID, name, &version)
-		var bitmap *ui.Bitmap
-		if err == nil {
-			bitmap, err = ui.DecodeBitmap(data.Data)
-		}
-		<-c.sem
-		ctx.Post(func() {
-			delete(c.artifactLoading, key)
-			if err == nil && bitmap != nil {
-				c.artifactThumbs[key] = bitmap
-				c.ArtifactVersion.Update(func(v int) int { return v + 1 })
-			}
-		})
-	}()
-}
-
 // Photo 返回已加载的真实缩略图；没有路径、还没加载完或读取失败时用色块占位。
 // id 只用于挑占位色块，保证同一张图在加载完成前后占位稳定。
 func (c *Cache) Photo(path string, id int64) *ui.Bitmap {
@@ -132,9 +88,6 @@ func (c *Cache) Photo(path string, id int64) *ui.Bitmap {
 	}
 	return placeholder(int(id) % len(placeholders))
 }
-
-// Artifact 返回已加载的生成物缩略图；没有就是 nil，由调用方决定占位。
-func (c *Cache) Artifact(key string) *ui.Bitmap { return c.artifactThumbs[key] }
 
 // Has 报告某张照片的缩略图是否已经解码进缓存。
 func (c *Cache) Has(path string) bool { return c.photoThumbs[path] != nil }

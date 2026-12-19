@@ -27,16 +27,14 @@ var ErrNotImplemented = errors.New("ark/store: 尚未实现（当前为框架骨
 // 向量空间一旦建库不可更换：遇到维度不符的向量应报错，而不是写入后检索不到。
 var ErrBadVector = fmt.Errorf("ark/store: 向量维度应为 %d", model.EmbeddingDim)
 
-// Store 是存储层的组合根：负责连接、schema、迁移和生命周期，
+// Store 是存储层的组合根：负责连接、schema 和生命周期，
 // 各领域的数据访问通过命名字段上的具体 Store 使用，不向调用方提升全部方法。
 type Store struct {
 	db            *sql.DB
 	workspaceRoot string
-	artifactRoot  string
 
 	Photos       *PhotoStore
 	Sessions     *SessionStore
-	Artifacts    *ArtifactStore
 	SessionFiles *SessionFileStore
 	ImportTasks  *ImportTaskStore
 	Settings     *SettingsStore
@@ -95,19 +93,6 @@ func defaultWorkspaceRoot() (string, error) {
 }
 
 func openStore(path, root string) (*Store, error) {
-	artifactRoot := ""
-	if path != ":memory:" {
-		abs, err := filepath.Abs(path)
-		if err != nil {
-			return nil, fmt.Errorf("ark/store: 解析数据库路径：%w", err)
-		}
-		dataDir := filepath.Dir(abs)
-		// 版本快照统一放在 <dataDir>/sessions/<sessionID>/artifacts/<uuid>。
-		artifactRoot = filepath.Join(dataDir, "sessions")
-	} else if root != "" {
-		artifactRoot = filepath.Join(root, ".artifacts")
-	}
-
 	// 单连接：读写在应用内串行，不会出现"数据库被锁"；几千条照片的量级下这不是瓶颈。
 	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
 	if path == ":memory:" {
@@ -127,18 +112,15 @@ func openStore(path, root string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("ark/store: 应用 schema：%w", err)
 	}
-	artifacts := &ArtifactStore{db: db, artifactRoot: artifactRoot}
 	st := &Store{
 		db:            db,
 		workspaceRoot: root,
-		artifactRoot:  artifactRoot,
 		Photos:        &PhotoStore{db: db},
 		Sessions:      &SessionStore{db: db},
-		Artifacts:     artifacts,
 		SessionFiles:  &SessionFileStore{db: db},
 		ImportTasks:   &ImportTaskStore{db: db},
 		Settings:      &SettingsStore{db: db},
-		Workspaces:    &WorkspaceStore{db: db, workspaceRoot: root, artifacts: artifacts},
+		Workspaces:    &WorkspaceStore{db: db, workspaceRoot: root},
 	}
 	return st, nil
 }

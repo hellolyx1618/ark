@@ -126,19 +126,34 @@ func TestRealLLMStream(t *testing.T) {
 	}
 	t.Logf("真实模型回复：%q", reply.String())
 
-	msgs, err := r.RecentMessages(ctx, sessionID, 10)
+	evs, err := r.conversations.SessionEvents(ctx, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(msgs) < 2 {
-		t.Fatalf("会话里应有用户提问与助手回答，实际 %d 条：%+v", len(msgs), msgs)
+	var texts []string
+	for _, ev := range evs {
+		if ev.Content == nil {
+			continue
+		}
+		var b strings.Builder
+		for _, part := range ev.Content.Parts {
+			if part != nil && !part.Thought {
+				b.WriteString(part.Text)
+			}
+		}
+		if strings.TrimSpace(b.String()) != "" {
+			texts = append(texts, b.String())
+		}
 	}
-	if msgs[0].Role != "user" || strings.TrimSpace(msgs[0].Content) != prompt {
-		t.Fatalf("第一条应为用户提问，实际 %+v", msgs[0])
+	if len(texts) < 2 {
+		t.Fatalf("会话里应有用户提问与助手回答，实际 %d 条正文", len(texts))
 	}
-	assistant := msgs[len(msgs)-1]
-	if assistant.Role != "assistant" || strings.TrimSpace(assistant.Content) == "" {
-		t.Fatalf("最后一条应为助手回答，实际 %+v", assistant)
+	if strings.TrimSpace(texts[0]) != prompt {
+		t.Fatalf("第一条应为用户提问，实际 %q", texts[0])
 	}
-	t.Logf("持久化助手回答：%q", assistant.Content)
+	assistant := texts[len(texts)-1]
+	if strings.TrimSpace(assistant) == "" {
+		t.Fatalf("最后一条应为助手回答，实际 %q", assistant)
+	}
+	t.Logf("持久化助手回答：%q", assistant)
 }

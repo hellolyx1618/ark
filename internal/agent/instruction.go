@@ -1,14 +1,10 @@
 package agent
 
-import (
-	"os"
-	"path/filepath"
-	"strings"
+import "strings"
 
-	"ark/internal/personal"
-)
-
-const systemInstruction = `<role>
+// baseInstruction 是所有 agent 共用的静态系统提示词；<paths> 与 <context>
+// 由 personal.Store 渲染，instruction 负责按顺序拼装。
+const baseInstruction = `<role>
 你是本机运行的私人助理，帮助用户处理本机的个人资料与个人事务。
 </role>
 
@@ -35,7 +31,7 @@ const systemInstruction = `<role>
 - 工具请求用户审批时，等待用户完成审批；批准前不要声称写入或操作已完成，也不要尝试绕过审批。
 
 ## 文件与生成物
-- 文件工具的 path 一律使用绝对路径；只允许当前会话目录和用户主目录内的普通文件。当前会话目录见本轮 <host_context>，用户主目录见下方“背景文件位置”；凭据、密钥等敏感路径不可读取；默认不覆盖，写入因文件已存在失败时换一个不冲突的文件名重试。
+- 文件工具的 path 一律使用绝对路径；只允许当前会话目录和用户主目录内的普通文件。当前会话目录见本轮 <host_context>，用户主目录见 <paths>；凭据、密钥等敏感路径不可读取；默认不覆盖，写入因文件已存在失败时换一个不冲突的文件名重试。
 - 用户没给路径时，在当前会话目录下起简洁安全的文件名，用绝对路径写入，不要反问。
 - 写入或编辑当前会话目录之外的文件（Agent 设定与用户上下文文件除外）会先请求用户批准；批准前不会落盘，批准后本次调用会自动继续完成。读取不需要审批，但凭据与敏感路径会被拒绝。
 - 只有需要核对、引用或比较内容时才读取，不要只凭文件名猜测。
@@ -45,34 +41,20 @@ const systemInstruction = `<role>
 - 需要生成图片时使用 generate_image；图片是二进制内容，不要用 write_file 写。
 
 ## 背景文件读写
-- Agent 设定与用户上下文文件按下方“背景文件位置”给出的绝对路径读写；它们是宿主状态，不是交付文件或对话记忆，不产生生成物。
+- Agent 设定与用户上下文文件按 <paths> 给出的绝对路径读写；它们是宿主状态，不是交付文件或对话记忆，不产生生成物。
 - IDENTITY.md、SOUL.md、USER.md 的内容已注入 <context>；除非用户要求修改或你怀疑内容已变化，不要重复 read_file。
 - MEMORY.md 只给出路径；需要引用跨会话事实而当前上下文不足时，先 read_file，读到什么用什么，不要假设内容。
 - 只有用户明确要求“记住 / 修改 / 忘记”时才写 MEMORY.md，不要主动写入。用户明确声明长期有效的个人偏好或事实但未要求记住时，可以先问一句是否需要记到长期记忆，确认后再写。
 - Agent 设定与用户档案只在用户明确要求调整时修改。
-
-## 背景文件位置（绝对路径）
-`
+</tool_usage>`
 
 func (r *Runner) instruction() string {
-	var b strings.Builder
-	b.WriteString(systemInstruction)
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		b.WriteString("用户主目录：" + home + "\n")
+	if r.personal == nil {
+		return baseInstruction
 	}
-	if r.personal != nil {
-		dir := r.personal.Dir()
-		b.WriteString("- Agent 设定：\n")
-		b.WriteString("  IDENTITY.md：" + filepath.Join(dir, string(personal.Identity)) + "（内容已注入）\n")
-		b.WriteString("  SOUL.md：" + filepath.Join(dir, string(personal.Soul)) + "（内容已注入）\n")
-		b.WriteString("- 用户上下文：\n")
-		b.WriteString("  USER.md：" + filepath.Join(dir, string(personal.User)) + "（内容已注入）\n")
-		b.WriteString("  MEMORY.md：" + filepath.Join(dir, string(personal.Memory)) + "（内容未注入，按需读取）\n")
-	}
-	b.WriteString("</tool_usage>")
-	if r.personal != nil {
-		b.WriteString("\n\n")
-		b.WriteString(r.personal.Block())
-	}
-	return b.String()
+	return strings.Join([]string{
+		baseInstruction,
+		r.personal.PathsBlock(),
+		r.personal.ContextBlock(),
+	}, "\n\n")
 }

@@ -6,7 +6,10 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"google.golang.org/adk/v2/session"
 
+	"ark/internal/model"
+	"ark/internal/service"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 	"ark/internal/uitest"
@@ -20,8 +23,16 @@ func TestSidebarSessionListScrollsWhenExpanded(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := context.Background()
+	svc := service.NewSessionService(st)
 	for i := 0; i < 24; i++ {
-		if err := st.Sessions.EnsureConversation(ctx, fmt.Sprintf("session-%02d", i), fmt.Sprintf("会话 %02d", i)); err != nil {
+		id := fmt.Sprintf("session-%02d", i)
+		created, err := svc.Create(ctx, &session.CreateRequest{
+			AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: id,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Sessions.SetConversationTitle(ctx, created.Session.ID(), fmt.Sprintf("会话 %02d", i)); err != nil {
 			t.Fatal(err)
 		}
 	}

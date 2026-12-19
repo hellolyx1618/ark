@@ -43,7 +43,6 @@ func TestNewServiceRejectsInvalidStoredHFEndpoint(t *testing.T) {
 type testServices struct {
 	*service.PhotoService
 	*service.ConversationService
-	*service.ArtifactService
 	*service.FileService
 	*service.ImportService
 	*service.SettingsService
@@ -66,7 +65,6 @@ func mustServices(t *testing.T, st *store.Store, client *sidecar.Client, manager
 	return &testServices{
 		PhotoService:        photos,
 		ConversationService: service.NewConversationService(st),
-		ArtifactService:     service.NewArtifactService(st),
 		FileService:         service.NewFileService(st),
 		ImportService:       imports,
 		SettingsService:     settings,
