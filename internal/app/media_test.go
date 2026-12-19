@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,7 +71,7 @@ func TestMediaFilterChipsAndPeopleMatch(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := context.Background()
-	add := func(day time.Time, caption, place string, people ...string) {
+	add := func(day time.Time, caption, place string, vector int, people ...string) {
 		t.Helper()
 		item := model.Photo{
 			OriginPath: "/photos/" + caption + ".jpg",
@@ -79,15 +80,18 @@ func TestMediaFilterChipsAndPeopleMatch(t *testing.T) {
 			PlaceName:  place,
 			People:     people,
 		}
-		if _, err := st.Photos.AddPhoto(ctx, item, sidecartest.Vector(3)); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, item, sidecartest.Vector(vector)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	add(time.Date(2023, 7, 14, 10, 30, 0, 0, time.Local), "海边的合影", "青岛", "妈妈", "爸爸")
-	add(time.Date(2023, 7, 13, 10, 30, 0, 0, time.Local), "湖边的散步", "杭州", "妈妈")
-	add(time.Date(2022, 1, 1, 10, 30, 0, 0, time.Local), "山上的日出", "青岛", "爸爸")
+	// 给「海边的合影」一个和查询向量相同的向量；其余两张与它正交，用来验证
+	// 搜索确实是走语义检索、不是只对 caption 做包含匹配。
+	add(time.Date(2023, 7, 14, 10, 30, 0, 0, time.Local), "海边的合影", "青岛", 3, "妈妈", "爸爸")
+	add(time.Date(2023, 7, 13, 10, 30, 0, 0, time.Local), "湖边的散步", "杭州", 4, "妈妈")
+	add(time.Date(2022, 1, 1, 10, 30, 0, 0, time.Local), "山上的日出", "青岛", 5, "爸爸")
 
-	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), nil)
+	fake := &sidecartest.Fake{EmbedVector: sidecartest.Vector(3)}
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
 	openMediaPage(t, a, tt)
@@ -158,8 +162,28 @@ func TestMediaFilterChipsAndPeopleMatch(t *testing.T) {
 	if err := tt.Focus("搜索媒体库"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("海边")
+	tt.Type("海")
 	tt.Frame()
+	if !tt.HasText("正在搜索…") || a.Media.Search.Peek().Status != media.SearchLoading {
+		t.Fatalf("输入后应先进入搜索中状态：%+v", a.Media.Search.Peek())
+	}
+	tt.Advance(100 * time.Millisecond)
+	tt.Type("边")
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	if calls := fake.Calls(); len(calls) != 0 {
+		t.Fatalf("防抖期间不应发请求，实际 %+v", calls)
+	}
+	tt.Advance(250 * time.Millisecond)
+	uitest.WaitUntil(t, tt, func() bool { return a.Media.Search.Peek().Status == media.SearchReady })
+	searchState := a.Media.Search.Peek()
+	if len(searchState.IDs) != 1 {
+		t.Fatalf("语义搜索应返回 1 张，得到 %+v", searchState)
+	}
+	calls := fake.Calls()
+	if len(calls) != 1 || len(calls[0].Texts) != 1 || calls[0].Texts[0] != "海边" {
+		t.Fatalf("只应以最终查询词调用一次向量化，实际 %+v", calls)
+	}
 	if !tt.HasText("当前 1 张 / 共 3 张") || !tt.HasText("清除搜索") {
 		t.Fatalf("搜索词应成为可移除的 chip 并收窄结果：%q", a.Media.Query.Peek())
 	}
@@ -170,8 +194,8 @@ func TestMediaFilterChipsAndPeopleMatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.Media.Query.Peek() != "" || !tt.HasText("共 3 张") {
-		t.Fatal("点搜索 chip 的 × 应清掉搜索词并恢复 3 张")
+	if a.Media.Query.Peek() != "" || !tt.HasText("共 3 张") || a.Media.Search.Peek().Status != media.SearchIdle {
+		t.Fatalf("点搜索 chip 的 × 应清掉搜索词与搜索状态并恢复 3 张：%+v", a.Media.Search.Peek())
 	}
 
 	if err := tt.Click("添加筛选"); err != nil {
@@ -341,4 +365,161 @@ func TestMediaTimelineLoadsHEICThumbnail(t *testing.T) {
 		t.Error("HEIC 照片应通过 sidecar 转码后缓存为缩略图")
 	}
 	uitest.CheckClean(t, tt)
+}
+
+func seedSearchStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.Local)
+	for i, tc := range []struct {
+		caption string
+		place   string
+		vector  int
+		people  []string
+	}{
+		{"海边的合影", "青岛", 3, []string{"妈妈", "爸爸"}},
+		{"湖边的散步", "杭州", 4, []string{"妈妈"}},
+		{"山上的日出", "北京", 5, []string{"爸爸"}},
+	} {
+		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
+			OriginPath: fmt.Sprintf("/photos/search-%d.jpg", i), Caption: tc.caption,
+			TsStart: &moment, PlaceName: tc.place, People: tc.people,
+		}, sidecartest.Vector(tc.vector)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st
+}
+
+func TestMediaSearchSuggestions(t *testing.T) {
+	st := seedSearchStore(t)
+	defer st.Close()
+	fake := &sidecartest.Fake{EmbedVector: sidecartest.Vector(3)}
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openMediaPage(t, a, tt)
+
+	if err := tt.Focus("搜索媒体库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []string{"试试这样搜", "搜索示例：穿红裙子的婚礼", "按人物", "按地点"} {
+		if !tt.HasText(want) {
+			t.Errorf("搜索建议缺少 %q", want)
+		}
+	}
+	if err := tt.Click("搜索示例：穿红裙子的婚礼"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Media.Query.Peek() != "穿红裙子的婚礼" || a.Media.SearchOpen.Peek() {
+		t.Fatalf("点示例应填词并收起建议：%q open=%v", a.Media.Query.Peek(), a.Media.SearchOpen.Peek())
+	}
+	if a.Media.Search.Peek().Status != media.SearchLoading {
+		t.Fatalf("点示例后应进入搜索中：%+v", a.Media.Search.Peek())
+	}
+	tt.Advance(350 * time.Millisecond)
+	uitest.WaitUntil(t, tt, func() bool { return a.Media.Search.Peek().Status == media.SearchReady })
+
+	if err := tt.Click("搜索媒体库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("按相关度") || !tt.HasText("张相关照片") {
+		t.Fatalf("搜索面板应展示结果计数：%v", tt.Texts())
+	}
+	// Enter 收起建议，但不改变查询词和结果。
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.Media.SearchOpen.Peek() || a.Media.Query.Peek() != "穿红裙子的婚礼" {
+		t.Fatalf("Enter 只应收起建议：open=%v query=%q", a.Media.SearchOpen.Peek(), a.Media.Query.Peek())
+	}
+	// Ctrl+K（macOS 下也注册了 ⌘K）重新聚焦搜索框并打开建议。
+	tt.Key(ui.Super, ui.KeyK)
+	tt.Frame()
+	if !a.Media.SearchOpen.Peek() || !tt.Focused("搜索媒体库") {
+		t.Fatalf("⌘K 应聚焦搜索框并打开建议：open=%v focused=%v", a.Media.SearchOpen.Peek(), tt.Focused("搜索媒体库"))
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.Media.SearchOpen.Peek() || a.Media.Query.Peek() != "穿红裙子的婚礼" {
+		t.Fatalf("Esc 只应收起建议，不清掉查询词：open=%v query=%q", a.Media.SearchOpen.Peek(), a.Media.Query.Peek())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestMediaSearchFallback(t *testing.T) {
+	st := seedSearchStore(t)
+	defer st.Close()
+	fake := &sidecartest.Fake{HealthStatus: http.StatusServiceUnavailable}
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openMediaPage(t, a, tt)
+	if err := tt.Focus("搜索媒体库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("海边")
+	tt.Advance(350 * time.Millisecond)
+	uitest.WaitUntil(t, tt, func() bool { return a.Media.Search.Peek().Status == media.SearchFallback })
+	searchState := a.Media.Search.Peek()
+	if len(searchState.IDs) != 1 {
+		t.Fatalf("文字匹配应找到 1 张，实际 %+v", searchState)
+	}
+	if len(fake.Calls()) != 0 {
+		t.Fatalf("服务不可用时不应发向量化请求：%+v", fake.Calls())
+	}
+	if !tt.HasText("本地语义检索暂不可用") || !tt.HasText("当前 1 张 / 共 3 张") {
+		t.Fatalf("降级应明确标出并给出文字匹配结果：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestMediaSearchFailureAndEmpty(t *testing.T) {
+	t.Run("embed error", func(t *testing.T) {
+		st := seedSearchStore(t)
+		defer st.Close()
+		fake := &sidecartest.Fake{EmbedStatus: http.StatusInternalServerError}
+		a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+		tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+		defer tt.Close()
+		openMediaPage(t, a, tt)
+		if err := tt.Focus("搜索媒体库"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Type("海边")
+		tt.Advance(350 * time.Millisecond)
+		uitest.WaitUntil(t, tt, func() bool { return a.Media.Search.Peek().Status == media.SearchFailed })
+		if !tt.HasText("搜索失败") || !tt.HasText("重试搜索") {
+			t.Fatalf("失败态应可见并可以重试：%v", tt.Texts())
+		}
+		uitest.CheckClean(t, tt)
+	})
+	t.Run("zero hits", func(t *testing.T) {
+		st := seedSearchStore(t)
+		defer st.Close()
+		fake := &sidecartest.Fake{EmbedVector: sidecartest.Vector(9)}
+		a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+		tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+		defer tt.Close()
+		openMediaPage(t, a, tt)
+		if err := tt.Focus("搜索媒体库"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Type("海边")
+		tt.Advance(350 * time.Millisecond)
+		uitest.WaitUntil(t, tt, func() bool { return a.Media.Search.Peek().Status == media.SearchReady })
+		if got := len(a.Media.Search.Peek().IDs); got != 0 {
+			t.Fatalf("弱相关结果应被过滤，得到 %d 条", got)
+		}
+		if !tt.HasText("没有找到相关照片") || !tt.HasText("换一种说法") {
+			t.Fatalf("零结果应有说明：%v", tt.Texts())
+		}
+		uitest.CheckClean(t, tt)
+	})
 }

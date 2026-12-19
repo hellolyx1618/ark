@@ -7,6 +7,7 @@ package media
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -28,8 +29,15 @@ type Model struct {
 	Tab        *ui.Signal[string] // timeline | map
 	Filters    *ui.Signal[FilterSet]
 	Query      *ui.Signal[string]
+	Search     *ui.Signal[SearchState]
+	SearchOpen *ui.Signal[bool]
 	FilterOpen *ui.Signal[bool]
 	Expanded   *ui.Signal[map[int64]bool]
+
+	// 以下字段只在主线程读写，用来取消防抖、在途请求并丢弃过期结果。
+	searchSeq         int
+	searchTimerCancel func()
+	searchReqCancel   context.CancelFunc
 }
 
 // NewModel 创建媒体库模块。photos 可以为 nil：此时没有可读的媒体库，页面显示空态。
@@ -41,6 +49,8 @@ func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 		Tab:        ui.NewSignal("timeline"),
 		Filters:    ui.NewSignalFunc(FilterSet{}, sameFilterSet),
 		Query:      ui.NewSignal(""),
+		Search:     ui.NewSignalFunc(SearchState{}, sameSearchState),
+		SearchOpen: ui.NewSignal(false),
 		FilterOpen: ui.NewSignal(false),
 		Expanded:   ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
 	}
@@ -180,7 +190,28 @@ func sameItems(a, b []Item) bool {
 // visibleItems 是经过当前筛选和搜索后的记录；必须在绑定 / 事件处理器里调用，
 // 这样它读到的信号才会被追踪。
 func (m *Model) visibleItems() []Item {
-	return filterItems(m.Items.Get(), m.Filters.Get(), m.Query.Get())
+	items := m.Items.Get()
+	f := m.Filters.Get()
+	q := strings.TrimSpace(m.Query.Get())
+	if q == "" {
+		return filterItems(items, f, "")
+	}
+	st := m.Search.Get()
+	if st.Query != q || (st.Status != SearchReady && st.Status != SearchFallback) {
+		return nil
+	}
+	allowed := make(map[int64]bool, len(st.IDs))
+	for _, id := range st.IDs {
+		allowed[id] = true
+	}
+	base := filterItems(items, f, "")
+	out := make([]Item, 0, len(base))
+	for _, item := range base {
+		if allowed[item.ID] {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func sameTime(a, b *time.Time) bool {

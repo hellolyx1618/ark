@@ -81,6 +81,8 @@ func filterOptionSelected() []s.Attr {
 
 // View 画媒体库页：标题与搜索、视图切换、筛选条与时间轴。
 func View(m *Model) {
+	ui.OnCleanup(m.stopSearch)
+	ui.Watch(m.Query.Get, func(q, _ string) { m.onQueryChanged(ui.Current(), q) })
 	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 		pageHeader(m)
 		filterBar(m)
@@ -94,13 +96,16 @@ func View(m *Model) {
 					})
 					return
 				}
-				timeline(m)
+				q := strings.TrimSpace(m.Query.Get())
+				st := m.Search.Get()
+				timeline(m, q, st)
 			})
 		})
 	})
 }
 
 func pageHeader(m *Model) {
+	var searchEl ui.Element
 	ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20, 10, 20)), s.Gap(12), s.Align(s.Center)).Children(func() {
 		ui.Text("媒体库").Style(s.FontSize(22), s.FontWeight(s.Semibold))
 		ui.Text(func() string {
@@ -109,8 +114,30 @@ func pageHeader(m *Model) {
 		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("媒体库统计")
 		viewTabs(m)
 		ui.Spacer().Style(s.Grow(1))
-		ui.TextInput(m.Query).Placeholder("搜索媒体库").Label("搜索媒体库").Key("media-search").Style(uikit.FilterInputStyle, s.Width(280))
+		searchEl = ui.TextInput(m.Query).Placeholder("搜索人物、地点、画面内容…").
+			OnSubmit(func() { m.SearchOpen.Set(false) }).
+			Label("搜索媒体库").Key("media-search").Style(uikit.FilterInputStyle, s.Width(280)).
+			OnFocus(func(on bool) {
+				if on {
+					m.FilterOpen.Set(false)
+					m.SearchOpen.Set(true)
+				}
+			}).OnClick(func() {
+			m.FilterOpen.Set(false)
+			m.SearchOpen.Set(true)
+		})
+		ui.Text("⌘ K").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(2, 5)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(5), s.Background(s.Palette.Surface), s.NoShrink(true))
 	})
+	ui.Popover(searchEl, m.SearchOpen, func(panel ui.Element) { searchPanel(panel, m) },
+		ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 8})
+	focusSearch := func() {
+		m.FilterOpen.Set(false)
+		m.SearchOpen.Set(true)
+		searchEl.Focus()
+	}
+	ui.Shortcut(ui.Super, ui.KeyK, focusSearch)
+	ui.Shortcut(ui.Ctrl, ui.KeyK, focusSearch)
 }
 
 func viewTabs(m *Model) {
@@ -147,7 +174,10 @@ func filterBar(m *Model) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 20, 10, 20)), s.Gap(6), s.Align(s.Center)).Children(func() {
 		ui.Dynamic(func() { filterChips(m) })
 		anchor = ui.Button("").Label("添加筛选").Key("media-add-filter").Style(mediaAddFilterStyle).
-			OnClick(func() { m.FilterOpen.Set(!m.FilterOpen.Peek()) }).Children(func() {
+			OnClick(func() {
+				m.SearchOpen.Set(false)
+				m.FilterOpen.Set(!m.FilterOpen.Peek())
+			}).Children(func() {
 			ui.Icon(icons.Plus()).Style(s.Width(13), s.Height(13), s.NoShrink(true))
 			ui.Text("添加筛选")
 		})
@@ -215,6 +245,18 @@ func filterChips(m *Model) {
 
 func filterSummary(m *Model) {
 	total := len(m.Items.Get())
+	q := strings.TrimSpace(m.Query.Get())
+	if q != "" {
+		st := m.Search.Get()
+		if st.Query != q || st.Status == SearchLoading {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Spinner().Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+				ui.Text("正在搜索…").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Button("清空筛选").Label("清空筛选").Style(mediaLinkStyle).OnClick(func() { m.clearAll() })
+			})
+			return
+		}
+	}
 	shown := len(m.visibleItems())
 	active := m.Filters.Get().Active() || strings.TrimSpace(m.Query.Get()) != ""
 	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -330,10 +372,24 @@ func filterDivider() {
 	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
 }
 
-func timeline(m *Model) {
+func timeline(m *Model, q string, st SearchState) {
+	if q != "" {
+		if st.Query != q || st.Status == SearchLoading {
+			searchLoadingState()
+			return
+		}
+		if st.Status == SearchFailed {
+			searchFailedState(m, st)
+			return
+		}
+	}
 	groups := groupTimeline(m.visibleItems())
 	expanded := m.Expanded.Get()
 	if len(groups) == 0 {
+		if q != "" {
+			searchEmptyState(m)
+			return
+		}
 		ui.Column().Style(s.Width(s.Fill), s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
 			ui.Text("还没有符合条件的照片和视频").Style(s.FontSize(16), s.FontWeight(s.Medium))
 			ui.Text("先在“导入”页添加照片或视频，或者调整搜索和筛选条件。").Style(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
@@ -342,6 +398,9 @@ func timeline(m *Model) {
 			}
 		})
 		return
+	}
+	if q != "" && st.Status == SearchFallback {
+		searchFallbackBanner(m)
 	}
 	for _, year := range groups {
 		year := year
@@ -358,6 +417,46 @@ func timeline(m *Model) {
 			dayCard(m, day, expanded)
 		}
 	}
+}
+
+func searchLoadingState() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(70, 0)), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Spinner().Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Accent))
+		ui.Text("正在搜索…").Style(s.FontSize(16), s.FontWeight(s.Medium))
+		ui.Text("正在用本地语义检索查找相关照片").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	})
+}
+
+func searchFailedState(m *Model, st SearchState) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(64, 0)), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text("搜索失败").Style(s.FontSize(16), s.FontWeight(s.Medium))
+		ui.Text(uikit.Truncate(st.Error, 110)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Button("重试").Label("重试语义搜索").Style(mediaLinkStyle).OnClick(func() { m.retrySearch(ui.Current()) })
+			ui.Button("清除搜索").Label("清除搜索").Style(mediaLinkStyle).OnClick(func() { m.Query.Set("") })
+		})
+	})
+}
+
+func searchEmptyState(m *Model) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(64, 0)), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text("没有找到相关照片").Style(s.FontSize(16), s.FontWeight(s.Medium))
+		ui.Text("换一种说法，或者清除搜索与筛选条件再试试。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Button("清除搜索").Label("清除搜索").Style(mediaLinkStyle).OnClick(func() { m.Query.Set("") })
+			ui.Button("清空搜索与筛选").Label("清空搜索与筛选").Style(mediaLinkStyle).OnClick(func() { m.clearAll() })
+		})
+	})
+}
+
+func searchFallbackBanner(m *Model) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(s.Pad(8, 11)), s.Radius(9),
+		s.Background(mediaAccentSoft), s.BorderWidth(1), s.BorderColor(mediaAccentLine), s.MarginBottom(2)).Children(func() {
+		ui.Icon(icons.Sparkles()).Style(s.Width(14), s.Height(14), s.TextColor(mediaAccentInk), s.NoShrink(true))
+		ui.Text("本地语义检索暂不可用，已按文字匹配显示结果").Style(s.FontSize(12), s.TextColor(mediaAccentInk))
+		ui.Spacer().Style(s.Grow(1))
+		ui.Button("重试").Label("重试语义搜索").Style(mediaLinkStyle).OnClick(func() { m.retrySearch(ui.Current()) })
+	})
 }
 
 func dayCard(m *Model, d dayGroup, expanded map[int64]bool) {

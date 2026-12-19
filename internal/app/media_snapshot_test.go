@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/media"
 	"ark/internal/model"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
@@ -64,6 +65,19 @@ func TestMediaSnapshots(t *testing.T) {
 			}
 			tt.Frame()
 			uitest.Save(t, tt.Image(), "media-batch1-filter")
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+			if err := tt.Focus("搜索媒体库"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			uitest.Save(t, tt.Image(), "media-batch2-search-suggestions")
+			tt.Type("穿红裙子的婚礼")
+			tt.Frame()
+			tt.Advance(350 * time.Millisecond)
+			uitest.WaitUntil(t, tt, func() bool { return a.Media.Search.Peek().Status == media.SearchReady })
+			tt.Frame()
+			uitest.Save(t, tt.Image(), "media-batch2-search-results")
 		}
 		uitest.CheckClean(t, tt)
 		tt.Close()
