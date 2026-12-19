@@ -539,12 +539,15 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"等待用户完成审批",
 		"文件工具的 path 一律使用绝对路径",
 		"只允许当前会话目录和用户主目录内",
+		"凭据、密钥等敏感路径不可读取",
 		"当前会话目录见本轮 <host_context>",
 		"默认不覆盖，写入因文件已存在失败时换一个不冲突的文件名重试",
 		"用户没给路径时，在当前会话目录下起简洁安全的文件名，用绝对路径写入，不要反问",
 		"会先请求用户批准",
+		"读取不需要审批，但凭据与敏感路径会被拒绝",
 		"只有需要核对、引用或比较内容时才读取",
 		"不要只凭文件名猜测",
+		"read_file 默认最多返回 32KB；truncated 为 true 且 next_offset 非 0 时，用 next_offset 继续读取，不要假设未返回的内容",
 		"文件已改名或删除时，明确告诉用户“文件已丢失”",
 		"Agent 设定与用户上下文文件按下方“背景文件位置”给出的绝对路径读写",
 		"局部修改已有文本用 edit_file 做精确替换",
@@ -626,13 +629,13 @@ func TestToolDescriptionsRouteArtifactsAndFiles(t *testing.T) {
 		}
 	}
 	read := descriptions["read_file"]
-	for _, want := range []string{"必须是绝对路径", "当前会话目录", "用户主目录", "背景文件位置", "<host_context>"} {
+	for _, want := range []string{"必须是绝对路径", "当前会话目录", "用户主目录", "敏感", "32KB", "next_offset", "背景文件位置", "<host_context>"} {
 		if !strings.Contains(read, want) {
 			t.Errorf("read_file 描述应包含 %q：%q", want, read)
 		}
 	}
 	edit := descriptions["edit_file"]
-	for _, want := range []string{"必须是绝对路径", "先 read_file", "唯一命中", "replace_all", "不产生生成物", "请求用户批准", "背景文件位置"} {
+	for _, want := range []string{"必须是绝对路径", "敏感", "先 read_file", "唯一命中", "replace_all", "不产生生成物", "请求用户批准", "背景文件位置"} {
 		if !strings.Contains(edit, want) {
 			t.Errorf("edit_file 描述应包含 %q：%q", want, edit)
 		}

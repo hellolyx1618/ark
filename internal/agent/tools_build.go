@@ -37,7 +37,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	}
 	readFile, err := functiontool.New(functiontool.Config{
 		Name:        ToolReadFile,
-		Description: "读取文本文件内容。path 必须是绝对路径；通常读取当前会话目录或用户主目录内的文件；Agent 设定与用户上下文文件的绝对路径见系统提示中的背景文件位置，当前会话目录见本轮 <host_context>。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
+		Description: "读取文本文件内容。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件；当前会话目录见本轮 <host_context>，Agent 设定与用户上下文文件的绝对路径见系统提示中的背景文件位置。凭据、密钥等敏感路径不可读取。默认最多返回 32KB，结果可能被截断；truncated 为 true 且 next_offset 非 0 时，用该值继续读取，不要假设未返回的内容。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
 	}, func(ctx agent.Context, args readFileArgs) (ReadFileResult, error) {
 		return readUserFile(ctx, r.tools.files, ctx.SessionID(), r.tools.personal, args)
 	})
@@ -46,7 +46,7 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	}
 	editFile, err := functiontool.New(functiontool.Config{
 		Name:        ToolEditFile,
-		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定与用户上下文文件按系统提示中的背景文件位置更新，只改真实文件、不产生生成物；其他文件只登记生成物索引，不再保存 artifact 快照。当前会话目录之外的文件（Agent 设定与用户上下文文件除外）会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。",
+		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定与用户上下文文件按系统提示中的背景文件位置更新，只改真实文件、不产生生成物；其他文件只登记生成物索引，不再保存 artifact 快照。当前会话目录之外的文件（Agent 设定与用户上下文文件除外）会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。",
 	}, func(ctx agent.Context, args editFileArgs) (EditFileResult, error) {
 		return editUserFile(ctx, ctx.Artifacts(), r.tools.files, ctx.SessionID(), r.tools.personal, args)
 	})

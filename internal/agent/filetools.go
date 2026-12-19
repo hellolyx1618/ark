@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/adk/v2/agent"
 
@@ -22,8 +23,12 @@ type writeFileArgs struct {
 }
 
 type readFileArgs struct {
-	Path string `json:"path"`
+	Path     string `json:"path"`
+	Offset   int64  `json:"offset,omitempty"`
+	MaxBytes int    `json:"max_bytes,omitempty"`
 }
+
+var errSensitiveRead = errors.New("ark/agent: 敏感或凭据路径不可读取")
 
 func personalFileForPath(ps *personal.Store, raw string) (personal.File, string, bool) {
 	if ps == nil {
@@ -45,7 +50,58 @@ func personalFileForPath(ps *personal.Store, raw string) (personal.File, string,
 
 func readUserFile(ctx context.Context, files *service.FileService, sessionID string, ps *personal.Store, args readFileArgs) (ReadFileResult, error) {
 	rawPath := strings.TrimSpace(args.Path)
-	if rawPath == "" {
+	if rawPath == "" || !filepath.IsAbs(rawPath) {
+		return ReadFileResult{}, ErrInvalidArgs
+	}
+	if args.Offset < 0 || (args.MaxBytes > 0 && args.MaxBytes < utf8.UTFMax) {
+		return ReadFileResult{}, fmt.Errorf("%w：offset 不能为负，max_bytes 不能小于 %d", ErrInvalidArgs, utf8.UTFMax)
+	}
+	maxBytes := args.MaxBytes
+	if maxBytes == 0 {
+		maxBytes = service.DefaultReadBytes
+	}
+	if maxBytes > service.MaxReadBytes {
+		maxBytes = service.MaxReadBytes
+	}
+	if file, path, ok := personalFileForPath(ps, rawPath); ok {
+		content, err := ps.Read(file)
+		if err != nil {
+			return ReadFileResult{}, err
+		}
+		chunk, total, truncated, next, err := windowReadContent(content, args.Offset, maxBytes)
+		if err != nil {
+			return ReadFileResult{}, err
+		}
+		return ReadFileResult{
+			Path: path, Content: chunk, Size: int64(len(chunk)), TotalSize: total,
+			Truncated: truncated, NextOffset: next,
+		}, nil
+	}
+	if files == nil {
+		return ReadFileResult{}, service.ErrNotImplemented
+	}
+	resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
+	if err != nil {
+		return ReadFileResult{}, fmt.Errorf("ark/agent: 读取被拒绝：%w", err)
+	}
+	if isSensitiveReadPath(resolved.Path) {
+		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
+	}
+	data, err := files.ReadUserFilePath(resolved, args.Offset, maxBytes)
+	if err != nil {
+		return ReadFileResult{}, err
+	}
+	return ReadFileResult{
+		Path: data.Path, Content: data.Content, Size: data.Size, TotalSize: data.TotalSize,
+		Truncated: data.Truncated, NextOffset: data.NextOffset,
+	}, nil
+}
+
+// readUserFileAll 读取完整内容，供 edit_file 在拿到编辑许可后使用；它不做
+// 面向模型的截断，但仍然执行和 read_file 相同的路径与敏感文件限制。
+func readUserFileAll(ctx context.Context, files *service.FileService, sessionID string, ps *personal.Store, rawPath string) (ReadFileResult, error) {
+	rawPath = strings.TrimSpace(rawPath)
+	if rawPath == "" || !filepath.IsAbs(rawPath) {
 		return ReadFileResult{}, ErrInvalidArgs
 	}
 	if file, path, ok := personalFileForPath(ps, rawPath); ok {
@@ -53,19 +109,51 @@ func readUserFile(ctx context.Context, files *service.FileService, sessionID str
 		if err != nil {
 			return ReadFileResult{}, err
 		}
-		return ReadFileResult{Path: path, Content: content, Size: int64(len(content))}, nil
+		return ReadFileResult{Path: path, Content: content, Size: int64(len(content)), TotalSize: int64(len(content))}, nil
 	}
 	if files == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
 	}
-	if !filepath.IsAbs(rawPath) {
-		return ReadFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
-	}
-	data, err := files.ReadUserFileAnywhere(ctx, rawPath)
+	resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
-	return ReadFileResult{Path: data.Path, Content: data.Content, Size: data.Size}, nil
+	if isSensitiveReadPath(resolved.Path) {
+		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
+	}
+	data, err := files.ReadUserFileAnywhere(ctx, resolved.Path)
+	if err != nil {
+		return ReadFileResult{}, err
+	}
+	return ReadFileResult{Path: data.Path, Content: data.Content, Size: data.Size, TotalSize: data.TotalSize}, nil
+}
+
+// windowReadContent 在内存中的字符串上复用与服务层相同的字节窗口语义。
+func windowReadContent(content string, offset int64, maxBytes int) (string, int64, bool, int64, error) {
+	total := int64(len(content))
+	if offset < 0 || offset > total {
+		return "", total, false, 0, fmt.Errorf("%w：offset 超出文件范围", ErrInvalidArgs)
+	}
+	if offset > 0 && offset < total && !utf8.RuneStart(content[offset]) {
+		return "", total, false, 0, fmt.Errorf("%w：offset 必须位于 UTF-8 字符边界", ErrInvalidArgs)
+	}
+	chunk := content[offset:]
+	if len(chunk) > maxBytes {
+		n := maxBytes
+		for n > 0 && !utf8.RuneStart(chunk[n]) {
+			n--
+		}
+		chunk = chunk[:n]
+	}
+	if !utf8.ValidString(chunk) {
+		return "", total, false, 0, fmt.Errorf("%w：文件不是有效的 UTF-8 文本", ErrInvalidArgs)
+	}
+	next := offset + int64(len(chunk))
+	nextOffset := int64(0)
+	if next < total {
+		nextOffset = next
+	}
+	return chunk, total, offset > 0 || next < total, nextOffset, nil
 }
 
 // writeGeneratedFile 是 write_file 工具的落盘逻辑，按目标路径分两条路径处理：
@@ -219,6 +307,9 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 		if err != nil {
 			return EditFileResult{}, err
 		}
+		if isSensitiveReadPath(resolved.Path) {
+			return EditFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
+		}
 		if !resolved.InSession {
 			approved, pending, err := requestApproval(ctx, fmt.Sprintf("编辑会话目录外的文件：%s（%d 处修改）", resolved.Path, len(args.Edits)), map[string]any{
 				"path":  resolved.Path,
@@ -235,7 +326,7 @@ func editUserFile(ctx context.Context, arts agent.Artifacts, files *service.File
 			}
 		}
 	}
-	current, err := readUserFile(ctx, files, sessionID, ps, readFileArgs{Path: rawPath})
+	current, err := readUserFileAll(ctx, files, sessionID, ps, rawPath)
 	if err != nil {
 		return EditFileResult{}, err
 	}

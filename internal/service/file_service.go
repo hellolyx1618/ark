@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -23,6 +25,13 @@ import (
 
 // errOutsideSessionDir 表示路径不在当前会话目录内，供文件工具判断能否回退到主目录规则。
 var errOutsideSessionDir = errors.New("ark/service: 路径不在当前会话目录内")
+
+const (
+	// DefaultReadBytes 是 read_file 未指定 max_bytes 时的返回上限。
+	DefaultReadBytes = 32 << 10
+	// MaxReadBytes 是 read_file 单次返回的字节上限。
+	MaxReadBytes = 64 << 10
+)
 
 // FileService 负责用户可见文件的读写与复制；会话内文件以工作区目录为边界。
 type FileService struct {
@@ -46,9 +55,12 @@ type UserFileResult struct {
 
 // UserFileData 是读取工具返回给 agent 的文本内容。
 type UserFileData struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
-	Size    int64  `json:"size"`
+	Path       string `json:"path"`
+	Content    string `json:"content"`
+	Size       int64  `json:"size"`
+	TotalSize  int64  `json:"totalSize,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	NextOffset int64  `json:"nextOffset,omitempty"`
 }
 
 // ReadUserFile 读取当前会话目录内的文本文件。
@@ -89,7 +101,93 @@ func readUserFileFromPath(source, rawSource string) (UserFileData, error) {
 	if err != nil {
 		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
 	}
-	return UserFileData{Path: source, Content: string(data), Size: int64(len(data))}, nil
+	return UserFileData{Path: source, Content: string(data), Size: int64(len(data)), TotalSize: info.Size()}, nil
+}
+
+// ReadUserFilePath 从已经由 ResolveUserFilePath 校验过的路径读取最多 maxBytes
+// 字节的文本窗口。offset 和 maxBytes 都按字节计；返回的 Content 保证落在
+// UTF-8 字符边界上，NextOffset 非零时可用它继续读取下一段。
+func (s *FileService) ReadUserFilePath(resolved UserFilePath, offset int64, maxBytes int) (UserFileData, error) {
+	if strings.TrimSpace(resolved.Path) == "" {
+		return UserFileData{}, errors.New("ark/service: 文件路径不能为空")
+	}
+	if offset < 0 {
+		return UserFileData{}, errors.New("ark/service: offset 不能为负")
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultReadBytes
+	}
+	if maxBytes > MaxReadBytes {
+		maxBytes = MaxReadBytes
+	}
+	if maxBytes < utf8.UTFMax {
+		return UserFileData{}, fmt.Errorf("ark/service: max_bytes 不能小于 %d", utf8.UTFMax)
+	}
+
+	info, err := os.Lstat(resolved.Path)
+	if err != nil {
+		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return UserFileData{}, fmt.Errorf("ark/service: 只能读取普通文件：%s", resolved.Path)
+	}
+	if offset > info.Size() {
+		return UserFileData{}, errors.New("ark/service: offset 超出文件范围")
+	}
+
+	file, err := os.Open(resolved.Path)
+	if err != nil {
+		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
+	}
+	defer file.Close()
+
+	if offset > 0 && offset < info.Size() {
+		var first [1]byte
+		if _, err := file.ReadAt(first[:], offset); err != nil {
+			return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
+		}
+		if !utf8.RuneStart(first[0]) {
+			return UserFileData{}, errors.New("ark/service: offset 必须位于 UTF-8 字符边界")
+		}
+	}
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
+	}
+
+	// 多读几个字节，确保截断时能看见下一个字符的首字节并退回到字符边界。
+	buf := make([]byte, maxBytes+utf8.UTFMax)
+	n, err := io.ReadFull(file, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
+	}
+	data := buf[:n]
+	if bytes.IndexByte(data, 0) >= 0 {
+		return UserFileData{}, errors.New("ark/service: 二进制文件不支持读取")
+	}
+	if len(data) > maxBytes {
+		n = maxBytes
+		for n > 0 && !utf8.RuneStart(data[n]) {
+			n--
+		}
+		data = data[:n]
+	}
+	if !utf8.Valid(data) {
+		return UserFileData{}, errors.New("ark/service: 文件不是有效的 UTF-8 文本")
+	}
+
+	next := offset + int64(len(data))
+	nextOffset := int64(0)
+	if next < info.Size() {
+		nextOffset = next
+	}
+	return UserFileData{
+		Path:       resolved.Path,
+		Content:    string(data),
+		Size:       int64(len(data)),
+		TotalSize:  info.Size(),
+		Truncated:  offset > 0 || next < info.Size(),
+		NextOffset: nextOffset,
+	}, nil
 }
 
 // WriteUserFile 是当前会话目录内唯一的用户文件写入门面。

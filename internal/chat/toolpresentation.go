@@ -98,7 +98,22 @@ func summarizeReadFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
+	if result.Truncated {
+		return "已读取 " + briefText(result.Path, 32) + "（已截断，本次 " +
+			formatReadBytes(result.Size) + " / 共 " + formatReadBytes(result.TotalSize) + "）"
+	}
 	return "已读取 " + briefText(result.Path, 32) + "（" + strconv.Itoa(utf8.RuneCountInString(result.Content)) + " 字符）"
+}
+
+func formatReadBytes(n int64) string {
+	switch {
+	case n < 1024:
+		return strconv.FormatInt(n, 10) + " 字节"
+	case n < 1024*1024:
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	}
 }
 
 func summarizeEditFileResult(raw []byte) string {

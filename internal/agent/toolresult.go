@@ -106,9 +106,12 @@ func cleanPhotoHits(items []PhotoHit) []PhotoHit {
 
 // ReadFileResult 是 read_file 的返回结构。
 type ReadFileResult struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
-	Size    int64  `json:"size"`
+	Path       string `json:"path"`
+	Content    string `json:"content"`
+	Size       int64  `json:"size"`
+	TotalSize  int64  `json:"total_size,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	NextOffset int64  `json:"next_offset,omitempty"`
 }
 
 // WriteFileResult 是 write_file 的返回结构。

@@ -1,0 +1,149 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"ark/internal/personal"
+	"ark/internal/store"
+)
+
+func newReadPolicyTestEnv(t *testing.T) (*testServices, string, *personal.Store) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("ARK_DATA_DIR", filepath.Join(root, ".myark"))
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := newTestService(t, st, nil)
+	ps := newTestPersonalAt(t, filepath.Join(root, ".myark", "personal"))
+	return svc, root, ps
+}
+
+func writeReadPolicyFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadFilePolicy(t *testing.T) {
+	svc, root, ps := newReadPolicyTestEnv(t)
+	ctx := context.Background()
+
+	homeFile := filepath.Join(root, "notes", "readme.txt")
+	writeReadPolicyFile(t, homeFile, "主目录内的普通文件")
+	got, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: homeFile})
+	if err != nil || got.Content != "主目录内的普通文件" {
+		t.Fatalf("主目录内的非敏感文件应直接可读：%+v / %v", got, err)
+	}
+
+	for _, path := range []string{
+		filepath.Join(root, ".ssh", "id_rsa"),
+		filepath.Join(root, ".env"),
+		filepath.Join(root, ".myark", "langfuse.json"),
+		filepath.Join(root, "notes", "secret.pem"),
+	} {
+		writeReadPolicyFile(t, path, "secret")
+		if _, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: path}); !errors.Is(err, errSensitiveRead) {
+			t.Errorf("%s 应被敏感路径策略拒绝，实际 %v", path, err)
+		}
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	writeReadPolicyFile(t, outside, "outside")
+	if _, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: outside}); err == nil {
+		t.Fatal("主目录外的文件应被拒绝")
+	}
+
+	if err := ps.Write(personal.User, "- 性别：男\n"); err != nil {
+		t.Fatal(err)
+	}
+	personalPath := filepath.Join(ps.Dir(), string(personal.User))
+	got, err = readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: personalPath})
+	if err != nil || got.Content != "- 性别：男\n" {
+		t.Fatalf("个人上下文文件应直接可读：%+v / %v", got, err)
+	}
+}
+
+func TestReadFileWindowPaginatesUTF8(t *testing.T) {
+	svc, root, ps := newReadPolicyTestEnv(t)
+	ctx := context.Background()
+	content := strings.Repeat("记a忆b", 3000)
+	path := filepath.Join(root, "large.txt")
+	writeReadPolicyFile(t, path, content)
+
+	var got strings.Builder
+	offset := int64(0)
+	for pages := 0; ; pages++ {
+		res, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{
+			Path: path, Offset: offset, MaxBytes: 64,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !utf8.ValidString(res.Content) {
+			t.Fatalf("分页截断不应切坏 UTF-8：%q", res.Content)
+		}
+		if res.TotalSize != int64(len(content)) {
+			t.Fatalf("total_size = %d，期望 %d", res.TotalSize, len(content))
+		}
+		if pages == 0 && (!res.Truncated || res.NextOffset <= 0) {
+			t.Fatalf("小窗口读取应标记截断并给出 next_offset：%+v", res)
+		}
+		got.WriteString(res.Content)
+		if res.NextOffset == 0 {
+			break
+		}
+		if res.NextOffset <= offset || pages > 1000 {
+			t.Fatalf("next_offset 未前进：offset=%d next=%d", offset, res.NextOffset)
+		}
+		offset = res.NextOffset
+	}
+	if got.String() != content {
+		t.Fatalf("分页读取内容不完整：got %d bytes, want %d", got.Len(), len(content))
+	}
+
+	binaryPath := filepath.Join(root, "binary.dat")
+	writeReadPolicyFile(t, binaryPath, "abc\x00def")
+	if _, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: binaryPath}); err == nil {
+		t.Fatal("包含 NUL 的二进制文件应被拒绝")
+	}
+}
+
+func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
+	svc, _, ps := newReadPolicyTestEnv(t)
+	ctx := context.Background()
+	dir, err := svc.FileService.SessionDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "big.txt")
+	content := strings.Repeat("x", 40000) + "END"
+	writeReadPolicyFile(t, path, content)
+
+	if _, err := editUserFile(ctx, &fakeArtifactStore{}, svc.FileService, "s1", ps, editFileArgs{
+		Path:  path,
+		Edits: []fileEdit{{Old: "END", New: "END!"}},
+	}); err != nil {
+		t.Fatalf("编辑大文件不应被 read_file 的 32KB 窗口截断：%v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != content+"!" {
+		t.Fatalf("编辑后文件不完整：got %d bytes", len(data))
+	}
+}
