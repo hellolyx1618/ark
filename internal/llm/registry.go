@@ -1,8 +1,9 @@
 // Package llm 是对话模型的薄供应商注册表。
 //
-// 这里不含任何协议代码：协议实现直接用 adk-go 内置的
-// model/openaimodel 与 model/anthropicmodel（两者均标注 EXPERIMENTAL）。
-// 四条接入硬约束见 docs/design.md §7。
+// 除尚未接入的 Claude 外，协议实现统一用 adk-utils-go 的
+// genai/openai/completions；它只走 Chat Completions，并允许按供应商
+// 选择方言（目前 DeepSeek 使用 completions.DeepSeek 处理推理内容回放）。
+// 接入硬约束见 docs/design.md §7。
 package llm
 
 import (
@@ -11,8 +12,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/achetronic/adk-utils-go/genai/openai/completions"
 	"google.golang.org/adk/v2/model"
-	"google.golang.org/adk/v2/model/openaimodel"
 )
 
 // ErrNotImplemented 表示该能力在当前骨架阶段尚未实现。
@@ -49,10 +50,10 @@ type Provider struct {
 	Label          string     `json:"label"`
 	DefaultModel   string     `json:"defaultModel"`
 	DefaultBaseURL string     `json:"defaultBaseUrl"`
-	// ChatCompletionsOnly 为 true 时，必须显式选择 Chat Completions API：
-	// openaimodel 默认走 Responses API，而这些供应商多数只实现 Chat Completions。
+	// ChatCompletionsOnly 保留供设置页/API 描述供应商能力。当前非 Claude
+	// 供应商全部走 completions（Chat Completions），该字段不参与构造。
 	ChatCompletionsOnly bool `json:"chatCompletionsOnly"`
-	// Anthropic 为 true 时走 anthropicmodel，其余走 openaimodel。
+	// Anthropic 为 true 时走 anthropicmodel，其余走 completions。
 	Anthropic bool `json:"anthropic"`
 }
 
@@ -102,10 +103,11 @@ func (r *Registry) List() []Provider {
 // Build 按供应商与密钥构造一个 adk-go 模型实例。
 //
 // 实现时遵守 docs/design.md §7：
-//  1. ChatCompletionsOnly 的供应商显式设置 openaimodel.APIChatCompletions；
-//  2. BaseURL 指向第三方时 apiKey 必须非空，避免 openaimodel 回退读取
+//  1. 非 Claude 供应商使用 completions，它只发送 Chat Completions 请求；
+//     DeepSeek 显式带 completions.DeepSeek 方言，推理内容按供应商要求回放；
+//  2. BaseURL 指向第三方时 apiKey 必须非空，避免 SDK 回退读取
 //     OPENAI_API_KEY 并把它发给第三方；
-//  3. Claude 走 anthropicmodel，当前阶段尚未接入；其余走 openaimodel。
+//  3. Claude 走 anthropicmodel，当前阶段尚未接入。
 func (r *Registry) Build(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string) (model.LLM, error) {
 	p, ok := r.providers[id]
 	if !ok {
@@ -132,9 +134,19 @@ func (r *Registry) Build(ctx context.Context, id ProviderID, apiKey, baseURL, mo
 		// 第三方供应商必须显式给 Key；OpenAI 自己且未改 BaseURL 时才允许走环境变量。
 		return nil, ErrAPIKeyRequired
 	}
-	cfg := &openaimodel.ClientConfig{APIKey: apiKey, BaseURL: baseURL}
-	if p.ChatCompletionsOnly || isLocal {
-		cfg.API = openaimodel.APIChatCompletions
+	cfg := completions.Config{
+		APIKey:    apiKey,
+		BaseURL:   baseURL,
+		ModelName: modelName,
 	}
-	return openaimodel.NewModel(ctx, modelName, cfg)
+	if id == DeepSeek {
+		// DeepSeek 思维模式要求助手历史回传 reasoning_content，否则报 400。
+		cfg.Dialect = completions.DeepSeek
+	}
+	_ = ctx // completions.New 不需要上下文；预留接口兼容性。
+	// adk-utils-go v1.5.0 joins streamed answer deltas with newlines in its final
+	// response. Live output uses the partial responses, but ADK persists only the
+	// final one, so history reload and later prompts would show those extra
+	// newlines. Repair that final response before the runner sees it.
+	return &streamTextModel{LLM: completions.New(cfg)}, nil
 }
