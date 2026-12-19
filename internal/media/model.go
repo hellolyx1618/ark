@@ -33,6 +33,9 @@ type Model struct {
 	SearchOpen *ui.Signal[bool]
 	FilterOpen *ui.Signal[bool]
 	Expanded   *ui.Signal[map[int64]bool]
+	Selected   *ui.Signal[map[int64]bool]
+	DetailOpen *ui.Signal[bool]
+	DetailID   *ui.Signal[int64]
 
 	// 以下字段只在主线程读写，用来取消防抖、在途请求并丢弃过期结果。
 	searchSeq         int
@@ -53,6 +56,9 @@ func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 		SearchOpen: ui.NewSignal(false),
 		FilterOpen: ui.NewSignal(false),
 		Expanded:   ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
+		Selected:   ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
+		DetailOpen: ui.NewSignal(false),
+		DetailID:   ui.NewSignal(int64(0)),
 	}
 }
 
@@ -82,6 +88,7 @@ func (m *Model) loadThumbs() {
 
 // ShowPerson 只留下人物筛选：人物页点开某个人物时由 app 调用。
 func (m *Model) ShowPerson(name string) {
+	m.clearSelection()
 	m.Filters.Set(FilterSet{People: []string{name}})
 	m.Query.Set("")
 }
@@ -109,6 +116,7 @@ func (m *Model) setFilters(fn func(*FilterSet)) {
 		}
 		return f
 	})
+	m.clearSelection()
 }
 
 func (m *Model) pickYear(year string) {
@@ -149,10 +157,12 @@ func (m *Model) filterByPerson(name string) {
 }
 
 func (m *Model) clearFilters() {
+	m.clearSelection()
 	m.Filters.Set(FilterSet{})
 }
 
 func (m *Model) clearAll() {
+	m.clearSelection()
 	m.Filters.Set(FilterSet{})
 	m.Query.Set("")
 }

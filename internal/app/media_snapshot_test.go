@@ -60,6 +60,27 @@ func TestMediaSnapshots(t *testing.T) {
 		tt.Frame()
 		uitest.Save(t, tt.Image(), c.name)
 		if !c.dark {
+			if err := tt.Hover("照片 1"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			uitest.Save(t, tt.Image(), "media-batch3-hover")
+			if err := tt.Click("选择照片 1"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			uitest.Save(t, tt.Image(), "media-batch3-selected")
+			if err := tt.Click("取消选择"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if err := tt.Click("照片 1"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			uitest.Save(t, tt.Image(), "media-batch3-detail")
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
 			if err := tt.Click("添加筛选"); err != nil {
 				t.Fatal(err)
 			}

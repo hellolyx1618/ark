@@ -56,6 +56,7 @@ func (m *Model) stopSearch() {
 // 查询词为空时回到 Idle 并取消旧任务。
 func (m *Model) onQueryChanged(c *ui.Context, raw string) {
 	m.stopSearch()
+	m.clearSelection()
 	q := strings.TrimSpace(raw)
 	if q == "" {
 		m.Search.Set(SearchState{})

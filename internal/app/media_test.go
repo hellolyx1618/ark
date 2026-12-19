@@ -267,6 +267,9 @@ func TestMediaCaptionExpand(t *testing.T) {
 	if !a.Media.Expanded.Peek()[id] || !tt.HasText(collapse) {
 		t.Fatal("点展开后应记录展开态并显示收起")
 	}
+	if a.Media.DetailOpen.Peek() {
+		t.Fatal("点「展开」不应被外层照片点击带走而打开详情")
+	}
 	if err := tt.Click(collapse); err != nil {
 		t.Fatal(err)
 	}
@@ -450,6 +453,23 @@ func TestMediaSearchSuggestions(t *testing.T) {
 	if a.Media.SearchOpen.Peek() || a.Media.Query.Peek() != "穿红裙子的婚礼" {
 		t.Fatalf("Esc 只应收起建议，不清掉查询词：open=%v query=%q", a.Media.SearchOpen.Peek(), a.Media.Query.Peek())
 	}
+	// 再点开搜索框，点结果预览应直接进入这张照片的详情（并且收起建议）。
+	if err := tt.Click("搜索媒体库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("搜索结果：照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.DetailOpen.Peek() || a.Media.DetailID.Peek() != 1 || a.Media.SearchOpen.Peek() {
+		t.Fatalf("点搜索结果应打开该照片详情：detail=%v id=%d searchOpen=%v", a.Media.DetailOpen.Peek(), a.Media.DetailID.Peek(), a.Media.SearchOpen.Peek())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.Media.DetailOpen.Peek() {
+		t.Fatal("Esc 应关闭照片详情")
+	}
 	uitest.CheckClean(t, tt)
 }
 
@@ -522,4 +542,118 @@ func TestMediaSearchFailureAndEmpty(t *testing.T) {
 		}
 		uitest.CheckClean(t, tt)
 	})
+}
+
+func TestMediaSelectionAndDetail(t *testing.T) {
+	st := seedSearchStore(t)
+	defer st.Close()
+	fake := &sidecartest.Fake{}
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	openMediaPage(t, a, tt)
+
+	if err := tt.Hover("照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []string{"选择照片 1", "查看照片 1 的详情"} {
+		if !tt.HasText(want) {
+			t.Fatalf("hover 后应显示 %q；%v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("选择照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.Selected.Peek()[1] || a.Media.DetailOpen.Peek() {
+		t.Fatalf("点选择不应同时打开详情：selected=%v detail=%v", a.Media.Selected.Peek(), a.Media.DetailOpen.Peek())
+	}
+	if !tt.HasText("已选 1 张") {
+		t.Fatal("选中后应出现批量条")
+	}
+
+	// 已有选中项时，点另一张照片是继续选择而不是打开详情。
+	if err := tt.Click("照片 2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.Selected.Peek()[2] || a.Media.DetailOpen.Peek() {
+		t.Fatalf("多选时点照片应继续选择：selected=%v detail=%v", a.Media.Selected.Peek(), a.Media.DetailOpen.Peek())
+	}
+	if !tt.HasText("已选 2 张") {
+		t.Fatal("批量条应显示已选 2 张")
+	}
+	if err := tt.Click("全选当前结果"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.Media.Selected.Peek()) != 3 {
+		t.Fatalf("全选当前结果应选中 3 张，得到 %v", a.Media.Selected.Peek())
+	}
+	if err := tt.Click("取消选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.Media.Selected.Peek()) != 0 || tt.HasText("已选 3 张") {
+		t.Fatal("取消选择后批量条应消失")
+	}
+
+	// 没有选中项时，点照片打开详情。
+	if err := tt.Click("照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.DetailOpen.Peek() || a.Media.DetailID.Peek() != 1 {
+		t.Fatalf("点照片应打开详情：open=%v id=%d", a.Media.DetailOpen.Peek(), a.Media.DetailID.Peek())
+	}
+	for _, want := range []string{"这张照片的画面描述", "海边的合影", "青岛", "妈妈", "第 1 / 3 张", "关闭照片详情"} {
+		if !tt.HasText(want) {
+			t.Errorf("详情缺少 %q", want)
+		}
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if a.Media.DetailID.Peek() != 2 || !tt.HasText("第 2 / 3 张") {
+		t.Fatalf("→ 应翻到下一张：id=%d", a.Media.DetailID.Peek())
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if a.Media.DetailID.Peek() != 1 {
+		t.Fatalf("← 应回到第一张：id=%d", a.Media.DetailID.Peek())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.Media.DetailOpen.Peek() {
+		t.Fatal("Esc 应关闭详情")
+	}
+
+	// 选中项存在时也可以走右上角详情入口。
+	if err := tt.Hover("照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("选择照片 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("查看照片 1 的详情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.Media.DetailOpen.Peek() || a.Media.DetailID.Peek() != 1 {
+		t.Fatal("详情按钮应能打开当前照片")
+	}
+	if !a.Media.Selected.Peek()[1] {
+		t.Fatal("点详情按钮不应顺带取消选择")
+	}
+	// 详情里的地点入口应关掉详情并应用地点筛选。
+	if err := tt.Click("详情地点：青岛"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Media.DetailOpen.Peek() || a.Media.Filters.Peek().Place != "青岛" || len(a.Media.Selected.Peek()) != 0 {
+		t.Fatalf("详情地点应关闭详情并筛选青岛：%+v", a.Media.Filters.Peek())
+	}
+	uitest.CheckClean(t, tt)
 }

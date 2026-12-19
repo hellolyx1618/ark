@@ -75,6 +75,29 @@ var (
 	)
 )
 
+var (
+	mediaHoverButton = s.Of(
+		s.Width(28), s.Height(28), s.Padding(0), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.Cursor(s.CursorPointer),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 4, Color: s.RGBA(0, 0, 0, 0.22)}),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	)
+)
+
+func photoPickStyle(selected bool) []s.Attr {
+	attrs := []s.Attr{
+		s.Width(28), s.Height(28), s.Padding(0), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
+		s.BorderWidth(1), s.Cursor(s.CursorPointer),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 4, Color: s.RGBA(0, 0, 0, 0.22)}),
+	}
+	if selected {
+		return append(attrs, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.BorderColor(s.Palette.Accent),
+			s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText), s.BorderColor(s.Palette.AccentHover)))
+	}
+	return append(attrs, s.Background(s.RGBA(0, 0, 0, 0.34)), s.TextColor(s.RGBA(255, 255, 255, 0.94)),
+		s.BorderColor(s.RGBA(255, 255, 255, 0.9)), s.Hover(s.Background(s.RGBA(0, 0, 0, 0.5))))
+}
+
 func filterOptionSelected() []s.Attr {
 	return []s.Attr{s.Background(mediaAccentSoft), s.BorderColor(mediaAccentLine), s.TextColor(mediaAccentInk)}
 }
@@ -101,6 +124,8 @@ func View(m *Model) {
 				timeline(m, q, st)
 			})
 		})
+		batchBar(m)
+		photoDetail(m)
 	})
 }
 
@@ -385,6 +410,7 @@ func timeline(m *Model, q string, st SearchState) {
 	}
 	groups := groupTimeline(m.visibleItems())
 	expanded := m.Expanded.Get()
+	selected := m.Selected.Get()
 	if len(groups) == 0 {
 		if q != "" {
 			searchEmptyState(m)
@@ -414,7 +440,7 @@ func timeline(m *Model, q string, st SearchState) {
 		})
 		for _, day := range year.Days {
 			day := day
-			dayCard(m, day, expanded)
+			dayCard(m, day, expanded, selected)
 		}
 	}
 }
@@ -459,12 +485,12 @@ func searchFallbackBanner(m *Model) {
 	})
 }
 
-func dayCard(m *Model, d dayGroup, expanded map[int64]bool) {
+func dayCard(m *Model, d dayGroup, expanded map[int64]bool, selected map[int64]bool) {
 	ui.Row().Style(mediaCardStyle).Children(func() {
 		dateColumn(d)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(9)).Children(func() {
 			momentHeader(m, d)
-			photoGrid(m, d.Items, expanded)
+			photoGrid(m, d.Items, expanded, selected)
 		})
 	})
 }
@@ -515,17 +541,17 @@ func momentHeader(m *Model, d dayGroup) {
 	})
 }
 
-func photoGrid(m *Model, items []Item, expanded map[int64]bool) {
+func photoGrid(m *Model, items []Item, expanded map[int64]bool, selected map[int64]bool) {
 	if len(items) == 1 {
-		photoCard(m, items[0], true, expanded[items[0].ID])
+		photoCard(m, items[0], true, expanded[items[0].ID], selected[items[0].ID])
 		return
 	}
 	for i := 0; i < len(items); i += 2 {
 		i := i
 		ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start)).Children(func() {
-			photoCard(m, items[i], false, expanded[items[i].ID])
+			photoCard(m, items[i], false, expanded[items[i].ID], selected[items[i].ID])
 			if i+1 < len(items) {
-				photoCard(m, items[i+1], false, expanded[items[i+1].ID])
+				photoCard(m, items[i+1], false, expanded[items[i+1].ID], selected[items[i+1].ID])
 			} else {
 				ui.Spacer().Style(s.Grow(1), s.Basis(0))
 			}
@@ -533,19 +559,26 @@ func photoGrid(m *Model, items []Item, expanded map[int64]bool) {
 	}
 }
 
-func photoCard(m *Model, item Item, wide bool, expanded bool) {
+func photoCard(m *Model, item Item, wide bool, expanded, selected bool) {
 	style := []s.Attr{s.Grow(1), s.Basis(0), s.MinWidth(0)}
 	if wide {
 		style = []s.Attr{s.Width(s.Fill), s.MinWidth(0)}
 	}
-	ui.Column().Style(style...).Children(func() {
+	hovered := ui.NewSignal(false)
+	clickPhoto := func() { m.photoClicked(item.ID) }
+	ui.Column().Style(style...).OnClick(clickPhoto).OnHover(hovered.Set).Children(func() {
 		ratio := float32(4) / 3
 		if wide {
 			ratio = float32(16) / 9
 		}
-		ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Cover).
-			Style(s.Width(s.Fill), s.AspectRatio(ratio), s.Radius(12)).
-			Label(fmt.Sprintf("照片 %d", item.ID))
+		ui.Box().Style(s.Width(s.Fill), s.Position(s.Relative), s.Radius(12), s.Overflow(s.Clip)).Children(func() {
+			ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Cover).
+				Style(s.Width(s.Fill), s.AspectRatio(ratio)).
+				Label(fmt.Sprintf("照片 %d", item.ID))
+			ui.Show(func() bool { return hovered.Get() || selected }, func() {
+				photoHoverControls(m, item, selected)
+			})
+		})
 
 		caption := strings.TrimSpace(item.Caption)
 		needsToggle := caption != "" && len([]rune(caption)) > 44
@@ -576,6 +609,26 @@ func photoCard(m *Model, item Item, wide bool, expanded bool) {
 				ui.Button(action).Label(action + fmt.Sprintf("照片 %d 的描述", item.ID)).Style(mediaLinkStyle).
 					OnClick(func() { m.toggleExpanded(item.ID) })
 			}
+		})
+	})
+}
+
+// photoHoverControls 是悬停 / 选中时盖在照片上的两个入口。整块浮层本身也接
+// 「点照片」的同一个动作，避免点到空白处时被浮层吃掉。
+func photoHoverControls(m *Model, item Item, selected bool) {
+	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
+		s.Padding(s.Pad(10)), s.Background(s.RGBA(0, 0, 0, 0.18)), s.Align(s.Start)).
+		OnClick(func() { m.photoClicked(item.ID) }).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
+			ui.Button("").Label(fmt.Sprintf("选择照片 %d", item.ID)).Style(photoPickStyle(selected)...).
+				OnClick(func() { m.toggleSelected(item.ID) }).Children(func() {
+				ui.Icon(icons.Check()).Style(s.Width(14), s.Height(14), s.NoShrink(true))
+			})
+			ui.Spacer().Style(s.Grow(1))
+			ui.Button("").Label(fmt.Sprintf("查看照片 %d 的详情", item.ID)).Style(mediaHoverButton).
+				OnClick(func() { m.openDetail(item.ID) }).Children(func() {
+				ui.Icon(icons.ArrowUpRight()).Style(s.Width(15), s.Height(15), s.NoShrink(true))
+			})
 		})
 	})
 }
