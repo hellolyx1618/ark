@@ -79,6 +79,8 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		fileLoadSeq:          make(map[string]int),
 		fileContentAttempted: make(map[string]bool),
 	}
+	m.md.OnLink = m.followLink
+	m.md.Preview = m.linkPreview
 	m.visible = ui.NewMemoFunc(func() []*Session {
 		sessions := m.Sessions.Get()
 		if m.showAll.Get() || len(sessions) <= collapsedSessionLimit {
@@ -409,7 +411,7 @@ func (m *Model) Stop() {
 	m.stopSession(s)
 	for _, t := range s.Turns.Peek() {
 		if t.Status.Peek() == TurnRunning {
-			t.Status.Set(TurnCancelled)
+			t.finish(TurnCancelled)
 			m.logTurnIfDone(s, t)
 		}
 	}

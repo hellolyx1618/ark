@@ -148,9 +148,9 @@ func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, feed *c
 			case err != nil:
 				failTurn(turn, rt, "对话失败："+streamErrorText(err), "")
 			case ctx.Err() != nil:
-				turn.Status.Set(TurnCancelled)
+				turn.finish(TurnCancelled)
 			default:
-				turn.Status.Set(TurnCompleted)
+				turn.finish(TurnCompleted)
 			}
 		}
 		m.loadSessionFiles(s)
@@ -187,7 +187,7 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 			appendStep(turn, rt, step)
 			appendActivity(rt, step, act)
 			turn.Final.Set(formatSearchAnswer(items, err))
-			turn.Status.Set(TurnCompleted)
+			turn.finish(TurnCompleted)
 			s.Running.Set(false)
 			m.logTurnIfDone(s, turn)
 			if feed != nil {
@@ -208,7 +208,7 @@ func (m *Model) sampleAnswer(s *Session, turn *Turn, query string, feed *chatFee
 	appendStep(turn, rt, step)
 	appendActivity(rt, step, act)
 	turn.Final.Set(sampleAnswerFor(query))
-	turn.Status.Set(TurnCompleted)
+	turn.finish(TurnCompleted)
 	s.Running.Set(false)
 	m.logTurnIfDone(s, turn)
 	if feed != nil {

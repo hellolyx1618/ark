@@ -328,8 +328,8 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 				s.Radius(7), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).Label("Ark 头像")
 			ui.Text("Ark").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).Label("回复作者 Ark")
 		})
-		ui.For(turn.Steps, func(step *StepState) string { return step.ID }, func(step *StepState) {
-			stepView(m, sess, turn, step)
+		ui.Show(func() bool { return len(turn.Steps.Get()) > 0 }, func() {
+			processView(m, turn)
 		})
 		finalView(m, turn)
 		errorView(turn)
@@ -339,12 +339,75 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 	})
 }
 
-func stepView(m *Model, sess *Session, turn *Turn, step *StepState) {
+// processView 把一轮的思考、工具和过程说明收进同一个折叠容器。
+//
+// 生成中默认展开，已完成的步骤始终可见；一轮结束后，除非用户主动切换过，
+// 否则收起为一行摘要，把注意力让给最终回答。
+func processView(m *Model, turn *Turn) {
+	const (
+		processDefault = iota
+		processOpen
+		processClosed
+	)
+	choice := ui.NewSignal(processDefault)
+	now := processClock(turn)
+	isOpen := func() bool {
+		switch choice.Get() {
+		case processOpen:
+			return true
+		case processClosed:
+			return false
+		}
+		return !terminalStatus(turn.Status.Get())
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		ui.ButtonBase().Label("处理过程").Key("process-"+turn.ID).
+			Style(s.Width(s.Fill), s.Justify(s.Start), s.Gap(6),
+				s.Padding(s.Pad(3, 4)), s.Radius(7), s.Background(s.Transparent), s.BorderWidth(0),
+				s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
+			OnClick(func() {
+				if isOpen() {
+					choice.Set(processClosed)
+				} else {
+					choice.Set(processOpen)
+				}
+			}).Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if isOpen() {
+					return icons.ChevronDown()
+				}
+				return icons.ChevronRight()
+			}).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			ui.Text(func() string { return processSummary(turn, now.Get()) }).
+				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("处理过程摘要")
+		})
+		ui.Show(isOpen, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(s.Pad(2, 0, 2, 12)),
+				s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border)).
+				Children(func() {
+					ui.For(turn.Steps, func(step *StepState) string { return step.ID }, func(step *StepState) {
+						processStepView(m, turn, step)
+					})
+				})
+		})
+		ui.Show(func() bool { return strings.TrimSpace(turn.Final.Get()) != "" }, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0, 0, 0)))
+		})
+	})
+}
+
+func processStepView(m *Model, turn *Turn, step *StepState) {
 	switch step.Kind {
 	case StepThink:
 		thinkStepView(m, turn, step)
 	case StepTools:
-		toolsStepView(m, turn, step)
+		ui.Show(func() bool { return len(step.Activities.Get()) > 0 }, func() {
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
+					activityRow(turn, act)
+				})
+			})
+		})
 	case StepMessage, StepApproval:
 		stepMessageView(m, step)
 	}
@@ -357,9 +420,9 @@ func stepMessageView(m *Model, step *StepState) {
 	ui.Show(func() bool { return strings.TrimSpace(step.Message.Get()) != "" }, func() {
 		ui.Column().Style(s.Gap(2)).Children(func() {
 			ui.Show(func() bool { return strings.TrimSpace(step.Title.Get()) != "" }, func() {
-				ui.Text(step.Title).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("提示标题")
+				ui.Text(step.Title).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Label("提示标题")
 			})
-			markdown.View(step.Message, &m.md).Style(s.FontSize(16))
+			markdown.View(step.Message, &m.md).Style(s.FontSize(13), s.LineHeight(1.55), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }
@@ -370,22 +433,25 @@ func thinkStepView(m *Model, turn *Turn, step *StepState) {
 		co := ui.CollapsibleBase(open)
 		co.Trigger.Label("思考过程").Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0)),
 			s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+			ui.Show(func() bool { return hasRunningActivity(step) }, func() {
+				ui.Spinner().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("思考进行中")
+			})
 			ui.Text(func() string {
 				title := strings.TrimSpace(step.Title.Get())
 				if title == "" {
 					title = "思考过程"
 				}
 				return title
-			}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)).Label("思考过程标题")
+			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("思考过程标题")
 			ui.Icon(func() *ui.SVG {
 				if open.Get() {
 					return icons.ChevronDown()
 				}
 				return icons.ChevronRight()
-			}).Label("展开图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			}).Label("展开图标").Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		})
 		co.Panel(func(panel ui.Element) {
-			panel.Style(s.Padding(s.Pad(4, 0, 2, 0)), s.Margin(s.Pad(4, 0, 0, 0)), s.Gap(6))
+			panel.Style(s.Padding(s.Pad(2, 0, 2, 14)), s.Margin(s.Pad(2, 0, 0, 0)), s.Gap(7))
 			ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
 				if act.Detail == nil {
 					return
@@ -393,40 +459,118 @@ func thinkStepView(m *Model, turn *Turn, step *StepState) {
 				ui.Show(func() bool { return strings.TrimSpace(act.Detail.Get()) != "" }, func() {
 					markdown.Stream(act.Detail, func() bool {
 						return act.Status.Get() != ActivityRunning || terminalStatus(turn.Status.Get())
-					}, &m.md).Style(s.FontSize(15))
+					}, &m.md).Style(s.FontSize(13), s.LineHeight(1.55), s.TextColor(s.Palette.TextMuted))
 				})
 			})
 		})
 	})
 }
 
-func toolsStepView(m *Model, turn *Turn, step *StepState) {
-	ui.Show(func() bool { return len(step.Activities.Get()) > 0 }, func() {
-		open := ui.NewSignal(false)
-		co := ui.CollapsibleBase(open)
-		co.Trigger.Label("执行过程").Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0)),
-			s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
-			ui.Text(func() string {
-				title := strings.TrimSpace(step.Title.Get())
-				if title == "" {
-					title = "执行过程"
-				}
-				return title + " · " + strconv.Itoa(len(step.Activities.Get())) + " 步"
-			}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)).Label("执行过程标题")
-			ui.Icon(func() *ui.SVG {
-				if open.Get() {
-					return icons.ChevronDown()
-				}
-				return icons.ChevronRight()
-			}).Label("展开图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
-		})
-		co.Panel(func(panel ui.Element) {
-			panel.Style(s.Padding(s.Pad(4, 0, 2, 0)), s.Margin(s.Pad(4, 0, 0, 0)), s.Gap(6))
-			ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
-				activityRow(turn, act)
-			})
-		})
+func hasRunningActivity(step *StepState) bool {
+	for _, act := range step.Activities.Get() {
+		if act != nil && act.Status.Get() == ActivityRunning {
+			return true
+		}
+	}
+	return false
+}
+
+func processClock(turn *Turn) *ui.Signal[time.Time] {
+	now := ui.NewSignal(time.Now())
+	if terminalStatus(turn.Status.Peek()) || turn.Started.IsZero() {
+		return now
+	}
+	c := ui.Current()
+	var cancel func()
+	var tick func()
+	tick = func() {
+		now.Set(time.Now())
+		if !terminalStatus(turn.Status.Peek()) {
+			cancel = c.After(time.Second, tick)
+		}
+	}
+	cancel = c.After(time.Second, tick)
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
 	})
+	return now
+}
+
+func processSummary(turn *Turn, now time.Time) string {
+	thoughts, tools, notes := 0, 0, 0
+	for _, step := range turn.Steps.Get() {
+		if step == nil {
+			continue
+		}
+		switch step.Kind {
+		case StepThink:
+			thoughts += len(step.Activities.Get())
+		case StepTools:
+			tools += len(step.Activities.Get())
+		case StepMessage, StepApproval:
+			notes++
+		}
+	}
+	parts := []string{"处理过程"}
+	switch turn.Status.Get() {
+	case TurnRunning:
+		parts = append(parts, "进行中")
+	case TurnWaitingApproval:
+		parts = append(parts, "等待处理")
+	}
+	if thoughts > 0 {
+		parts = append(parts, "思考 "+strconv.Itoa(thoughts)+" 次")
+	}
+	if tools > 0 {
+		parts = append(parts, "工具 "+strconv.Itoa(tools)+" 步")
+	}
+	if thoughts == 0 && tools == 0 && notes > 0 {
+		parts = append(parts, "说明 "+strconv.Itoa(notes)+" 段")
+	}
+	if turn.Started.IsZero() {
+		return strings.Join(parts, " · ")
+	}
+	end := now
+	if terminalStatus(turn.Status.Get()) && !turn.Ended.IsZero() {
+		end = turn.Ended
+	}
+	elapsed := end.Sub(turn.Started)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	if terminalStatus(turn.Status.Get()) {
+		parts = append(parts, "用时 "+formatElapsed(elapsed))
+	} else {
+		parts = append(parts, "已用 "+formatElapsed(elapsed))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatElapsed(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	if d < time.Second {
+		return "<1 秒"
+	}
+	seconds := int64(d / time.Second)
+	if seconds < 60 {
+		return strconv.FormatInt(seconds, 10) + " 秒"
+	}
+	minutes := seconds / 60
+	rest := seconds % 60
+	if minutes < 60 {
+		sec := strconv.FormatInt(rest, 10)
+		if rest < 10 {
+			sec = "0" + sec
+		}
+		return strconv.FormatInt(minutes, 10) + " 分 " + sec + " 秒"
+	}
+	hours := minutes / 60
+	minutes %= 60
+	return strconv.FormatInt(hours, 10) + " 小时 " + strconv.FormatInt(minutes, 10) + " 分"
 }
 
 func activityRow(turn *Turn, act *ActivityState) {
@@ -510,7 +654,13 @@ func errorView(turn *Turn) {
 
 func finalView(m *Model, turn *Turn) {
 	ui.Show(func() bool { return strings.TrimSpace(turn.Final.Get()) != "" }, func() {
-		markdown.Stream(turn.Final, func() bool { return turn.Status.Get() != TurnRunning }, &m.md).Style(s.FontSize(16))
+		markdown.Stream(func() string {
+			text := turn.Final.Get()
+			if turn.Status.Get() == TurnRunning || m.activeFiles == nil {
+				return text
+			}
+			return linkGeneratedFilePaths(text, m.activeFiles.Get())
+		}, func() bool { return turn.Status.Get() != TurnRunning }, &m.md).Style(s.FontSize(16))
 	})
 }
 

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 )
@@ -19,6 +20,7 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	turn.Final.Set("最终回答")
 	turn.Error.Set(TurnError{Message: "出错了", Code: "E1"})
 	turn.Status.Set(TurnCompleted)
+	turn.Ended = turn.Started.Add(time.Second)
 	total := int64(12)
 	turn.Usage.Set([]events.TokenUsage{{TotalTokens: &total}})
 
@@ -30,6 +32,7 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 
 	snap := turn.ToSnapshot()
 	if snap.ID != "t1" || snap.Prompt != "问题" || snap.Final != "最终回答" ||
+		!snap.Ended.Equal(turn.Ended) ||
 		snap.Status != "completed" || snap.Error.Message != "出错了" || snap.Error.Code != "E1" {
 		t.Fatalf("轮次快照不正确：%+v", snap)
 	}

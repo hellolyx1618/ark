@@ -183,7 +183,7 @@ func failTurn(t *Turn, rt *turnRuntime, message, code string) {
 		message = "这一轮出错了"
 	}
 	t.Error.Set(TurnError{Message: message, Code: code})
-	t.Status.Set(TurnFailed)
+	t.finish(TurnFailed)
 }
 
 // applyTurnEvent 把一条 AG-UI 事件折叠进当前 Turn/StepState/ActivityState 模型。
@@ -259,7 +259,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		}
 		closeThinkActivities(t)
 		if e.Outcome == nil || e.Outcome.Type == events.RunFinishedOutcomeTypeSuccess {
-			t.Status.Set(TurnCompleted)
+			t.finish(TurnCompleted)
 			return
 		}
 		if e.Outcome.Type == events.RunFinishedOutcomeTypeInterrupt {
@@ -269,7 +269,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			t.Status.Set(TurnWaitingApproval)
 			return
 		}
-		t.Status.Set(TurnCompleted)
+		t.finish(TurnCompleted)
 	case *events.RunErrorEvent:
 		if e.Usage != nil {
 			t.Usage.Set(e.Usage)

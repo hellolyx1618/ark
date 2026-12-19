@@ -93,13 +93,16 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		return nil
 	}
 	var prompt string
-	var started time.Time
+	var started, ended time.Time
 	for _, ev := range group.Events {
 		if ev == nil {
 			continue
 		}
 		if started.IsZero() && !ev.Timestamp.IsZero() {
 			started = ev.Timestamp
+		}
+		if !ev.Timestamp.IsZero() {
+			ended = ev.Timestamp
 		}
 		if prompt == "" && ev.Author == "user" {
 			prompt = eventText(ev)
@@ -138,7 +141,12 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		}
 	}
 	if turn.Status.Peek() == TurnRunning {
-		turn.Status.Set(TurnCompleted)
+		turn.finish(TurnCompleted)
+	}
+	if !ended.IsZero() && terminalStatus(turn.Status.Peek()) {
+		// 历史轮次用最后一个事件的时间作为结束时间，这样恢复后显示的
+		// 用时与当时实际经过的时间一致，而不是恢复时刻的时间。
+		turn.Ended = ended
 	}
 	// 历史事件不持久化 ModelVersion，usageModel 可能为空，但 token 计数仍然有效。
 	if len(usage) > 0 {

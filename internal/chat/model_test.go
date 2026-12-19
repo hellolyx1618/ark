@@ -151,6 +151,9 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	if turn.Status.Peek() != TurnCompleted {
 		t.Fatalf("轮次状态 = %v", turn.Status.Peek())
 	}
+	if turn.Ended.IsZero() {
+		t.Fatal("完成一轮后应记录结束时间")
+	}
 	if turn.Final.Peek() != "最后回答。" {
 		t.Fatalf("最终回答 = %q", turn.Final.Peek())
 	}
@@ -205,6 +208,9 @@ func TestBuildHistoryTurnUsesNewModel(t *testing.T) {
 	}
 	if turn.Status.Peek() != TurnCompleted {
 		t.Fatalf("历史轮次状态 = %v", turn.Status.Peek())
+	}
+	if want := t0.Add(time.Second); !turn.Ended.Equal(want) {
+		t.Fatalf("历史轮次结束时间 = %v，期望 %v", turn.Ended, want)
 	}
 	if usageTotal(turn.Usage.Peek()) != 15 {
 		t.Fatalf("历史轮次 token 用量应保留：%v", turn.Usage.Peek())

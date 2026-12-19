@@ -33,6 +33,7 @@ type TurnSnapshot struct {
 	ID      string              `json:"id"`
 	Prompt  string              `json:"prompt"`
 	Started time.Time           `json:"started"`
+	Ended   time.Time           `json:"ended,omitempty"`
 	Final   string              `json:"final"`
 	Error   TurnError           `json:"error"`
 	Steps   []StepSnapshot      `json:"steps"`
@@ -113,6 +114,7 @@ func (t *Turn) ToSnapshot() TurnSnapshot {
 		ID:      t.ID,
 		Prompt:  t.Prompt,
 		Started: t.Started,
+		Ended:   t.Ended,
 		Final:   snapshotSignalValue(t.Final),
 		Error:   snapshotSignalValue(t.Error),
 		Steps:   make([]StepSnapshot, 0, len(steps)),

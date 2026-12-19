@@ -147,6 +147,7 @@ type Turn struct {
 	ID      string
 	Prompt  string
 	Started time.Time
+	Ended   time.Time
 
 	FileIDs *ui.Signal[[]string]  // 最终输出附带的生成物文件 ID
 	Final   *ui.Signal[string]    // 最终文本
@@ -168,6 +169,15 @@ func NewTurn(id, prompt string) *Turn {
 		Status:  ui.NewSignal(TurnRunning),
 		Usage:   ui.NewSignalFunc([]events.TokenUsage{}, nil),
 	}
+}
+
+// finish 把轮次置为终态并记录结束时间。Ended 用于处理过程的用时统计；
+// 先记时间再改状态，界面在状态变化时重新计算摘要就能读到它。
+func (t *Turn) finish(status TurnStatus) {
+	if terminalStatus(status) && t.Ended.IsZero() {
+		t.Ended = time.Now()
+	}
+	t.Status.Set(status)
 }
 
 // GeneratedFile 是当前会话生成物索引在界面里的表示。它指向一个真实文件，
