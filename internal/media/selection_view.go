@@ -138,14 +138,15 @@ func detailBody(m *Model) {
 				Style(s.Width(s.Fill), s.Height(s.Fill)).Label("详情大图")
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(8)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
 				ui.Text("照片 · 来自本机媒体库").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				ui.Spacer().Style(s.Grow(1))
 				heartLabel := fmt.Sprintf("收藏照片 %d", item.ID)
 				heartStyle := []s.Attr{mediaIconButtonStyle}
 				if item.Favorite {
 					heartLabel = fmt.Sprintf("取消收藏照片 %d", item.ID)
-					heartStyle = append(heartStyle, s.TextColor(s.Palette.Accent))
+					heartStyle = append(heartStyle, s.Background(mediaAccentSoft), s.TextColor(s.Palette.Accent),
+						s.Hover(s.Background(mediaAccentSoft), s.TextColor(s.Palette.Accent)))
 				}
 				ui.Button("").Label(heartLabel).Style(heartStyle...).
 					OnClick(func() { m.toggleFavorite(ui.Current(), item.ID) }).Children(func() {
@@ -153,7 +154,7 @@ func detailBody(m *Model) {
 				})
 				ui.Button("").Label("关闭照片详情").Style(mediaIconButtonStyle).
 					OnClick(func() { m.closeDetail() }).Children(func() {
-					ui.Icon(icons.X()).Style(s.Width(17), s.Height(17), s.NoShrink(true))
+					ui.Icon(icons.X()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
 				})
 			})
 			detailDate := "时间未知"

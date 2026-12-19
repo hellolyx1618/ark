@@ -48,9 +48,10 @@ var (
 		s.Cursor(s.CursorPointer), s.Hover(s.TextColor(s.Palette.AccentHover)),
 	)
 	mediaIconButtonStyle = s.Of(
-		s.Width(28), s.Height(28), s.Radius(8), s.Align(s.Center), s.Justify(s.Center),
-		s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
+		s.Width(28), s.Height(28), s.Padding(0), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(s.Transparent), s.BorderWidth(0), s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
 		s.Hover(s.Background(mediaSubtle), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
 	)
 	mediaPrimaryStyle = s.Of(
 		s.Padding(s.Pad(6, 12)), s.Radius(8), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
