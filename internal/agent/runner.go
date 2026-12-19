@@ -7,6 +7,7 @@ import (
 	"iter"
 	"log"
 	"strings"
+	"time"
 
 	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
@@ -122,11 +123,11 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
-	instruction := r.instruction(sessionID)
+	instruction := r.instruction()
 	log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", sessionID, instruction)
 	a, err := llmagent.New(llmagent.Config{
 		Name:        "ark_agent",
-		Description: "帮助用户处理本机个人资料与个人事务的私人助手。",
+		Description: "",
 		Model:       mdl,
 		// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
 		InstructionProvider: func(_ agent.ReadonlyContext) (string, error) {
@@ -141,11 +142,21 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, fmt.Errorf("构造 Agent 失败：%w", err)
 	}
+	sessionDir := ""
+	if r.tools != nil && r.tools.files != nil {
+		if dir, dirErr := r.tools.files.SessionDir(sessionID); dirErr == nil {
+			sessionDir = dir
+		}
+	}
+	hostContextPlugin, err := newHostContextPlugin(sessionDir, time.Now)
+	if err != nil {
+		return nil, fmt.Errorf("构造宿主上下文插件失败：%w", err)
+	}
 	loggingPlugin, err := loggingplugin.New("ark")
 	if err != nil {
 		return nil, fmt.Errorf("构造日志插件失败：%w", err)
 	}
-	plugins := []*plugin.Plugin{loggingPlugin}
+	plugins := []*plugin.Plugin{hostContextPlugin, loggingPlugin}
 	plugins = append(plugins, r.langfusePlugins...)
 	ar, err := adkrunner.New(adkrunner.Config{
 		AppName:         model.AgentAppName,

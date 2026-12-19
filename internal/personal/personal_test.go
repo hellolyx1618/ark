@@ -101,19 +101,21 @@ func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 	s := newTestStore(t)
 	block := s.Block()
 	if !strings.Contains(block, DefaultIdentity) || !strings.Contains(block, DefaultSoul) {
-		t.Errorf("缺失文件时应使用内置身份与行为准则：%q", block)
+		t.Errorf("缺失文件时应使用内置助手身份与表达风格：%q", block)
 	}
-	if !strings.Contains(block, "<agent_settings>") || !strings.Contains(block, "</agent_settings>") {
-		t.Errorf("身份与行为准则应合并为 agent 设定块：%q", block)
+	if !strings.Contains(block, `<agent_persona source="IDENTITY.md,SOUL.md">`) || !strings.Contains(block, "</agent_persona>") {
+		t.Errorf("助手身份与表达风格应合并为 agent_persona 块：%q", block)
 	}
-	for _, unwanted := range []string{"<personal_context>", "<identity>", "<behavior_guidelines>", "<user_profile>", "<long_term_memory>"} {
+	if !strings.HasPrefix(block, "<context>") || !strings.HasSuffix(block, "</context>") {
+		t.Errorf("背景注入应整体包在 context 块内：%q", block)
+	}
+	for _, unwanted := range []string{"<personal_context>", "<identity>", "<behavior_guidelines>", "<user_profile>", "<long_term_memory>", "<agent_settings>"} {
 		if strings.Contains(block, unwanted) {
 			t.Errorf("空文件或旧标签不应出现在注入块里：%q", unwanted)
 		}
 	}
-	if strings.Contains(block, "IDENTITY.md") || strings.Contains(block, "SOUL.md") ||
-		strings.Contains(block, "USER.md") || strings.Contains(block, "MEMORY.md") {
-		t.Errorf("注入块不应出现文件名：%q", block)
+	if strings.Contains(block, filepath.Join(s.Dir(), string(Identity))) {
+		t.Errorf("注入块不应出现个人文件绝对路径：%q", block)
 	}
 
 	if err := s.Write(User, "- **Name:** 老李\n"); err != nil {
@@ -129,19 +131,19 @@ func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	block = s.Block()
-	if !strings.Contains(block, "<user_profile>") || !strings.Contains(block, "用户档案（常驻上下文）：") ||
+	if !strings.Contains(block, `<user_profile source="USER.md">`) ||
 		!strings.Contains(block, "老李") ||
-		!strings.Contains(block, "<long_term_memory>") || !strings.Contains(block, "先 read_file") {
+		!strings.Contains(block, "<long_term_memory>") || !strings.Contains(block, "需要时 read_file") {
 		t.Errorf("长期记忆应注入按需读取入口块：%q", block)
 	}
-	if strings.Count(block, "<user_profile>") != 1 || !strings.Contains(block, "</user_profile>") {
+	if strings.Count(block, `<user_profile source="USER.md">`) != 1 || !strings.Contains(block, "</user_profile>") {
 		t.Errorf("用户档案应且仅应包一个 user_profile 块：%q", block)
 	}
 	if strings.Contains(block, "编程主语言：Go") {
 		t.Errorf("长期记忆内容不应整份注入：%q", block)
 	}
-	if strings.Index(block, "<agent_settings>") > strings.Index(block, "<long_term_memory>") {
-		t.Error("agent 设定应排在长期记忆之前")
+	if strings.Index(block, "<agent_persona") > strings.Index(block, "<long_term_memory>") {
+		t.Error("agent_persona 应排在长期记忆之前")
 	}
 }
 

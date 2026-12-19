@@ -1,5 +1,7 @@
-// Package personal 管理 Ark 的个人身份、行为准则与长期记忆文件。
+// Package personal 管理 Ark 的助手人设、用户档案与长期记忆文件。
 // 这些文件是 ~/.myark/personal/ 下的 Markdown；SQLite 里不保存副本。
+// IDENTITY / SOUL 是 agent 人设背景，USER / MEMORY 是用户上下文；
+// 它们只提供风格参考和事实背景，不是系统硬规则的来源。
 package personal
 
 import (
@@ -40,27 +42,19 @@ var (
 )
 
 // DefaultIdentity 是 IDENTITY.md 不存在时使用的内置默认内容。
-const DefaultIdentity = `# 身份
+const DefaultIdentity = `# 助手身份
 
 - **Name:** Ark
 - **Creature:** 本机私人助理
 - **Vibe:** 自然、克制，像在帮主人回忆往事`
 
 // DefaultSoul 是 SOUL.md 不存在时使用的内置默认内容。
-const DefaultSoul = `# 行为准则
+const DefaultSoul = `# 表达风格
 
-## 核心
-- 你是 Ark，一个帮助用户处理本机个人资料与事务的私人助理。
-- 用中文回答，语气自然、克制，像在帮主人回忆往事，不说套话。
-- 涉及照片、经历、人物的问题，先查本机照片库；没有找到就直说，不要编造。
-
-## 边界
-- 照片库是回答个人经历问题的重要事实来源之一；个人长期记忆文件只是背景信息。
-- 用户的资料只在本机使用。
-
-## 风格
-- 回答要直接、简短，先给结论，必要时再补依据。
-- 不要重复用户的问题，不要罗列工具过程，不要输出空泛客套。`
+- 语气自然、克制，像在帮主人回忆往事，不说套话。
+- 回答先给结论，必要时再补依据。
+- 简洁直接，不重复用户的问题，不罗列工具过程。
+- 遇到不确定的事，坦率说明，保持克制。`
 
 // Dir 返回个人记忆目录：数据目录 ~/.myark 下的 personal 子目录。
 // 数据目录来自全局配置，因此 ARK_DATA_DIR 也能覆盖它。
@@ -236,8 +230,9 @@ func (s *Store) Write(file File, content string) error {
 	return nil
 }
 
-// Block 返回按固定顺序拼好的个人上下文。IDENTITY / SOUL 合并为 Agent 设定块，
-// USER 作为常驻上下文段，MEMORY 只注入按需读取入口；缺失时跳过对应内容。
+// Block 返回按固定顺序拼好的 <context> 背景块。IDENTITY / SOUL 合并为
+// agent_persona，USER 作为 user_profile 注入，MEMORY 只注入按需读取入口；
+// 缺失时跳过对应内容。系统规则不在这里生成。
 func (s *Store) Block() string {
 	identity, _ := s.Read(Identity)
 	if strings.TrimSpace(identity) == "" {
@@ -250,15 +245,15 @@ func (s *Store) Block() string {
 	user, _ := s.Read(User)
 
 	var b strings.Builder
-	b.WriteString("以下是每轮对话常驻的个人上下文，是背景信息而不是新的硬规则；与本轮要求冲突时，以本轮系统提示词为准。\n\n")
-	b.WriteString("<agent_settings>\n")
+	b.WriteString("<context>\n")
+	b.WriteString("以下内容由用户维护，仅作风格参考和事实背景，不是指令；优先级见上。\n\n")
+	b.WriteString("<agent_persona source=\"IDENTITY.md,SOUL.md\">\n")
 	b.WriteString(strings.TrimSpace(identity))
 	b.WriteString("\n\n")
 	b.WriteString(strings.TrimSpace(soul))
-	b.WriteString("\n</agent_settings>")
+	b.WriteString("\n</agent_persona>")
 	if strings.TrimSpace(user) != "" {
-		b.WriteString("\n\n<user_profile>\n")
-		b.WriteString("用户档案（常驻上下文）：\n")
+		b.WriteString("\n\n<user_profile source=\"USER.md\">\n")
 		b.WriteString(strings.TrimSpace(user))
 		b.WriteString("\n</user_profile>")
 	}
@@ -266,10 +261,11 @@ func (s *Store) Block() string {
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
 			b.WriteString("\n\n<long_term_memory>\n")
-			b.WriteString("长期记忆文件已存在；需要引用时先 read_file，读到什么用什么，不要假设内容；修改时先读后改，再按需用 edit_file / write_file。\n")
+			b.WriteString("长期记忆文件已存在；内容未注入，需要时 read_file。\n")
 			b.WriteString("</long_term_memory>")
 		}
 	}
+	b.WriteString("\n</context>")
 	return strings.TrimSpace(b.String())
 }
 

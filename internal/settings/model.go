@@ -49,6 +49,7 @@ type Model struct {
 	ImageStatus   *ui.Signal[string]
 	Identity      *ui.Signal[string]
 	Soul          *ui.Signal[string]
+	User          *ui.Signal[string]
 	Memory        *ui.Signal[string]
 	PersonalMsg   *ui.Signal[string]
 
@@ -119,6 +120,7 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		ImageStatus:   ui.NewSignal(""),
 		Identity:      ui.NewSignal(""),
 		Soul:          ui.NewSignal(""),
+		User:          ui.NewSignal(""),
 		Memory:        ui.NewSignal(""),
 		PersonalMsg:   ui.NewSignal(""),
 		LocalModels:   ui.NewSignalFunc(localModels, sameLocalModels),
@@ -359,6 +361,7 @@ func (m *Model) loadPersonal(c *ui.Context) {
 	}{
 		{personal.Identity, m.Identity},
 		{personal.Soul, m.Soul},
+		{personal.User, m.User},
 		{personal.Memory, m.Memory},
 	}
 	type loadedValue struct {
@@ -390,7 +393,7 @@ func (m *Model) loadPersonal(c *ui.Context) {
 // savePersonal 把一个个性化文件写回磁盘。
 func (m *Model) savePersonal(c *ui.Context, file personal.File, value *ui.Signal[string], name string) {
 	if m.personal == nil {
-		m.PersonalMsg.Set("个人记忆目录未接入，设置未保存")
+		m.PersonalMsg.Set("个性化目录未接入，设置未保存")
 		return
 	}
 	content := value.Peek()

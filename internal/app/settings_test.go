@@ -722,6 +722,9 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 	}
 	defer st.Close()
 	ps := newTestPersonal(t)
+	if err := ps.Write(personal.User, "# 用户档案\n\n- 性别：男\n"); err != nil {
+		t.Fatal(err)
+	}
 	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), ps)
 	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
 	defer tt.Close()
@@ -732,26 +735,35 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 	if err := tt.Click("个性化"); err != nil {
 		t.Fatal(err)
 	}
-	uitest.WaitUntil(t, tt, func() bool { return a.Settings.Identity.Peek() != "" })
+	uitest.WaitUntil(t, tt, func() bool {
+		return a.Settings.Identity.Peek() != "" && a.Settings.User.Peek() != ""
+	})
+	if !strings.Contains(a.Settings.User.Peek(), "- 性别：男") {
+		t.Fatalf("用户档案应从 USER.md 加载：%q", a.Settings.User.Peek())
+	}
 	if a.Settings.PersonalMsg.Peek() != "" || tt.HasText("已读取本地文件") {
 		t.Fatalf("初始不应显示读取状态：%q", a.Settings.PersonalMsg.Peek())
 	}
 	if a.Settings.Tab.Peek() != 2 {
 		t.Fatalf("点击个性化后标签 = %d，期望 2", a.Settings.Tab.Peek())
 	}
-	if !tt.HasText("个性化") || !tt.HasText("身份（≤200 字符）") || !tt.HasText("长期记忆") ||
-		!tt.HasText("≤200 字符") || !tt.HasText("≤4000 字符") ||
-		!tt.HasText("性格与表达风格") || !tt.HasText("对所有回复生效") ||
-		!tt.HasText("跨会话保存的重要信息与结论") ||
-		!tt.HasText("保存身份") || !tt.HasText("保存行为准则") || !tt.HasText("保存长期记忆") {
-		t.Fatal("个性化页应显示三个语义字段、字符上限、字段说明与独立保存按钮")
+	if !tt.HasText("个性化") || !tt.HasText("助手身份（≤200 字符）") ||
+		!tt.HasText("表达风格（≤2000 字符）") || !tt.HasText("用户档案（≤1000 字符）") ||
+		!tt.HasText("长期记忆（≤4000 字符）") ||
+		!tt.HasText("定义助手的名字、身份与整体气质") ||
+		!tt.HasText("调整助手的语气、措辞与回答习惯") ||
+		!tt.HasText("记录你希望助手长期了解的信息") ||
+		!tt.HasText("跨会话保留的重要信息与结论") ||
+		!tt.HasText("保存助手身份") || !tt.HasText("保存表达风格") ||
+		!tt.HasText("保存用户档案") || !tt.HasText("保存长期记忆") {
+		t.Fatal("个性化页应显示四个语义字段、字符上限、字段说明与独立保存按钮")
 	}
 	if tt.HasText("Ark 的身份") || tt.HasText("设定 Ark 的回答原则") {
 		t.Fatal("个性化页不应出现 Ark 前缀")
 	}
-	if tt.HasText("用户档案") || tt.HasText("IDENTITY.md") || tt.HasText("SOUL.md") ||
+	if tt.HasText("IDENTITY.md") || tt.HasText("SOUL.md") ||
 		tt.HasText("USER.md") || tt.HasText("MEMORY.md") {
-		t.Fatal("个性化页不应显示用户档案或文件名")
+		t.Fatal("个性化页不应显示文件名")
 	}
 
 	if err := tt.Click("identity-input"); err != nil {
@@ -761,17 +773,34 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 	if !strings.Contains(a.Settings.Identity.Peek(), "- 身份更新") {
 		t.Fatalf("身份输入 = %q", a.Settings.Identity.Peek())
 	}
-	if err := tt.Click("保存身份"); err != nil {
+	if err := tt.Click("保存助手身份"); err != nil {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool {
 		content, err := ps.Read(personal.Identity)
 		return err == nil && strings.Contains(content, "- 身份更新") &&
-			strings.Contains(a.Settings.PersonalMsg.Peek(), "身份已保存")
+			strings.Contains(a.Settings.PersonalMsg.Peek(), "助手身份已保存")
 	})
 	if content, err := ps.Read(personal.Memory); err != nil || strings.Contains(content, "- 身份更新") {
 		t.Fatalf("保存身份不应写入长期记忆：%q, %v", content, err)
 	}
+
+	if err := tt.Click("user-input"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("- 称呼：老李")
+	if !strings.Contains(a.Settings.User.Peek(), "- 称呼：老李") {
+		t.Fatalf("用户档案输入 = %q", a.Settings.User.Peek())
+	}
+	if err := tt.Click("保存用户档案"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		content, err := ps.Read(personal.User)
+		return err == nil && strings.Contains(content, "- 性别：男") &&
+			strings.Contains(content, "- 称呼：老李") &&
+			strings.Contains(a.Settings.PersonalMsg.Peek(), "用户档案已保存")
+	})
 
 	if err := tt.Click("memory-input"); err != nil {
 		t.Fatal(err)

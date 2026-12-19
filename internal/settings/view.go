@@ -252,17 +252,23 @@ func View(m *Model) {
 				ui.TextArea(value).Key("personal-"+key).Label(key+"-input").Style(settingsInput, s.Height(height))
 			})
 		}
-		ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
-			ui.Column().Label("个性化").Style(localCard, s.Width(s.Fill), s.MaxWidth(760),
-				s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(20), s.Gap(14)).Children(func() {
-				ui.Text("个性化").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-				personalField("身份（≤200 字符）", "设定助手的身份、性格与表达风格，对所有回复生效。", "identity", "身份", personal.Identity, m.Identity, 48)
-				personalField("行为准则（≤2000 字符）", "设定回答原则、边界与风格，对所有回复生效。", "soul", "行为准则", personal.Soul, m.Soul, 72)
-				personalField("长期记忆（≤4000 字符）", "跨会话保存的重要信息与结论，可随时查看和修改。", "memory", "长期记忆", personal.Memory, m.Memory, 72)
-				ui.Show(func() bool { return m.PersonalMsg.Get() != "" }, func() {
-					ui.Row().Style(s.Width(s.Fill),
-						s.Padding(s.Pad(12, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-						ui.Text(m.PersonalMsg).Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
+				ui.Column().Label("个性化").Style(localCard, s.Width(s.Fill), s.MaxWidth(760),
+					s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(20), s.Gap(14)).Children(func() {
+					ui.Column().Style(s.Gap(4)).Children(func() {
+						ui.Text("个性化").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+						ui.Text("管理助手人设、你的档案与长期记忆；这些内容作为背景注入，不覆盖系统规则和工具权限。").Style(localMutedText)
+					})
+					personalField("助手身份（≤200 字符）", "定义助手的名字、身份与整体气质。作为人设背景注入对话，不覆盖系统规则。", "identity", "助手身份", personal.Identity, m.Identity, 48)
+					personalField("表达风格（≤2000 字符）", "调整助手的语气、措辞与回答习惯。属于人设背景，不覆盖系统规则和工具限制。", "soul", "表达风格", personal.Soul, m.Soul, 72)
+					personalField("用户档案（≤1000 字符）", "记录你希望助手长期了解的信息，例如称呼、背景与习惯。每轮作为背景注入对话。", "user", "用户档案", personal.User, m.User, 72)
+					personalField("长期记忆（≤4000 字符）", "跨会话保留的重要信息与结论。助手按需读取，经你明确要求或确认后才写入。", "memory", "长期记忆", personal.Memory, m.Memory, 72)
+					ui.Show(func() bool { return m.PersonalMsg.Get() != "" }, func() {
+						ui.Row().Style(s.Width(s.Fill),
+							s.Padding(s.Pad(12, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+							ui.Text(m.PersonalMsg).Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+						})
 					})
 				})
 			})
