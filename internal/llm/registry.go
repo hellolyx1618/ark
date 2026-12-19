@@ -109,6 +109,19 @@ func (r *Registry) List() []Provider {
 //     OPENAI_API_KEY 并把它发给第三方；
 //  3. Claude 走 anthropicmodel，当前阶段尚未接入。
 func (r *Registry) Build(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string) (model.LLM, error) {
+	return r.BuildWithOptions(ctx, id, apiKey, baseURL, modelName, BuildOptions{})
+}
+
+// BuildOptions 是 BuildWithOptions 的可选构建参数。
+type BuildOptions struct {
+	// DisableReasoning 让模型为短任务（例如会话标题）不产生思考内容。
+	// 目前会为 DeepSeek 发送 reasoning_effort=none；不支持该开关的供应商
+	// 保持原有行为。
+	DisableReasoning bool
+}
+
+// BuildWithOptions 按供应商与密钥构造模型，并可选地关闭推理。
+func (r *Registry) BuildWithOptions(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string, opts BuildOptions) (model.LLM, error) {
 	p, ok := r.providers[id]
 	if !ok {
 		return nil, fmt.Errorf("ark/llm: 未知供应商 %q", id)
@@ -142,6 +155,11 @@ func (r *Registry) Build(ctx context.Context, id ProviderID, apiKey, baseURL, mo
 	if id == DeepSeek {
 		// DeepSeek 思维模式要求助手历史回传 reasoning_content，否则报 400。
 		cfg.Dialect = completions.DeepSeek
+	}
+	if opts.DisableReasoning && id == DeepSeek {
+		// DeepSeek 默认会先产生 reasoning_content。标题这类短任务只有
+		// 很少的输出 token，若不关闭推理，预算会全部花在思考上，正文为空。
+		cfg.ExtraBody = map[string]any{"reasoning_effort": "none"}
 	}
 	_ = ctx // completions.New 不需要上下文；预留接口兼容性。
 	// adk-utils-go v1.5.0 joins streamed answer deltas with newlines in its final

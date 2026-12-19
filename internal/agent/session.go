@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -64,8 +65,9 @@ func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string 
 	if query == "" {
 		return ""
 	}
-	mdl, err := r.buildModel(ctx)
+	mdl, err := r.buildTitleModel(ctx)
 	if err != nil {
+		log.Printf("ark/agent: 构造会话标题模型失败：%v", err)
 		return ""
 	}
 	temperature := float32(0.2)
@@ -76,13 +78,14 @@ func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string 
 	req := &adkmodel.LLMRequest{
 		Contents: []*genai.Content{genai.NewContentFromText(prompt, genai.RoleUser)},
 		Config: &genai.GenerateContentConfig{
-			MaxOutputTokens: 32,
+			MaxOutputTokens: 64,
 			Temperature:     &temperature,
 		},
 	}
 	var title string
 	for resp, err := range mdl.GenerateContent(ctx, req, false) {
 		if err != nil {
+			log.Printf("ark/agent: 生成会话标题失败：%v", err)
 			return ""
 		}
 		if resp == nil || resp.Partial || resp.ErrorMessage != "" {
@@ -90,7 +93,11 @@ func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string 
 		}
 		title = textParts(resp.Content)
 	}
-	return cleanSessionTitle(title)
+	title = cleanSessionTitle(title)
+	if title == "" {
+		log.Printf("ark/agent: 会话标题模型没有返回可用正文，回退到截断标题")
+	}
+	return title
 }
 
 // DisplayNameFromQuery 生成不超过 20 字的兜底标题：超过 20 字取前 17 字加省略号。
