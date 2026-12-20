@@ -165,7 +165,7 @@ func TestQueryPeopleFindsNamedMemories(t *testing.T) {
 	tools := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, nil)
 	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "妈妈"})
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
-		t.Fatalf("query_people 结果不符：%+v, %v", got, err)
+		t.Fatalf("query_photos_by_people 结果不符：%+v, %v", got, err)
 	}
 	if _, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: ""}); !errors.Is(err, ErrInvalidArgs) {
 		t.Errorf("空名字应报 ErrInvalidArgs，实际 %v", err)

@@ -544,7 +544,7 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"search_memory",
 		"read_memory",
 		"write_memory",
-		"query_people 按人物查",
+		"query_photos_by_people 按人物查",
 		"create_import_task",
 		"一次只做一个明确动作",
 		"工具调用前的开场白",
@@ -574,7 +574,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		descriptions[tl.Name()] = tl.Description()
 	}
 	wantOrder := []string{
-		"search_photos", "query_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "generate_image",
+		"search_photos", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "generate_image",
 		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
 	}
 	if got := strings.Join(names, ","); got != strings.Join(wantOrder, ",") {

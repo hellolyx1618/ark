@@ -87,9 +87,10 @@ func parsePhotoToolTime(field, value string) (time.Time, error) {
 	return parsed, nil
 }
 
-// ---------- query_people ----------
+// ---------- query_photos_by_people ----------
 
-// QueryPeopleArgs 是 query_people 的入参。
+// QueryPeopleArgs 是 query_photos_by_people 的入参。
+// Go 方法名 QueryPhotosByPerson 是历史命名；对模型暴露的工具名是 query_photos_by_people。
 type QueryPeopleArgs struct {
 	Name string `json:"name"` // 人物名称，如 "妈妈"
 }
@@ -253,7 +254,7 @@ func sortPhotosNewestFirst(items []model.Photo) {
 func (r *Runner) buildPhotoTools() ([]tool.Tool, error) {
 	search, err := functiontool.New(functiontool.Config{
 		Name:        ToolSearchPhotos,
-		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按地名找用 query_photos_by_place，按人物找用 query_people。",
+		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
 	}, func(ctx agent.Context, args SearchPhotosArgs) ([]PhotoHit, error) {
 		items, err := r.tools.SearchPhotos(ctx, args)
 		if err != nil {
@@ -265,7 +266,7 @@ func (r *Runner) buildPhotoTools() ([]tool.Tool, error) {
 		return nil, err
 	}
 	people, err := functiontool.New(functiontool.Config{
-		Name:        ToolQueryPeople,
+		Name:        ToolQueryPhotosByPeople,
 		Description: "按人物名称查与该人相关的照片。用户提到某个人的名字时调用。",
 	}, func(ctx agent.Context, args QueryPeopleArgs) ([]PhotoHit, error) {
 		items, err := r.tools.QueryPhotosByPerson(ctx, args)
