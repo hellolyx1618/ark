@@ -16,6 +16,8 @@ func toolDisplayName(name string) string {
 	switch name {
 	case agent.ToolSearchPhotos:
 		return "照片检索"
+	case agent.ToolQueryTimeline:
+		return "按时间查照片"
 	case agent.ToolQueryPhotosByPeople:
 		return "按人物找照片"
 	case "query_people": // 旧会话里存下来的工具名，只为展示兼容
@@ -65,7 +67,7 @@ func toolResultFileRef(raw string) (toolFileRef, bool) {
 func summarizeToolResult(name, raw string) string {
 	b := []byte(raw)
 	switch name {
-	case agent.ToolSearchPhotos, agent.ToolQueryPhotosByPeople, agent.ToolQueryPhotosByPlace:
+	case agent.ToolSearchPhotos, agent.ToolQueryTimeline, agent.ToolQueryPhotosByPeople, agent.ToolQueryPhotosByPlace:
 		return summarizePhotoResult(b)
 	case agent.ToolReadFile:
 		return summarizeReadFileResult(b)

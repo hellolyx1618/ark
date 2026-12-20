@@ -254,7 +254,7 @@ func sortPhotosNewestFirst(items []model.Photo) {
 func (r *Runner) buildPhotoTools() ([]tool.Tool, error) {
 	search, err := functiontool.New(functiontool.Config{
 		Name:        ToolSearchPhotos,
-		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
+		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按时间范围找用 query_timeline，按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
 	}, func(ctx agent.Context, args SearchPhotosArgs) ([]PhotoHit, error) {
 		items, err := r.tools.SearchPhotos(ctx, args)
 		if err != nil {
@@ -291,5 +291,18 @@ func (r *Runner) buildPhotoTools() ([]tool.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []tool.Tool{search, people, byPlace}, nil
+	timeline, err := functiontool.New(functiontool.Config{
+		Name:        ToolQueryTimeline,
+		Description: "按拍摄时间范围查本机照片。start、end 都需要是 RFC 3339 时间（例如 2024-01-01T00:00:00+08:00），范围包含两端，结果按拍摄时间从早到晚排列。只知道年份或地点的模糊问题先用 search_photos 或 query_photos_by_place；明确给了日期区间才用这个。",
+	}, func(ctx agent.Context, args QueryTimelineArgs) ([]PhotoHit, error) {
+		items, err := r.tools.QueryPhotoTimeline(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		return PhotoHits(items), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return []tool.Tool{search, timeline, people, byPlace}, nil
 }

@@ -18,6 +18,7 @@ import (
 // 工具名常量。
 const (
 	ToolSearchPhotos        = "search_photos"
+	ToolQueryTimeline       = "query_timeline"
 	ToolQueryPhotosByPeople = "query_photos_by_people"
 	ToolQueryPhotosByPlace  = "query_photos_by_place"
 	ToolReadFile            = "read_file"

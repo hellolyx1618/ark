@@ -33,3 +33,12 @@ func TestPeoplePhotoToolPresentation(t *testing.T) {
 		t.Errorf("旧 query_people 展示名 = %q，想要 %q", got, "查询人物")
 	}
 }
+
+func TestTimelinePhotoToolPresentation(t *testing.T) {
+	if got := toolDisplayName("query_timeline"); got != "按时间查照片" {
+		t.Errorf("query_timeline 展示名 = %q，想要 %q", got, "按时间查照片")
+	}
+	if got := summarizeToolResult("query_timeline", `[{"id":1,"caption":"早晨"}]`); got != "找到 1 张照片" {
+		t.Errorf("query_timeline 结果摘要 = %q", got)
+	}
+}
