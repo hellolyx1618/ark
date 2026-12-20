@@ -383,6 +383,10 @@ func TestImportTaskPageShowsFailuresAndRetries(t *testing.T) {
 	if _, ok := tt.Find("更多任务操作"); !ok {
 		t.Error("失败任务也应能从更多菜单移除")
 	}
+	if _, ok := tt.Find("任务导入进度"); ok || tt.HasText("导入进度") {
+		t.Error("失败任务不应显示 100% 进度条")
+	}
+	uitest.Save(t, tt.Image(), "import-task-failed")
 	retry, ok := tt.Find("重试失败项")
 	if !ok {
 		t.Fatal("找不到重试按钮")
@@ -723,7 +727,7 @@ func TestImportPageTextIsCopyable(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("导入进度"); err != nil {
+	if err := tt.Click("照片明细"); err != nil {
 		t.Fatal(err)
 	}
 	tt.SetClipboard("")

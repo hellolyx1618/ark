@@ -294,7 +294,7 @@ func taskDetail(m *Model) {
 		})
 		ui.Show(func() bool {
 			t := m.activeTask()
-			return t != nil && t.Status != service.StoreTaskSucceeded && t.Status != service.StoreTaskCanceled
+			return t != nil && taskShowsProgress(t.Status)
 		}, func() {
 			ui.Column().Style(s.Padding(s.Pad(14)), s.Radius(10), s.Background(s.Palette.SurfaceHover),
 				s.Gap(6), s.Margin(s.Pad(14, 0, 12, 0))).Children(func() {
@@ -659,6 +659,16 @@ func itemStateIcon(state string) *ui.SVG {
 	default:
 		return icons.Clock()
 	}
+}
+
+// taskShowsProgress 只给排队 / 进行中 / 暂停的任务画进度。完成、取消的
+// 结果已经确定；失败和部分失败也已有确定结果，不该再显示 100% 误导成完成。
+func taskShowsProgress(status string) bool {
+	switch status {
+	case service.StoreTaskQueued, service.StoreTaskRunning, service.StoreTaskPaused:
+		return true
+	}
+	return false
 }
 
 // taskCanHide 报告任务是否可以从列表移除。失败 / 部分失败也是终态结果：
