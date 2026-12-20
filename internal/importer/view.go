@@ -275,12 +275,18 @@ func taskDetail(m *Model) {
 						t := m.activeTask()
 						return t != nil && taskCanHide(t.Status)
 					}, func() {
-						ui.Button("移除").Label("从列表移除").Key("task-hide").Style(quietBtn).OnClick(func() {
-							t := m.activeTask()
-							if t == nil {
-								return
-							}
-							m.runAction(func(ctx context.Context) error { return m.imports.HideImportTask(ctx, t.ID) })
+						ui.Button("").Label("更多任务操作").Key("task-more").
+							Style(quietBtn, s.Width(26), s.Height(26), s.Padding(0), s.Align(s.Center), s.Justify(s.Center)).
+							Menu(func(menu *ui.Menu) {
+								menu.Item("从列表移除").OnClick(func() {
+									t := m.activeTask()
+									if t == nil {
+										return
+									}
+									m.runAction(func(ctx context.Context) error { return m.imports.HideImportTask(ctx, t.ID) })
+								})
+							}).Children(func() {
+							ui.Icon(icons.Ellipsis()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
 						})
 					})
 				})

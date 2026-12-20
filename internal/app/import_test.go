@@ -627,19 +627,22 @@ func TestImportTaskCompletedDetailIsClean(t *testing.T) {
 	if !tt.HasExactText("查看来源") {
 		t.Error("Agent 任务仍应保留查看来源入口")
 	}
-	if !tt.HasExactText("移除") {
-		t.Error("完成态任务应在详情顶部提供移除入口")
+	if tt.HasExactText("移除") {
+		t.Error("完成态任务不应把移除直接放在标题行")
 	}
-	viewSource, ok := tt.Find("查看来源")
+	more, ok := tt.Find("更多任务操作")
 	if !ok {
-		t.Fatal("找不到查看来源按钮")
+		t.Fatal("找不到更多任务操作按钮")
 	}
-	remove, ok := tt.Find("从列表移除")
-	if !ok {
-		t.Fatal("找不到移除按钮")
+	if more.H > 30 {
+		t.Errorf("更多任务操作应是紧凑的图标按钮：高 %.1f DIP", more.H)
 	}
-	if diff := remove.H - viewSource.H; diff > 2 || diff < -2 {
-		t.Errorf("标题行查看来源与移除应使用一致的低调按钮样式：高度 %.1f vs %.1f DIP", viewSource.H, remove.H)
+	if err := tt.Click("更多任务操作"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("从列表移除"); err != nil {
+		t.Fatalf("更多任务操作菜单里应有从列表移除：%v", err)
 	}
 	if !tt.HasExactText("已导入 1 张照片") {
 		t.Error("完成态应显示照片为中心的摘要：已导入 1 张照片")
