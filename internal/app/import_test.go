@@ -315,8 +315,11 @@ func TestImportTaskCardsSameWidthAcrossTabs(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到已完成任务卡")
 	}
-	if !tt.HasText("1 / 1") {
-		t.Error("已完成任务卡应和进行中一样显示来源与计数行")
+	if tt.HasText("1 / 1") {
+		t.Error("已完成任务卡不应再重复显示 1 / 1 计数")
+	}
+	if _, ok := tt.Find("task-status-" + doneID); ok {
+		t.Error("已完成 tab 里成功任务不必重复显示已完成状态胶囊")
 	}
 	if diff := doneCard.W - activeCard.W; diff > 1 || diff < -1 {
 		t.Errorf("已完成与进行中的任务卡宽度应一致：进行中 %.1f，已完成 %.1f DIP", activeCard.W, doneCard.W)

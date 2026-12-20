@@ -2,6 +2,7 @@ package importer
 
 import (
 	"testing"
+	"time"
 
 	"ark/internal/service"
 )
@@ -64,5 +65,26 @@ func TestStageLocalization(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("itemDetailLabel(%s, %s) = %q，想要 %q", tc.state, tc.stage, got, tc.want)
 		}
+	}
+}
+
+func TestGroupImportTasksByDate(t *testing.T) {
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 22, 18, 0, 0, time.Local)
+	yesterday := today.AddDate(0, 0, -1)
+	tasks := []service.ImportTask{
+		{ID: "a", Title: "a", CreatedAt: today, Total: 2, Status: service.StoreTaskSucceeded},
+		{ID: "b", Title: "b", CreatedAt: today.Add(time.Minute), Total: 1, Status: service.StoreTaskSucceeded},
+		{ID: "c", Title: "c", CreatedAt: yesterday, Total: 1, Status: service.StoreTaskSucceeded},
+	}
+	groups := groupImportTasks(tasks)
+	if len(groups) != 2 || len(groups[0].Tasks) != 2 || len(groups[1].Tasks) != 1 {
+		t.Fatalf("按日期分组不对：%+v", groups)
+	}
+	if groups[0].Label != today.Format("1月2日") || groups[1].Label != yesterday.Format("1月2日") {
+		t.Fatalf("日期分组标签不对：%q / %q", groups[0].Label, groups[1].Label)
+	}
+	if got, want := taskListTitle(tasks[0]), today.Format("15:04")+" 导入 · 2 张照片"; got != want {
+		t.Errorf("分组后的任务卡标题应为时间 + 张数：%q，想要 %q", got, want)
 	}
 }

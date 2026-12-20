@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -114,8 +115,16 @@ func taskLayout(m *Model) {
 				tabButton(m, "active", "进行中")
 				tabButton(m, "done", "已完成")
 			})
-			ui.For(m.VisibleTasks, func(t service.ImportTask) string { return t.ID }, func(t service.ImportTask) {
-				taskCard(m, t)
+			ui.Dynamic(func() {
+				for _, group := range groupImportTasks(m.VisibleTasks.Get()) {
+					if group.Label != "" {
+						ui.Text(group.Label).Style(s.Padding(s.Pad(6, 2, 0, 2)), s.FontSize(11),
+							s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+					}
+					for _, t := range group.Tasks {
+						taskCard(m, t)
+					}
+				}
 			})
 			ui.Show(func() bool { return len(m.VisibleTasks.Get()) == 0 }, func() {
 				ui.Text(func() string {
@@ -195,13 +204,22 @@ func taskCard(m *Model, t service.ImportTask) {
 		})).Children(func() {
 		ui.Icon(taskSourceIcon(t)).Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-			ui.Text(taskDisplayTitle(t)).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
-			ui.Text(func() string { return sourceLabel(t) }).
-				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-			ui.Text(func() string { return strconv.Itoa(t.Done) + " / " + strconv.Itoa(t.Total) }).
-				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Text(func() string {
+				if m.Tab.Get() == "done" {
+					return taskListTitle(t)
+				}
+				return taskDisplayTitle(t)
+			}).Style(s.SingleLine(true), s.FontWeight(s.Semibold))
+			ui.Show(func() bool { return m.Tab.Get() == "active" }, func() {
+				ui.Text(func() string { return sourceLabel(t) }).
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.Text(func() string { return strconv.Itoa(t.Done) + " / " + strconv.Itoa(t.Total) }).
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			})
 		})
-		statusChip(t.Status, "task-status-"+t.ID)
+		ui.Show(func() bool { return m.Tab.Get() != "done" || t.Status != service.StoreTaskSucceeded }, func() {
+			statusChip(t.Status, "task-status-"+t.ID)
+		})
 	}).OnClick(func() { m.selectTask(t.ID) })
 }
 
@@ -341,20 +359,23 @@ func taskDetail(m *Model) {
 				})
 			})
 		})
-		ui.Text(func() string {
-			t := m.activeTask()
-			if t == nil {
-				return ""
-			}
-			return taskSummaryLine(*t)
-		}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-		ui.Show(func() bool { return m.ViewPhotos != nil && len(m.importedPhotoIDs()) > 0 }, func() {
-			ui.PrimaryButton(func() string { return fmt.Sprintf("查看这 %d 张照片", len(m.importedPhotoIDs())) }).
-				Key("task-view-photos").Label("查看这次导入的照片").Style(primaryBtn).OnClick(func() {
-				ids := m.importedPhotoIDs()
-				if m.ViewPhotos != nil && len(ids) > 0 {
-					m.ViewPhotos(ids)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string {
+				t := m.activeTask()
+				if t == nil {
+					return ""
 				}
+				return taskSummaryLine(*t)
+			}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Show(func() bool { return m.ViewPhotos != nil && len(m.importedPhotoIDs()) > 0 }, func() {
+				ui.PrimaryButton(func() string { return fmt.Sprintf("查看这 %d 张照片", len(m.importedPhotoIDs())) }).
+					Key("task-view-photos").Label("查看这次导入的照片").Style(primaryBtn).OnClick(func() {
+					ids := m.importedPhotoIDs()
+					if m.ViewPhotos != nil && len(ids) > 0 {
+						m.ViewPhotos(ids)
+					}
+				})
 			})
 		})
 		ui.Show(func() bool { return len(m.VisibleItems.Get()) > 0 }, func() {
@@ -492,6 +513,50 @@ func selectedPathsSummary(paths []string) string {
 		return ""
 	}
 	return "已选 " + strings.Join(parts, " + ")
+}
+
+type importTaskGroup struct {
+	Label string
+	Tasks []service.ImportTask
+}
+
+// groupImportTasks 按本地日期给任务分组；列表已经按创建时间倒序，所以连续
+// 相同日期的任务为一组。没有创建时间的旧任务 / 测试数据不显示日期头。
+func groupImportTasks(tasks []service.ImportTask) []importTaskGroup {
+	groups := make([]importTaskGroup, 0)
+	for _, t := range tasks {
+		label := ""
+		if !t.CreatedAt.IsZero() {
+			at := t.CreatedAt.Local()
+			label = at.Format("1月2日")
+			if at.Year() != time.Now().Year() {
+				label = at.Format("2006年1月2日")
+			}
+		}
+		if len(groups) == 0 || groups[len(groups)-1].Label != label {
+			groups = append(groups, importTaskGroup{Label: label})
+		}
+		groups[len(groups)-1].Tasks = append(groups[len(groups)-1].Tasks, t)
+	}
+	return groups
+}
+
+// taskListTitle 是任务卡上的短标题：日期已经由分组头给出，卡片里只留时间。
+func taskListTitle(t service.ImportTask) string {
+	if t.Title != "" && t.Title != t.ID {
+		return t.Title
+	}
+	count := t.Total
+	if count <= 0 {
+		count = len(t.Paths)
+	}
+	if !t.CreatedAt.IsZero() {
+		if count > 0 {
+			return fmt.Sprintf("%s 导入 · %d 张照片", t.CreatedAt.Local().Format("15:04"), count)
+		}
+		return t.CreatedAt.Local().Format("15:04") + " 导入"
+	}
+	return taskDisplayTitle(t)
 }
 
 func taskDisplayTitle(t service.ImportTask) string {
