@@ -186,11 +186,6 @@ func (s *PhotoStore) QueryPhotoTimeline(ctx context.Context, start, end time.Tim
 	return items, nil
 }
 
-// QueryPlaces 返回与给定经纬度范围相交的地点聚合。
-func (s *PhotoStore) QueryPlaces(ctx context.Context, minLat, minLng, maxLat, maxLng float64) ([]model.Place, error) {
-	return nil, ErrNotImplemented
-}
-
 // QueryPhotosByPerson 返回与指定人物关联的照片条目，按时间倒序。
 func (s *PhotoStore) QueryPhotosByPerson(ctx context.Context, person string) ([]model.Photo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT mi.id FROM source_photos mi

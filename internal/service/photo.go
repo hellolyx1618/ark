@@ -197,11 +197,6 @@ func (s *PhotoService) QueryPhotoTimeline(ctx context.Context, start, end time.T
 	return s.photos.QueryPhotoTimeline(ctx, start, end)
 }
 
-// QueryPlaces 返回与给定经纬度范围相交的地点聚合。
-func (s *PhotoService) QueryPlaces(ctx context.Context, minLat, minLng, maxLat, maxLng float64) ([]model.Place, error) {
-	return s.photos.QueryPlaces(ctx, minLat, minLng, maxLat, maxLng)
-}
-
 // HasPhotoOriginPath 报告某个源文件是否已经入库，供导入流程跳过处理过的文件。
 func (s *PhotoService) HasPhotoOriginPath(ctx context.Context, originPath string) (bool, error) {
 	return s.photos.HasPhotoOriginPath(ctx, originPath)

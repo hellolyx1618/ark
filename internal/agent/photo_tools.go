@@ -247,22 +247,6 @@ func sortPhotosNewestFirst(items []model.Photo) {
 	})
 }
 
-// ---------- query_places（尚未接入的旧占位） ----------
-
-// QueryPlacesArgs 是 query_places 的入参（WGS84 经纬度包围盒）。
-type QueryPlacesArgs struct {
-	MinLat float64 `json:"minLat"`
-	MinLng float64 `json:"minLng"`
-	MaxLat float64 `json:"maxLat"`
-	MaxLng float64 `json:"maxLng"`
-}
-
-// QueryPlaces 按地理范围查足迹。这个旧占位没有注册给模型；按地名找照片请用
-// QueryPhotosByPlace。
-func (t *Tools) QueryPlaces(ctx context.Context, args QueryPlacesArgs) ([]model.Place, error) {
-	return nil, ErrNotImplemented
-}
-
 // ---------- ADK tool definitions ----------
 
 // buildPhotoTools 注册所有照片相关的 ADK 工具。新增照片工具时只改这个文件。

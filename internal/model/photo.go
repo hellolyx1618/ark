@@ -87,14 +87,6 @@ type ReclusterResult struct {
 	ConflictFaceIDs []int64
 }
 
-// Place 是一个去重后的地点及其照片数量。
-type Place struct {
-	PlaceName string  `json:"placeName"`
-	Latitude  float64 `json:"latitude"`
-	Longitude float64 `json:"longitude"`
-	Count     int64   `json:"count"`
-}
-
 // PeopleMergeUndo 是一次人物合并前存下的最小快照。它只在当前窗口的
 // 「撤销」提示有效期内使用，不写进数据库。
 type PeopleMergeUndo struct {
