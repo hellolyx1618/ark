@@ -180,7 +180,7 @@ var catalog = []Descriptor{
 		Repo:        "mlx-community/Qwen3-ASR-0.6B-8bit",
 		Selectable:  false,
 		Enabled:     true,
-		Reason:      "只允许下载；转写功能接通前不加载、不卸载",
+		Reason:      "视频转写功能尚未接入，暂时不能运行",
 		Memory:      "准备中 0.6–1 GB",
 		MemoryMinGB: 0.6,
 		MemoryMaxGB: 1,

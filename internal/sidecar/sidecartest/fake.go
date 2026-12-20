@@ -28,27 +28,30 @@ import (
 //	Started 不为 nil 时，每开始加工一张照片就往里发送它的路径。
 //	Release 不为 nil 时，加工会停下来等它放行，用来观察"正在处理"的中间状态。
 type Fake struct {
-	Caption       string     // 加工成功时返回的画面描述
-	OCRText       string     // 加工成功时返回的照片内文字
-	TakenAt       *time.Time // 加工成功时返回的拍摄时间
-	Latitude      *float64   // 加工成功时返回的 GPS 纬度
-	Longitude     *float64   // 加工成功时返回的 GPS 经度
-	PhotoStatus   int
-	EmbedStatus   int
-	EmbedVector   []float32                      // /embed 返回的向量；nil 时使用 Vector(3)
-	Faces         []sidecar.Face                 // /process/photo 返回的人脸；nil 表示没有检测到人
-	ClusterStatus int                            // /cluster/faces 的状态码；0 表示成功
-	Clusters      []int                          // /cluster/faces 返回的簇编号；nil 时所有脸归到第 0 簇
-	HealthStatus  int                            // 0 表示服务正常；其他状态码表示服务不可用
-	Models        []sidecar.ModelInfo            // /models 返回的模型清单
-	ModelStatus   int                            // 0 表示 /models 正常；其他状态码返回该错误
-	MemoryStats   sidecar.MemoryStats            // /stats 返回的内存快照；零值表示返回零值
-	LoadedModels  []string                       // /models/load 收到过的模型 ID
-	DownloadJobs  map[string]sidecar.DownloadJob // /models/download/{job_id} 的任务表
-	Started       chan<- string                  // 每开始加工一张照片时发送它的路径
-	Checked       chan<- struct{}                // 每次被探测是否在运行（/health）时发送一个空值
-	ThumbChecked  chan<- struct{}                // 每次生成缩略图（/process/thumb）成功时发送一个空值
-	Release       <-chan struct{}                // 加工会停下来等它放行，用来观察"正在处理"的中间状态
+	Caption        string     // 加工成功时返回的画面描述
+	OCRText        string     // 加工成功时返回的照片内文字
+	TakenAt        *time.Time // 加工成功时返回的拍摄时间
+	Latitude       *float64   // 加工成功时返回的 GPS 纬度
+	Longitude      *float64   // 加工成功时返回的 GPS 经度
+	PhotoStatus    int
+	EmbedStatus    int
+	EmbedVector    []float32                      // /embed 返回的向量；nil 时使用 Vector(3)
+	Faces          []sidecar.Face                 // /process/photo 返回的人脸；nil 表示没有检测到人
+	ClusterStatus  int                            // /cluster/faces 的状态码；0 表示成功
+	Clusters       []int                          // /cluster/faces 返回的簇编号；nil 时所有脸归到第 0 簇
+	HealthStatus   int                            // 0 表示服务正常；其他状态码表示服务不可用
+	Models         []sidecar.ModelInfo            // /models 返回的模型清单
+	ModelStatus    int                            // 0 表示 /models 正常；其他状态码返回该错误
+	MemoryStats    sidecar.MemoryStats            // /stats 返回的内存快照；零值表示返回零值
+	LoadedModels   []string                       // /models/load 收到过的模型 ID
+	UnloadedModels []string                       // /models/unload 收到过的模型 ID
+	LoadRelease    <-chan struct{}                // 不为 nil 时，/models/load 等到它关闭才返回，便于观察“启动中”
+	UnloadRelease  <-chan struct{}                // 不为 nil 时，/models/unload 等到它关闭才返回，便于观察“停止中”
+	DownloadJobs   map[string]sidecar.DownloadJob // /models/download/{job_id} 的任务表
+	Started        chan<- string                  // 每开始加工一张照片时发送它的路径
+	Checked        chan<- struct{}                // 每次被探测是否在运行（/health）时发送一个空值
+	ThumbChecked   chan<- struct{}                // 每次生成缩略图（/process/thumb）成功时发送一个空值
+	Release        <-chan struct{}                // 加工会停下来等它放行，用来观察"正在处理"的中间状态
 
 	mu           sync.Mutex
 	embedded     []Call
@@ -88,6 +91,13 @@ func (f *Fake) Loads() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.LoadedModels...)
+}
+
+// Unloads 返回到目前为止收到过卸载请求的模型 ID。
+func (f *Fake) Unloads() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.UnloadedModels...)
 }
 
 // Start 启动替身，并返回指向它的客户端。测试结束时替身自动关闭。
@@ -247,6 +257,12 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"detail":"请求体应为 {model_id}"}`, http.StatusBadRequest)
 			return
 		}
+		if r.URL.Path == "/models/load" && f.LoadRelease != nil {
+			<-f.LoadRelease
+		}
+		if r.URL.Path == "/models/unload" && f.UnloadRelease != nil {
+			<-f.UnloadRelease
+		}
 		f.mu.Lock()
 		if r.URL.Path == "/models/load" {
 			f.LoadedModels = append(f.LoadedModels, req.ModelID)
@@ -255,6 +271,16 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 					f.Models[i].Loaded = true
 					if f.Models[i].RuntimeStatus == "unloaded" {
 						f.Models[i].RuntimeStatus = "loaded"
+					}
+				}
+			}
+		} else {
+			f.UnloadedModels = append(f.UnloadedModels, req.ModelID)
+			for i := range f.Models {
+				if f.Models[i].ID == req.ModelID {
+					f.Models[i].Loaded = false
+					if f.Models[i].RuntimeStatus != "unsupported" {
+						f.Models[i].RuntimeStatus = "unloaded"
 					}
 				}
 			}

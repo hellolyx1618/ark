@@ -165,8 +165,11 @@ func TestSettingsLocalModelsTab(t *testing.T) {
 	if !tt.HasText("本地服务内存") || !tt.HasText("128 MB") || !tt.HasText("峰值 256 MB") {
 		t.Error("左侧应显示本地服务实时内存与峰值")
 	}
-	if !tt.HasText("下载后点运行，无需重启") {
-		t.Error("应说明下载后的运行方式")
+	if !tt.HasText("运行中 1 个") {
+		t.Error("模型列表顶部应概括运行中的模型数量")
+	}
+	if !tt.HasText("运行中：视觉理解模型") {
+		t.Error("本地服务卡应列出正在运行的模型")
 	}
 	if !tt.HasText("预计内存 常驻 4–6 GB") {
 		t.Error("模型卡应显示精简后的预计内存")
@@ -262,6 +265,9 @@ func TestSettingsLocalModelsShowCatalogWhenServiceStopped(t *testing.T) {
 	uitest.WaitUntil(t, tt, func() bool { return len(a.Settings.LocalModels.Peek()) == 4 })
 	if !tt.HasText("已停止") {
 		t.Error("本地服务应显示已停止")
+	}
+	if !tt.HasText("本地服务未启动，暂时不能运行模型") {
+		t.Error("服务停止时模型列表标题应说明暂时不能运行及原因")
 	}
 	if !tt.HasText("Qwen3-VL-4B-Instruct-4bit") || !tt.HasText("Qwen3-ASR-0.6B-8bit") {
 		t.Error("服务停止时仍应显示固定模型清单")
@@ -444,6 +450,9 @@ func TestSettingsLocalDownloadProgressAndInterruption(t *testing.T) {
 	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("42%") })
 	if !tt.HasText("下载进度") {
 		t.Error("下载中应显示进度条与进度文案")
+	}
+	if !tt.HasText("正在下载 1 个模型") {
+		t.Error("下载中列表顶部应概括正在下载的模型数量")
 	}
 
 	if err := tt.Click("关闭"); err != nil {

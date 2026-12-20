@@ -1,0 +1,150 @@
+package settings
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+)
+
+// CheckPhase 是一次“测试连接”的阶段。
+type CheckPhase string
+
+const (
+	CheckIdle     CheckPhase = ""
+	CheckChecking CheckPhase = "checking"
+	CheckOK       CheckPhase = "ok"
+	CheckFailed   CheckPhase = "failed"
+)
+
+// ConnectionCheck 记录一次“测试连接”针对哪份配置、结果是什么。
+// ConfigKey 是测试时四个字段的指纹；草稿改动后，这份结果不再适用。
+type ConnectionCheck struct {
+	Phase     CheckPhase
+	ConfigKey string
+	Message   string
+	Latency   time.Duration
+}
+
+// connectionKey 把一份连接配置变成指纹。只用于比较“测试结果是否还对应当前草稿”
+// 与“草稿是否等于已保存的配置”，不是密钥的存储方式。
+func connectionKey(provider, model, baseURL, apiKey string) string {
+	h := sha256.New()
+	for _, value := range []string{provider, model, baseURL, apiKey} {
+		value = strings.TrimSpace(value)
+		h.Write([]byte(strconv.Itoa(len(value))))
+		h.Write([]byte{':'})
+		h.Write([]byte(value))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// maskSecret 返回脱敏后的密钥：长密钥保留开头 3 位与末尾 4 位，短密钥全部隐藏。
+func maskSecret(secret string) string {
+	runes := []rune(strings.TrimSpace(secret))
+	if len(runes) == 0 {
+		return ""
+	}
+	if len(runes) < 12 {
+		return strings.Repeat("•", len(runes))
+	}
+	return string(runes[:3]) + "…" + string(runes[len(runes)-4:])
+}
+
+func formatCheckLatency(d time.Duration) string {
+	switch {
+	case d <= 0:
+		return "0 ms"
+	case d < time.Millisecond:
+		return "<1 ms"
+	case d < time.Second:
+		return fmt.Sprintf("%d ms", d.Round(time.Millisecond).Milliseconds())
+	default:
+		return fmt.Sprintf("%.1f 秒", d.Round(100*time.Millisecond).Seconds())
+	}
+}
+
+// saveStatusText 优先展示保存中与保存失败，其余时候有改动就提示未保存。
+func saveStatusText(saving bool, status string, dirty bool) string {
+	if saving {
+		return "正在保存…"
+	}
+	if strings.HasPrefix(status, "保存失败") || strings.Contains(status, "未保存") {
+		return status
+	}
+	if dirty {
+		return "有未保存的更改"
+	}
+	return status
+}
+
+// connectionView 是设置卡片上“连接状态”的展示内容。
+type connectionView struct {
+	Badge  string
+	Detail string
+	Tone   s.Color
+	Phase  CheckPhase
+	Fresh  bool
+	Saved  bool
+}
+
+// describeConnection 根据草稿指纹、已保存配置指纹与最近一次测试结果给出展示状态。
+// 测试针对的是当时填写的内容；字段一改，旧结果就回到“未验证”，不会误标成已连接。
+func describeConnection(key, saved string, check ConnectionCheck) connectionView {
+	fresh := check.ConfigKey != "" && check.ConfigKey == key
+	savedNow := key == saved
+	if fresh {
+		switch check.Phase {
+		case CheckChecking:
+			return connectionView{
+				Badge: "测试中…", Detail: "正在检查网络、API Key 和模型…",
+				Tone: s.Palette.Warning, Phase: check.Phase, Fresh: true, Saved: savedNow,
+			}
+		case CheckOK:
+			detail := "连接成功 · 用时 " + formatCheckLatency(check.Latency) + " · 网络、API Key 与模型均可用"
+			badge := "测试通过 · 未保存"
+			if savedNow {
+				badge = "当前生效 · 已连接"
+			} else {
+				detail += " · 保存后生效"
+			}
+			return connectionView{
+				Badge: badge, Detail: detail,
+				Tone: s.Palette.Success, Phase: check.Phase, Fresh: true, Saved: savedNow,
+			}
+		case CheckFailed:
+			return connectionView{
+				Badge: "连接失败", Detail: check.Message,
+				Tone: s.Palette.Danger, Phase: check.Phase, Fresh: true, Saved: savedNow,
+			}
+		}
+	}
+	return connectionView{
+		Badge: "未验证", Detail: "填写后点击「测试连接」，确认网络、API Key 和模型是否可用。",
+		Tone: s.Palette.TextMuted,
+	}
+}
+
+// conversationCheckView 读取当前草稿与测试结果，返回对话模型卡片要显示的连接状态。
+func (m *Model) conversationCheckView() connectionView {
+	return describeConnection(m.conversationDraftKey(), m.ConvSaved.Get(), m.ConvCheck.Get())
+}
+
+// imageCheckView 与 conversationCheckView 相同，用于图像生成配置。
+func (m *Model) imageCheckView() connectionView {
+	return describeConnection(m.imageDraftKey(), m.ImageSaved.Get(), m.ImageCheck.Get())
+}
+
+// conversationDraftKey 是对话模型草稿的指纹；在绑定里调用会跟随四个输入。
+func (m *Model) conversationDraftKey() string {
+	return connectionKey(m.Provider.Get(), m.Model.Get(), m.BaseURL.Get(), m.APIKey.Get())
+}
+
+// imageDraftKey 是图像生成草稿的指纹；在绑定里调用会跟随四个输入。
+func (m *Model) imageDraftKey() string {
+	return connectionKey(m.ImageProvider.Get(), m.ImageModel.Get(), m.ImageBaseURL.Get(), m.ImageAPIKey.Get())
+}

@@ -159,7 +159,7 @@ MODELS: dict[str, ModelSpec] = {
             ModelKind.ASR,
             repo="mlx-community/Qwen3-ASR-0.6B-8bit",
             label="Qwen3-ASR-0.6B-8bit",
-            reason="视频转写尚未接入，只允许下载模型",
+            reason="视频转写功能尚未接入，暂时不能运行",
         ),
         # buffalo_l 不是 Hugging Face 仓库：model_store.download 按 model-zoo Release 处理。
         ModelSpec(

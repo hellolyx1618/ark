@@ -18,18 +18,6 @@ func TestLocalDownloadJobForModelPrefersDownloading(t *testing.T) {
 	}
 }
 
-func TestLocalModelStateLabelShowsDownloadedUnsupported(t *testing.T) {
-	view := service.LocalModelView{
-		ID:             "Qwen3-ASR-0.6B-8bit",
-		Downloaded:     true,
-		DownloadStatus: "downloaded",
-		RuntimeStatus:  "unsupported",
-	}
-	if got := modelStateLabel(view); got != "已下载 · 暂不支持运行" {
-		t.Fatalf("已下载 ASR 的状态标签 = %q", got)
-	}
-}
-
 func TestLocalMemoryUsage(t *testing.T) {
 	const mb = 1024 * 1024
 	cases := []struct {

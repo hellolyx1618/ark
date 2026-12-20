@@ -81,6 +81,8 @@ type LocalDownloadJob struct {
 	Progress        int
 	DownloadedBytes int64
 	TotalBytes      int64
+	// SpeedBytesPerSecond 由 Go 侧相邻两次轮询的字节差估算；还没有第二个采样时为 0。
+	SpeedBytesPerSecond int64
 }
 
 // 单个文件的导入结果，即 ImportProgressPayload.State 的取值。

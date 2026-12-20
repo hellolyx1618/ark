@@ -21,14 +21,27 @@ type LocalModelService struct {
 	// 服务停止时无法向 Python 查询，缓存最后一次可见状态，避免把已下载模型显示成未下载。
 	localModels []LocalModelView
 	localJobs   map[string]LocalDownloadJob
+	// downloadRates 保存每个下载任务上一次字节数与时间，用来估算速度。
+	downloadRates map[string]downloadRateSample
 }
+
+type downloadRateSample struct {
+	at    time.Time
+	bytes int64
+	speed int64
+}
+
+// minDownloadRateInterval 内的重复查询沿用上一次速度，避免 200ms 与 1s 两个轮询
+// 同时到达时用极短的时间差算出虚高的速度。
+const minDownloadRateInterval = 250 * time.Millisecond
 
 // NewLocalModelService 创建本地模型服务。
 func NewLocalModelService(client *sidecar.Client, manager LocalServiceManager) *LocalModelService {
 	return &LocalModelService{
-		client:    client,
-		manager:   manager,
-		localJobs: make(map[string]LocalDownloadJob),
+		client:        client,
+		manager:       manager,
+		localJobs:     make(map[string]LocalDownloadJob),
+		downloadRates: make(map[string]downloadRateSample),
 	}
 }
 
@@ -102,6 +115,7 @@ func (s *LocalModelService) DownloadLocalModel(ctx context.Context, modelID stri
 func (s *LocalModelService) LocalDownloadJob(ctx context.Context, jobID string) (LocalDownloadJob, error) {
 	job, err := s.client.DownloadJob(ctx, jobID)
 	ready := s.localServiceReady()
+	now := time.Now()
 	if err == nil {
 		cached := LocalDownloadJob{
 			JobID: job.JobID, ModelID: job.ModelID, Status: job.Status, Error: job.Error,
@@ -109,6 +123,7 @@ func (s *LocalModelService) LocalDownloadJob(ctx context.Context, jobID string) 
 		}
 		cached = effectiveLocalDownloadJob(cached, ready)
 		s.localMu.Lock()
+		cached.SpeedBytesPerSecond = s.nextDownloadSpeedLocked(jobID, cached, now)
 		s.localJobs[jobID] = cached
 		s.localMu.Unlock()
 		return cached, nil
@@ -116,9 +131,35 @@ func (s *LocalModelService) LocalDownloadJob(ctx context.Context, jobID string) 
 	s.localMu.Lock()
 	defer s.localMu.Unlock()
 	if cached, ok := s.localJobs[jobID]; ok {
-		return effectiveLocalDownloadJob(cached, ready), nil
+		cached = effectiveLocalDownloadJob(cached, ready)
+		cached.SpeedBytesPerSecond = 0
+		return cached, nil
 	}
 	return LocalDownloadJob{}, err
+}
+
+// nextDownloadSpeedLocked 用上一次采样的字节数与时间差估算速度。调用方需持有 localMu。
+func (s *LocalModelService) nextDownloadSpeedLocked(jobID string, job LocalDownloadJob, at time.Time) int64 {
+	if job.Status != "downloading" {
+		delete(s.downloadRates, jobID)
+		return 0
+	}
+	previous, ok := s.downloadRates[jobID]
+	if !ok {
+		s.downloadRates[jobID] = downloadRateSample{at: at, bytes: job.DownloadedBytes}
+		return 0
+	}
+	elapsed := at.Sub(previous.at)
+	if elapsed < minDownloadRateInterval {
+		return previous.speed
+	}
+	if elapsed <= 0 || job.DownloadedBytes <= previous.bytes {
+		s.downloadRates[jobID] = downloadRateSample{at: at, bytes: job.DownloadedBytes}
+		return 0
+	}
+	speed := int64(float64(job.DownloadedBytes-previous.bytes) / elapsed.Seconds())
+	s.downloadRates[jobID] = downloadRateSample{at: at, bytes: job.DownloadedBytes, speed: speed}
+	return speed
 }
 
 // CancelLocalDownload 取消一次下载；已完整下载的文件保留，可再次下载续传。
@@ -128,6 +169,7 @@ func (s *LocalModelService) CancelLocalDownload(ctx context.Context, jobID strin
 		return err
 	}
 	s.localMu.Lock()
+	delete(s.downloadRates, jobID)
 	s.localJobs[jobID] = LocalDownloadJob{
 		JobID: job.JobID, ModelID: job.ModelID, Status: job.Status, Error: job.Error,
 		Progress: job.Progress, DownloadedBytes: job.DownloadedBytes, TotalBytes: job.TotalBytes,

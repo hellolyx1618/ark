@@ -12,7 +12,7 @@ func TestDefaultProviderIsDeepSeek(t *testing.T) {
 	}
 	r := NewRegistry()
 	d := r.Default()
-	if d.ID != DeepSeek || d.DefaultModel != "deepseek-v4-flash" || d.DefaultBaseURL != "https://api.deepseek.com" {
+	if d.ID != DeepSeek || d.DefaultModel != "deepseek-flash" || d.DefaultBaseURL != "https://api.deepseek.com" {
 		t.Errorf("默认供应商描述不完整：%+v", d)
 	}
 	list := r.List()
@@ -44,5 +44,29 @@ func TestBuildCreatesOpenAICompatibleModels(t *testing.T) {
 	}
 	if m, err := r.Build(ctx, Ollama, "", "", "qwen3:8b"); err != nil || m == nil {
 		t.Fatalf("Ollama 模型创建失败：%v", err)
+	}
+}
+
+func TestCanonicalModelNameUpgradesOnlyShippedLegacyDefault(t *testing.T) {
+	if got := CanonicalModelName(DeepSeek, "deepseek-v4-flash"); got != "deepseek-flash" {
+		t.Errorf("旧 DeepSeek 默认模型应升级为 deepseek-flash，实际 %q", got)
+	}
+	for _, name := range []string{"deepseek-v4-pro", "deepseek-chat", "my-custom-model"} {
+		if got := CanonicalModelName(DeepSeek, name); got != name {
+			t.Errorf("用户自选的模型名 %q 不应被改写，实际 %q", name, got)
+		}
+	}
+	if got := CanonicalModelName(OpenAI, "deepseek-v4-flash"); got != "deepseek-v4-flash" {
+		t.Errorf("其它供应商下的同名值不应被改写，实际 %q", got)
+	}
+}
+
+func TestBuildUsesCanonicalModelForLegacyDefault(t *testing.T) {
+	m, err := NewRegistry().Build(context.Background(), DeepSeek, "test-key", "", "deepseek-v4-flash")
+	if err != nil {
+		t.Fatalf("Build() = %v", err)
+	}
+	if got := m.Name(); got != "deepseek-flash" {
+		t.Errorf("构建出的模型名 = %q，期望 deepseek-flash", got)
 	}
 }

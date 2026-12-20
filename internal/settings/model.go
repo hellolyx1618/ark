@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	fullRefreshInterval = time.Second
-	jobRefreshInterval  = 200 * time.Millisecond
+	fullRefreshInterval    = time.Second
+	jobRefreshInterval     = 200 * time.Millisecond
+	connectionCheckTimeout = 15 * time.Second
 )
 
 // Model 是设置模块的状态。app 持有它并把 View 接到路由上。
@@ -31,6 +32,7 @@ type Model struct {
 	settings *service.SettingsService
 	local    *service.LocalModelService
 	personal *personal.Store
+	registry *llm.Registry
 
 	// Sidecar 是本地服务是否就绪的共享信号：本模块与导入模块都会写它，由组装方创建后注入。
 	Sidecar *ui.Signal[bool]
@@ -42,11 +44,18 @@ type Model struct {
 	Status   *ui.Signal[string]
 	Tab      *ui.Signal[int] // 0 对话模型，1 本地模型，2 个性化，3 图像生成
 
+	ConvCheck  *ui.Signal[ConnectionCheck] // 最近一次“测试连接”及其对应的草稿指纹
+	ConvSaved  *ui.Signal[string]          // 已保存配置的指纹，用来判断是否有未保存改动
+	ConvSaving *ui.Signal[bool]
+
 	ImageProvider *ui.Signal[string]
 	ImageAPIKey   *ui.Signal[string]
 	ImageBaseURL  *ui.Signal[string]
 	ImageModel    *ui.Signal[string]
 	ImageStatus   *ui.Signal[string]
+	ImageCheck    *ui.Signal[ConnectionCheck]
+	ImageSaved    *ui.Signal[string]
+	ImageSaving   *ui.Signal[bool]
 	Identity      *ui.Signal[string]
 	Soul          *ui.Signal[string]
 	User          *ui.Signal[string]
@@ -54,6 +63,7 @@ type Model struct {
 	PersonalMsg   *ui.Signal[string]
 
 	LocalModels   *ui.Signal[[]service.LocalModelView]
+	LocalOp       *ui.Signal[LocalModelOp]
 	ServiceState  *ui.Signal[sidecar.State]
 	ServiceError  *ui.Signal[string]
 	MemoryStats   *ui.Signal[sidecar.MemoryStats]
@@ -68,7 +78,8 @@ type Model struct {
 func NewModel(settings *service.SettingsService, local *service.LocalModelService, ps *personal.Store, sidecarReady *ui.Signal[bool]) *Model {
 	ctx := context.Background()
 	hfEndpoint := ""
-	defaults := llm.NewRegistry().Default()
+	registry := llm.NewRegistry()
+	defaults := registry.Default()
 	provider, apiKey, baseURL, model := string(defaults.ID), "", defaults.DefaultBaseURL, defaults.DefaultModel
 	imageDefaults := imagegen.DefaultConfig()
 	imageProvider, imageAPIKey, imageBaseURL, imageModel := imageDefaults.Provider, "", imageDefaults.BaseURL, imageDefaults.Model
@@ -89,6 +100,14 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 			}
 		}
 	}
+	// 旧版本把 DeepSeek 的默认模型写成 deepseek-v4-flash。它已经换名为
+	// deepseek-flash；把旧值升级并写回，避免已经保存过设置的设备继续用旧名。
+	if canonical := llm.CanonicalModelName(llm.ProviderID(provider), model); canonical != model {
+		model = canonical
+		if settings != nil {
+			_ = settings.SetSetting(ctx, llm.SettingModel, model)
+		}
+	}
 	localModels := []service.LocalModelView(nil)
 	localState := sidecar.StateStopped
 	var localServiceErr error
@@ -106,6 +125,7 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		settings:      settings,
 		local:         local,
 		personal:      ps,
+		registry:      registry,
 		Sidecar:       sidecarReady,
 		Provider:      ui.NewSignal(provider),
 		APIKey:        ui.NewSignal(apiKey),
@@ -113,17 +133,24 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		Model:         ui.NewSignal(model),
 		Status:        ui.NewSignal(""),
 		Tab:           ui.NewSignal(0),
+		ConvCheck:     ui.NewSignal(ConnectionCheck{}),
+		ConvSaved:     ui.NewSignal(connectionKey(provider, model, baseURL, apiKey)),
+		ConvSaving:    ui.NewSignal(false),
 		ImageProvider: ui.NewSignal(imageProvider),
 		ImageAPIKey:   ui.NewSignal(imageAPIKey),
 		ImageBaseURL:  ui.NewSignal(imageBaseURL),
 		ImageModel:    ui.NewSignal(imageModel),
 		ImageStatus:   ui.NewSignal(""),
+		ImageCheck:    ui.NewSignal(ConnectionCheck{}),
+		ImageSaved:    ui.NewSignal(connectionKey(imageProvider, imageModel, imageBaseURL, imageAPIKey)),
+		ImageSaving:   ui.NewSignal(false),
 		Identity:      ui.NewSignal(""),
 		Soul:          ui.NewSignal(""),
 		User:          ui.NewSignal(""),
 		Memory:        ui.NewSignal(""),
 		PersonalMsg:   ui.NewSignal(""),
 		LocalModels:   ui.NewSignalFunc(localModels, sameLocalModels),
+		LocalOp:       ui.NewSignal(LocalModelOp{}),
 		ServiceState:  ui.NewSignal(localState),
 		ServiceError:  ui.NewSignal(localErrText),
 		MemoryStats:   ui.NewSignal(sidecar.MemoryStats{}),
@@ -209,22 +236,40 @@ func (m *Model) saveConversation() {
 		m.Status.Set("未接入服务，设置未保存")
 		return
 	}
-	c := ui.Current()
-	values := []struct{ key, value string }{
-		{llm.SettingProvider, m.Provider.Peek()},
-		{llm.SettingModel, m.Model.Peek()},
-		{llm.SettingBaseURL, m.BaseURL.Peek()},
-		{llm.SettingAPIKey, m.APIKey.Peek()},
+	if m.ConvSaving.Peek() {
+		return
 	}
+	c := ui.Current()
+	provider := strings.TrimSpace(m.Provider.Peek())
+	modelName := strings.TrimSpace(m.Model.Peek())
+	baseURL := strings.TrimSpace(m.BaseURL.Peek())
+	apiKey := strings.TrimSpace(m.APIKey.Peek())
+	key := connectionKey(provider, modelName, baseURL, apiKey)
+	values := []struct{ key, value string }{
+		{llm.SettingProvider, provider},
+		{llm.SettingModel, modelName},
+		{llm.SettingBaseURL, baseURL},
+		{llm.SettingAPIKey, apiKey},
+	}
+	m.ConvSaving.Set(true)
+	m.Status.Set("正在保存…")
 	go func() {
 		status := "已保存到本机设置"
+		ok := true
 		for _, kv := range values {
 			if err := m.settings.SetSetting(context.Background(), kv.key, kv.value); err != nil {
 				status = "保存失败：" + err.Error()
+				ok = false
 				break
 			}
 		}
-		c.Post(func() { m.Status.Set(status) })
+		c.Post(func() {
+			m.ConvSaving.Set(false)
+			if ok {
+				m.ConvSaved.Set(key)
+			}
+			m.Status.Set(status)
+		})
 	}()
 }
 
@@ -234,22 +279,108 @@ func (m *Model) saveImage() {
 		m.ImageStatus.Set("未接入服务，设置未保存")
 		return
 	}
-	c := ui.Current()
-	values := []struct{ key, value string }{
-		{imagegen.SettingProvider, m.ImageProvider.Peek()},
-		{imagegen.SettingModel, m.ImageModel.Peek()},
-		{imagegen.SettingBaseURL, m.ImageBaseURL.Peek()},
-		{imagegen.SettingAPIKey, m.ImageAPIKey.Peek()},
+	if m.ImageSaving.Peek() {
+		return
 	}
+	c := ui.Current()
+	provider := strings.TrimSpace(m.ImageProvider.Peek())
+	modelName := strings.TrimSpace(m.ImageModel.Peek())
+	baseURL := strings.TrimSpace(m.ImageBaseURL.Peek())
+	apiKey := strings.TrimSpace(m.ImageAPIKey.Peek())
+	key := connectionKey(provider, modelName, baseURL, apiKey)
+	values := []struct{ key, value string }{
+		{imagegen.SettingProvider, provider},
+		{imagegen.SettingModel, modelName},
+		{imagegen.SettingBaseURL, baseURL},
+		{imagegen.SettingAPIKey, apiKey},
+	}
+	m.ImageSaving.Set(true)
+	m.ImageStatus.Set("正在保存…")
 	go func() {
 		status := "已保存到本机设置"
+		ok := true
 		for _, kv := range values {
 			if err := m.settings.SetSetting(context.Background(), kv.key, kv.value); err != nil {
 				status = "保存失败：" + err.Error()
+				ok = false
 				break
 			}
 		}
-		c.Post(func() { m.ImageStatus.Set(status) })
+		c.Post(func() {
+			m.ImageSaving.Set(false)
+			if ok {
+				m.ImageSaved.Set(key)
+			}
+			m.ImageStatus.Set(status)
+		})
+	}()
+}
+
+// testConversation 在后台用当前草稿测试对话模型连接，不保存设置。
+func (m *Model) testConversation() {
+	provider := strings.TrimSpace(m.Provider.Peek())
+	modelName := strings.TrimSpace(m.Model.Peek())
+	baseURL := strings.TrimSpace(m.BaseURL.Peek())
+	apiKey := strings.TrimSpace(m.APIKey.Peek())
+	key := connectionKey(provider, modelName, baseURL, apiKey)
+	if check := m.ConvCheck.Peek(); check.Phase == CheckChecking && check.ConfigKey == key {
+		return
+	}
+	m.runConnectionCheck(m.ConvCheck, key,
+		func() string {
+			return connectionKey(m.Provider.Peek(), m.Model.Peek(), m.BaseURL.Peek(), m.APIKey.Peek())
+		},
+		func(ctx context.Context) error {
+			return m.registry.TestConnection(ctx, llm.ProviderID(provider), apiKey, baseURL, modelName)
+		})
+}
+
+// testImage 在后台用当前草稿测试图像生成连接，不保存设置。
+func (m *Model) testImage() {
+	provider := strings.TrimSpace(m.ImageProvider.Peek())
+	modelName := strings.TrimSpace(m.ImageModel.Peek())
+	baseURL := strings.TrimSpace(m.ImageBaseURL.Peek())
+	apiKey := strings.TrimSpace(m.ImageAPIKey.Peek())
+	key := connectionKey(provider, modelName, baseURL, apiKey)
+	if check := m.ImageCheck.Peek(); check.Phase == CheckChecking && check.ConfigKey == key {
+		return
+	}
+	m.runConnectionCheck(m.ImageCheck, key,
+		func() string {
+			return connectionKey(m.ImageProvider.Peek(), m.ImageModel.Peek(), m.ImageBaseURL.Peek(), m.ImageAPIKey.Peek())
+		},
+		func(ctx context.Context) error {
+			return imagegen.TestConnection(ctx, imagegen.Config{
+				Provider: provider, APIKey: apiKey, BaseURL: baseURL, Model: modelName,
+			})
+		})
+}
+
+// runConnectionCheck 执行一次连接测试。结果回来时如果草稿已经变了就丢弃，
+// 避免旧的测试结果被安到新配置上。
+func (m *Model) runConnectionCheck(check *ui.Signal[ConnectionCheck], key string, currentKey func() string, test func(context.Context) error) {
+	c := ui.Current()
+	check.Set(ConnectionCheck{Phase: CheckChecking, ConfigKey: key})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), connectionCheckTimeout)
+		defer cancel()
+		start := time.Now()
+		err := test(ctx)
+		latency := time.Since(start)
+		result := ConnectionCheck{ConfigKey: key}
+		if err != nil {
+			result.Phase = CheckFailed
+			result.Message = err.Error()
+		} else {
+			result.Phase = CheckOK
+			result.Latency = latency
+		}
+		c.Post(func() {
+			if currentKey() != key {
+				return
+			}
+			check.Set(result)
+		})
 	}()
 }
 
@@ -279,9 +410,16 @@ func (m *Model) saveEndpoint() {
 }
 
 func (m *Model) runAction(success string, action func(context.Context) error) {
+	m.runActionThen(success, action, nil)
+}
+
+func (m *Model) runActionThen(success string, action func(context.Context) error, done func(error)) {
 	c := ui.Current()
 	if m.local == nil {
 		m.Status.Set("未接入服务，操作未执行")
+		if done != nil {
+			done(errors.New("未接入服务"))
+		}
 		return
 	}
 	go func() {
@@ -308,13 +446,40 @@ func (m *Model) runAction(success string, action func(context.Context) error) {
 			m.Sidecar.Set(state == sidecar.StateReady)
 			m.ServiceError.Set(errText)
 			m.MemoryStats.Set(memory)
+			if done != nil {
+				done(err)
+			}
 		})
 	}()
 }
 
 func (m *Model) runLocalModel(model service.LocalModelView) {
-	m.runAction("模型已运行："+model.Label, func(ctx context.Context) error {
+	m.LocalOp.Set(LocalModelOp{ModelID: model.ID, Kind: localOpStarting})
+	m.runActionThen("模型已运行："+model.Label, func(ctx context.Context) error {
 		return m.local.LoadLocalModel(ctx, model.ID)
+	}, func(err error) {
+		if err != nil {
+			m.LocalOp.Set(LocalModelOp{ModelID: model.ID, Error: "启动失败：" + err.Error()})
+			return
+		}
+		m.LocalOp.Set(LocalModelOp{})
+	})
+}
+
+// stopLocalModel 卸载一个按需模型。常驻模型不提供停止，随本地服务一起启停。
+func (m *Model) stopLocalModel(model service.LocalModelView) {
+	if !canStopLocalModel(model) {
+		return
+	}
+	m.LocalOp.Set(LocalModelOp{ModelID: model.ID, Kind: localOpStopping})
+	m.runActionThen("模型已停止："+model.Label, func(ctx context.Context) error {
+		return m.local.UnloadLocalModel(ctx, model.ID)
+	}, func(err error) {
+		if err != nil {
+			m.LocalOp.Set(LocalModelOp{ModelID: model.ID, Error: "停止失败：" + err.Error()})
+			return
+		}
+		m.LocalOp.Set(LocalModelOp{})
 	})
 }
 
@@ -494,10 +659,24 @@ func downloadJobPriority(status string) int {
 
 func downloadProgressValue(jobs map[string]service.LocalDownloadJob, modelID string) float64 {
 	job, ok := downloadJobForModel(jobs, modelID)
-	if !ok || job.Status != "downloading" || job.TotalBytes <= 0 {
+	if !ok || job.Status != "downloading" {
 		return -1
 	}
-	value := float64(job.Progress) / 100
+	return downloadFraction(job)
+}
+
+// downloadFraction 优先用已下载字节数算进度。sidecar 的 progress 是整数百分比，
+// 2 MB / 275 MB 会先被截成 0%；字节数能保留这个阶段的真实进度。
+func downloadFraction(job service.LocalDownloadJob) float64 {
+	var value float64
+	switch {
+	case job.TotalBytes > 0:
+		value = float64(job.DownloadedBytes) / float64(job.TotalBytes)
+	case job.Progress > 0:
+		value = float64(job.Progress) / 100
+	default:
+		return -1
+	}
 	if value < 0 {
 		return 0
 	}

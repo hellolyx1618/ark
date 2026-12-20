@@ -70,7 +70,7 @@ func NewRegistry() *Registry {
 		DeepSeek: {
 			ID:                  DeepSeek,
 			Label:               "DeepSeek",
-			DefaultModel:        "deepseek-v4-flash",
+			DefaultModel:        "deepseek-flash",
 			DefaultBaseURL:      "https://api.deepseek.com",
 			ChatCompletionsOnly: true,
 		},
@@ -132,13 +132,14 @@ func (r *Registry) BuildWithOptions(ctx context.Context, id ProviderID, apiKey, 
 	if modelName == "" {
 		modelName = p.DefaultModel
 	}
+	modelName = CanonicalModelName(id, modelName)
 	if baseURL == "" {
 		baseURL = p.DefaultBaseURL
 	}
 	if modelName == "" {
 		return nil, fmt.Errorf("ark/llm: 供应商 %q 缺少模型名", id)
 	}
-	isLocal := strings.HasPrefix(baseURL, "http://localhost") || strings.HasPrefix(baseURL, "http://127.0.0.1")
+	isLocal := isLocalBaseURL(baseURL)
 	if isLocal && id == Ollama && apiKey == "" {
 		// OpenAI 客户端要求 apiKey 非空；Ollama 本地服务忽略它。
 		apiKey = "ollama"
@@ -167,4 +168,28 @@ func (r *Registry) BuildWithOptions(ctx context.Context, id ProviderID, apiKey, 
 	// final one, so history reload and later prompts would show those extra
 	// newlines. Repair that final response before the runner sees it.
 	return &streamTextModel{LLM: completions.New(cfg)}, nil
+}
+
+func isLocalBaseURL(baseURL string) bool {
+	return strings.HasPrefix(baseURL, "http://localhost") || strings.HasPrefix(baseURL, "http://127.0.0.1")
+}
+
+// legacyDefaultModels 记录旧版本随包发布的默认模型名及其当前正式名。
+//
+// DeepSeek 已把默认的 V4 Flash 升级为 deepseek-flash；旧名
+// deepseek-v4-flash 目前仍被接口当作别名接受，但已不出现在 /models
+// 列表里。只升级 Ark 自己写入过的默认值，用户自选的其它模型名不做替换。
+var legacyDefaultModels = map[ProviderID]map[string]string{
+	DeepSeek: {"deepseek-v4-flash": "deepseek-flash"},
+}
+
+// CanonicalModelName 把旧版本写入过的默认模型名换成当前正式名；其它值原样返回。
+// 这样，旧设置、对话请求和“测试连接”都会使用同一个正式模型 ID。
+func CanonicalModelName(id ProviderID, modelName string) string {
+	if names, ok := legacyDefaultModels[id]; ok {
+		if current, ok := names[strings.TrimSpace(modelName)]; ok {
+			return current
+		}
+	}
+	return modelName
 }
