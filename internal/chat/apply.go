@@ -9,6 +9,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 
+	"ark/internal/agent"
 	agentagui "ark/internal/agent/agui"
 )
 
@@ -82,7 +83,7 @@ func thinkActivity(t *Turn, rt *turnRuntime, msgID string) *ActivityState {
 	if act := rt.actByID[id]; act != nil {
 		return act
 	}
-	step := groupStep(t, rt, StepThink, "think-"+msgID, "思考过程")
+	step := groupStep(t, rt, StepThink, "think-"+msgID, "思考")
 	act := NewActivity(id, "Think")
 	act.ActionName = "深度思考"
 	appendActivity(rt, step, act)
@@ -284,6 +285,9 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			name = key
 		}
 		act.Detail.Set(summarizeToolResult(name, e.Content))
+		if isPhotoToolName(name) {
+			act.Photos.Set(agent.PhotoHitsFromResult([]byte(e.Content)))
+		}
 		// 工具结果只给出 agent_session_files 的文件 ID。
 		if ref, ok := toolResultFileRef(e.Content); ok {
 			addActivityFile(act, ref.ID)

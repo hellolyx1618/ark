@@ -11,75 +11,279 @@ import (
 )
 
 const (
-	defaultFileSidebarWidth float32 = 320
-	minFileSidebarWidth     float32 = 240
-	maxFileSidebarWidth     float32 = 520
-	minChatPaneWidth        float32 = 360
+	defaultSidebarWidth float32 = 320
+	minSidebarWidth     float32 = 240
+	maxSidebarWidth     float32 = 520
+	minChatPaneWidth    float32 = 360
 )
 
 var fileToggleStyle = s.Of(
-	s.Padding(s.Pad(5, 10)), s.Radius(7), s.BorderWidth(0),
+	s.Width(28), s.Height(28), s.Padding(s.Pad(5)), s.Radius(7), s.BorderWidth(0),
 	s.Background(s.Transparent), s.Cursor(s.CursorPointer),
 	s.Hover(s.Background(s.Palette.SurfaceHover)),
 	s.Pressed(s.Background(s.Palette.SurfacePressed)),
 )
 
-// fileSidebar 展示当前会话由 agent_session_files 索引的生成物，每个真实文件一个页签。
-// 内容预览直接读取用户文件。
-func fileSidebar(m *Model) {
+// sidebarPanel 画右侧内容侧栏。生成物和照片结果是两种页签，
+// 但共用同一个页签栏、宽度和内容区。
+func sidebarPanel(m *Model) {
 	ui.Column().Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
 		s.Background(s.Palette.Surface),
 	).Children(func() {
-		fileSidebarTabs(m)
-		fileSidebarPreview(m)
+		sidebarTabs(m)
+		ui.Dynamic(func() {
+			if !m.sidebarHasContent() {
+				sidebarEmptyState()
+				return
+			}
+			if m.sidebarActiveTab() == sidebarTabPhotos {
+				photoSidebarPreview(m)
+			} else {
+				fileSidebarPreview(m)
+			}
+		})
 	})
 }
 
-func fileSidebarTabs(m *Model) {
-	ui.Row().Label("生成物页签栏").Style(
+func sidebarTabs(m *Model) {
+	ui.Row().Label("侧栏页签栏").Style(
 		s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 10)), s.Gap(4), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.ScrollX)).Children(func() {
 			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-				ui.For(m.activeFiles, func(f *GeneratedFile) string { return f.ID }, func(f *GeneratedFile) {
-					fileSidebarTab(m, f)
+				ui.For(func() []*GeneratedFile { return m.visibleSidebarFiles() },
+					func(f *GeneratedFile) string { return f.ID }, func(f *GeneratedFile) {
+						fileSidebarTab(m, f)
+					})
+				ui.Show(func() bool { return m.hasPhotoResults() }, func() {
+					photoSidebarTab(m)
+				})
+				ui.Show(func() bool { return !m.sidebarHasContent() }, func() {
+					ui.Text("侧栏").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)).Label("侧栏标题")
 				})
 			})
 		})
 	})
 }
 
+func sidebarEmptyState() {
+	ui.Column().Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center),
+		s.Padding(s.Pad(20)), s.Gap(6),
+	).Children(func() {
+		ui.Icon(icons.PanelRight()).Label("空侧栏图标").
+			Style(s.Width(26), s.Height(26), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+		ui.Text("暂无打开的页签").Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+		ui.Text("从对话中的生成物或照片结果重新打开").Style(
+			s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center),
+		).Label("空侧栏说明")
+	})
+}
+
+// visibleSidebarFiles 是用户没有关闭的生成物页签。文件数据仍在会话里，
+// 关闭页签只影响右侧栏的显示；再次点击生成物卡片或文件链接会重新打开。
+func (m *Model) visibleSidebarFiles() []*GeneratedFile {
+	files := m.activeFiles.Get()
+	if len(files) == 0 {
+		return nil
+	}
+	closed := m.closedFileTabs.Get()
+	if len(closed) == 0 {
+		return files
+	}
+	out := make([]*GeneratedFile, 0, len(files))
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		hidden := false
+		for _, id := range closed {
+			if id == f.ID {
+				hidden = true
+				break
+			}
+		}
+		if !hidden {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (m *Model) sidebarHasContent() bool {
+	return len(m.visibleSidebarFiles()) > 0 || m.hasPhotoResults()
+}
+
+// sidebarCanOpen 报告当前会话是否还有可打开的页签。用户把所有页签都
+// 关掉后，侧栏会收起，但顶栏入口仍要保留，方便重新展开。
+func (m *Model) sidebarCanOpen() bool {
+	return len(m.activeFiles.Get()) > 0 || m.photoSidebarTurn() != nil
+}
+
+func (m *Model) sidebarVisible() bool {
+	return m.sidebarOpen.Get() && m.sidebarCanOpen()
+}
+
+// sidebarActiveTab 在当前页签无内容时退回到另一个有内容的页签，
+// 避免内容刚好被清空时整栏显示空白。
+func (m *Model) sidebarActiveTab() sidebarTab {
+	tab := m.sidebarTab.Get()
+	if tab == sidebarTabPhotos && m.hasPhotoResults() {
+		return sidebarTabPhotos
+	}
+	if tab == sidebarTabFiles && len(m.visibleSidebarFiles()) > 0 {
+		return sidebarTabFiles
+	}
+	if len(m.visibleSidebarFiles()) > 0 {
+		return sidebarTabFiles
+	}
+	return sidebarTabPhotos
+}
+
+func (m *Model) openSidebar(tab sidebarTab) {
+	m.sidebarTab.Set(tab)
+	m.sidebarOpen.Set(true)
+}
+
+// reopenFileSidebarTab 把用关闭按钮收起的生成物页签重新加入侧栏。
+func (m *Model) reopenFileSidebarTab(id string) {
+	if id == "" {
+		return
+	}
+	closed := m.closedFileTabs.Peek()
+	kept := make([]string, 0, len(closed))
+	found := false
+	for _, value := range closed {
+		if value == id {
+			found = true
+			continue
+		}
+		kept = append(kept, value)
+	}
+	if found {
+		m.closedFileTabs.Set(kept)
+	}
+}
+
+func (m *Model) closeFileSidebarTab(id string) {
+	if id == "" {
+		return
+	}
+	activeTab := m.sidebarActiveTab()
+	closed := m.closedFileTabs.Peek()
+	found := false
+	for _, value := range closed {
+		if value == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		m.closedFileTabs.Set(append(append([]string{}, closed...), id))
+	}
+	if m.fileSelectedID.Peek() == id {
+		var nextID string
+		for _, f := range m.visibleSidebarFiles() {
+			if f != nil {
+				nextID = f.ID
+				break
+			}
+		}
+		m.fileSelectedID.Set(nextID)
+	}
+	if activeTab == sidebarTabFiles && len(m.visibleSidebarFiles()) == 0 {
+		if m.hasPhotoResults() {
+			m.sidebarTab.Set(sidebarTabPhotos)
+		} else {
+			m.sidebarOpen.Set(false)
+		}
+	}
+}
+
+func (m *Model) toggleSidebar() {
+	if m.sidebarVisible() {
+		m.sidebarOpen.Set(false)
+		return
+	}
+	m.sidebarTab.Set(m.sidebarActiveTab())
+	m.sidebarOpen.Set(true)
+}
+
+func sidebarTabStyle(selected func() bool) []s.Attr {
+	return []s.Attr{
+		s.Radius(7, 7, 0, 0), s.NoShrink(true), s.Align(s.Center),
+		s.BorderWidth(0, 0, 2, 0), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			if selected() {
+				return uikit.NavOn
+			}
+			return s.Transparent
+		}),
+		s.BorderColor(func() s.Color {
+			if selected() {
+				return s.Palette.Accent
+			}
+			return s.Transparent
+		}),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	}
+}
+
+var sidebarTabSelectStyle = s.Of(
+	s.Padding(s.Pad(5, 10, 5, 5)), s.BorderWidth(0), s.Background(s.Transparent),
+	s.Cursor(s.CursorPointer), s.Gap(0),
+)
+
+var sidebarTabCloseStyle = s.Of(
+	s.Width(22), s.Height(22), s.Padding(0), s.BorderWidth(0), s.Radius(6),
+	s.Background(s.Transparent), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
+	s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)),
+)
+
+func sidebarTabChrome(
+	label func() string,
+	key string,
+	closeLabel string,
+	selected func() bool,
+	onSelect func(),
+	onClose func(),
+	content func(),
+) {
+	ui.Row().Style(sidebarTabStyle(selected)...).Children(func() {
+		ui.ButtonBase().Label(label).Key(key).Style(sidebarTabSelectStyle).OnClick(onSelect).Children(content)
+		ui.ButtonBase().Label(closeLabel).Key("close-" + key).Style(sidebarTabCloseStyle).OnClick(onClose).Children(func() {
+			ui.Icon(icons.X()).Label("关闭页签图标").
+				Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+
 func fileSidebarTab(m *Model, f *GeneratedFile) {
 	selected := func() bool {
+		if m.sidebarActiveTab() != sidebarTabFiles {
+			return false
+		}
 		cur := m.activeFile.Get()
 		return cur != nil && cur.ID == f.ID
 	}
-	ui.ButtonBase().Label("生成物："+f.Name).Key("file-tab-"+f.ID).
-		Style(
-			s.Padding(s.Pad(5, 10)), s.Radius(7, 7, 0, 0), s.NoShrink(true),
-			s.BorderWidth(0, 0, 2, 0), s.Cursor(s.CursorPointer),
-			s.Background(func() s.Color {
-				if selected() {
-					return uikit.NavOn
-				}
-				return s.Transparent
-			}),
-			s.BorderColor(func() s.Color {
-				if selected() {
-					return s.Palette.Accent
-				}
-				return s.Transparent
-			}),
-			s.Hover(s.Background(s.Palette.SurfaceHover)),
-		).OnClick(func() {
-		m.fileSelectedID.Set(f.ID)
-	}).Children(func() {
-		ui.Text(f.Name).Style(
-			s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(128),
-		).Label("生成物页签").TooltipTruncated()
-	})
+	sidebarTabChrome(
+		func() string { return "生成物：" + f.Name },
+		"file-tab-"+f.ID,
+		"关闭文件页签："+f.Name,
+		selected,
+		func() {
+			m.fileSelectedID.Set(f.ID)
+			m.openSidebar(sidebarTabFiles)
+		},
+		func() { m.closeFileSidebarTab(f.ID) },
+		func() {
+			ui.Text(f.Name).Style(
+				s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(128),
+			).Label("生成物页签").TooltipTruncated()
+		},
+	)
 }
 
 func fileSidebarPreview(m *Model) {

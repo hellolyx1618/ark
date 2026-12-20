@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/icons"
 	"ark/internal/uitest"
 )
 
@@ -13,7 +14,7 @@ func newProcessTestTurn() *Turn {
 	turn := NewTurn("t1", "问题")
 	turn.Final.Set("最终回答")
 
-	thinkStep := NewStep("think-1", StepThink, "思考过程")
+	thinkStep := NewStep("think-1", StepThink, "思考")
 	think := NewActivity("think-act-1", "Think")
 	think.Detail.Set("先想一想")
 	think.Status.Set(ActivityCompleted)
@@ -31,6 +32,18 @@ func newProcessTestTurn() *Turn {
 
 	turn.Steps.Set([]*StepState{thinkStep, messageStep, toolsStep})
 	return turn
+}
+
+func TestThinkActivityUsesShortTitle(t *testing.T) {
+	turn := NewTurn("t1", "问题")
+	thinkActivity(turn, newTurnRuntime(turn), "msg-1")
+	steps := turn.Steps.Peek()
+	if len(steps) != 1 || steps[0].Kind != StepThink {
+		t.Fatalf("应创建一个思考步骤，实际 %+v", steps)
+	}
+	if got := steps[0].Title.Peek(); got != "思考" {
+		t.Fatalf("思考步骤标题 = %q，期望 %q", got, "思考")
+	}
 }
 
 func TestProcessSummaryIncludesCountsAndElapsed(t *testing.T) {
@@ -103,8 +116,152 @@ func TestProcessStaysOpenWhileRunningAndCollapsesAfterCompletion(t *testing.T) {
 	if !tt.HasText("先查一下") || !tt.HasText("照片检索") {
 		t.Fatal("展开后应能看到已完成的中间说明和工具步骤")
 	}
+	if !tt.HasExactText("思考") {
+		t.Fatalf("思考步骤应使用新的标题“思考”，当前文本：%v", tt.Texts())
+	}
 	if tt.HasText("执行过程") {
 		t.Fatal("不应再出现独立的顶层“执行过程”入口")
 	}
 	uitest.CheckClean(t, tt)
+}
+
+func TestThinkingRowRevealsChevronOnHover(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil)
+	turn := newProcessTestTurn()
+	turn.Started = time.Unix(1_700_000_000, 0)
+	turn.Ended = turn.Started.Add(18 * time.Second)
+	turn.Status.Set(TurnCompleted)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Click("处理过程"); err != nil {
+		t.Fatalf("展开处理过程：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasExactText("思考图标") || tt.HasExactText("展开思考图标") {
+		t.Fatalf("未悬浮时只显示思考图标、不显示下拉箭头，当前文本：%v", tt.Texts())
+	}
+
+	if err := tt.Hover("思考"); err != nil {
+		t.Fatalf("悬浮思考行：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasExactText("展开思考图标") {
+		t.Fatalf("悬浮思考行后才显示下拉箭头，当前文本：%v", tt.Texts())
+	}
+
+	tt.MoveTo(ui.Point{X: 5, Y: 5})
+	tt.Frame()
+	if !tt.HasExactText("思考图标") || tt.HasExactText("展开思考图标") {
+		t.Fatalf("移开指针后应恢复思考图标，当前文本：%v", tt.Texts())
+	}
+
+	if err := tt.Hover("思考"); err != nil {
+		t.Fatalf("再次悬浮思考行：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("思考"); err != nil {
+		t.Fatalf("展开思考：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasExactText("收起思考图标") || !tt.HasText("先想一想") {
+		t.Fatalf("展开后应显示思考内容和收起箭头，当前文本：%v", tt.Texts())
+	}
+
+	if err := tt.Click("思考"); err != nil {
+		t.Fatalf("收起思考：%v", err)
+	}
+	tt.MoveTo(ui.Point{X: 5, Y: 5})
+	tt.Frame()
+	if !tt.HasExactText("思考图标") || tt.HasExactText("展开思考图标") {
+		t.Fatalf("折叠后移开指针应自动恢复思考图标，当前文本：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil)
+	turn := NewTurn("t1", "帮我改一下笔记")
+	read := NewActivity("read-1", "read_file")
+	read.ActionName = "读文件"
+	read.Detail.Set(summarizeReadFileResult([]byte(`{"path":"/Users/flyme/MyArk/2026-12-21-notes.md","content":"abc","size":3}`)))
+	read.Status.Set(ActivityCompleted)
+	edit := NewActivity("edit-1", "edit_file")
+	edit.ActionName = "编辑文件"
+	edit.Detail.Set(summarizeEditFileResult([]byte(`{"path":"/Users/flyme/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`)))
+	edit.Status.Set(ActivityCompleted)
+	toolsStep := NewStep("tools-1", StepTools, "执行过程")
+	toolsStep.Activities.Set([]*ActivityState{read, edit})
+	turn.Steps.Set([]*StepState{toolsStep})
+	turn.Final.Set("已经改好了。")
+	turn.Started = time.Unix(1_700_000_000, 0)
+	turn.Ended = turn.Started.Add(18 * time.Second)
+	turn.Status.Set(TurnCompleted)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("处理过程"); err != nil {
+		t.Fatalf("展开处理过程：%v", err)
+	}
+	tt.Frame()
+
+	for _, want := range []string{
+		"读文件图标",
+		"读文件",
+		"2026-12-21-notes.md · 已读取 3 字符",
+		"编辑文件图标",
+		"编辑文件",
+		"2026-12-21-notes.md · 已编辑 1 处",
+	} {
+		if !tt.HasExactText(want) {
+			t.Fatalf("工具行应显示 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("/Users/flyme/MyArk") {
+		t.Fatalf("工具行不应再被完整路径占满，当前文本：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestActivityIconsAreDistinctByTool(t *testing.T) {
+	cases := []struct {
+		action, label string
+	}{
+		{"query_photos_by_content", "照片检索图标"},
+		{"query_photos_by_time", "按时间查照片图标"},
+		{"query_photos_by_people", "按人物找照片图标"},
+		{"query_photos_by_place", "按地点找照片图标"},
+		{"read_file", "读文件图标"},
+		{"edit_file", "编辑文件图标"},
+		{"write_file", "写文件图标"},
+		{"generate_image", "生成图片图标"},
+		{"create_import_task", "创建导入任务图标"},
+		{"get_import_task", "查询导入任务图标"},
+		{"list_import_tasks", "导入任务列表图标"},
+		{"cancel_import_task", "取消导入任务图标"},
+		{"retry_import_task", "重试导入任务图标"},
+		{"run_command", "命令图标"},
+	}
+	seen := make(map[*ui.SVG]string, len(cases))
+	for _, tc := range cases {
+		icon, label := activityIcon(ActivityCompleted, tc.action)
+		if label != tc.label {
+			t.Errorf("%s 的图标说明 = %q，期望 %q", tc.action, label, tc.label)
+		}
+		if previous, exists := seen[icon]; exists {
+			t.Errorf("%s 和 %s 使用了相同图标", tc.action, previous)
+		}
+		seen[icon] = tc.action
+	}
+	if icon, _ := activityIcon(ActivityCompleted, "search_photos"); icon != icons.Images() {
+		t.Error("旧 search_photos 应沿用照片检索图标")
+	}
+	if icon, _ := activityIcon(ActivityFailed, "read_file"); icon != icons.X() {
+		t.Error("失败状态应显示失败图标，而不是抵消工具类型图标")
+	}
 }

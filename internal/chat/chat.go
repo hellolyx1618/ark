@@ -6,6 +6,8 @@ import (
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
+
+	"ark/internal/agent"
 )
 
 /**
@@ -102,6 +104,7 @@ type ActivityState struct {
 	Status     *ui.Signal[ActivityStatus]   // 替代 Done
 	Decision   *ui.Signal[ApprovalDecision] // 仅审批 Activity 使用
 	FileIDs    *ui.Signal[[]string]         // 该活动产生的生成物文件 ID
+	Photos     *ui.Signal[[]agent.PhotoHit] // 照片检索命中的证据；只由结果事件写入
 }
 
 func NewActivity(id, action string) *ActivityState {
@@ -112,6 +115,7 @@ func NewActivity(id, action string) *ActivityState {
 		Status:   ui.NewSignal(ActivityRunning),
 		Decision: ui.NewSignal(ApprovalPending),
 		FileIDs:  ui.NewSignalFunc([]string{}, nil),
+		Photos:   ui.NewSignalFunc([]agent.PhotoHit{}, nil),
 	}
 }
 
@@ -143,6 +147,15 @@ type TurnError struct {
 	Code    string `json:"code,omitempty"`
 }
 
+// ReplyFeedback 是用户对一条助手回答的本地评价，两位互斥为单选。
+type ReplyFeedback int
+
+const (
+	ReplyFeedbackNone ReplyFeedback = iota
+	ReplyFeedbackUp
+	ReplyFeedbackDown
+)
+
 type Turn struct {
 	ID      string
 	Prompt  string
@@ -155,6 +168,8 @@ type Turn struct {
 	Steps   *ui.Signal[[]*StepState]
 	Status  *ui.Signal[TurnStatus]
 	Usage   *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
+	// Feedback 是当前运行内对回答的赞 / 踩标记；不写库。
+	Feedback *ui.Signal[ReplyFeedback]
 	// PendingInterrupts 是当前等待用户决定的 interrupt ID，按请求顺序保存。
 	PendingInterrupts *ui.Signal[[]string]
 }
@@ -170,6 +185,7 @@ func NewTurn(id, prompt string) *Turn {
 		Steps:             ui.NewSignalFunc([]*StepState{}, nil),
 		Status:            ui.NewSignal(TurnRunning),
 		Usage:             ui.NewSignalFunc([]events.TokenUsage{}, nil),
+		Feedback:          ui.NewSignal(ReplyFeedbackNone),
 		PendingInterrupts: ui.NewSignalFunc([]string{}, nil),
 	}
 }

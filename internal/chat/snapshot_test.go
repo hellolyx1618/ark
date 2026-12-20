@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+
+	"ark/internal/agent"
 )
 
 func TestToSnapshotCopiesNestedState(t *testing.T) {
@@ -14,6 +16,7 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	act := NewActivity("call-1", "query_photos_by_content")
 	act.ActionName = "照片检索"
 	act.Detail.Set("找到 3 张照片")
+	act.Photos.Set([]agent.PhotoHit{{ID: 7, Caption: "海边日落", People: []string{"人物甲"}}})
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})
@@ -45,14 +48,20 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 		got.Detail != "找到 3 张照片" || got.Status != "completed" {
 		t.Fatalf("活动快照不正确：%+v", got)
 	}
+	if len(got.Photos) != 1 || got.Photos[0].ID != 7 || got.Photos[0].Caption != "海边日落" ||
+		len(got.Photos[0].People) != 1 || got.Photos[0].People[0] != "人物甲" {
+		t.Fatalf("活动照片快照不正确：%+v", got.Photos)
+	}
 	if len(snap.Usage) != 1 || snap.Usage[0].TotalTokens == nil || *snap.Usage[0].TotalTokens != 12 {
 		t.Fatalf("用量快照不正确：%+v", snap.Usage)
 	}
 
 	// 快照应是值拷贝，后续模型变化不影响它。
 	act.Detail.Set("变了")
+	act.Photos.Peek()[0].People[0] = "变的人"
 	turn.Status.Set(TurnFailed)
-	if snap.Steps[0].Activities[0].Detail != "找到 3 张照片" || snap.Status != "completed" {
+	if snap.Steps[0].Activities[0].Detail != "找到 3 张照片" ||
+		snap.Steps[0].Activities[0].Photos[0].People[0] != "人物甲" || snap.Status != "completed" {
 		t.Fatal("快照不应引用模型的后续变化")
 	}
 

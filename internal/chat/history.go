@@ -155,7 +155,7 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		// 用时与当时实际经过的时间一致，而不是恢复时刻的时间。
 		turn.Ended = ended
 	}
-	// 历史事件不持久化 ModelVersion，usageModel 可能为空，但 token 计数仍然有效。
+	// 历史事件不持久化 ModelVersion，用量里的模型标签可能为空，但 token 计数仍然有效。
 	if len(usage) > 0 {
 		turn.Usage.Set(usage)
 	}

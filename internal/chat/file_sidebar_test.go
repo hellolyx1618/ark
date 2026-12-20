@@ -17,7 +17,7 @@ func fileSidebarTestFile(id, name, path, content string) *GeneratedFile {
 
 func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil)
-	m.filePanelOpen.Set(true) // 本用例只看打开后的展示；默认关闭由点击文件的用例覆盖
+	m.sidebarOpen.Set(true) // 本用例只看打开后的展示；默认关闭由点击文件的用例覆盖
 	s := NewSession("s1", "测试")
 	a := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "当前内容")
 	b := fileSidebarTestFile("file-b", "b.txt", "/Users/flyme/MyArk/session/b.txt", "b内容")
@@ -57,9 +57,9 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到对话标题栏")
 	}
-	tabBar, ok := tt.Find("生成物页签栏")
+	tabBar, ok := tt.Find("侧栏页签栏")
 	if !ok {
-		t.Fatal("找不到生成物页签栏")
+		t.Fatal("找不到侧栏页签栏")
 	}
 	if tabBar.Y != titleBar.Y || tabBar.H != titleBar.H {
 		t.Fatalf("标题栏与页签栏的分隔线应对齐：标题栏 y=%v h=%v，页签栏 y=%v h=%v", titleBar.Y, titleBar.H, tabBar.Y, tabBar.H)
@@ -73,17 +73,17 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 		t.Fatal("点击侧栏文件应切换到对应文件内容")
 	}
 
-	if err := tt.Click("收起生成物侧栏"); err != nil {
+	if err := tt.Click("收起侧栏"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if tt.HasText("b内容") {
 		t.Fatal("收起侧栏后不应继续展示生成物内容")
 	}
-	if _, ok := tt.Find("生成物侧栏图标"); !ok {
+	if _, ok := tt.Find("侧栏图标"); !ok {
 		t.Fatal("收起侧栏后右上角应显示打开侧栏的方块图标")
 	}
-	if err := tt.Click("打开生成物侧栏"); err != nil {
+	if err := tt.Click("打开侧栏"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -110,7 +110,7 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
-	if m.filePanelOpen.Peek() {
+	if m.sidebarOpen.Peek() {
 		t.Fatal("生成物侧栏默认应关闭，不能有文件就自动打开")
 	}
 	if tt.HasText("b内容") {
@@ -120,8 +120,9 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if m.fileSelectedID.Peek() != b.ID || !m.filePanelOpen.Peek() {
-		t.Fatalf("点击生成物卡片应打开侧栏并选中文件：file=%q open=%v", m.fileSelectedID.Peek(), m.filePanelOpen.Peek())
+	if m.fileSelectedID.Peek() != b.ID || !m.sidebarOpen.Peek() || m.sidebarTab.Peek() != sidebarTabFiles {
+		t.Fatalf("点击生成物卡片应打开侧栏并选中文件：file=%q open=%v tab=%v",
+			m.fileSelectedID.Peek(), m.sidebarOpen.Peek(), m.sidebarTab.Peek())
 	}
 	if !tt.HasText("b内容") {
 		t.Fatal("点击生成物卡片后侧栏应显示对应文件内容")
@@ -137,7 +138,7 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 
 func TestFileSidebarDividerDrag(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil)
-	m.filePanelOpen.Set(true)
+	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
 	f := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "a内容")
 	s.Files.Set([]*GeneratedFile{f})
@@ -151,22 +152,22 @@ func TestFileSidebarDividerDrag(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 	drag := func(toX float32) {
-		from := ui.Point{X: windowWidth - m.fileSidebarWidth.Peek() - 0.5, Y: 350}
+		from := ui.Point{X: windowWidth - m.sidebarWidth.Peek() - 0.5, Y: 350}
 		tt.Drag(from, ui.Point{X: toX, Y: 350})
 	}
 
-	before := m.fileSidebarWidth.Peek()
+	before := m.sidebarWidth.Peek()
 	drag(windowWidth - before - 0.5 - 80)
-	if got := m.fileSidebarWidth.Peek(); got < before+60 || got > before+100 {
+	if got := m.sidebarWidth.Peek(); got < before+60 || got > before+100 {
 		t.Fatalf("拖拽后生成物侧栏宽度 = %v，期望约 %v", got, before+80)
 	}
 	drag(0)
-	if got := m.fileSidebarWidth.Peek(); got != maxFileSidebarWidth {
-		t.Errorf("向左拖到底侧栏宽度 = %v，期望 %v", got, maxFileSidebarWidth)
+	if got := m.sidebarWidth.Peek(); got != maxSidebarWidth {
+		t.Errorf("向左拖到底侧栏宽度 = %v，期望 %v", got, maxSidebarWidth)
 	}
 	drag(windowWidth)
-	if got := m.fileSidebarWidth.Peek(); got != minFileSidebarWidth {
-		t.Errorf("向右拖到底侧栏宽度 = %v，期望 %v", got, minFileSidebarWidth)
+	if got := m.sidebarWidth.Peek(); got != minSidebarWidth {
+		t.Errorf("向右拖到底侧栏宽度 = %v，期望 %v", got, minSidebarWidth)
 	}
 	uitest.CheckClean(t, tt)
 }

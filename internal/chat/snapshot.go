@@ -6,17 +6,20 @@ import (
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
+
+	"ark/internal/agent"
 )
 
 // ActivitySnapshot 是 ActivityState 的纯值快照，不含界面信号。
 type ActivitySnapshot struct {
-	ID         string   `json:"id"`
-	Action     string   `json:"action"`
-	ActionName string   `json:"actionName,omitempty"`
-	Detail     string   `json:"detail"`
-	Status     string   `json:"status"`
-	Decision   string   `json:"decision"`
-	FileIDs    []string `json:"fileIds"`
+	ID         string           `json:"id"`
+	Action     string           `json:"action"`
+	ActionName string           `json:"actionName,omitempty"`
+	Detail     string           `json:"detail"`
+	Status     string           `json:"status"`
+	Decision   string           `json:"decision"`
+	FileIDs    []string         `json:"fileIds"`
+	Photos     []agent.PhotoHit `json:"photos,omitempty"`
 }
 
 // StepSnapshot 是 StepState 的纯值快照。
@@ -80,6 +83,7 @@ func (a *ActivityState) ToSnapshot() ActivitySnapshot {
 		Status:     activityStatusName(snapshotSignalValue(a.Status)),
 		Decision:   approvalDecisionName(snapshotSignalValue(a.Decision)),
 		FileIDs:    copyStrings(snapshotSignalValue(a.FileIDs)),
+		Photos:     clonePhotoHits(snapshotSignalValue(a.Photos)),
 	}
 }
 

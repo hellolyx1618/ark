@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +51,19 @@ func toolDisplayName(name string) string {
 	return name
 }
 
+// isPhotoToolName 报告该动作是否属于照片检索工具。旧会话里的 search_photos、
+// query_timeline、query_people 也按照片工具处理，让恢复出来的历史同样能
+// 展示照片结果和简短摘要。
+func isPhotoToolName(name string) bool {
+	switch name {
+	case agent.ToolQueryPhotosByContent, agent.ToolQueryPhotosByTime,
+		agent.ToolQueryPhotosByPeople, agent.ToolQueryPhotosByPlace,
+		"search_photos", "query_timeline", "query_people":
+		return true
+	}
+	return false
+}
+
 // toolFileRef 是工具结果里的生成物文件索引引用。ID 来自 agent_session_files 的当前文件行。
 type toolFileRef struct {
 	ID string
@@ -70,9 +84,10 @@ func toolResultFileRef(raw string) (toolFileRef, bool) {
 // summarizeToolResult 把工具结果 JSON 摘要成一行可读文本。
 func summarizeToolResult(name, raw string) string {
 	b := []byte(raw)
-	switch name {
-	case agent.ToolQueryPhotosByContent, agent.ToolQueryPhotosByTime, agent.ToolQueryPhotosByPeople, agent.ToolQueryPhotosByPlace:
+	if isPhotoToolName(name) {
 		return summarizePhotoResult(b)
+	}
+	switch name {
 	case agent.ToolReadFile:
 		return summarizeReadFileResult(b)
 	case agent.ToolEditFile:
@@ -94,10 +109,13 @@ func summarizePhotoResult(raw []byte) string {
 		return "错误：" + errText
 	}
 	var items []agent.PhotoHit
-	if decodePayload(raw, &items) && len(items) > 0 {
-		return "找到 " + strconv.Itoa(len(items)) + " 张照片"
+	if !decodePayload(raw, &items) {
+		return "已完成照片检索"
 	}
-	return summarizeResult(raw)
+	if len(items) == 0 {
+		return "没有找到照片"
+	}
+	return "找到 " + strconv.Itoa(len(items)) + " 张照片"
 }
 
 func summarizeReadFileResult(raw []byte) string {
@@ -108,11 +126,12 @@ func summarizeReadFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
+	name := filepath.Base(result.Path)
 	if result.Truncated {
-		return "已读取 " + briefText(result.Path, 32) + "（已截断，本次 " +
-			formatReadBytes(result.Size) + " / 共 " + formatReadBytes(result.TotalSize) + "）"
+		return name + " · 已读取 " + formatReadBytes(result.Size) + " / 共 " +
+			formatReadBytes(result.TotalSize) + "（已截断）"
 	}
-	return "已读取 " + briefText(result.Path, 32) + "（" + strconv.Itoa(utf8.RuneCountInString(result.Content)) + " 字符）"
+	return name + " · 已读取 " + strconv.Itoa(utf8.RuneCountInString(result.Content)) + " 字符"
 }
 
 func formatReadBytes(n int64) string {
@@ -134,9 +153,9 @@ func summarizeEditFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	detail := "已编辑 " + briefText(result.Path, 32)
+	detail := filepath.Base(result.Path) + " · 已编辑"
 	if result.Replacements > 0 {
-		detail += "（" + strconv.Itoa(result.Replacements) + " 处）"
+		detail += " " + strconv.Itoa(result.Replacements) + " 处"
 	}
 	return detail
 }
@@ -149,7 +168,7 @@ func summarizeWriteFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	return "已保存 " + briefText(result.Path, 24)
+	return filepath.Base(result.Path) + " · 已保存"
 }
 
 func summarizeGenerateImageResult(raw []byte) string {
@@ -160,7 +179,7 @@ func summarizeGenerateImageResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	return "已生成 " + briefText(result.Path, 32)
+	return filepath.Base(result.Path) + " · 已生成"
 }
 
 func summarizeTaskResult(raw []byte) string {

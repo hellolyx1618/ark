@@ -85,11 +85,12 @@ func TestExplicitFilePathLinkOpensSidebar(t *testing.T) {
 	path := filepath.Join(home, "MyArk", "2026-12-19-15-22-55", "note.md")
 	file := NewGeneratedFile("file-1", path, "note.md", "text/markdown", 10, false)
 	sess.Files.Set([]*GeneratedFile{file})
-	m.filePanelOpen.Set(false)
+	m.sidebarOpen.Set(false)
 
 	m.followLink("~/MyArk/2026-12-19-15-22-55/note.md")
-	if m.fileSelectedID.Peek() != "file-1" || !m.filePanelOpen.Peek() {
-		t.Fatalf("显式文件链接应打开侧栏：file=%q open=%v", m.fileSelectedID.Peek(), m.filePanelOpen.Peek())
+	if m.fileSelectedID.Peek() != "file-1" || !m.sidebarOpen.Peek() || m.sidebarTab.Peek() != sidebarTabFiles {
+		t.Fatalf("显式文件链接应打开侧栏文件页签：file=%q open=%v tab=%v",
+			m.fileSelectedID.Peek(), m.sidebarOpen.Peek(), m.sidebarTab.Peek())
 	}
 }
 
@@ -104,7 +105,7 @@ func TestGeneratedFilePathLinkOpensSidebar(t *testing.T) {
 	turn := NewTurn("t1", "问题")
 	turn.Final.Set("笔记已写好，保存在 " + path + "。")
 	sess.Turns.Set([]*Turn{turn})
-	m.filePanelOpen.Set(false)
+	m.sidebarOpen.Set(false)
 
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
@@ -123,8 +124,9 @@ func TestGeneratedFilePathLinkOpensSidebar(t *testing.T) {
 	}
 	tt.ClickAt(link.Bounds.Center())
 	tt.Frame()
-	if m.fileSelectedID.Peek() != "file-1" || !m.filePanelOpen.Peek() {
-		t.Fatalf("点击文件链接应选中并打开侧栏：file=%q open=%v", m.fileSelectedID.Peek(), m.filePanelOpen.Peek())
+	if m.fileSelectedID.Peek() != "file-1" || !m.sidebarOpen.Peek() || m.sidebarTab.Peek() != sidebarTabFiles {
+		t.Fatalf("点击文件链接应选中并打开侧栏文件页签：file=%q open=%v tab=%v",
+			m.fileSelectedID.Peek(), m.sidebarOpen.Peek(), m.sidebarTab.Peek())
 	}
 	if len(tt.OpenedURLs()) != 0 {
 		t.Fatalf("文件链接不应交给系统打开：%v", tt.OpenedURLs())
@@ -142,7 +144,7 @@ func TestGeneratedFileCodePathLinkOpensSidebar(t *testing.T) {
 	turn.Final.Set("这次写到 `" + path + "`。")
 	turn.Status.Set(TurnCompleted)
 	sess.Turns.Set([]*Turn{turn})
-	m.filePanelOpen.Set(false)
+	m.sidebarOpen.Set(false)
 
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
@@ -154,8 +156,9 @@ func TestGeneratedFileCodePathLinkOpensSidebar(t *testing.T) {
 	}
 	tt.ClickAt(link.Bounds.Center())
 	tt.Frame()
-	if m.fileSelectedID.Peek() != "file-1" || !m.filePanelOpen.Peek() {
-		t.Fatalf("点击行内代码路径应打开侧栏：file=%q open=%v", m.fileSelectedID.Peek(), m.filePanelOpen.Peek())
+	if m.fileSelectedID.Peek() != "file-1" || !m.sidebarOpen.Peek() || m.sidebarTab.Peek() != sidebarTabFiles {
+		t.Fatalf("点击行内代码路径应打开侧栏文件页签：file=%q open=%v tab=%v",
+			m.fileSelectedID.Peek(), m.sidebarOpen.Peek(), m.sidebarTab.Peek())
 	}
 	uitest.CheckClean(t, tt)
 }

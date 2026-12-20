@@ -196,6 +196,7 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 			} else {
 				act.Status.Set(ActivityCompleted)
 				act.Detail.Set("找到 " + strconv.Itoa(len(items)) + " 张照片")
+				act.Photos.Set(agent.PhotoHits(items))
 			}
 			appendStep(turn, rt, step)
 			appendActivity(rt, step, act)

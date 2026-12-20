@@ -25,31 +25,35 @@ func usageTotal(usage []events.TokenUsage) int64 {
 	return total
 }
 
-// usageModel 取这一轮用的模型标签；多模型时取第一个非空的。
-func usageModel(usage []events.TokenUsage) string {
-	for _, u := range usage {
-		if u.Model != "" {
-			return u.Model
-		}
-	}
-	return ""
-}
-
-// formatTokenCount 把 token 数写成带千分位的短文本。
+// formatTokenCount 把 token 数写成紧凑的短文本，例如 28.6K。
 func formatTokenCount(n int64) string {
 	if n <= 0 {
 		return "—"
 	}
-	digits := strconv.FormatInt(n, 10)
-	if len(digits) <= 3 {
-		return digits
+	if n < 1000 {
+		return strconv.FormatInt(n, 10)
 	}
-	var out strings.Builder
-	for i, c := range digits {
-		if i > 0 && (len(digits)-i)%3 == 0 {
-			out.WriteByte(',')
+	units := []struct {
+		value  float64
+		suffix string
+	}{
+		{1_000_000_000, "B"},
+		{1_000_000, "M"},
+		{1_000, "K"},
+	}
+	for i, unit := range units {
+		if float64(n) < unit.value {
+			continue
 		}
-		out.WriteRune(c)
+		text := strconv.FormatFloat(float64(n)/unit.value, 'f', 1, 64)
+		// 999,999 四舍五入后会写成 1000.0K，这里进位到 1M。
+		if text == "1000.0" && i > 0 {
+			prev := units[i-1]
+			text = strings.TrimSuffix(strconv.FormatFloat(float64(n)/prev.value, 'f', 1, 64), ".0") + prev.suffix
+			return text
+		}
+		text = strings.TrimSuffix(text, ".0")
+		return text + unit.suffix
 	}
-	return out.String()
+	return strconv.FormatInt(n, 10)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"ark/internal/agent"
 	"ark/internal/icons"
 	"ark/internal/uikit"
 )
@@ -19,19 +20,27 @@ import (
 const chatHeaderHeight float32 = 56
 
 // 对话正文与输入框共用同一个居中列：中间是 chatColumnWidth 宽的可读区，
-// 两侧的 chatColumnGutter 是留白；右侧留白容纳悬浮滚动条，避免它盖住内容。
+// 两侧的 chatColumnGutter 是留白。滚动条不再贴着正文列的右缘：列表铺满主面板，
+// 滚动条落在主面板右缘，这样宽窗口下它不会像正文的边界线。
 const (
 	chatColumnWidth  float32 = 800
 	chatColumnGutter float32 = 32
 )
 
-// View 画对话页：标题栏、轮次流、可收起的右侧生成物栏与输入框。
+// 一轮问答内部尽量紧凑，完整轮次之间留出明显更大的空白，便于扫读对话结构。
+const (
+	turnGap      float32 = 36
+	turnInnerGap float32 = 8
+)
+
+// View 画对话页：标题栏、轮次流、可收起的右侧内容栏与输入框。
 // 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
 	feed := &chatFeed{}
 	mainPanel := func() {
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 20)), s.BorderWidth(0, 0, 1, 0),
+			// 右侧只留 4 像素：28 像素见方的侧栏入口与下方滚动条共用一条垂直轴线。
+			ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 4, 0, 20)), s.BorderWidth(0, 0, 1, 0),
 				s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(func() string {
 					if c := m.Current(); c != nil {
@@ -41,24 +50,22 @@ func View(m *Model) {
 				}).Style(s.FontSize(20), s.FontWeight(s.Medium))
 				ui.Spacer().Style(s.Grow(1))
 				ui.Show(func() bool {
-					return len(m.activeFiles.Get()) > 0
+					return m.sidebarCanOpen()
 				}, func() {
 					ui.ButtonBase().Label(func() string {
-						if m.filePanelOpen.Get() {
-							return "收起生成物侧栏"
+						if m.sidebarVisible() {
+							return "收起侧栏"
 						}
-						return "打开生成物侧栏"
-					}).Key("open-files").
+						return "打开侧栏"
+					}).Key("open-sidebar").
 						Style(fileToggleStyle, s.Background(func() s.Color {
-							if m.filePanelOpen.Get() {
+							if m.sidebarVisible() {
 								return s.Palette.SurfaceHover
 							}
 							return s.Transparent
-						})).OnClick(func() {
-						m.filePanelOpen.Set(!m.filePanelOpen.Peek())
-					}).Children(func() {
-						ui.Icon(icons.PanelRight()).Label("生成物侧栏图标").
-							Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.Text))
+						})).OnClick(m.toggleSidebar).Children(func() {
+						ui.Icon(icons.PanelRight()).Label("侧栏图标").
+							Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.Text))
 					})
 				})
 			})
@@ -66,9 +73,9 @@ func View(m *Model) {
 				c := m.Current()
 				return c != nil && len(c.Turns.Get()) > 0
 			}, func() {
-				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-					s.MaxWidth(chatColumnWidth+2*chatColumnGutter), s.Margin(s.Pad(0, s.AutoMargin))).Children(func() {
-					ui.Dynamic(func() { chatView(m, feed) })
+				ui.Dynamic(func() { chatView(m, feed) })
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(chatColumnWidth+2*chatColumnGutter),
+					s.Margin(s.Pad(0, s.AutoMargin))).Children(func() {
 					composerSlot(m, feed)
 				})
 			}, func() {
@@ -82,16 +89,16 @@ func View(m *Model) {
 		})
 	}
 	ui.Show(func() bool {
-		return m.filePanelOpen.Get() && len(m.activeFiles.Get()) > 0
+		return m.sidebarVisible()
 	}, func() {
-		ui.Split(m.fileSidebarWidth, mainPanel, func() { fileSidebar(m) }).
+		ui.Split(m.sidebarWidth, mainPanel, func() { sidebarPanel(m) }).
 			Second().
 			Limits(ui.SplitLimits{
 				FirstMin:  minChatPaneWidth,
-				SecondMin: minFileSidebarWidth,
-				SecondMax: maxFileSidebarWidth,
+				SecondMin: minSidebarWidth,
+				SecondMax: maxSidebarWidth,
 			}).
-			Reset(defaultFileSidebarWidth).
+			Reset(defaultSidebarWidth).
 			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 	}, mainPanel)
 }
@@ -263,12 +270,16 @@ func chatView(m *Model, feed *chatFeed) {
 		return
 	}
 	list := ui.List(c.Turns, func(t *Turn) string { return t.ID }, func(t *Turn, _ ui.ListRow) {
-		ui.Column().Label("对话轮次").Style(s.Width(s.Fill), s.Align(s.Stretch), s.Margin(s.Pad(10, 0))).Children(func() {
+		ui.Column().Label("对话轮次").Style(s.Width(s.Fill), s.MaxWidth(chatColumnWidth),
+			s.Align(s.Stretch), s.Gap(turnInnerGap),
+			s.Margin(s.Pad(turnGap/2, s.AutoMargin))).Children(func() {
 			turnView(m, c, t)
 		})
 	}).FollowEnd()
-	// 左右留白同时给悬浮滚动条让位：滚动条画在列表的右边缘，落在 padding 里。
+	// 列表铺满主面板，每行再限制到与输入框相同的 800 像素居中列；
+	// 滚动条因此贴住主面板右缘，而不是停在正文列边上。
 	list.Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(10, chatColumnGutter)))
+	list.ScrollbarInsets(s.Pad(10, 10, 10, 0))
 	if feed != nil {
 		feed.list = list
 	}
@@ -304,25 +315,41 @@ func promptView(turn *Turn) {
 		})
 		ui.Show(func() bool { return !turn.Started.IsZero() }, func() {
 			copied := ui.NewSignal(false)
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text(turn.Started.Format("15:04")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				ui.ButtonBase().Label("复制提问").Style(s.Gap(4), s.Padding(0), s.BorderWidth(0),
-					s.Background(s.Transparent), s.Radius(6), s.Cursor(s.CursorPointer)).OnClick(func() {
-					ui.Current().WriteClipboard(turn.Prompt)
-					copied.Set(true)
-					ui.Current().After(2*time.Second, func() { copied.Set(false) })
-				}).Children(func() {
-					ui.Icon(icons.Copy()).Label("复制提问图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-					ui.Text(func() string {
-						if copied.Get() {
-							return "已复制"
-						}
-						return ""
-					}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				})
+			ui.Row().Label("提问操作栏").Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.Text(turn.Started.Format("15:04")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				copyButton(copied, "copy-prompt-"+turn.ID, "复制提问", "复制提问图标", turn.Prompt)
 			})
 		})
 	})
+}
+
+// copyButton 是提问和回答共用的复制按钮：相同的点击热区、图标和成功反馈。
+func copyButton(copied *ui.Signal[bool], key, label, iconLabel, text string) ui.Element {
+	button := ui.ButtonBase().Key(key).Label(label).Tooltip(func() string {
+		if copied.Get() {
+			return "已复制"
+		}
+		return "复制"
+	}).Style(messageActionStyle).OnClick(func() {
+		c := ui.Current()
+		c.WriteClipboard(text)
+		copied.Set(true)
+		c.After(2*time.Second, func() { copied.Set(false) })
+	})
+	button.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if copied.Get() {
+				return icons.CopyCheck()
+			}
+			return icons.Copy()
+		}).Label(iconLabel).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color {
+			if copied.Get() {
+				return s.Palette.Success
+			}
+			return s.Palette.TextMuted
+		}))
+	})
+	return button
 }
 
 func assistantTurnView(m *Model, sess *Session, turn *Turn) {
@@ -335,11 +362,12 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 		ui.Show(func() bool { return len(turn.Steps.Get()) > 0 }, func() {
 			processView(m, sess, turn)
 		})
+		turnPhotoResultsView(m, turn)
 		finalView(m, turn)
 		errorView(turn)
 		statusNotice(turn)
 		turnFilesView(m, sess, turn)
-		replyFooter(m, turn)
+		replyFooter(turn)
 	})
 }
 
@@ -496,25 +524,31 @@ func stepMessageView(m *Model, step *StepState) {
 func thinkStepView(m *Model, turn *Turn, step *StepState) {
 	ui.Show(func() bool { return len(step.Activities.Get()) > 0 }, func() {
 		open := ui.NewSignal(false)
+		hovered := ui.NewSignal(false)
 		co := ui.CollapsibleBase(open)
-		co.Trigger.Label("思考过程").Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0)),
-			s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
-			ui.Show(func() bool { return hasRunningActivity(step) }, func() {
-				ui.Spinner().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("思考进行中")
+		title := func() string {
+			text := strings.TrimSpace(step.Title.Get())
+			if text == "" {
+				return "思考"
+			}
+			return text
+		}
+		co.Trigger.Label(title).OnHover(hovered.Set).
+			Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0)),
+				s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+			ui.Dynamic(func() {
+				switch {
+				case open.Get():
+					ui.Icon(icons.ChevronDown()).Label("收起思考图标").Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+				case hovered.Get():
+					ui.Icon(icons.ChevronRight()).Label("展开思考图标").Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+				case hasRunningActivity(step):
+					ui.Spinner().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("思考进行中")
+				default:
+					ui.Icon(icons.Sparkles()).Label("思考图标").Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+				}
 			})
-			ui.Text(func() string {
-				title := strings.TrimSpace(step.Title.Get())
-				if title == "" {
-					title = "思考过程"
-				}
-				return title
-			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("思考过程标题")
-			ui.Icon(func() *ui.SVG {
-				if open.Get() {
-					return icons.ChevronDown()
-				}
-				return icons.ChevronRight()
-			}).Label("展开图标").Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			ui.Text(title).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
 		co.Panel(func(panel ui.Element) {
 			panel.Style(s.Padding(s.Pad(2, 0, 2, 14)), s.Margin(s.Pad(2, 0, 0, 0)), s.Gap(7))
@@ -645,7 +679,7 @@ func formatElapsed(d time.Duration) string {
 }
 
 func activityRow(turn *Turn, act *ActivityState) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(s.Pad(2, 0))).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0))).Children(func() {
 		ui.Dynamic(func() {
 			st := act.Status.Get()
 			color := s.Palette.TextMuted
@@ -657,7 +691,7 @@ func activityRow(turn *Turn, act *ActivityState) {
 				ui.Icon(icons.Square()).Label("步骤中断图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
 				return
 			}
-			icon, label := activityIcon(st)
+			icon, label := activityIcon(st, act.Action)
 			if st == ActivityFailed {
 				color = s.Palette.Danger
 			}
@@ -670,22 +704,53 @@ func activityRow(turn *Turn, act *ActivityState) {
 			return act.Action
 		}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true)).Label("动作")
 		if act.Detail != nil {
-			ui.Text(func() string { return act.Detail.Get() }).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-				s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
+			ui.Show(func() bool { return strings.TrimSpace(act.Detail.Get()) != "" }, func() {
+				ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(func() string { return strings.TrimSpace(act.Detail.Get()) }).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+					s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
+			})
 		}
 	})
 }
 
-func activityIcon(st ActivityStatus) (*ui.SVG, string) {
+func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
 	switch st {
-	case ActivityCompleted:
-		return icons.Check(), "步骤完成图标"
 	case ActivityFailed:
 		return icons.X(), "步骤失败图标"
 	case ActivityTimeout:
 		return icons.Square(), "步骤中断图标"
+	}
+	switch action {
+	case agent.ToolQueryPhotosByContent, "search_photos":
+		return icons.Images(), "照片检索图标"
+	case agent.ToolQueryPhotosByTime, "query_timeline":
+		return icons.CalendarSearch(), "按时间查照片图标"
+	case agent.ToolQueryPhotosByPeople, "query_people":
+		return icons.UserSearch(), "按人物找照片图标"
+	case agent.ToolQueryPhotosByPlace:
+		return icons.MapPinSearch(), "按地点找照片图标"
+	case agent.ToolReadFile:
+		return icons.FileText(), "读文件图标"
+	case agent.ToolEditFile:
+		return icons.SquarePen(), "编辑文件图标"
+	case agent.ToolWriteFile:
+		return icons.FilePen(), "写文件图标"
+	case agent.ToolGenerateImage:
+		return icons.Image(), "生成图片图标"
+	case agent.ToolCreateImportTask:
+		return icons.FolderInput(), "创建导入任务图标"
+	case agent.ToolGetImportTask:
+		return icons.ListChecks(), "查询导入任务图标"
+	case agent.ToolListImportTasks:
+		return icons.ListTodo(), "导入任务列表图标"
+	case agent.ToolCancelImportTask:
+		return icons.CircleX(), "取消导入任务图标"
+	case agent.ToolRetryImportTask:
+		return icons.RotateCcw(), "重试导入任务图标"
+	case "run_command", "bash", "shell":
+		return icons.Terminal(), "命令图标"
 	default:
-		return icons.Check(), "步骤图标"
+		return icons.Wrench(), "工具图标"
 	}
 }
 
@@ -782,8 +847,7 @@ func turnFilesView(m *Model, sess *Session, turn *Turn) {
 func fileCard(m *Model, f *GeneratedFile) {
 	ui.ButtonBase().Label(func() string { return "生成物卡片：" + f.Name }).Key("file-card-" + f.ID).
 		Style(fileCardStyle).OnClick(func() {
-		m.fileSelectedID.Set(f.ID)
-		m.filePanelOpen.Set(true)
+		m.selectGeneratedFile(f)
 	}).Children(func() {
 		ui.Icon(icons.Check()).Label("生成物图标").Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		ui.Text(f.Name).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Label("生成物名称")
@@ -794,48 +858,72 @@ func fileCard(m *Model, f *GeneratedFile) {
 	})
 }
 
-func replyFooter(m *Model, turn *Turn) {
+func replyFooter(turn *Turn) {
 	ui.Show(func() bool {
 		return turn.Status.Get() == TurnCompleted && (strings.TrimSpace(turn.Final.Get()) != "" || len(turn.Usage.Get()) > 0)
 	}, func() {
 		copied := ui.NewSignal(false)
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Margin(s.Pad(4, 0, 0))).Children(func() {
-			ui.ButtonBase().Label("复制回答").Style(s.Gap(4), s.Padding(0), s.BorderWidth(0),
-				s.Background(s.Transparent), s.Radius(6), s.Cursor(s.CursorPointer)).OnClick(func() {
-				ui.Current().WriteClipboard(turnText(turn))
-				copied.Set(true)
-				ui.Current().After(2*time.Second, func() { copied.Set(false) })
+		liked := func() bool { return turn.Feedback.Get() == ReplyFeedbackUp }
+		disliked := func() bool { return turn.Feedback.Get() == ReplyFeedbackDown }
+		ui.Row().Label("回答操作栏").Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Margin(s.Pad(4, 0, 0))).Children(func() {
+			copyButton(copied, "copy-reply-"+turn.ID, "复制回答", "复制图标", turnText(turn))
+
+			ui.ButtonBase().Key("like-reply-" + turn.ID).Label("回答有帮助").Role(ui.RoleToggleButton).Checked(liked).
+				Tooltip(func() string {
+					if liked() {
+						return "取消点赞"
+					}
+					return "有帮助"
+				}).Style(messageActionStyle).OnClick(func() {
+				if liked() {
+					turn.Feedback.Set(ReplyFeedbackNone)
+				} else {
+					turn.Feedback.Set(ReplyFeedbackUp)
+				}
 			}).Children(func() {
-				ui.Icon(icons.Copy()).Label("复制图标").Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-				ui.Text(func() string {
-					if copied.Get() {
-						return "已复制"
+				ui.Icon(icons.ThumbsUp()).Label("点赞图标").Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color {
+					if liked() {
+						return s.Palette.Accent
 					}
-					return "复制"
-				}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					return s.Palette.TextMuted
+				}))
 			})
+
+			ui.ButtonBase().Key("dislike-reply-" + turn.ID).Label("回答没有帮助").Role(ui.RoleToggleButton).Checked(disliked).
+				Tooltip(func() string {
+					if disliked() {
+						return "取消点踩"
+					}
+					return "没有帮助"
+				}).Style(messageActionStyle).OnClick(func() {
+				if disliked() {
+					turn.Feedback.Set(ReplyFeedbackNone)
+				} else {
+					turn.Feedback.Set(ReplyFeedbackDown)
+				}
+			}).Children(func() {
+				ui.Icon(icons.ThumbsDown()).Label("点踩图标").Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color {
+					if disliked() {
+						return s.Palette.Accent
+					}
+					return s.Palette.TextMuted
+				}))
+			})
+
 			ui.Show(func() bool { return usageTotal(turn.Usage.Get()) > 0 }, func() {
-				ui.Text(func() string {
-					return "共消耗 " + formatTokenCount(usageTotal(turn.Usage.Get())) + " tokens"
-				}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Row().Style(s.Gap(5), s.Align(s.Center), s.Margin(s.Pad(0, 0, 0, 8))).Children(func() {
+					ui.Icon(icons.Database()).Label("用量图标").Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+					ui.Text(func() string {
+						return "用量 " + formatTokenCount(usageTotal(turn.Usage.Get())) + " tok"
+					}).Label("回答用量").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				})
 			})
-			ui.Text(func() string {
-				if model := usageModel(turn.Usage.Get()); model != "" {
-					return model
-				}
-				if m.ModelLabel != nil {
-					if model := m.ModelLabel.Get(); model != "" {
-						return model
-					}
-				}
-				return "未知模型"
-			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			ui.Text(func() string {
 				if t := turn.Started; !t.IsZero() {
 					return t.Format("15:04")
 				}
 				return "--:--"
-			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			}).Label("回答时间").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Margin(s.Pad(0, 0, 0, 12)))
 		})
 	})
 }
@@ -887,12 +975,19 @@ func composer(m *Model, feed *chatFeed) {
 		}, func() {
 			ui.PrimaryButton("").Key("send").Label("发送").Style(composerBtn).
 				OnClick(func() { m.Send(feed) }).Children(func() {
-				ui.Icon(icons.CornerDownLeft()).Style(s.Width(18), s.Height(18))
+				ui.Icon(icons.ArrowUp()).Label("发送图标").Style(s.Width(18), s.Height(18), s.NoShrink(true))
 			})
 		})
 	})
 }
 
 var (
-	composerBtn = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+	composerBtn        = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+	messageActionStyle = s.Of(
+		s.Width(30), s.Height(30), s.NoShrink(true), s.Padding(s.Pad(0)),
+		s.Radius(8), s.Background(s.Transparent), s.BorderWidth(0),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	)
 )

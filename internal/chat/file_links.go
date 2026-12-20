@@ -323,8 +323,12 @@ func (m *Model) generatedFileByPath(path string) *GeneratedFile {
 }
 
 func (m *Model) selectGeneratedFile(f *GeneratedFile) {
+	if f == nil {
+		return
+	}
+	m.reopenFileSidebarTab(f.ID)
 	m.fileSelectedID.Set(f.ID)
-	m.filePanelOpen.Set(true)
+	m.openSidebar(sidebarTabFiles)
 }
 
 func generatedFilePath(path string) string {

@@ -2,7 +2,9 @@ package chat
 
 import (
 	"fmt"
+	"math"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -94,4 +96,54 @@ func TestChatColumnAlignsWithComposer(t *testing.T) {
 			uitest.CheckClean(t, tt)
 		})
 	}
+}
+
+// 一轮内的提问和回答保持紧凑；相邻两轮之间则要有明显更大的空白。
+func TestChatTurnSpacingSeparatesTurns(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil)
+	sess := m.Current()
+	prompts := []string{"第一轮的提问", "第二轮的提问"}
+	turns := make([]*Turn, 0, len(prompts))
+	for i, prompt := range prompts {
+		turn := NewTurn(fmt.Sprintf("spacing-%d", i), prompt)
+		turn.Started = time.Date(2026, 12, 20, 15, 58, 0, 0, time.Local)
+		turn.Final.Set(fmt.Sprintf("第%d轮的回答", i+1))
+		turn.Status.Set(TurnCompleted)
+		turns = append(turns, turn)
+	}
+	sess.Turns.Set(turns)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 800, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	promptBar, ok := tt.Find("提问操作栏")
+	if !ok {
+		t.Fatal("找不到第一轮的提问操作栏")
+	}
+	avatar, ok := tt.Find("Ark 头像")
+	if !ok {
+		t.Fatal("找不到第一轮的 Ark 头像")
+	}
+	answerBar, ok := tt.Find("回答操作栏")
+	if !ok {
+		t.Fatal("找不到第一轮的回答操作栏")
+	}
+	nextPrompt, ok := tt.Find(prompts[1])
+	if !ok {
+		t.Fatal("找不到第二轮的提问")
+	}
+
+	withinTurn := avatar.Y - (promptBar.Y + promptBar.H)
+	betweenTurns := nextPrompt.Y - (answerBar.Y + answerBar.H)
+	if math.Abs(float64(withinTurn-turnInnerGap)) > 0.5 {
+		t.Fatalf("同一轮提问与回答的间距应为 %.1f，实际 %.1f", turnInnerGap, withinTurn)
+	}
+	if math.Abs(float64(betweenTurns-turnGap)) > 0.5 {
+		t.Fatalf("两轮问答之间的间距应为 %.1f，实际 %.1f", turnGap, betweenTurns)
+	}
+	if betweenTurns < withinTurn*3 {
+		t.Fatalf("轮次间距应明显大于轮内间距：轮内 %.1f，轮间 %.1f", withinTurn, betweenTurns)
+	}
+	uitest.CheckClean(t, tt)
 }

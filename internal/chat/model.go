@@ -23,6 +23,14 @@ const draftSessionID = ""
 // collapsedSessionLimit 是“最近”列表折叠时显示的会话数量。
 const collapsedSessionLimit = 6
 
+// sidebarTab 是右侧内容侧栏当前激活的页签。文件和照片共用这一层。
+type sidebarTab int
+
+const (
+	sidebarTabFiles sidebarTab = iota
+	sidebarTabPhotos
+)
+
 // Model 是 chat 模块对外的模型：它嵌入纯状态 State 保存会话/轮次/步骤，
 // 外部依赖（服务、Runner、缩略图）和纯界面状态放在这里，不污染 State。
 type Model struct {
@@ -47,11 +55,18 @@ type Model struct {
 	md     markdown.Options
 	loaded map[string]bool
 
-	// 生成物侧栏：数据来自 agent_session_files 索引，按文件 ID 选择，无版本。
-	filePanelOpen    *ui.Signal[bool]
-	fileSelectedID   *ui.Signal[string]
-	fileSidebarWidth *ui.Signal[float32]
-	activeFile       *ui.Memo[*GeneratedFile]
+	// 内容侧栏：生成物和照片结果共用同一套页签与内容区。
+	sidebarOpen    *ui.Signal[bool]
+	sidebarTab     *ui.Signal[sidebarTab]
+	sidebarWidth   *ui.Signal[float32]
+	fileSelectedID *ui.Signal[string]
+	activeFile     *ui.Memo[*GeneratedFile]
+	closedFileTabs *ui.Signal[[]string]
+
+	// 照片结果：当前照片页签展示哪一轮检索，以及选中的是哪张照片。
+	photoTurnID     *ui.Signal[string]
+	photoSelectedID *ui.Signal[int64]
+	closedPhotoTurn *ui.Signal[string]
 
 	// fileLoadSeq 保证同一会话较早的异步查询不会覆盖较新的索引结果。
 	fileLoadSeq map[string]int
@@ -73,9 +88,14 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		renameDraft:          ui.NewSignal(""),
 		md:                   markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
 		loaded:               make(map[string]bool),
-		filePanelOpen:        ui.NewSignal(false),
+		sidebarOpen:          ui.NewSignal(false),
+		sidebarTab:           ui.NewSignal(sidebarTabFiles),
+		sidebarWidth:         ui.NewSignal(defaultSidebarWidth),
 		fileSelectedID:       ui.NewSignal(""),
-		fileSidebarWidth:     ui.NewSignal(defaultFileSidebarWidth),
+		closedFileTabs:       ui.NewSignalFunc([]string{}, nil),
+		photoTurnID:          ui.NewSignal(""),
+		photoSelectedID:      ui.NewSignal(int64(0)),
+		closedPhotoTurn:      ui.NewSignal(""),
 		fileLoadSeq:          make(map[string]int),
 		fileContentAttempted: make(map[string]bool),
 	}
@@ -89,7 +109,7 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		return sessions[:collapsedSessionLimit]
 	}, nil)
 	m.activeFile = ui.NewMemoFunc(func() *GeneratedFile {
-		files := m.activeFiles.Get()
+		files := m.visibleSidebarFiles()
 		if len(files) == 0 {
 			return nil
 		}
@@ -187,6 +207,7 @@ func (m *Model) RestoreInitialThread() {
 func (m *Model) openSession(id string) {
 	if m.ActiveID.Peek() != id {
 		m.ActiveID.Set(id)
+		m.resetPhotoSidebarForSessionChange()
 		m.navigate()
 	}
 	m.loadSessionTurns(m.sessionsByID[id])
@@ -215,6 +236,9 @@ func (m *Model) resetSession(s *Session) {
 	s.Files.Set(nil)
 	s.Title.Set("新对话")
 	s.Running.Set(false)
+	m.closedFileTabs.Set(nil)
+	m.closedPhotoTurn.Set("")
+	m.resetPhotoSidebarForSessionChange()
 	m.sessionRt[s.ID] = newSessionRuntime(s)
 	delete(m.loaded, s.ID)
 }
@@ -295,6 +319,7 @@ func (m *Model) removeSession(id string) {
 	m.Sessions.Set(remaining)
 	if m.ActiveID.Peek() == id {
 		m.ActiveID.Set(remaining[0].ID)
+		m.resetPhotoSidebarForSessionChange()
 	}
 }
 

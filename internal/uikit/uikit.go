@@ -52,6 +52,21 @@ func Theme(dark bool) *ui.Theme {
 	}
 	t.Radius = 10
 	t.FontSize = 14
+
+	// 滚动条视觉上细而安静，但保留足够的拖拽热区。静止、悬停、拖动逐级加深，
+	// 空轨道保持透明；限制滑块最大长度，避免内容很长时滑块看起来像分隔线。
+	t.ScrollbarStyle = ui.ScrollbarStyle{
+		TrackWidth: 16, ThumbWidth: 6, MinLength: 32, MaxLengthRatio: 0.45,
+	}
+	if dark {
+		t.ScrollbarStyle.Thumb = s.RGBA(255, 255, 255, 0.16)
+		t.ScrollbarStyle.Hover = s.RGBA(255, 255, 255, 0.28)
+		t.ScrollbarStyle.Active = s.RGBA(255, 255, 255, 0.40)
+	} else {
+		t.ScrollbarStyle.Thumb = s.RGBA(15, 23, 42, 0.18)
+		t.ScrollbarStyle.Hover = s.RGBA(15, 23, 42, 0.30)
+		t.ScrollbarStyle.Active = s.RGBA(15, 23, 42, 0.42)
+	}
 	return t
 }
 
