@@ -380,6 +380,9 @@ func TestImportTaskPageShowsFailuresAndRetries(t *testing.T) {
 	if !tt.HasText("失败") || !tt.HasText("重试 3 项") || !tt.HasText("忽略失败项") {
 		t.Error("失败任务应显示失败状态、重试和忽略失败项")
 	}
+	if _, ok := tt.Find("更多任务操作"); !ok {
+		t.Error("失败任务也应能从更多菜单移除")
+	}
 	retry, ok := tt.Find("重试失败项")
 	if !ok {
 		t.Fatal("找不到重试按钮")

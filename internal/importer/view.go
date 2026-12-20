@@ -661,8 +661,14 @@ func itemStateIcon(state string) *ui.SVG {
 	}
 }
 
+// taskCanHide 报告任务是否可以从列表移除。失败 / 部分失败也是终态结果：
+// 用户可以重试或忽略，也可以选择不再看这条记录；隐藏不会删已导入的照片。
 func taskCanHide(status string) bool {
-	return status == service.StoreTaskSucceeded || status == service.StoreTaskCanceled
+	switch status {
+	case service.StoreTaskSucceeded, service.StoreTaskCanceled, service.StoreTaskFailed, service.StoreTaskPartial:
+		return true
+	}
+	return false
 }
 
 func sourceLabel(t service.ImportTask) string {
