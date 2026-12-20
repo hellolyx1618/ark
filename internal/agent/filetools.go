@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,17 +9,20 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/tool"
+
 	"ark/internal/personal"
 	"ark/internal/service"
 )
 
-type writeFileArgs struct {
+type WriteFileArgs struct {
 	Path      string `json:"path"`
 	Content   string `json:"content"`
 	Overwrite bool   `json:"overwrite,omitempty"`
 }
 
-type readFileArgs struct {
+type ReadFileArgs struct {
 	Path     string `json:"path"`
 	Offset   int64  `json:"offset,omitempty"`
 	MaxBytes int    `json:"max_bytes,omitempty"`
@@ -46,7 +48,17 @@ func personalFileForPath(ps *personal.Store, raw string) (personal.File, string,
 	return "", "", false
 }
 
-func readUserFile(ctx context.Context, files *service.FileService, sessionID string, ps *personal.Store, args readFileArgs) (ReadFileResult, error) {
+// fileDeps 返回文件工具依赖，兼容 nil *Tools 的调用。
+func (t *Tools) fileDeps() (*service.FileService, *personal.Store) {
+	if t == nil {
+		return nil, nil
+	}
+	return t.files, t.personal
+}
+
+// ReadFile 是 read_file 工具的执行逻辑。
+func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, error) {
+	files, ps := t.fileDeps()
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || !filepath.IsAbs(rawPath) {
 		return ReadFileResult{}, ErrInvalidArgs
@@ -78,7 +90,7 @@ func readUserFile(ctx context.Context, files *service.FileService, sessionID str
 	if files == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
 	}
-	resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
+	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return ReadFileResult{}, fmt.Errorf("ark/agent: 读取被拒绝：%w", err)
 	}
@@ -97,7 +109,8 @@ func readUserFile(ctx context.Context, files *service.FileService, sessionID str
 
 // readUserFileAll 读取完整内容，供 edit_file 在拿到编辑许可后使用；它不做
 // 面向模型的截断，但仍然执行和 read_file 相同的路径与敏感文件限制。
-func readUserFileAll(ctx context.Context, files *service.FileService, sessionID string, ps *personal.Store, rawPath string) (ReadFileResult, error) {
+func (t *Tools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFileResult, error) {
+	files, ps := t.fileDeps()
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" || !filepath.IsAbs(rawPath) {
 		return ReadFileResult{}, ErrInvalidArgs
@@ -112,7 +125,7 @@ func readUserFileAll(ctx context.Context, files *service.FileService, sessionID 
 	if files == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
 	}
-	resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
+	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
@@ -154,7 +167,7 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 	return chunk, total, offset > 0 || next < total, nextOffset, nil
 }
 
-// writeGeneratedFile 是 write_file 工具的落盘逻辑，按目标路径分两条路径处理：
+// WriteFile 是 write_file 工具的落盘逻辑，按目标路径分两条路径处理：
 //
 //  1. 个人上下文文件（IDENTITY/SOUL/USER/MEMORY）：属于宿主状态而非交付物，
 //     仅通过 personal.Store 写真实文件（含白名单校验与原子替换），不留生成物快照。
@@ -175,7 +188,8 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 //     拒绝时 functiontool 在进入本函数前就返回 ErrConfirmationRejected。
 //
 // 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
-func writeGeneratedFile(ctx context.Context, files *service.FileService, sessionID string, ps *personal.Store, args writeFileArgs) (WriteFileResult, error) {
+func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResult, error) {
+	files, ps := t.fileDeps()
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || strings.TrimSpace(args.Content) == "" {
 		return WriteFileResult{}, ErrInvalidArgs
@@ -202,7 +216,7 @@ func writeGeneratedFile(ctx context.Context, files *service.FileService, session
 	if !filepath.IsAbs(rawPath) {
 		return WriteFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 	}
-	resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
+	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return WriteFileResult{}, err
 	}
@@ -225,7 +239,7 @@ func writeGeneratedFile(ctx context.Context, files *service.FileService, session
 			return WriteFileResult{}, fmt.Errorf("ark/agent: 用户拒绝了写入：%s", resolved.Path)
 		}
 	}
-	userFile, err := files.WriteUserFilePath(ctx, sessionID, rawPath, strings.NewReader(args.Content), args.Overwrite)
+	userFile, err := files.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(args.Content), args.Overwrite)
 	if err != nil {
 		return WriteFileResult{}, err
 	}
@@ -237,15 +251,15 @@ func writeGeneratedFile(ctx context.Context, files *service.FileService, session
 	}, nil
 }
 
-type fileEdit struct {
+type FileEdit struct {
 	Old        string `json:"old"`
 	New        string `json:"new"`
 	ReplaceAll bool   `json:"replace_all,omitempty"`
 }
 
-type editFileArgs struct {
+type EditFileArgs struct {
 	Path  string     `json:"path"`
-	Edits []fileEdit `json:"edits"`
+	Edits []FileEdit `json:"edits"`
 }
 
 func previewEditText(s string) string {
@@ -257,7 +271,7 @@ func previewEditText(s string) string {
 	return s
 }
 
-func applyFileEdits(content string, edits []fileEdit) (string, int, error) {
+func applyFileEdits(content string, edits []FileEdit) (string, int, error) {
 	if len(edits) == 0 {
 		return "", 0, ErrInvalidArgs
 	}
@@ -285,7 +299,9 @@ func applyFileEdits(content string, edits []fileEdit) (string, int, error) {
 	return next, replacements, nil
 }
 
-func editUserFile(ctx context.Context, files *service.FileService, sessionID string, ps *personal.Store, args editFileArgs) (EditFileResult, error) {
+// EditFile 是 edit_file 工具的执行逻辑。
+func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, error) {
+	files, ps := t.fileDeps()
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || len(args.Edits) == 0 {
 		return EditFileResult{}, ErrInvalidArgs
@@ -300,7 +316,7 @@ func editUserFile(ctx context.Context, files *service.FileService, sessionID str
 		if !filepath.IsAbs(rawPath) {
 			return EditFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 		}
-		resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
+		resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 		if err != nil {
 			return EditFileResult{}, err
 		}
@@ -323,7 +339,7 @@ func editUserFile(ctx context.Context, files *service.FileService, sessionID str
 			}
 		}
 	}
-	current, err := readUserFileAll(ctx, files, sessionID, ps, rawPath)
+	current, err := t.readUserFileAll(ctx, rawPath)
 	if err != nil {
 		return EditFileResult{}, err
 	}
@@ -346,7 +362,7 @@ func editUserFile(ctx context.Context, files *service.FileService, sessionID str
 		return EditFileResult{}, service.ErrNotImplemented
 	}
 
-	userFile, err := files.WriteUserFilePath(ctx, sessionID, rawPath, strings.NewReader(next), true)
+	userFile, err := files.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(next), true)
 	if err != nil {
 		return EditFileResult{}, err
 	}
@@ -356,4 +372,26 @@ func editUserFile(ctx context.Context, files *service.FileService, sessionID str
 		Size:         userFile.Size,
 		FileID:       userFile.FileID,
 	}, nil
+}
+
+func (t *Tools) buildFileTools() ([]tool.Tool, error) {
+	readFile, err := newTool(ToolReadFile,
+		"读取文本文件内容。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件；当前会话目录见本轮 <host_context>，Agent 设定与用户上下文文件的绝对路径见系统提示中的 <paths>。凭据、密钥等敏感路径不可读取。默认最多返回 32KB，结果可能被截断；truncated 为 true 且 next_offset 非 0 时，用该值继续读取，不要假设未返回的内容。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
+		t.ReadFile)
+	if err != nil {
+		return nil, err
+	}
+	editFile, err := newTool(ToolEditFile,
+		"对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定与用户上下文文件按系统提示中的 <paths> 更新，只改真实文件、不产生生成物；其他文件只登记生成物索引。当前会话目录之外的文件（Agent 设定与用户上下文文件除外）会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。",
+		t.EditFile)
+	if err != nil {
+		return nil, err
+	}
+	writeFile, err := newTool(ToolWriteFile,
+		"写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需显式设 overwrite=true。当前会话目录之外的文件（Agent 设定与用户上下文文件除外）会先请求用户批准，批准前不会写入；批准后本次调用会自动继续执行。交付文件登记生成物索引；Agent 设定与用户上下文文件只改真实文件、不产生生成物，内容受字符上限约束。",
+		t.WriteFile)
+	if err != nil {
+		return nil, err
+	}
+	return []tool.Tool{readFile, editFile, writeFile}, nil
 }

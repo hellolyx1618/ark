@@ -1,13 +1,13 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"ark/internal/media"
 	"ark/internal/model"
+	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/store"
 )
@@ -18,32 +18,32 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	ctx := context.Background()
+	ctx := newTestToolContext("")
 	coordinate := func(v float64) *float64 { return &v }
 	at := func(year int, month time.Month, day int) *time.Time {
 		tm := time.Date(year, month, day, 10, 0, 0, 0, time.UTC)
 		return &tm
 	}
-	add := func(caption string, ts *time.Time, lat, lng *float64, placeName string) {
+	add := func(caption string, ts *time.Time, lat, lng *float64, placeName string, people ...string) {
 		t.Helper()
 		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
-			Caption: caption, TsStart: ts, Latitude: lat, Longitude: lng, PlaceName: placeName,
+			Caption: caption, TsStart: ts, Latitude: lat, Longitude: lng, PlaceName: placeName, People: people,
 		}, axis(0)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// 西安：两条有具体旧地名和一条没有时间；海淀、昌平各一条。另外故意放两条
 	// PlaceName 写着西安、但坐标并不在西安的照片，确认查询按经纬度而不是字符串。
-	add("西安 2024", at(2024, 8, 10), coordinate(34.26316), coordinate(108.94802), "")
-	add("西安 2020", at(2020, 1, 5), coordinate(34.26316), coordinate(108.94802), "回民街")
-	add("西安 2018", at(2018, 6, 1), coordinate(34.26316), coordinate(108.94802), "")
+	add("西安 2024", at(2024, 8, 10), coordinate(34.26316), coordinate(108.94802), "", "妈妈", "爸爸")
+	add("西安 2020", at(2020, 1, 5), coordinate(34.26316), coordinate(108.94802), "回民街", "妈妈")
+	add("西安 2018", at(2018, 6, 1), coordinate(34.26316), coordinate(108.94802), "", "爸爸")
 	add("西安 无时间", nil, coordinate(34.26), coordinate(108.95), "")
-	add("北京 海淀", at(2024, 5, 1), coordinate(39.98163), coordinate(116.37815), "")
-	add("北京 昌平", at(2023, 3, 1), coordinate(40.0551), coordinate(116.37604), "")
-	add("杭州但旧地点叫西安", at(2025, 1, 1), coordinate(30.2741), coordinate(120.1551), "西安")
-	add("没有坐标但旧地点叫西安", at(2025, 2, 1), nil, nil, "西安")
+	add("北京 海淀", at(2024, 5, 1), coordinate(39.98163), coordinate(116.37815), "", "妈妈")
+	add("北京 昌平", at(2023, 3, 1), coordinate(40.0551), coordinate(116.37604), "", "爸爸")
+	add("杭州但旧地点叫西安", at(2025, 1, 1), coordinate(30.2741), coordinate(120.1551), "西安", "爸爸")
+	add("没有坐标但旧地点叫西安", at(2025, 2, 1), nil, nil, "西安", "妈妈")
 
-	tools := NewTools(service.NewPhotoService(st.Photos, nil, nil), nil, nil, nil)
+	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, nil)})
 	got, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安"})
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +90,59 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 		t.Fatalf("时间范围 + 地名结果不对：%+v %v", between, err)
 	}
 
+	// people 可以和地点、时间一起用：先过滤所有条件，再 limit。
+	mumOnly, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安", People: []string{"妈妈"}})
+	if err != nil || len(mumOnly) != 2 || mumOnly[0].Caption != "西安 2024" || mumOnly[1].Caption != "西安 2020" {
+		t.Fatalf("西安 + 妈妈应返回 2024、2020：%+v %v", mumOnly, err)
+	}
+	anyParent, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{
+		Place: "西安", People: []string{"妈妈", "爸爸"}, PeopleMatch: "any",
+	})
+	if err != nil || len(anyParent) != 3 {
+		t.Fatalf("any（出现任一人）应返回 3 张：%+v %v", anyParent, err)
+	}
+	together, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{
+		Place: "西安", People: []string{"妈妈", "爸爸"}, PeopleMatch: "all",
+	})
+	if err != nil || len(together) != 1 || together[0].Caption != "西安 2024" {
+		t.Fatalf("all（同框）应只返回 2024 那张：%+v %v", together, err)
+	}
+	octoberWithMum, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{
+		Place: "西安", Start: "2020-01-01T00:00:00Z", End: "2024-12-31T23:59:59Z",
+		People: []string{"妈妈"}, Limit: 1,
+	})
+	if err != nil || len(octoberWithMum) != 1 || octoberWithMum[0].Caption != "西安 2024" {
+		t.Fatalf("地点 + 时间 + 人物组合并能 limit：%+v %v", octoberWithMum, err)
+	}
+	beijingWithMum, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "北京", People: []string{"妈妈"}})
+	if err != nil || len(beijingWithMum) != 1 || beijingWithMum[0].Caption != "北京 海淀" {
+		t.Fatalf("北京 + 妈妈应只有海淀那张：%+v %v", beijingWithMum, err)
+	}
+
+	// 「我」按 USER.md 的本人绑定解析成人物名。
+	peopleList, err := st.Photos.ListPeople(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ownerID int64
+	for _, person := range peopleList {
+		if person.Name == "妈妈" {
+			ownerID = person.ID
+		}
+	}
+	if ownerID == 0 {
+		t.Fatal("测试人物列表里应有妈妈")
+	}
+	ps := newTestPersonal(t)
+	if err := ps.Write(personal.User, personal.SetOwner("", ownerID, "妈妈")); err != nil {
+		t.Fatal(err)
+	}
+	withOwner := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, nil), Personal: ps})
+	mine, err := withOwner.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "北京", People: []string{"我"}})
+	if err != nil || len(mine) != 1 || mine[0].Caption != "北京 海淀" {
+		t.Fatalf("北京 + 我 应解析为本人妈妈并命中海淀：%+v %v", mine, err)
+	}
+
 	// 有效的地区但没有照片应是空结果，不是错误。
 	if none, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "海南"}); err != nil || len(none) != 0 || none == nil {
 		t.Fatalf("有效地区无照片应返回空切片：%+v %v", none, err)
@@ -112,6 +165,8 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 		{Place: "西安", Limit: maxPhotosByPlaceLimit + 1},
 		{Place: "西安", Start: "wrong"},
 		{Place: "西安", Start: "2024-01-01T00:00:00Z", End: "2023-01-01T00:00:00Z"},
+		{Place: "西安", PeopleMatch: "some"},
+		{Place: "西安", People: []string{""}},
 	} {
 		if _, err := tools.QueryPhotosByPlace(ctx, args); !errors.Is(err, ErrInvalidArgs) {
 			t.Errorf("入参 %+v 应报 ErrInvalidArgs，实际 %v", args, err)
@@ -120,7 +175,7 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 }
 
 func TestQueryPhotosByPlaceMissingService(t *testing.T) {
-	if _, err := (*Tools)(nil).QueryPhotosByPlace(context.Background(), QueryPhotosByPlaceArgs{Place: "西安"}); err == nil {
+	if _, err := (*Tools)(nil).QueryPhotosByPlace(newTestToolContext(""), QueryPhotosByPlaceArgs{Place: "西安"}); err == nil {
 		t.Fatal("没有照片服务时应返回错误")
 	}
 }

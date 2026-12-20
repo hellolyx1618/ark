@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -10,7 +9,6 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
-	"google.golang.org/adk/v2/tool/functiontool"
 
 	"ark/internal/media"
 	"ark/internal/model"
@@ -39,16 +37,19 @@ type SearchPhotosArgs struct {
 }
 
 // SearchPhotos 调用照片服务做一次语义检索：问句 → /embed → sqlite-vec KNN → 照片。
-// 参数校验、默认条数和向量化都在 PhotoService 中，工具只做协议适配与错误归类。
-func (t *Tools) SearchPhotos(ctx context.Context, args SearchPhotosArgs) ([]model.Photo, error) {
+// 参数校验、默认条数和向量化都在 PhotoService 中，工具只做参数归类与结果精简。
+func (t *Tools) SearchPhotos(ctx agent.Context, args SearchPhotosArgs) ([]PhotoHit, error) {
 	if t == nil || t.photos == nil {
 		return nil, errPhotoServiceMissing
 	}
 	items, err := t.photos.Search(ctx, args.Query, args.Limit)
-	if errors.Is(err, service.ErrInvalidSearchArgs) {
-		return nil, fmt.Errorf("%w：%v", ErrInvalidArgs, err)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidSearchArgs) {
+			return nil, fmt.Errorf("%w：%v", ErrInvalidArgs, err)
+		}
+		return nil, err
 	}
-	return items, err
+	return PhotoHits(items), nil
 }
 
 // ---------- query_photos_by_time ----------
@@ -60,7 +61,7 @@ type QueryTimelineArgs struct {
 }
 
 // QueryPhotoTimeline 按时间范围查照片。
-func (t *Tools) QueryPhotoTimeline(ctx context.Context, args QueryTimelineArgs) ([]model.Photo, error) {
+func (t *Tools) QueryPhotoTimeline(ctx agent.Context, args QueryTimelineArgs) ([]PhotoHit, error) {
 	if t == nil || t.photos == nil {
 		return nil, errPhotoServiceMissing
 	}
@@ -75,7 +76,11 @@ func (t *Tools) QueryPhotoTimeline(ctx context.Context, args QueryTimelineArgs) 
 	if start.After(end) {
 		return nil, fmt.Errorf("%w：start 不能晚于 end", ErrInvalidArgs)
 	}
-	return t.photos.QueryPhotoTimeline(ctx, start, end)
+	items, err := t.photos.QueryPhotoTimeline(ctx, start, end)
+	if err != nil {
+		return nil, err
+	}
+	return PhotoHits(items), nil
 }
 
 func parsePhotoToolTime(field, value string) (time.Time, error) {
@@ -96,25 +101,78 @@ type QueryPeopleArgs struct {
 }
 
 // QueryPhotosByPerson 按人物查关联照片；"我" 会解析成 USER.md 绑定的 person_id。
-func (t *Tools) QueryPhotosByPerson(ctx context.Context, args QueryPeopleArgs) ([]model.Photo, error) {
+func (t *Tools) QueryPhotosByPerson(ctx agent.Context, args QueryPeopleArgs) ([]PhotoHit, error) {
 	if t == nil || t.photos == nil {
 		return nil, errPhotoServiceMissing
 	}
-	name := strings.TrimSpace(args.Name)
-	if name == "" {
-		return nil, ErrInvalidArgs
+	name, err := t.resolvePersonFilterName(ctx, args.Name)
+	if err != nil {
+		return nil, err
 	}
-	if name == "我" {
-		resolved, err := t.resolveOwnerName(ctx)
-		if err != nil {
-			return nil, err
-		}
-		name = resolved
+	items, err := t.photos.PhotosForPerson(ctx, name)
+	if err != nil {
+		return nil, err
 	}
-	return t.photos.PhotosForPerson(ctx, name)
+	return PhotoHits(items), nil
 }
 
-func (t *Tools) resolveOwnerName(ctx context.Context) (string, error) {
+// resolvePersonFilterName 解析一个人物筛选项；「我」沿用人物页的本人绑定。
+func (t *Tools) resolvePersonFilterName(ctx agent.Context, raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", ErrInvalidArgs
+	}
+	if name == "我" {
+		return t.resolveOwnerName(ctx)
+	}
+	return name, nil
+}
+
+// resolvePeopleFilter 去掉空白、去重，并把「我」解析成 USER.md 里绑定的名字。
+func (t *Tools) resolvePeopleFilter(ctx agent.Context, raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	people := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, value := range raw {
+		name, err := t.resolvePersonFilterName(ctx, value)
+		if err != nil {
+			if errors.Is(err, ErrInvalidArgs) {
+				return nil, fmt.Errorf("%w：people 里有空白的人物名", ErrInvalidArgs)
+			}
+			return nil, err
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		people = append(people, name)
+	}
+	return people, nil
+}
+
+// photoMatchesPeople 判断照片是否满足人物过滤：any 是任一人，all 是所选人物同框。
+func photoMatchesPeople(have, want []string, match string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	found := 0
+	for _, name := range want {
+		for _, actual := range have {
+			if actual == name {
+				found++
+				break
+			}
+		}
+		if found > 0 && match == "any" {
+			return true
+		}
+	}
+	return match == "all" && found == len(want)
+}
+
+func (t *Tools) resolveOwnerName(ctx agent.Context) (string, error) {
 	if t == nil || t.personal == nil {
 		return "", errors.New("ark/agent: 尚未配置个人上下文文件，无法解析“我”")
 	}
@@ -143,20 +201,26 @@ func (t *Tools) resolveOwnerName(ctx context.Context) (string, error) {
 //
 // Place 用省 / 市 / 区县名，例如「西安」「西安市」「北京市」「海淀区」。
 // Start、End 可选，和 query_photos_by_time 一样是 RFC 3339 时间；两者都包含在范围内。
+// People 可选，是人物名列表（可含「我」）；PeopleMatch 是 any（默认，出现任一人）
+// 或 all（同框，需要所选人物都在同一张照片里）。所有条件都是 AND，筛选完后才应用 Limit。
 type QueryPhotosByPlaceArgs struct {
-	Place string `json:"place"`
-	Start string `json:"start,omitempty"`
-	End   string `json:"end,omitempty"`
-	Limit int    `json:"limit,omitempty"`
+	Place       string   `json:"place"`
+	Start       string   `json:"start,omitempty"`
+	End         string   `json:"end,omitempty"`
+	People      []string `json:"people,omitempty"`
+	PeopleMatch string   `json:"peopleMatch,omitempty"` // any | all；默认 any
+	Limit       int      `json:"limit,omitempty"`
 }
 
-// QueryPhotosByPlace 按地名查本机有坐标的照片。
+// QueryPhotosByPlace 按地名查本机有坐标的照片，可同时叠加时间范围和人物条件。
 //
 // 地名先经离线行政区划解析成边界多边形，再用经纬度判断是否落在这个地区里，
 // 不联网、不依赖空的 place_name。命中照片按拍摄时间从新到旧返回；没有坐标的
 // 照片不参与。省 / 直辖市名会落到它下面的整个地区，例如「北京」包含海淀。
 // 同名地区（例如「朝阳」）或未知地名返回 ErrInvalidArgs，由模型追问用户或换名。
-func (t *Tools) QueryPhotosByPlace(ctx context.Context, args QueryPhotosByPlaceArgs) ([]model.Photo, error) {
+// People 支持多选：PeopleMatch=any 出现任一人即可，all 需要所选人物同框；名称为
+// 「我」时按 USER.md 的本人解析。先应用全部条件，再按 Limit 截断。
+func (t *Tools) QueryPhotosByPlace(ctx agent.Context, args QueryPhotosByPlaceArgs) ([]PhotoHit, error) {
 	if t == nil || t.photos == nil {
 		return nil, errPhotoServiceMissing
 	}
@@ -192,6 +256,18 @@ func (t *Tools) QueryPhotosByPlace(ctx context.Context, args QueryPhotosByPlaceA
 		return nil, fmt.Errorf("%w：start 不能晚于 end", ErrInvalidArgs)
 	}
 
+	people, err := t.resolvePeopleFilter(ctx, args.People)
+	if err != nil {
+		return nil, err
+	}
+	match := strings.ToLower(strings.TrimSpace(args.PeopleMatch))
+	if match == "" {
+		match = "any"
+	}
+	if match != "any" && match != "all" {
+		return nil, fmt.Errorf("%w：peopleMatch 只能是 any 或 all，实际 %q", ErrInvalidArgs, args.PeopleMatch)
+	}
+
 	photos, err := t.photos.ListPhotos(ctx)
 	if err != nil {
 		return nil, err
@@ -207,17 +283,21 @@ func (t *Tools) QueryPhotosByPlace(ctx context.Context, args QueryPhotosByPlaceA
 		if hasEnd && (photo.TsStart == nil || photo.TsStart.After(end)) {
 			continue
 		}
+		inArea := false
 		for _, area := range areas {
-			if !area.Contains(*photo.Latitude, *photo.Longitude) {
-				continue
+			if area.Contains(*photo.Latitude, *photo.Longitude) {
+				inArea = true
+				if photo.PlaceName == "" {
+					// 只补展示用粗地名，不回写数据库；已有更具体的地点名时保留。
+					photo.PlaceName = area.Label()
+				}
+				break
 			}
-			if photo.PlaceName == "" {
-				// 只补展示用粗地名，不回写数据库；已有更具体的地点名时保留。
-				photo.PlaceName = area.Label()
-			}
-			matches = append(matches, photo)
-			break
 		}
+		if !inArea || !photoMatchesPeople(photo.People, people, match) {
+			continue
+		}
+		matches = append(matches, photo)
 	}
 
 	sortPhotosNewestFirst(matches)
@@ -227,7 +307,7 @@ func (t *Tools) QueryPhotosByPlace(ctx context.Context, args QueryPhotosByPlaceA
 	if matches == nil {
 		matches = []model.Photo{}
 	}
-	return matches, nil
+	return PhotoHits(matches), nil
 }
 
 // sortPhotosNewestFirst 把照片按拍摄时间从新到旧排，时间未知的放最后；
@@ -251,56 +331,28 @@ func sortPhotosNewestFirst(items []model.Photo) {
 // ---------- ADK tool definitions ----------
 
 // buildPhotoTools 注册所有照片相关的 ADK 工具。新增照片工具时只改这个文件。
-func (r *Runner) buildPhotoTools() ([]tool.Tool, error) {
-	search, err := functiontool.New(functiontool.Config{
-		Name:        ToolQueryPhotosByContent,
-		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按时间范围找用 query_photos_by_time，按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
-	}, func(ctx agent.Context, args SearchPhotosArgs) ([]PhotoHit, error) {
-		items, err := r.tools.SearchPhotos(ctx, args)
-		if err != nil {
-			return nil, err
-		}
-		return PhotoHits(items), nil
-	})
+func (t *Tools) buildPhotoTools() ([]tool.Tool, error) {
+	search, err := newTool(ToolQueryPhotosByContent,
+		"按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按时间范围找用 query_photos_by_time，按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
+		t.SearchPhotos)
 	if err != nil {
 		return nil, err
 	}
-	people, err := functiontool.New(functiontool.Config{
-		Name:        ToolQueryPhotosByPeople,
-		Description: "按人物名称查与该人相关的照片。用户提到某个人的名字时调用。",
-	}, func(ctx agent.Context, args QueryPeopleArgs) ([]PhotoHit, error) {
-		items, err := r.tools.QueryPhotosByPerson(ctx, args)
-		if err != nil {
-			return nil, err
-		}
-		return PhotoHits(items), nil
-	})
+	people, err := newTool(ToolQueryPhotosByPeople,
+		"按人物名称查与该人相关的照片。用户提到某个人的名字时调用。",
+		t.QueryPhotosByPerson)
 	if err != nil {
 		return nil, err
 	}
-	byPlace, err := functiontool.New(functiontool.Config{
-		Name:        ToolQueryPhotosByPlace,
-		Description: "按地名查询本机的带坐标照片：地名先解析为离线行政区划边界，再按照片经纬度判断；不联网。用户说「我去西安的照片」「海淀区拍的照片」时用这个，不要只靠 query_photos_by_content 猜。可用省 / 市 / 区县名，如「西安」「西安市」「海淀区」「北京」。可按可选的时间范围筛选（RFC 3339），返回按拍摄时间从新到旧排列的照片；默认最多 20 张，可用 limit 指定到最多 50 张。地名有歧义（例如「朝阳」）或查不到时会报错，请向用户确认完整地名后再调用。",
-	}, func(ctx agent.Context, args QueryPhotosByPlaceArgs) ([]PhotoHit, error) {
-		items, err := r.tools.QueryPhotosByPlace(ctx, args)
-		if err != nil {
-			return nil, err
-		}
-		return PhotoHits(items), nil
-	})
+	byPlace, err := newTool(ToolQueryPhotosByPlace,
+		"按地名查询本机的带坐标照片，并可一次同时筛地点 + 时间 + 人物：地名先解析为离线行政区划边界，再按照片经纬度判断；不联网。用户说「我去西安的照片」「海淀区拍的照片」时用这个，不要只靠 query_photos_by_content 猜。place 可用省 / 市 / 区县名，如「西安」「西安市」「海淀区」「北京」。start、end 可选，是 RFC 3339 时间，范围包含两端。people 可选，是人物名列表（支持「我」）；peopleMatch 为 any 时出现任一人即可（默认），为 all 时需要所选人物同框。组合问句（如「在北京、去年十月和妈妈的照片」）优先用这个工具，所有条件过滤后才应用 limit。结果按拍摄时间从新到旧；默认最多 20 张，limit 最多 50。地名有歧义（例如「朝阳」）或查不到时会报错，请向用户确认完整地名后再调用。",
+		t.QueryPhotosByPlace)
 	if err != nil {
 		return nil, err
 	}
-	timeline, err := functiontool.New(functiontool.Config{
-		Name:        ToolQueryPhotosByTime,
-		Description: "按拍摄时间范围查本机照片。start、end 都需要是 RFC 3339 时间（例如 2024-01-01T00:00:00+08:00），范围包含两端，结果按拍摄时间从早到晚排列。只知道年份或地点的模糊问题先用 query_photos_by_content 或 query_photos_by_place；明确给了日期区间才用这个。",
-	}, func(ctx agent.Context, args QueryTimelineArgs) ([]PhotoHit, error) {
-		items, err := r.tools.QueryPhotoTimeline(ctx, args)
-		if err != nil {
-			return nil, err
-		}
-		return PhotoHits(items), nil
-	})
+	timeline, err := newTool(ToolQueryPhotosByTime,
+		"按拍摄时间范围查本机照片。start、end 都需要是 RFC 3339 时间（例如 2024-01-01T00:00:00+08:00），范围包含两端，结果按拍摄时间从早到晚排列。只知道年份或地点的模糊问题先用 query_photos_by_content 或 query_photos_by_place；明确给了日期区间才用这个。",
+		t.QueryPhotoTimeline)
 	if err != nil {
 		return nil, err
 	}

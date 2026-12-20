@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -40,11 +39,12 @@ func writeReadPolicyFile(t *testing.T, path, content string) {
 
 func TestReadFilePolicy(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	ctx := context.Background()
+	tools := NewTools(ToolDeps{Files: svc.FileService, Personal: ps})
+	ctx := newTestToolContext("s1")
 
 	homeFile := filepath.Join(root, "notes", "readme.txt")
 	writeReadPolicyFile(t, homeFile, "主目录内的普通文件")
-	got, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: homeFile})
+	got, err := tools.ReadFile(ctx, ReadFileArgs{Path: homeFile})
 	if err != nil || got.Content != "主目录内的普通文件" {
 		t.Fatalf("主目录内的非敏感文件应直接可读：%+v / %v", got, err)
 	}
@@ -56,14 +56,14 @@ func TestReadFilePolicy(t *testing.T) {
 		filepath.Join(root, "notes", "secret.pem"),
 	} {
 		writeReadPolicyFile(t, path, "secret")
-		if _, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: path}); !errors.Is(err, errSensitiveRead) {
+		if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: path}); !errors.Is(err, errSensitiveRead) {
 			t.Errorf("%s 应被敏感路径策略拒绝，实际 %v", path, err)
 		}
 	}
 
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	writeReadPolicyFile(t, outside, "outside")
-	if _, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: outside}); err == nil {
+	if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: outside}); err == nil {
 		t.Fatal("主目录外的文件应被拒绝")
 	}
 
@@ -71,7 +71,7 @@ func TestReadFilePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	personalPath := filepath.Join(ps.Dir(), string(personal.User))
-	got, err = readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: personalPath})
+	got, err = tools.ReadFile(ctx, ReadFileArgs{Path: personalPath})
 	if err != nil || got.Content != "- 性别：男\n" {
 		t.Fatalf("个人上下文文件应直接可读：%+v / %v", got, err)
 	}
@@ -79,7 +79,8 @@ func TestReadFilePolicy(t *testing.T) {
 
 func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	ctx := context.Background()
+	tools := NewTools(ToolDeps{Files: svc.FileService, Personal: ps})
+	ctx := newTestToolContext("s1")
 	content := strings.Repeat("记a忆b", 3000)
 	path := filepath.Join(root, "large.txt")
 	writeReadPolicyFile(t, path, content)
@@ -87,7 +88,7 @@ func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 	var got strings.Builder
 	offset := int64(0)
 	for pages := 0; ; pages++ {
-		res, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{
+		res, err := tools.ReadFile(ctx, ReadFileArgs{
 			Path: path, Offset: offset, MaxBytes: 64,
 		})
 		if err != nil {
@@ -117,14 +118,15 @@ func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 
 	binaryPath := filepath.Join(root, "binary.dat")
 	writeReadPolicyFile(t, binaryPath, "abc\x00def")
-	if _, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: binaryPath}); err == nil {
+	if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: binaryPath}); err == nil {
 		t.Fatal("包含 NUL 的二进制文件应被拒绝")
 	}
 }
 
 func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
 	svc, _, ps := newReadPolicyTestEnv(t)
-	ctx := context.Background()
+	tools := NewTools(ToolDeps{Files: svc.FileService, Personal: ps})
+	ctx := newTestToolContext("s1")
 	dir, err := svc.FileService.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
@@ -133,9 +135,9 @@ func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
 	content := strings.Repeat("x", 40000) + "END"
 	writeReadPolicyFile(t, path, content)
 
-	if _, err := editUserFile(ctx, svc.FileService, "s1", ps, editFileArgs{
+	if _, err := tools.EditFile(ctx, EditFileArgs{
 		Path:  path,
-		Edits: []fileEdit{{Old: "END", New: "END!"}},
+		Edits: []FileEdit{{Old: "END", New: "END!"}},
 	}); err != nil {
 		t.Fatalf("编辑大文件不应被 read_file 的 32KB 窗口截断：%v", err)
 	}

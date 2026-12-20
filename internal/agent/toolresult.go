@@ -17,19 +17,19 @@ import (
 
 // 工具名常量。
 const (
-	ToolQueryPhotosByContent        = "query_photos_by_content"
-	ToolQueryPhotosByTime       = "query_photos_by_time"
-	ToolQueryPhotosByPeople = "query_photos_by_people"
-	ToolQueryPhotosByPlace  = "query_photos_by_place"
-	ToolReadFile            = "read_file"
-	ToolWriteFile           = "write_file"
-	ToolEditFile            = "edit_file"
-	ToolGenerateImage       = "generate_image"
-	ToolCreateImportTask    = "create_import_task"
-	ToolGetImportTask       = "get_import_task"
-	ToolListImportTasks     = "list_import_tasks"
-	ToolCancelImportTask    = "cancel_import_task"
-	ToolRetryImportTask     = "retry_import_task"
+	ToolQueryPhotosByContent = "query_photos_by_content"
+	ToolQueryPhotosByTime    = "query_photos_by_time"
+	ToolQueryPhotosByPeople  = "query_photos_by_people"
+	ToolQueryPhotosByPlace   = "query_photos_by_place"
+	ToolReadFile             = "read_file"
+	ToolWriteFile            = "write_file"
+	ToolEditFile             = "edit_file"
+	ToolGenerateImage        = "generate_image"
+	ToolCreateImportTask     = "create_import_task"
+	ToolGetImportTask        = "get_import_task"
+	ToolListImportTasks      = "list_import_tasks"
+	ToolCancelImportTask     = "cancel_import_task"
+	ToolRetryImportTask      = "retry_import_task"
 )
 
 // PhotoHit 是工具返回给模型看的精简照片字段；避免把整条记录和时间指针都塞进 prompt。

@@ -60,9 +60,12 @@ func NewRunner(deps RunnerDeps) *Runner {
 	r := &Runner{
 		conversations: deps.Conversations,
 		settings:      deps.Settings,
-		tools:         NewTools(deps.Photos, deps.Imports, deps.Files, deps.Personal),
-		registry:      deps.Registry,
-		personal:      deps.Personal,
+		tools: NewTools(ToolDeps{
+			Photos: deps.Photos, Imports: deps.Imports, Files: deps.Files,
+			Personal: deps.Personal, Settings: deps.Settings,
+		}),
+		registry: deps.Registry,
+		personal: deps.Personal,
 	}
 	if deps.Conversations != nil {
 		r.sessions = deps.Conversations.SessionService()
@@ -116,7 +119,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, err
 	}
-	tools, err := r.buildTools()
+	tools, err := r.tools.buildTools()
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}

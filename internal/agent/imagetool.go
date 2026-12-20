@@ -10,13 +10,14 @@ import (
 	"strings"
 
 	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/tool"
 
 	"ark/internal/idutil"
 	"ark/internal/imagegen"
 	"ark/internal/service"
 )
 
-type generateImageArgs struct {
+type GenerateImageArgs struct {
 	Prompt    string `json:"prompt"`
 	Path      string `json:"path,omitempty"`
 	Size      string `json:"size,omitempty"`
@@ -32,14 +33,16 @@ type GenerateImageResult struct {
 	MimeType string `json:"mimeType,omitempty"`
 }
 
-func (r *Runner) generateImage(ctx agent.Context, args generateImageArgs) (GenerateImageResult, error) {
+// GenerateImage 是 generate_image 工具的执行逻辑。
+func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (GenerateImageResult, error) {
 	prompt := strings.TrimSpace(args.Prompt)
 	if prompt == "" {
 		return GenerateImageResult{}, ErrInvalidArgs
 	}
-	if r == nil || r.tools == nil || r.tools.files == nil {
+	if t == nil || t.files == nil {
 		return GenerateImageResult{}, service.ErrNotImplemented
 	}
+	files, settings := t.files, t.settings
 	sessionID := strings.TrimSpace(ctx.SessionID())
 	if sessionID == "" {
 		return GenerateImageResult{}, ErrInvalidArgs
@@ -50,7 +53,7 @@ func (r *Runner) generateImage(ctx agent.Context, args generateImageArgs) (Gener
 		if !filepath.IsAbs(rawPath) {
 			return GenerateImageResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 		}
-		resolved, err := r.tools.files.ResolveUserFilePath(sessionID, rawPath)
+		resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
 		if err != nil {
 			return GenerateImageResult{}, err
 		}
@@ -84,14 +87,14 @@ func (r *Runner) generateImage(ctx agent.Context, args generateImageArgs) (Gener
 	}
 
 	cfg := imagegen.DefaultConfig()
-	if r.settings != nil {
+	if settings != nil {
 		for key, dst := range map[string]*string{
 			imagegen.SettingProvider: &cfg.Provider,
 			imagegen.SettingAPIKey:   &cfg.APIKey,
 			imagegen.SettingBaseURL:  &cfg.BaseURL,
 			imagegen.SettingModel:    &cfg.Model,
 		} {
-			if value, err := r.settings.GetSetting(context.Background(), key); err == nil && strings.TrimSpace(value) != "" {
+			if value, err := settings.GetSetting(context.Background(), key); err == nil && strings.TrimSpace(value) != "" {
 				*dst = value
 			}
 		}
@@ -102,7 +105,7 @@ func (r *Runner) generateImage(ctx agent.Context, args generateImageArgs) (Gener
 	}
 
 	if target == "" {
-		dir, err := r.tools.files.SessionDir(sessionID)
+		dir, err := files.SessionDir(sessionID)
 		if err != nil {
 			return GenerateImageResult{}, err
 		}
@@ -113,7 +116,7 @@ func (r *Runner) generateImage(ctx agent.Context, args generateImageArgs) (Gener
 		target = filepath.Join(dir, "image-"+id+imageExtension(result.MimeType))
 	}
 
-	userFile, err := r.tools.files.WriteUserFilePath(ctx, sessionID, target, bytes.NewReader(result.Data), args.Overwrite)
+	userFile, err := files.WriteUserFilePath(ctx, sessionID, target, bytes.NewReader(result.Data), args.Overwrite)
 	if err != nil {
 		return GenerateImageResult{}, err
 	}
@@ -123,6 +126,16 @@ func (r *Runner) generateImage(ctx agent.Context, args generateImageArgs) (Gener
 		Size:     userFile.Size,
 		MimeType: result.MimeType,
 	}, nil
+}
+
+func (t *Tools) buildImageTools() ([]tool.Tool, error) {
+	generateImage, err := newTool(ToolGenerateImage,
+		"根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；当前会话目录之外的目标会先请求用户批准，批准前不会生成也不会写入；批准后本次调用会自动继续执行。图片会保存为真实文件并登记生成物索引。",
+		t.GenerateImage)
+	if err != nil {
+		return nil, err
+	}
+	return []tool.Tool{generateImage}, nil
 }
 
 func imageExtension(mime string) string {

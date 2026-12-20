@@ -10,6 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
 
 	"ark/internal/agent"
 	"ark/internal/model"
@@ -85,8 +89,8 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 	}
 	t.Logf("生成的记忆：%+v", mustFind(t, st, photo.ID))
 
-	tools := agent.NewTools(service.NewPhotoService(st.Photos, client, nil), nil, nil, nil)
-	got, err := tools.SearchPhotos(ctx, agent.SearchPhotosArgs{Query: query})
+	tools := agent.NewTools(agent.ToolDeps{Photos: service.NewPhotoService(st.Photos, client, nil)})
+	got, err := tools.SearchPhotos(pipelineToolContext{base: ctx}, agent.SearchPhotosArgs{Query: query})
 	if err != nil {
 		t.Fatalf("检索 %q：%v", query, err)
 	}
@@ -98,6 +102,24 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 			query, got[0].Caption, mustFind(t, st, photo.ID).Caption)
 	}
 }
+
+// pipelineToolContext 让测试直接用 context.Context 调用工具方法。
+type pipelineToolContext struct {
+	adkagent.Context
+	base context.Context
+}
+
+func (c pipelineToolContext) Deadline() (time.Time, bool) { return c.base.Deadline() }
+func (c pipelineToolContext) Done() <-chan struct{}       { return c.base.Done() }
+func (c pipelineToolContext) Err() error                  { return c.base.Err() }
+func (c pipelineToolContext) Value(key any) any           { return c.base.Value(key) }
+
+func (pipelineToolContext) SessionID() string      { return "" }
+func (pipelineToolContext) FunctionCallID() string { return "" }
+func (pipelineToolContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
+	return nil
+}
+func (pipelineToolContext) RequestConfirmation(string, any) error { return nil }
 
 // mustFind 按 ID 取回条目，取不到时让测试失败。
 func mustFind(t *testing.T, st *store.Store, id int64) model.Photo {

@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"os"
 	"testing"
 
@@ -24,7 +23,7 @@ func TestSearchPhotosWithRealSidecar(t *testing.T) {
 		t.Skip("未设置 ARK_E2E_SIDECAR，跳过需要真实服务的测试")
 	}
 	client := sidecar.NewClient(sidecar.DefaultPort)
-	ctx := context.Background()
+	ctx := newTestToolContext("")
 	health, err := client.Health(ctx)
 	if err != nil {
 		t.Fatalf("本地服务不可用（是否已启动？）：%v", err)
@@ -55,7 +54,7 @@ func TestSearchPhotosWithRealSidecar(t *testing.T) {
 		}
 	}
 
-	tools := NewTools(service.NewPhotoService(st.Photos, client, nil), nil, nil, nil)
+	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, client, nil)})
 	for query, want := range map[string]string{
 		"找找和妈妈的合照":   "青岛栈桥上和妈妈的合影，一共二十四张",
 		"我在办公室熬夜的经历": "深夜在办公室加班改方案，桌上放着咖啡",

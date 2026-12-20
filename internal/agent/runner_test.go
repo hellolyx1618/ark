@@ -11,10 +11,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/google/uuid"
+	"google.golang.org/adk/v2/agent"
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
@@ -38,19 +40,36 @@ func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error
 	return out, nil
 }
 
-// confirmationTestContext 给直接调用工具函数的测试提供人工确认能力。
-type confirmationTestContext struct {
-	context.Context
+// testToolContext 给直接调用工具方法的测试提供会话与人工确认能力。
+// 嵌入的 agent.Context 仅用于满足接口；测试只会走下面显式实现的方法。
+type testToolContext struct {
+	agent.Context
+	base         context.Context
+	sessionID    string
+	callID       string
 	confirmation *toolconfirmation.ToolConfirmation
 	hints        []string
 	payloads     []map[string]any
 }
 
-func (c *confirmationTestContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
+func newTestToolContext(sessionID string) *testToolContext {
+	return &testToolContext{base: context.Background(), sessionID: sessionID}
+}
+
+func (c *testToolContext) Deadline() (time.Time, bool) { return c.base.Deadline() }
+func (c *testToolContext) Done() <-chan struct{}       { return c.base.Done() }
+func (c *testToolContext) Err() error                  { return c.base.Err() }
+func (c *testToolContext) Value(key any) any           { return c.base.Value(key) }
+
+func (c *testToolContext) SessionID() string { return c.sessionID }
+
+func (c *testToolContext) FunctionCallID() string { return c.callID }
+
+func (c *testToolContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
 	return c.confirmation
 }
 
-func (c *confirmationTestContext) RequestConfirmation(hint string, payload any) error {
+func (c *testToolContext) RequestConfirmation(hint string, payload any) error {
 	c.hints = append(c.hints, hint)
 	if m, ok := payload.(map[string]any); ok {
 		c.payloads = append(c.payloads, m)
@@ -563,7 +582,14 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 }
 
 func TestToolDescriptionsRouteFiles(t *testing.T) {
-	tools, err := (&Runner{}).buildTools()
+	catalog := NewTools(ToolDeps{
+		Photos:   new(service.PhotoService),
+		Imports:  new(service.ImportService),
+		Files:    new(service.FileService),
+		Personal: new(personal.Store),
+		Settings: new(service.SettingsService),
+	})
+	tools, err := catalog.buildTools()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,8 +618,8 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 	}
 	if d, ok := descriptions["query_photos_by_place"]; !ok {
 		t.Error("query_photos_by_place 应注册为照片工具")
-	} else if !strings.Contains(d, "经纬度") || !strings.Contains(d, "不联网") {
-		t.Errorf("query_photos_by_place 描述应说明离线地名 + 坐标匹配：%q", d)
+	} else if !strings.Contains(d, "经纬度") || !strings.Contains(d, "不联网") || !strings.Contains(d, "peopleMatch") || !strings.Contains(d, "people") {
+		t.Errorf("query_photos_by_place 描述应说明离线地名 + 坐标匹配 + 人物筛选：%q", d)
 	}
 	if _, ok := descriptions["search_memory"]; ok {
 		t.Error("search_memory 不应再注册为旧工具名")
@@ -648,7 +674,8 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
-	ctx := context.Background()
+	tools := NewTools(ToolDeps{Files: svc.FileService})
+	ctx := newTestToolContext("s1")
 
 	target := filepath.Join(root, "notes", "report.md")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -659,8 +686,8 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	target = filepath.Join(resolvedDir, filepath.Base(target))
-	pendingCtx := &confirmationTestContext{Context: ctx}
-	res, err := writeGeneratedFile(pendingCtx, svc.FileService, "s1", nil, writeFileArgs{Path: target, Content: "hello"})
+	pendingCtx := newTestToolContext("s1")
+	res, err := tools.WriteFile(pendingCtx, WriteFileArgs{Path: target, Content: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -670,11 +697,9 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("用户确认前不应写入文件：%v", err)
 	}
-	approvedCtx := &confirmationTestContext{
-		Context:      ctx,
-		confirmation: &toolconfirmation.ToolConfirmation{Confirmed: true},
-	}
-	res, err = writeGeneratedFile(approvedCtx, svc.FileService, "s1", nil, writeFileArgs{Path: target, Content: "hello"})
+	approvedCtx := newTestToolContext("s1")
+	approvedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	res, err = tools.WriteFile(approvedCtx, WriteFileArgs{Path: target, Content: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +714,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res2, err := writeGeneratedFile(approvedCtx, svc.FileService, "s1", nil, writeFileArgs{Path: other, Content: "world"})
+	res2, err := tools.WriteFile(approvedCtx, WriteFileArgs{Path: other, Content: "world"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -698,9 +723,9 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 
 	// 编辑会话目录外的文件同样需要确认，确认前不读取也不修改。
-	editArgs := editFileArgs{Path: target, Edits: []fileEdit{{Old: "hello", New: "hi"}}}
-	editPendingCtx := &confirmationTestContext{Context: ctx}
-	pendingEdit, err := editUserFile(editPendingCtx, svc.FileService, "s1", nil, editArgs)
+	editArgs := EditFileArgs{Path: target, Edits: []FileEdit{{Old: "hello", New: "hi"}}}
+	editPendingCtx := newTestToolContext("s1")
+	pendingEdit, err := tools.EditFile(editPendingCtx, editArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,11 +735,9 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if got, err := os.ReadFile(target); err != nil || string(got) != "hello" {
 		t.Fatalf("用户确认前不应修改文件：%q / %v", got, err)
 	}
-	editApprovedCtx := &confirmationTestContext{
-		Context:      ctx,
-		confirmation: &toolconfirmation.ToolConfirmation{Confirmed: true},
-	}
-	edited, err := editUserFile(editApprovedCtx, svc.FileService, "s1", nil, editArgs)
+	editApprovedCtx := newTestToolContext("s1")
+	editApprovedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	edited, err := tools.EditFile(editApprovedCtx, editArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -723,19 +746,19 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 
 	outside := t.TempDir()
-	if _, err := writeGeneratedFile(ctx, svc.FileService, "s1", nil, writeFileArgs{
+	if _, err := tools.WriteFile(ctx, WriteFileArgs{
 		Path: filepath.Join(outside, "report.md"), Content: "bad",
 	}); err == nil {
 		t.Error("主目录之外的绝对路径应拒绝")
 	}
-	if _, err := writeGeneratedFile(ctx, svc.FileService, "s1", nil, writeFileArgs{
+	if _, err := tools.WriteFile(ctx, WriteFileArgs{
 		Path: "notes/relative.md", Content: "bad",
 	}); !errors.Is(err, ErrInvalidArgs) {
 		t.Errorf("相对路径应拒绝，实际 %v", err)
 	}
-	if _, err := editUserFile(ctx, svc.FileService, "s1", nil, editFileArgs{
+	if _, err := tools.EditFile(ctx, EditFileArgs{
 		Path:  filepath.Join(outside, "report.md"),
-		Edits: []fileEdit{{Old: "a", New: "b"}},
+		Edits: []FileEdit{{Old: "a", New: "b"}},
 	}); err == nil {
 		t.Error("主目录之外的编辑路径应拒绝")
 	}
@@ -844,11 +867,12 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
 	ps := newTestPersonalAt(t, filepath.Join(root, "personal"))
-	ctx := context.Background()
+	tools := NewTools(ToolDeps{Files: svc.FileService, Personal: ps})
+	ctx := newTestToolContext("s1")
 	path := filepath.Join(ps.Dir(), string(personal.Memory))
 	content := "- 回答先给结论\n"
 
-	res, err := writeGeneratedFile(ctx, svc.FileService, "s1", ps, writeFileArgs{
+	res, err := tools.WriteFile(ctx, WriteFileArgs{
 		Path: path, Content: content, Overwrite: true,
 	})
 	if err != nil {
@@ -857,13 +881,13 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if res.Path != path || res.FileID != "" {
 		t.Fatalf("个人状态更新不应登记生成物：%+v", res)
 	}
-	read, err := readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: path})
+	read, err := tools.ReadFile(ctx, ReadFileArgs{Path: path})
 	if err != nil || read.Content != content || read.Path != path {
 		t.Fatalf("通用工具读取个人文件失败：%+v, %v", read, err)
 	}
-	edited, err := editUserFile(ctx, svc.FileService, "s1", ps, editFileArgs{
+	edited, err := tools.EditFile(ctx, EditFileArgs{
 		Path:  path,
-		Edits: []fileEdit{{Old: "回答先给结论", New: "回答先给结论，再补依据"}},
+		Edits: []FileEdit{{Old: "回答先给结论", New: "回答先给结论，再补依据"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -871,15 +895,15 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if edited.Replacements != 1 || edited.FileID != "" {
 		t.Fatalf("个人文件局部编辑结果不正确：%+v", edited)
 	}
-	read, err = readUserFile(ctx, svc.FileService, "s1", ps, readFileArgs{Path: path})
+	read, err = tools.ReadFile(ctx, ReadFileArgs{Path: path})
 	if err != nil || read.Content != "- 回答先给结论，再补依据\n" {
 		t.Fatalf("个人文件局部编辑未生效：%+v, %v", read, err)
 	}
-	if _, err := writeGeneratedFile(ctx, svc.FileService, "s1", ps, writeFileArgs{Path: path, Content: "新内容"}); err == nil {
+	if _, err := tools.WriteFile(ctx, WriteFileArgs{Path: path, Content: "新内容"}); err == nil {
 		t.Error("默认不应覆盖已有个人文件")
 	}
 	long := strings.Repeat("字", personal.MemoryLimit+1)
-	if _, err := writeGeneratedFile(ctx, svc.FileService, "s1", ps, writeFileArgs{
+	if _, err := tools.WriteFile(ctx, WriteFileArgs{
 		Path: path, Content: long, Overwrite: true,
 	}); !errors.Is(err, personal.ErrTooLong) {
 		t.Errorf("超限内容应报 ErrTooLong，实际 %v", err)
@@ -888,26 +912,27 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 
 func TestEditFileExactReplacementRules(t *testing.T) {
 	ps := newTestPersonal(t)
-	ctx := context.Background()
+	tools := NewTools(ToolDeps{Personal: ps})
+	ctx := newTestToolContext("")
 	path := filepath.Join(ps.Dir(), string(personal.Memory))
 	if err := ps.Write(personal.Memory, "- Go\n- Go\n"); err != nil {
 		t.Fatal(err)
 	}
 
-	for _, edits := range [][]fileEdit{
+	for _, edits := range [][]FileEdit{
 		{{Old: "Go", New: "Rust"}},
 		{{Old: "缺失", New: "Rust"}},
 		{{Old: "Go", New: "Go"}},
 		{{Old: "", New: "Rust"}},
 	} {
-		if _, err := editUserFile(ctx, nil, "", ps, editFileArgs{Path: path, Edits: edits}); !errors.Is(err, ErrInvalidArgs) {
+		if _, err := tools.EditFile(ctx, EditFileArgs{Path: path, Edits: edits}); !errors.Is(err, ErrInvalidArgs) {
 			t.Errorf("精确替换规则应拒绝 %+v，实际 %v", edits, err)
 		}
 	}
 
-	edited, err := editUserFile(ctx, nil, "", ps, editFileArgs{
+	edited, err := tools.EditFile(ctx, EditFileArgs{
 		Path:  path,
-		Edits: []fileEdit{{Old: "Go", New: "Rust", ReplaceAll: true}},
+		Edits: []FileEdit{{Old: "Go", New: "Rust", ReplaceAll: true}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -929,21 +954,22 @@ func TestEditGeneratedFileUpdatesIndex(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
-	ctx := context.Background()
+	tools := NewTools(ToolDeps{Files: svc.FileService})
+	ctx := newTestToolContext("s1")
 
 	dir, err := st.Workspaces.WorkspaceDir("s1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "notes", "a.md")
-	if _, err := writeGeneratedFile(ctx, svc.FileService, "s1", nil, writeFileArgs{
+	if _, err := tools.WriteFile(ctx, WriteFileArgs{
 		Path: path, Content: "alpha\nbeta\n",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	edited, err := editUserFile(ctx, svc.FileService, "s1", nil, editFileArgs{
+	edited, err := tools.EditFile(ctx, EditFileArgs{
 		Path:  path,
-		Edits: []fileEdit{{Old: "beta", New: "gamma"}},
+		Edits: []FileEdit{{Old: "beta", New: "gamma"}},
 	})
 	if err != nil {
 		t.Fatal(err)

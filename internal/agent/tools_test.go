@@ -60,7 +60,7 @@ func newTestTools(t *testing.T, emb service.Embedder, items map[string][]float32
 			t.Fatal(err)
 		}
 	}
-	return NewTools(service.NewPhotoService(st.Photos, nil, emb), nil, nil, nil)
+	return NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, emb)})
 }
 
 var memories = map[string][]float32{
@@ -72,7 +72,7 @@ var memories = map[string][]float32{
 func TestSearchPhotosFindsClosestPhoto(t *testing.T) {
 	tools := newTestTools(t, keywordEmbedder{"合照": axis(1)}, memories)
 
-	got, err := tools.SearchPhotos(context.Background(), SearchPhotosArgs{Query: "找找和妈妈的合照"})
+	got, err := tools.SearchPhotos(newTestToolContext(""), SearchPhotosArgs{Query: "找找和妈妈的合照"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestSearchPhotosFindsClosestPhoto(t *testing.T) {
 		t.Fatalf("弱相关结果应被阈值过滤，实际 %+v", got)
 	}
 
-	limited, err := tools.SearchPhotos(context.Background(), SearchPhotosArgs{Query: "合照", Limit: 1})
+	limited, err := tools.SearchPhotos(newTestToolContext(""), SearchPhotosArgs{Query: "合照", Limit: 1})
 	if err != nil || len(limited) != 1 {
 		t.Fatalf("limit = 1 时应只返回 1 条：%+v %v", limited, err)
 	}
@@ -94,7 +94,7 @@ func TestSearchPhotosRejectsBadArguments(t *testing.T) {
 		{Query: "a", Limit: -1},
 		{Query: "a", Limit: 999},
 	} {
-		if _, err := tools.SearchPhotos(context.Background(), args); !errors.Is(err, ErrInvalidArgs) {
+		if _, err := tools.SearchPhotos(newTestToolContext(""), args); !errors.Is(err, ErrInvalidArgs) {
 			t.Errorf("入参 %+v 应报 ErrInvalidArgs，实际 %v", args, err)
 		}
 	}
@@ -108,13 +108,13 @@ func (failingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 
 func TestSearchPhotosReportsEmbeddingProblems(t *testing.T) {
 	tools := newTestTools(t, failingEmbedder{}, nil)
-	_, err := tools.SearchPhotos(context.Background(), SearchPhotosArgs{Query: "海边"})
+	_, err := tools.SearchPhotos(newTestToolContext(""), SearchPhotosArgs{Query: "海边"})
 	if !errors.Is(err, sidecar.ErrUnavailable) {
 		t.Errorf("嵌入服务不可用时应保留 ErrUnavailable，实际 %v", err)
 	}
 
 	tools = newTestTools(t, keywordEmbedder{"海边": make([]float32, 8)}, nil)
-	if _, err := tools.SearchPhotos(context.Background(), SearchPhotosArgs{Query: "海边"}); err == nil {
+	if _, err := tools.SearchPhotos(newTestToolContext(""), SearchPhotosArgs{Query: "海边"}); err == nil {
 		t.Error("向量维度不符时应出错")
 	}
 }
@@ -153,7 +153,7 @@ func TestQueryPeopleFindsNamedMemories(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
+	ctx := newTestToolContext("")
 	for _, item := range []model.Photo{
 		{Caption: "和妈妈的合影", People: []string{"妈妈"}},
 		{Caption: "和爸爸的合影", People: []string{"爸爸"}},
@@ -162,7 +162,7 @@ func TestQueryPeopleFindsNamedMemories(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tools := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, nil)
+	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
 	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "妈妈"})
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("query_photos_by_people 结果不符：%+v, %v", got, err)
@@ -178,7 +178,7 @@ func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
+	ctx := newTestToolContext("")
 	at := func(hour int) *time.Time {
 		ts := time.Date(2026, time.March, 1, hour, 0, 0, 0, time.UTC)
 		return &ts
@@ -193,7 +193,7 @@ func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
 		}
 	}
 
-	tools := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, nil)
+	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
 	got, err := tools.QueryPhotoTimeline(ctx, QueryTimelineArgs{Start: "2026-03-01T09:00:00Z", End: "2026-03-01T12:00:00Z"})
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
+	ctx := newTestToolContext("")
 	if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "和妈妈的合影", People: []string{"妈妈"}}, make([]float32, model.EmbeddingDim)); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 	if err := ps.Write(personal.User, personal.SetOwner("", ownerID, "妈妈")); err != nil {
 		t.Fatal(err)
 	}
-	tools := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, ps)
+	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), Personal: ps})
 	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"})
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("“我”应解析成本人关联照片：%+v, %v", got, err)
@@ -246,8 +246,34 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 		t.Fatalf("失效的本人绑定应给出提示，实际 %v", err)
 	}
 
-	noPersonal := NewTools(service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), nil, nil, nil)
+	noPersonal := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
 	if _, err := noPersonal.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"}); err == nil || !strings.Contains(err.Error(), "尚未配置") {
 		t.Fatalf("未注入 personal 时应给出提示，实际 %v", err)
+	}
+}
+
+func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
+	empty, err := NewTools(ToolDeps{}).buildTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("没有依赖时不应暴露工具：%v", empty)
+	}
+
+	onlyPhotos, err := NewTools(ToolDeps{Photos: new(service.PhotoService)}).buildTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(onlyPhotos))
+	for _, tl := range onlyPhotos {
+		names = append(names, tl.Name())
+	}
+	want := []string{
+		ToolQueryPhotosByContent, ToolQueryPhotosByTime,
+		ToolQueryPhotosByPeople, ToolQueryPhotosByPlace,
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("只有照片服务时应只暴露照片工具：got %v, want %v", names, want)
 	}
 }
