@@ -1,6 +1,10 @@
 package importer
 
-import "testing"
+import (
+	"testing"
+
+	"ark/internal/service"
+)
 
 func TestFriendlyImportError(t *testing.T) {
 	path := "/Users/flyme/Downloads/IMG_20230311_110425.jpg"
@@ -41,5 +45,24 @@ func TestFriendlyImportError(t *testing.T) {
 				t.Errorf("friendly() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestStageLocalization(t *testing.T) {
+	cases := []struct {
+		state, stage, want string
+	}{
+		{service.StoreItemRunning, "scan", "读取画面描述"},
+		{service.StoreItemSucceeded, "store", "写入媒体库"},
+		{service.StoreItemSkipped, "store", "照片已在媒体库中，已跳过"},
+		{service.StoreItemCanceled, "", "已取消，不会继续处理"},
+		{service.StoreItemPending, "", "等待处理"},
+		{service.StoreItemRunning, "", "处理中"},
+	}
+	for _, tc := range cases {
+		got := itemDetailLabel(service.ImportTaskItem{State: tc.state, Stage: tc.stage})
+		if got != tc.want {
+			t.Errorf("itemDetailLabel(%s, %s) = %q，想要 %q", tc.state, tc.stage, got, tc.want)
+		}
 	}
 }

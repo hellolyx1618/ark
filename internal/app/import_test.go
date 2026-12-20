@@ -126,6 +126,10 @@ func TestImportTaskPage(t *testing.T) {
 	if !tt.HasText("处理中") || !tt.HasText("导入进度") || !tt.HasText("照片明细") || !tt.HasText("· 全部") {
 		t.Error("运行中任务应显示侧栏进度、任务进度和照片明细")
 	}
+	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("读取画面描述") })
+	if tt.HasExactText("scan") {
+		t.Error("运行中照片明细不应显示内部英文 stage：scan")
+	}
 	if tt.HasText("查看全部") {
 		t.Error("3 张照片已全部显示时不应再出现“查看全部”")
 	}
@@ -144,6 +148,10 @@ func TestImportTaskPage(t *testing.T) {
 		t.Errorf("最后一个进行中任务完成后，应自动停在已完成 tab：%q", a.Importer.Tab.Peek())
 	}
 	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("已导入 3 张照片") })
+	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("写入媒体库") })
+	if tt.HasExactText("store") {
+		t.Error("已完成照片明细不应显示内部英文 stage：store")
+	}
 	if _, ok := tt.Find("查看这次导入的照片"); !ok {
 		t.Fatal("完成后应提供查看这次导入照片的入口")
 	}

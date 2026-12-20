@@ -398,12 +398,8 @@ func taskFileRow(it service.ImportTaskItem) {
 		ui.Icon(itemStateIcon(it.State)).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(itemStateColor(it.State)))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Text(filepath.Base(it.Path)).Style(s.SingleLine(true), s.FontWeight(s.Medium))
-			ui.Text(func() string {
-				if it.Error == "" {
-					return it.Stage
-				}
-				return friendly(it.Error, it.Path)
-			}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Text(func() string { return itemDetailLabel(it) }).
+				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 		ui.Text(func() string { return itemStateLabel(it.State) }).
 			Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
@@ -614,6 +610,46 @@ func statusChip(status, label string) {
 		s.Background(color.Alpha(0.15)), s.TextColor(color), s.FontSize(11)).Children(func() {
 		ui.Text(statusLabel(status))
 	})
+}
+
+// stageLabel 把服务层内部阶段名变成给用户看的中文。扫描阶段包含画面描述和
+// 向量化，界面只知道粗阶段，所以用「读取画面描述」而不是泄漏 scan。
+func stageLabel(stage string) string {
+	switch stage {
+	case "scan":
+		return "读取画面描述"
+	case "embed":
+		return "生成向量"
+	case "store":
+		return "写入媒体库"
+	}
+	return ""
+}
+
+func itemDetailLabel(it service.ImportTaskItem) string {
+	if it.Error != "" {
+		return friendly(it.Error, it.Path)
+	}
+	switch it.State {
+	case service.StoreItemSkipped:
+		return "照片已在媒体库中，已跳过"
+	case service.StoreItemCanceled:
+		return "已取消，不会继续处理"
+	case service.StoreItemFailed:
+		return "导入失败，请重试"
+	}
+	if label := stageLabel(it.Stage); label != "" {
+		return label
+	}
+	switch it.State {
+	case service.StoreItemRunning:
+		return "处理中"
+	case service.StoreItemSucceeded:
+		return "已导入"
+	case service.StoreItemPending:
+		return "等待处理"
+	}
+	return ""
 }
 
 func itemStateLabel(state string) string {
