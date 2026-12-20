@@ -106,6 +106,13 @@ func New(deps Deps) *App {
 		a.Chat.OpenThread(threadID)
 		a.Page.Set("chat")
 	}
+
+	// 导入 → 媒体库：查看这次导入成功的照片。用 PhotoIDs 筛选，不依赖空的 place_name。
+	a.Importer.ViewPhotos = func(ids []int64) {
+		a.Media.ShowPhotoIDs(ids)
+		a.Page.Set("media")
+		a.Media.Refresh()
+	}
 	return a
 }
 

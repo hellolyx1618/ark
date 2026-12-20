@@ -1,4 +1,4 @@
-// Package importer 是导入模块：创建导入任务、跟踪进度、查看文件明细与失败重试。
+// Package importer 是照片导入模块：创建导入任务、跟踪进度、查看照片明细与失败重试。
 //
 // 模块自包含「模型 + 视图」：Model 持有自己的信号与后台动作入口，View 只读 Model。
 // 它不持有其它模块的引用：本地服务就绪信号由 app 注入，查看任务来源会话的跳转通过回调交给 app。
@@ -41,6 +41,9 @@ type Model struct {
 	// ViewSource 由 app 注入：查看 Agent 创建的任务来源时打开对应会话。
 	// 为 nil 时按钮只收起，不做路由。
 	ViewSource func(threadID string)
+	// ViewPhotos 由 app 注入：把刚导入成功的照片带进媒体库的时间轴。
+	// 为 nil 时“查看已导入的照片”入口不显示。
+	ViewPhotos func(ids []int64)
 
 	// 以下字段只在主线程读写，不需要信号。
 	subscribed bool // 已经订阅 Service 的任务事件
@@ -64,6 +67,10 @@ func NewModel(imports *service.ImportService, photos *service.PhotoService, loca
 	if len(tasks) > 0 {
 		activeTaskID = tasks[0].ID
 	}
+	initialTab := "active"
+	if len(tasks) > 0 && !tasksHaveActive(tasks) {
+		initialTab = "done"
+	}
 	m := &Model{
 		imports:       imports,
 		photos:        photos,
@@ -73,7 +80,7 @@ func NewModel(imports *service.ImportService, photos *service.PhotoService, loca
 		Tasks:         ui.NewSignalFunc(tasks, sameTasks),
 		Items:         ui.NewSignalFunc([]service.ImportTaskItem(nil), sameItems),
 		ActiveTaskID:  ui.NewSignal(activeTaskID),
-		Tab:           ui.NewSignal("active"),
+		Tab:           ui.NewSignal(initialTab),
 		ShowAll:       ui.NewSignal(false),
 		SelectedPaths: ui.NewSignalFunc([]string(nil), nil),
 		Error:         ui.NewSignal(""),
@@ -98,6 +105,37 @@ func NewModel(imports *service.ImportService, photos *service.PhotoService, loca
 		return slices.Clone(items[:4])
 	}, sameItems)
 	return m
+}
+
+func tasksHaveActive(tasks []service.ImportTask) bool {
+	for _, t := range tasks {
+		if t.IsActive() {
+			return true
+		}
+	}
+	return false
+}
+
+// switchTab 切换任务 tab；当前选中的任务不在新 tab 里时，改选新 tab 的第一条
+// 或清空详情，避免列表看的是「进行中 0」、右边还停着另一条已完成任务。
+func (m *Model) switchTab(tab string) {
+	if m.Tab.Get() == tab {
+		return
+	}
+	m.Tab.Set(tab)
+	m.ShowAll.Set(false)
+	visible := m.VisibleTasks.Peek()
+	for _, t := range visible {
+		if t.ID == m.ActiveTaskID.Get() {
+			return
+		}
+	}
+	if len(visible) == 0 {
+		m.ActiveTaskID.Set("")
+		m.Items.Set(nil)
+		return
+	}
+	m.selectTask(visible[0].ID)
 }
 
 // StartEvents 订阅导入任务事件；重复调用只订阅一次。必须在主线程调用。
@@ -201,24 +239,29 @@ func (m *Model) setTasks(tasks []service.ImportTask) {
 		}
 	}
 	m.Tasks.Set(slices.Clone(tasks))
-	active := m.ActiveTaskID.Get()
 	if len(tasks) == 0 {
 		m.ActiveTaskID.Set("")
 		m.Items.Set(nil)
 		return
 	}
-	for _, t := range tasks {
+	// 最后一个进行中任务结束时，自动把它展示在「已完成」，而不是把所有
+	// 已完成任务留在右边、左边却写着「没有进行中的任务」。
+	if m.Tab.Get() == "active" && !tasksHaveActive(tasks) {
+		m.Tab.Set("done")
+	}
+	visible := m.VisibleTasks.Peek()
+	active := m.ActiveTaskID.Get()
+	for _, t := range visible {
 		if t.ID == active {
 			return
 		}
 	}
-	for _, t := range tasks {
-		if t.IsActive() {
-			m.selectTask(t.ID)
-			return
-		}
+	if len(visible) == 0 {
+		m.ActiveTaskID.Set("")
+		m.Items.Set(nil)
+		return
 	}
-	m.selectTask(tasks[0].ID)
+	m.selectTask(visible[0].ID)
 }
 
 func (m *Model) selectTask(id string) {
@@ -309,6 +352,11 @@ func (m *Model) createTask() {
 		return
 	}
 	m.SelectedPaths.Set(nil)
+	// 新的任务总在进行中；如果用户正在看“已完成”，切回进行中，创建完成后
+	// setTasks 会选中正在运行的新任务。
+	m.Tab.Set("active")
+	m.ActiveTaskID.Set("")
+	m.Items.Set(nil)
 	m.runAction(func(ctx context.Context) error {
 		_, err := m.imports.CreateImportTask(ctx, paths, service.ImportSource{Kind: "manual"}, service.ImportOptions{})
 		return err
@@ -395,26 +443,6 @@ func (m *Model) StatusText() string {
 	default:
 		return "本地服务未启动"
 	}
-}
-
-func (m *Model) taskStat(which string) string {
-	t := m.activeTask()
-	if t == nil {
-		return "0"
-	}
-	switch which {
-	case "total":
-		return strconv.Itoa(t.Total)
-	case "done":
-		return strconv.Itoa(t.Done)
-	case "success":
-		return strconv.Itoa(t.Success)
-	case "failed":
-		return strconv.Itoa(t.Failed)
-	case "skipped":
-		return strconv.Itoa(t.Skipped)
-	}
-	return "0"
 }
 
 // pickPhotos 弹出系统照片选择框；取消时返回空切片。

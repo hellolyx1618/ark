@@ -123,8 +123,11 @@ func TestImportTaskPage(t *testing.T) {
 		t.Fatal("worker 没有开始处理文件")
 	}
 	waitTaskStatus(t, a, tt, service.StoreTaskRunning)
-	if !tt.HasText("处理中") || !tt.HasText("导入进度") || !tt.HasText("文件明细") || !tt.HasText("· 最近 4 项") {
-		t.Error("运行中任务应显示侧栏进度、任务进度和文件明细")
+	if !tt.HasText("处理中") || !tt.HasText("导入进度") || !tt.HasText("照片明细") || !tt.HasText("· 全部") {
+		t.Error("运行中任务应显示侧栏进度、任务进度和照片明细")
+	}
+	if tt.HasText("查看全部") {
+		t.Error("3 张照片已全部显示时不应再出现“查看全部”")
 	}
 	uitest.CheckClean(t, tt)
 
@@ -137,6 +140,24 @@ func TestImportTaskPage(t *testing.T) {
 	if !tt.HasText("已完成") || a.Importer.MediaCount.Peek() != 3 {
 		t.Errorf("完成后应能在 tab 与记忆条数里看到结果：记忆 %d", a.Importer.MediaCount.Peek())
 	}
+	if a.Importer.Tab.Peek() != "done" {
+		t.Errorf("最后一个进行中任务完成后，应自动停在已完成 tab：%q", a.Importer.Tab.Peek())
+	}
+	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("已导入 3 张照片") })
+	if _, ok := tt.Find("查看这次导入的照片"); !ok {
+		t.Fatal("完成后应提供查看这次导入照片的入口")
+	}
+	if err := tt.Click("查看这次导入的照片"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Page.Peek() != "media" || a.Media.Tab.Peek() != "timeline" {
+		t.Fatalf("查看导入照片应跳到媒体库时间轴：page=%q tab=%q", a.Page.Peek(), a.Media.Tab.Peek())
+	}
+	if f := a.Media.Filters.Peek(); len(f.PhotoIDs) != 3 {
+		t.Fatalf("媒体库应只筛到这次导入的 3 张照片：%+v", f)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return len(a.Media.Items.Peek()) == 3 && tt.HasText("当前 3 张 / 共 3 张") })
 	uitest.CheckClean(t, tt)
 }
 
@@ -214,7 +235,7 @@ func TestImportNewTaskSectionLayout(t *testing.T) {
 		t.Errorf("任务列表栏应加宽以容纳完整任务ID：宽 %.1f DIP", list.W)
 	}
 
-	for _, text := range []string{"新建导入任务", "照片或文件夹可多选，按顺序执行。"} {
+	for _, text := range []string{"新建导入任务", "照片或文件夹可多选，按顺序执行。", "照片和 EXIF 只在本机处理，不上传。"} {
 		if !tt.HasExactText(text) {
 			t.Errorf("新建任务区应显示简洁说明 %q", text)
 		}
@@ -279,6 +300,9 @@ func TestImportTaskCardsSameWidthAcrossTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	if got := a.Importer.ActiveTaskID.Peek(); got != doneID {
+		t.Fatalf("切到已完成 tab 后应改选已完成任务，实际 %q", got)
+	}
 	doneCard, ok := tt.Find(doneID)
 	if !ok {
 		t.Fatal("找不到已完成任务卡")
@@ -304,6 +328,9 @@ func TestImportTaskPagePicksPhotosAndFolders(t *testing.T) {
 	a.Importer.PickPhotos = func() ([]string, error) { return paths[:2], nil }
 	chooseImportSource(t, tt, "照片（可多选）")
 	uitest.WaitUntil(t, tt, func() bool { return len(a.Importer.SelectedPaths.Peek()) == 2 })
+	if !tt.HasText("已选 2 张照片") {
+		t.Error("选择照片后应显示已选照片数")
+	}
 	chooseImportSource(t, tt, "照片（可多选）")
 	uitest.WaitUntil(t, tt, func() bool { return !a.Importer.Picking() })
 	if got := len(a.Importer.SelectedPaths.Peek()); got != 2 {
@@ -320,6 +347,9 @@ func TestImportTaskPagePicksPhotosAndFolders(t *testing.T) {
 	a.Importer.PickFolders = func() ([]string, error) { return []string{extraDir}, nil }
 	chooseImportSource(t, tt, "文件夹（可多选）")
 	uitest.WaitUntil(t, tt, func() bool { return len(a.Importer.SelectedPaths.Peek()) == 3 })
+	if !tt.HasText("已选 2 张照片 + 1 个文件夹") {
+		t.Error("照片和文件夹应合并成一行已选摘要")
+	}
 	if got := a.Importer.SelectedPaths.Peek(); got[2] != extraDir {
 		t.Fatalf("文件夹选择结果应合并到照片后面，实际 %v", got)
 	}
@@ -514,13 +544,20 @@ func TestImportTaskDetailMetadata(t *testing.T) {
 		t.Error("导入标题下不应再显示说明小字")
 	}
 	if tt.HasText(fullPath) {
-		t.Error("任务详情不应显示任务路径，路径只在文件明细里查看")
+		t.Error("任务详情不应显示任务路径，路径只在照片明细里查看")
 	}
-	if !tt.HasExactText(taskID) {
-		t.Errorf("详情标题应为任务ID：%q", taskID)
+	if !tt.HasExactText("相册") {
+		t.Errorf("详情标题应优先用任务可读标题：%q", taskID)
+	}
+	if !tt.HasText("任务 ID：" + taskID) {
+		t.Errorf("详情应保留任务ID：%q", taskID)
 	}
 	if !tt.HasExactText("来源：手动创建") {
 		t.Error("详情应显示任务来源")
+	}
+	titleRect, ok := tt.Find("任务详情标题")
+	if !ok {
+		t.Fatal("找不到详情标题")
 	}
 	idRect, ok := tt.Find("任务详情任务ID")
 	if !ok {
@@ -534,18 +571,18 @@ func TestImportTaskDetailMetadata(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到详情来源")
 	}
-	idCenter := idRect.Y + idRect.H/2
-	statusCenter := statusRect.Y + statusRect.H/2
-	sourceCenter := sourceRect.Y + sourceRect.H/2
-	if diff := idCenter - statusCenter; diff > 2 || diff < -2 {
-		t.Errorf("任务ID、状态与来源应在同一行：中心 Y 差 %.1f", diff)
+	if diff := statusRect.Y + statusRect.H/2 - (titleRect.Y + titleRect.H/2); diff > 2 || diff < -2 {
+		t.Errorf("标题与状态应同一行：中心 Y 差 %.1f", diff)
 	}
-	if diff := statusCenter - sourceCenter; diff > 2 || diff < -2 {
-		t.Errorf("任务ID、状态与来源应在同一行：中心 Y 差 %.1f", diff)
+	if diff := idRect.Y + idRect.H/2 - (sourceRect.Y + sourceRect.H/2); diff > 2 || diff < -2 {
+		t.Errorf("来源与任务ID应同一行：中心 Y 差 %.1f", diff)
 	}
-	if statusRect.X <= idRect.X || sourceRect.X <= statusRect.X {
-		t.Errorf("状态应在任务ID后、来源应在状态后：ID %.1f，状态 %.1f，来源 %.1f",
-			idRect.X, statusRect.X, sourceRect.X)
+	if sourceRect.Y <= titleRect.Y {
+		t.Error("来源与任务ID应在标题下方，避免长标题被挤到省略")
+	}
+	if statusRect.X <= titleRect.X || idRect.X <= sourceRect.X {
+		t.Errorf("标题、状态、来源、任务ID的顺序不对：标题 %.1f，状态 %.1f，来源 %.1f，ID %.1f",
+			titleRect.X, statusRect.X, sourceRect.X, idRect.X)
 	}
 	uitest.CheckClean(t, tt)
 }
@@ -575,8 +612,11 @@ func TestImportTaskCompletedDetailIsClean(t *testing.T) {
 	}
 	tt.Frame()
 
-	if !tt.HasExactText(taskID) {
-		t.Errorf("详情标题应为任务ID：%q", taskID)
+	if !tt.HasExactText("IMG_20230311_111402.jpg") {
+		t.Error("详情标题应使用任务的可读标题")
+	}
+	if !tt.HasText("任务 ID：" + taskID) {
+		t.Errorf("详情应保留任务ID：%q", taskID)
 	}
 	if !tt.HasExactText("来源：Agent 创建") {
 		t.Error("详情应显示任务来源")
@@ -601,12 +641,14 @@ func TestImportTaskCompletedDetailIsClean(t *testing.T) {
 	if diff := remove.H - viewSource.H; diff > 2 || diff < -2 {
 		t.Errorf("标题行查看来源与移除应使用一致的低调按钮样式：高度 %.1f vs %.1f DIP", viewSource.H, remove.H)
 	}
-	wantStats := "共 1 个文件 · 已处理 1 · 已入库 1 · 失败 0 · 跳过 0"
-	if !tt.HasExactText(wantStats) {
-		t.Errorf("统计应收敛为一行：%q", wantStats)
+	if !tt.HasExactText("已导入 1 张照片") {
+		t.Error("完成态应显示照片为中心的摘要：已导入 1 张照片")
 	}
-	if tt.HasText("文件明细") || tt.HasText("还没有文件明细") {
-		t.Error("没有文件明细时不应显示明细区块和空态文字")
+	if tt.HasText("照片明细") || tt.HasText("还没有照片明细") {
+		t.Error("没有照片明细时不应显示明细区块和空态文字")
+	}
+	if _, ok := tt.Find("任务导入进度"); ok {
+		t.Error("完成态不应再显示 100% 进度块")
 	}
 	if _, ok := tt.Find("task-progress-track-" + taskID); ok {
 		t.Error("完成态任务卡不应再显示进度条")
@@ -655,9 +697,16 @@ func TestImportPageTextIsCopyable(t *testing.T) {
 		ID: taskID, Title: "photos", SourceKind: "manual", Paths: []string{path},
 		Status: service.StoreTaskFailed, Total: 1, Done: 1, Failed: 1,
 	}})
-	a.Importer.Items.Set([]service.ImportTaskItem{{
+	items := []service.ImportTaskItem{{
 		ID: 1, TaskID: taskID, Path: path, State: service.StoreItemFailed, Error: rawError,
-	}})
+	}}
+	for i := 2; i <= 5; i++ {
+		items = append(items, service.ImportTaskItem{
+			ID: int64(i), TaskID: taskID, Path: fmt.Sprintf("/Users/flyme/Downloads/IMG_%d.jpg", i),
+			State: service.StoreItemSucceeded,
+		})
+	}
+	a.Importer.Items.Set(items)
 	a.Importer.Tab.Set("active")
 	a.Importer.ActiveTaskID.Set(taskID)
 
@@ -679,7 +728,7 @@ func TestImportPageTextIsCopyable(t *testing.T) {
 	for _, want := range []string{
 		taskID,
 		"来源：手动创建",
-		"共 1 个文件 · 已处理 1 · 已入库 0 · 失败 1 · 跳过 0",
+		"共 1 张照片 · 已处理 1 · 失败 1",
 		filepath.Base(path),
 		"本地服务未启动，请在“设置 → 本地模型”启动后重试。",
 	} {

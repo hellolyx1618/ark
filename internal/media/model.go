@@ -122,6 +122,20 @@ func (m *Model) ShowPerson(name string) {
 	m.Query.Set("")
 }
 
+// ShowPhotoIDs 只留下指定的一批照片（导入完成后“查看这 N 张照片”走这里），
+// 并切回时间轴。筛选会带一个可移除的“照片范围”条件。
+func (m *Model) ShowPhotoIDs(ids []int64) {
+	if len(ids) == 0 {
+		return
+	}
+	m.clearSelection()
+	m.Filters.Set(FilterSet{PhotoIDs: slices.Clone(ids)})
+	m.Query.Set("")
+	m.Tab.Set("timeline")
+	m.FilterOpen.Set(false)
+	m.SearchOpen.Set(false)
+}
+
 // sameIDSet 比较两个「ID → 是否」集合；map 不可比较，需要逐个键看。
 func sameIDs(a, b []int64) bool { return slices.Equal(a, b) }
 
