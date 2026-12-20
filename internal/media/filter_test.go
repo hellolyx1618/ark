@@ -37,6 +37,7 @@ func TestFilterSetMatches(t *testing.T) {
 		{"多选同框", FilterSet{People: []string{"妈妈", "爸爸"}, PeopleMatch: PeopleMatchAll}, []int64{2}},
 		{"多条件 AND", FilterSet{Year: "2023", Place: "青岛", People: []string{"爸爸"}}, []int64{2}},
 		{"没有匹配", FilterSet{Year: "2023", Place: "杭州"}, []int64{}},
+		{"地点簇照片", FilterSet{PhotoIDs: []int64{2, 4}}, []int64{2, 4}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

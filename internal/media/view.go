@@ -115,9 +115,7 @@ func View(m *Model) {
 				// 缩略图异步加载完成后只递增这个版本，由这里触发重画。
 				m.thumbs.Version.Get()
 				if m.Tab.Get() == "map" {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(40, 0)), s.Align(s.Center)).Children(func() {
-						ui.Text("地图视图尚未实现").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
-					})
+					mapView(m)
 					return
 				}
 				q := strings.TrimSpace(m.Query.Get())
@@ -138,7 +136,7 @@ func pageHeader(m *Model) {
 		ui.Text("媒体库").Style(s.FontSize(22), s.FontWeight(s.Semibold))
 		ui.Text(func() string {
 			items := m.Items.Get()
-			return fmt.Sprintf("%d 张照片 · %d 个地点", len(items), len(placeFacets(items)))
+			return fmt.Sprintf("%d 张照片 · %d 张有位置", len(items), countLocated(items))
 		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("媒体库统计")
 		viewTabs(m)
 		ui.Spacer().Style(s.Grow(1))
@@ -253,6 +251,15 @@ func filterChips(m *Model) {
 			ui.Icon(icons.X()).Style(s.Width(11), s.Height(11), s.NoShrink(true))
 		})
 	}
+	if len(f.PhotoIDs) > 0 && f.Place == "" {
+		count := len(f.PhotoIDs)
+		ui.Button("").Label("移除照片范围：" + strconv.Itoa(count) + " 张").Style(mediaChipStyle).
+			OnClick(func() { m.setFilters(func(f *FilterSet) { f.PhotoIDs = nil }) }).Children(func() {
+			ui.Icon(icons.MapPinOff()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+			ui.Text("照片范围 " + strconv.Itoa(count) + " 张").Style(s.MaxLines(1))
+			ui.Icon(icons.X()).Style(s.Width(11), s.Height(11), s.NoShrink(true))
+		})
+	}
 	if len(f.People) > 1 {
 		modeLabel := "任一人"
 		if f.PeopleMatch == PeopleMatchAll {
@@ -359,7 +366,7 @@ func filterPanelBody(m *Model) {
 			ui.Text(help).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		})
 
-		filterSectionLabel("地点", "")
+		filterSectionLabel("地点", "离线区划：直辖市到区县，其他到城市")
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
 			ui.Button("不限").Label("筛选地点：不限").Style(optionStyle(f.Place == "")...).OnClick(func() { m.pickPlace("") })
 			for _, opt := range placeFacets(all) {

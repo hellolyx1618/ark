@@ -37,6 +37,10 @@ type Model struct {
 	DetailOpen *ui.Signal[bool]
 	DetailID   *ui.Signal[int64]
 
+	// 地图：聚类结果由 Items 的经纬度派生，不落库；筛选只从中挑可见的簇。
+	MapPlaces   *ui.Signal[[]MapPlace]
+	MapSelected *ui.Signal[string]
+
 	// 批量写入（第 4 批）：删除确认、最近删除列表。
 	DeleteConfirmOpen *ui.Signal[bool]
 	DeleteIDs         *ui.Signal[[]int64]
@@ -66,6 +70,8 @@ func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 		Selected:          ui.NewSignalFunc(map[int64]bool{}, sameIDSet),
 		DetailOpen:        ui.NewSignal(false),
 		DetailID:          ui.NewSignal(int64(0)),
+		MapPlaces:         ui.NewSignalFunc([]MapPlace(nil), sameMapPlaces),
+		MapSelected:       ui.NewSignal(""),
 		DeleteConfirmOpen: ui.NewSignal(false),
 		DeleteIDs:         ui.NewSignalFunc([]int64(nil), sameIDs),
 		TrashOpen:         ui.NewSignal(false),
@@ -82,11 +88,22 @@ func (m *Model) Refresh() {
 	c := ui.Current()
 	go func() {
 		items, err := m.photos.ListPhotos(context.Background())
+		if err != nil {
+			return
+		}
+		enriched := append([]Item(nil), items...)
+		// 先把照片列表交回主线程：地图的区划数据（约 4MB 离线 JSON）
+		// 只影响地图，不该拖慢时间轴和缩略图加载。
 		c.Post(func() {
-			if err == nil {
-				m.Items.Set(items)
-				m.loadThumbs()
-			}
+			m.Items.Set(items)
+			m.loadThumbs()
+		})
+		// 只在内存里补上离线粗地名，不写库；已有 PlaceName 的记录保持原样。
+		AnnotateRegionLabels(enriched)
+		places := buildMapPlaces(enriched)
+		c.Post(func() {
+			m.Items.Set(enriched)
+			m.MapPlaces.Set(places)
 		})
 	}()
 }
@@ -124,6 +141,7 @@ func sameIDSet(a, b map[int64]bool) bool {
 func (m *Model) setFilters(fn func(*FilterSet)) {
 	m.Filters.Update(func(f FilterSet) FilterSet {
 		f.People = append([]string(nil), f.People...)
+		f.PhotoIDs = append([]int64(nil), f.PhotoIDs...)
 		fn(&f)
 		if len(f.People) < 2 {
 			f.PeopleMatch = PeopleMatchAny
@@ -138,7 +156,10 @@ func (m *Model) pickYear(year string) {
 }
 
 func (m *Model) pickPlace(place string) {
-	m.setFilters(func(f *FilterSet) { f.Place = place })
+	m.setFilters(func(f *FilterSet) {
+		f.Place = place
+		f.PhotoIDs = nil // 普通地点筛选；不要被上次地图簇的条件继续收窄
+	})
 }
 
 func (m *Model) togglePersonFilter(name string) {
@@ -160,6 +181,9 @@ func (m *Model) setPeopleMatch(match PeopleMatch) {
 		}
 	})
 }
+
+// selectMapPlace 选中地图上的一个地点簇；点圆点或右侧地点行都走这里。
+func (m *Model) selectMapPlace(key string) { m.MapSelected.Set(key) }
 
 // filterByPerson 是点时间轴里人物名字的入口：加到人物筛选里，已有就不重复加。
 func (m *Model) filterByPerson(name string) {

@@ -24,16 +24,20 @@ type FilterSet struct {
 	Place       string
 	People      []string
 	PeopleMatch PeopleMatch
+
+	// PhotoIDs 是点击地图某个地点簇的「查看」时带上的照片集合。普通的地点
+	// 筛选只设 Place，不设这里；两者同时存在时按交集处理。
+	PhotoIDs []int64
 }
 
 // Active 报告是否设置了至少一个结构化筛选条件。
 func (f FilterSet) Active() bool {
-	return f.Year != "" || f.Place != "" || len(f.People) > 0
+	return f.Year != "" || f.Place != "" || len(f.People) > 0 || len(f.PhotoIDs) > 0
 }
 
 func sameFilterSet(a, b FilterSet) bool {
 	return a.Year == b.Year && a.Place == b.Place && a.PeopleMatch == b.PeopleMatch &&
-		slices.Equal(a.People, b.People)
+		slices.Equal(a.People, b.People) && slices.Equal(a.PhotoIDs, b.PhotoIDs)
 }
 
 // matches 报告一条记录是否满足全部筛选条件。条件之间是 AND。
@@ -44,6 +48,9 @@ func (f FilterSet) matches(item Item) bool {
 		}
 	}
 	if f.Place != "" && item.PlaceName != f.Place {
+		return false
+	}
+	if len(f.PhotoIDs) > 0 && !slices.Contains(f.PhotoIDs, item.ID) {
 		return false
 	}
 	if len(f.People) > 0 {

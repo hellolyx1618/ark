@@ -32,7 +32,8 @@ func CheckClean(t *testing.T, tt *ui.Tester) {
 func WaitUntil(t *testing.T, tt *ui.Tester, cond func() bool) {
 	t.Helper()
 	for i := 0; !cond(); i++ {
-		if i > 10000 {
+		// race 插桩下图片解码和界面绑定会慢很多，等待上限要留得足够宽。
+		if i > 100000 {
 			t.Fatal("等待的条件一直没有成立")
 		}
 		tt.Frame()

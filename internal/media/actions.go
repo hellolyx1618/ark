@@ -148,6 +148,7 @@ func (m *Model) confirmTrash(c *ui.Context) {
 				}
 			}
 			m.Items.Set(next)
+			m.MapPlaces.Set(buildMapPlaces(next))
 			m.clearSelection()
 			if m.DetailOpen.Peek() && remove[m.DetailID.Peek()] {
 				m.closeDetail()
