@@ -7,29 +7,7 @@ import (
 )
 
 func (r *Runner) buildTools() ([]tool.Tool, error) {
-	search, err := functiontool.New(functiontool.Config{
-		Name:        ToolSearchPhotos,
-		Description: "按语义检索本机照片库。用户问过去的事、照片、地点或时间时优先调用。",
-	}, func(ctx agent.Context, args SearchPhotosArgs) ([]PhotoHit, error) {
-		items, err := r.tools.SearchPhotos(ctx, args)
-		if err != nil {
-			return nil, err
-		}
-		return PhotoHits(items), nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	people, err := functiontool.New(functiontool.Config{
-		Name:        ToolQueryPeople,
-		Description: "按人物名称查与该人相关的照片。用户提到某个人的名字时调用。",
-	}, func(ctx agent.Context, args QueryPeopleArgs) ([]PhotoHit, error) {
-		items, err := r.tools.QueryPhotosByPerson(ctx, args)
-		if err != nil {
-			return nil, err
-		}
-		return PhotoHits(items), nil
-	})
+	photoTools, err := r.buildPhotoTools()
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +55,8 @@ func (r *Runner) buildTools() ([]tool.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	allTools := []tool.Tool{search, people, readFile, editFile, writeFile, generateImage}
+	allTools := append([]tool.Tool{}, photoTools...)
+	allTools = append(allTools, readFile, editFile, writeFile, generateImage)
 	allTools = append(allTools, importTaskTools...)
 	return allTools, nil
 }

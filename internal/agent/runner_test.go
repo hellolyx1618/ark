@@ -574,7 +574,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		descriptions[tl.Name()] = tl.Description()
 	}
 	wantOrder := []string{
-		"search_photos", "query_people", "read_file", "edit_file", "write_file", "generate_image",
+		"search_photos", "query_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "generate_image",
 		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
 	}
 	if got := strings.Join(names, ","); got != strings.Join(wantOrder, ",") {
@@ -584,6 +584,11 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		t.Error("search_photos 应注册为照片检索工具")
 	} else if !strings.Contains(d, "照片库") {
 		t.Errorf("search_photos 描述应明确照片库：%q", d)
+	}
+	if d, ok := descriptions["query_photos_by_place"]; !ok {
+		t.Error("query_photos_by_place 应注册为照片工具")
+	} else if !strings.Contains(d, "经纬度") || !strings.Contains(d, "不联网") {
+		t.Errorf("query_photos_by_place 描述应说明离线地名 + 坐标匹配：%q", d)
 	}
 	if _, ok := descriptions["search_memory"]; ok {
 		t.Error("search_memory 不应再注册为旧工具名")

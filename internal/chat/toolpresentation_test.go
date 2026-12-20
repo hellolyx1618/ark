@@ -14,3 +14,12 @@ func TestSummarizeTruncatedReadFile(t *testing.T) {
 		}
 	}
 }
+
+func TestPlacePhotoToolPresentation(t *testing.T) {
+	if got := toolDisplayName("query_photos_by_place"); got != "按地点找照片" {
+		t.Errorf("query_photos_by_place 展示名 = %q，想要 %q", got, "按地点找照片")
+	}
+	if got := summarizeToolResult("query_photos_by_place", `[{"id":1,"caption":"西安"}]`); got != "找到 1 张照片" {
+		t.Errorf("query_photos_by_place 结果摘要 = %q", got)
+	}
+}

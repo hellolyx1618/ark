@@ -18,6 +18,8 @@ func toolDisplayName(name string) string {
 		return "照片检索"
 	case agent.ToolQueryPeople:
 		return "查询人物"
+	case agent.ToolQueryPhotosByPlace:
+		return "按地点找照片"
 	case agent.ToolReadFile:
 		return "读文件"
 	case agent.ToolEditFile:
@@ -61,7 +63,7 @@ func toolResultFileRef(raw string) (toolFileRef, bool) {
 func summarizeToolResult(name, raw string) string {
 	b := []byte(raw)
 	switch name {
-	case agent.ToolSearchPhotos, agent.ToolQueryPeople:
+	case agent.ToolSearchPhotos, agent.ToolQueryPeople, agent.ToolQueryPhotosByPlace:
 		return summarizePhotoResult(b)
 	case agent.ToolReadFile:
 		return summarizeReadFileResult(b)
