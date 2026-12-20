@@ -30,9 +30,9 @@ const (
 	maxPhotosByPlaceLimit = 50
 )
 
-// ---------- search_photos ----------
+// ---------- query_photos_by_content ----------
 
-// SearchPhotosArgs 是 search_photos 的入参。
+// SearchPhotosArgs 是 query_photos_by_content 的入参。
 type SearchPhotosArgs struct {
 	Query string `json:"query"`           // 用户的检索意图，自然语言
 	Limit int    `json:"limit,omitempty"` // 返回条数上限，缺省 10
@@ -51,9 +51,9 @@ func (t *Tools) SearchPhotos(ctx context.Context, args SearchPhotosArgs) ([]mode
 	return items, err
 }
 
-// ---------- query_timeline ----------
+// ---------- query_photos_by_time ----------
 
-// QueryTimelineArgs 是 query_timeline 的入参（RFC 3339 时间）。
+// QueryTimelineArgs 是 query_photos_by_time 的入参（RFC 3339 时间）。
 type QueryTimelineArgs struct {
 	Start string `json:"start"`
 	End   string `json:"end"`
@@ -142,7 +142,7 @@ func (t *Tools) resolveOwnerName(ctx context.Context) (string, error) {
 // QueryPhotosByPlaceArgs 是 query_photos_by_place 的入参。
 //
 // Place 用省 / 市 / 区县名，例如「西安」「西安市」「北京市」「海淀区」。
-// Start、End 可选，和 query_timeline 一样是 RFC 3339 时间；两者都包含在范围内。
+// Start、End 可选，和 query_photos_by_time 一样是 RFC 3339 时间；两者都包含在范围内。
 type QueryPhotosByPlaceArgs struct {
 	Place string `json:"place"`
 	Start string `json:"start,omitempty"`
@@ -253,8 +253,8 @@ func sortPhotosNewestFirst(items []model.Photo) {
 // buildPhotoTools 注册所有照片相关的 ADK 工具。新增照片工具时只改这个文件。
 func (r *Runner) buildPhotoTools() ([]tool.Tool, error) {
 	search, err := functiontool.New(functiontool.Config{
-		Name:        ToolSearchPhotos,
-		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按时间范围找用 query_timeline，按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
+		Name:        ToolQueryPhotosByContent,
+		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按时间范围找用 query_photos_by_time，按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
 	}, func(ctx agent.Context, args SearchPhotosArgs) ([]PhotoHit, error) {
 		items, err := r.tools.SearchPhotos(ctx, args)
 		if err != nil {
@@ -280,7 +280,7 @@ func (r *Runner) buildPhotoTools() ([]tool.Tool, error) {
 	}
 	byPlace, err := functiontool.New(functiontool.Config{
 		Name:        ToolQueryPhotosByPlace,
-		Description: "按地名查询本机的带坐标照片：地名先解析为离线行政区划边界，再按照片经纬度判断；不联网。用户说「我去西安的照片」「海淀区拍的照片」时用这个，不要只靠 search_photos 猜。可用省 / 市 / 区县名，如「西安」「西安市」「海淀区」「北京」。可按可选的时间范围筛选（RFC 3339），返回按拍摄时间从新到旧排列的照片；默认最多 20 张，可用 limit 指定到最多 50 张。地名有歧义（例如「朝阳」）或查不到时会报错，请向用户确认完整地名后再调用。",
+		Description: "按地名查询本机的带坐标照片：地名先解析为离线行政区划边界，再按照片经纬度判断；不联网。用户说「我去西安的照片」「海淀区拍的照片」时用这个，不要只靠 query_photos_by_content 猜。可用省 / 市 / 区县名，如「西安」「西安市」「海淀区」「北京」。可按可选的时间范围筛选（RFC 3339），返回按拍摄时间从新到旧排列的照片；默认最多 20 张，可用 limit 指定到最多 50 张。地名有歧义（例如「朝阳」）或查不到时会报错，请向用户确认完整地名后再调用。",
 	}, func(ctx agent.Context, args QueryPhotosByPlaceArgs) ([]PhotoHit, error) {
 		items, err := r.tools.QueryPhotosByPlace(ctx, args)
 		if err != nil {
@@ -292,8 +292,8 @@ func (r *Runner) buildPhotoTools() ([]tool.Tool, error) {
 		return nil, err
 	}
 	timeline, err := functiontool.New(functiontool.Config{
-		Name:        ToolQueryTimeline,
-		Description: "按拍摄时间范围查本机照片。start、end 都需要是 RFC 3339 时间（例如 2024-01-01T00:00:00+08:00），范围包含两端，结果按拍摄时间从早到晚排列。只知道年份或地点的模糊问题先用 search_photos 或 query_photos_by_place；明确给了日期区间才用这个。",
+		Name:        ToolQueryPhotosByTime,
+		Description: "按拍摄时间范围查本机照片。start、end 都需要是 RFC 3339 时间（例如 2024-01-01T00:00:00+08:00），范围包含两端，结果按拍摄时间从早到晚排列。只知道年份或地点的模糊问题先用 query_photos_by_content 或 query_photos_by_place；明确给了日期区间才用这个。",
 	}, func(ctx agent.Context, args QueryTimelineArgs) ([]PhotoHit, error) {
 		items, err := r.tools.QueryPhotoTimeline(ctx, args)
 		if err != nil {

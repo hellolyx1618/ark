@@ -11,7 +11,7 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	session := NewSession("s1", "原标题")
 	turn := NewTurn("t1", "问题")
 	step := NewStep("step-1", StepTools, "执行过程")
-	act := NewActivity("call-1", "search_photos")
+	act := NewActivity("call-1", "query_photos_by_content")
 	act.ActionName = "照片检索"
 	act.Detail.Set("找到 3 张照片")
 	act.Status.Set(ActivityCompleted)
@@ -41,7 +41,7 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 		t.Fatalf("步骤/活动快照不正确：%+v", snap.Steps)
 	}
 	got := snap.Steps[0].Activities[0]
-	if got.ID != "call-1" || got.Action != "search_photos" || got.ActionName != "照片检索" ||
+	if got.ID != "call-1" || got.Action != "query_photos_by_content" || got.ActionName != "照片检索" ||
 		got.Detail != "找到 3 张照片" || got.Status != "completed" {
 		t.Fatalf("活动快照不正确：%+v", got)
 	}

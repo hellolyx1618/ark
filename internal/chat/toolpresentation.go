@@ -14,12 +14,16 @@ import (
 // toolDisplayName 把内部工具方法名转换成界面上的中文动作名。
 func toolDisplayName(name string) string {
 	switch name {
-	case agent.ToolSearchPhotos:
+	case agent.ToolQueryPhotosByContent:
 		return "照片检索"
-	case agent.ToolQueryTimeline:
+	case agent.ToolQueryPhotosByTime:
 		return "按时间查照片"
 	case agent.ToolQueryPhotosByPeople:
 		return "按人物找照片"
+	case "search_photos": // 旧会话里存下来的工具名，只为展示兼容
+		return "照片检索"
+	case "query_timeline": // 旧会话里存下来的工具名，只为展示兼容
+		return "按时间查照片"
 	case "query_people": // 旧会话里存下来的工具名，只为展示兼容
 		return "查询人物"
 	case agent.ToolQueryPhotosByPlace:
@@ -67,7 +71,7 @@ func toolResultFileRef(raw string) (toolFileRef, bool) {
 func summarizeToolResult(name, raw string) string {
 	b := []byte(raw)
 	switch name {
-	case agent.ToolSearchPhotos, agent.ToolQueryTimeline, agent.ToolQueryPhotosByPeople, agent.ToolQueryPhotosByPlace:
+	case agent.ToolQueryPhotosByContent, agent.ToolQueryPhotosByTime, agent.ToolQueryPhotosByPeople, agent.ToolQueryPhotosByPlace:
 		return summarizePhotoResult(b)
 	case agent.ToolReadFile:
 		return summarizeReadFileResult(b)

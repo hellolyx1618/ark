@@ -23,7 +23,7 @@ func newProcessTestTurn() *Turn {
 	messageStep.Message.Set("先查一下")
 
 	toolsStep := NewStep("tools-1", StepTools, "执行过程")
-	tool := NewActivity("call-1", "search_photos")
+	tool := NewActivity("call-1", "query_photos_by_content")
 	tool.ActionName = "照片检索"
 	tool.Detail.Set("找到 1 张照片")
 	tool.Status.Set(ActivityCompleted)

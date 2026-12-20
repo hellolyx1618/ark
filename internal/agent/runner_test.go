@@ -574,21 +574,21 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		descriptions[tl.Name()] = tl.Description()
 	}
 	wantOrder := []string{
-		"search_photos", "query_timeline", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "generate_image",
+		"query_photos_by_content", "query_photos_by_time", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "generate_image",
 		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
 	}
 	if got := strings.Join(names, ","); got != strings.Join(wantOrder, ",") {
 		t.Errorf("工具顺序应为 %v，实际 %v", wantOrder, names)
 	}
-	if d, ok := descriptions["search_photos"]; !ok {
-		t.Error("search_photos 应注册为照片检索工具")
+	if d, ok := descriptions["query_photos_by_content"]; !ok {
+		t.Error("query_photos_by_content 应注册为照片检索工具")
 	} else if !strings.Contains(d, "照片库") {
-		t.Errorf("search_photos 描述应明确照片库：%q", d)
+		t.Errorf("query_photos_by_content 描述应明确照片库：%q", d)
 	}
-	if d, ok := descriptions["query_timeline"]; !ok {
-		t.Error("query_timeline 应注册为照片工具")
+	if d, ok := descriptions["query_photos_by_time"]; !ok {
+		t.Error("query_photos_by_time 应注册为照片工具")
 	} else if !strings.Contains(d, "RFC 3339") || !strings.Contains(d, "时间范围") {
-		t.Errorf("query_timeline 描述应说明时间范围与 RFC 3339：%q", d)
+		t.Errorf("query_photos_by_time 描述应说明时间范围与 RFC 3339：%q", d)
 	}
 	if d, ok := descriptions["query_photos_by_place"]; !ok {
 		t.Error("query_photos_by_place 应注册为照片工具")
@@ -1178,7 +1178,7 @@ func (m *mixedResponseModel) GenerateContent(_ context.Context, req *adkmodel.LL
 			mixed := genai.NewContentFromText("我先查一下相册", genai.RoleModel)
 			mixed.Parts = append(mixed.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{
 				ID:   "call_mixed_1",
-				Name: "search_photos",
+				Name: "query_photos_by_content",
 				Args: map[string]any{"query": "相册"},
 			}})
 			if !yield(&adkmodel.LLMResponse{Content: mixed}, nil) {
@@ -1242,7 +1242,7 @@ func (m *blockingMixedModel) GenerateContent(_ context.Context, _ *adkmodel.LLMR
 		mixed := genai.NewContentFromText("我先查一下相册", genai.RoleModel)
 		mixed.Parts = append(mixed.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{
 			ID:   "call_blocking_mixed_1",
-			Name: "search_photos",
+			Name: "query_photos_by_content",
 			Args: map[string]any{"query": "相册"},
 		}})
 		if !yield(&adkmodel.LLMResponse{Content: mixed}, nil) {

@@ -183,7 +183,7 @@ func TestConvertValidatesSequence(t *testing.T) {
 	c, conv := run(t,
 		thoughtEvent("ev-1", "inv-1", "想一下", false),
 		textEvent("ev-2", "inv-1", "ark_agent", "回答", false),
-		toolEvent("ev-3", "inv-1", "call-1", "search_photos", map[string]any{"query": "海边"}),
+		toolEvent("ev-3", "inv-1", "call-1", "query_photos_by_content", map[string]any{"query": "海边"}),
 	)
 	finalize(t, c, conv)
 	if err := events.ValidateSequence(c.events); err != nil {
@@ -357,7 +357,7 @@ func TestConvertDeterministic(t *testing.T) {
 	evs := []*session.Event{
 		thoughtEvent("ev-1", "inv-1", "想一想", false),
 		textEvent("ev-2", "inv-1", "ark_agent", "回答", false),
-		toolEvent("ev-3", "inv-1", "call-1", "search_photos", map[string]any{"b": 2, "a": 1}),
+		toolEvent("ev-3", "inv-1", "call-1", "query_photos_by_content", map[string]any{"b": 2, "a": 1}),
 	}
 	c1, conv1 := run(t, evs...)
 	finalize(t, c1, conv1)

@@ -96,7 +96,7 @@ const (
 
 type ActivityState struct {
 	ID         string
-	Action     string // 原始动作/方法名，如 "search_photos"、"Think"
+	Action     string // 原始动作/方法名，如 "query_photos_by_content"、"Think"
 	ActionName string // 展示给用户的名称，如 "照片检索"；非工具活动可留空
 	Detail     *ui.Signal[string]
 	Status     *ui.Signal[ActivityStatus]   // 替代 Done

@@ -90,7 +90,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 		events.NewReasoningMessageContentEvent("reason-1", "想一想"),
 		events.NewReasoningMessageEndEvent("reason-1"),
 		events.NewReasoningEndEvent("reason-1"),
-		events.NewToolCallStartEvent("call-1", "search_photos"),
+		events.NewToolCallStartEvent("call-1", "query_photos_by_content"),
 		events.NewToolCallArgsEvent("call-1", `{"query":"北京"}`),
 		events.NewToolCallEndEvent("call-1"),
 		events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`),
@@ -162,7 +162,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 	if len(snap.Steps[1].Activities) != 1 {
 		t.Fatalf("快照工具活动不正确：%+v", snap.Steps[1])
 	}
-	if got := snap.Steps[1].Activities[0]; got.Action != "search_photos" || got.ActionName != "照片检索" {
+	if got := snap.Steps[1].Activities[0]; got.Action != "query_photos_by_content" || got.ActionName != "照片检索" {
 		t.Fatalf("快照工具动作不正确：%+v", got)
 	}
 	uitest.CheckClean(t, tt)
@@ -288,7 +288,7 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	applyTurnEvent(turn, rt, events.NewRunStartedEvent("s1", "r1"))
 	applyTurnEvent(turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
 	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "先查一下。"))
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "search_photos"))
+	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "query_photos_by_content"))
 	applyTurnEvent(turn, rt, events.NewToolCallArgsEvent("call-1", `{"query":"北京"}`))
 	applyTurnEvent(turn, rt, events.NewToolCallEndEvent("call-1"))
 	applyTurnEvent(turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`))
@@ -318,7 +318,7 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	if len(acts) != 1 {
 		t.Fatalf("工具活动数 = %d", len(acts))
 	}
-	if acts[0].ID != "call-1" || acts[0].Action != "search_photos" || acts[0].ActionName != "照片检索" || acts[0].Status.Peek() != ActivityCompleted {
+	if acts[0].ID != "call-1" || acts[0].Action != "query_photos_by_content" || acts[0].ActionName != "照片检索" || acts[0].Status.Peek() != ActivityCompleted {
 		t.Fatalf("工具活动不正确：id=%q action=%q actionName=%q status=%v", acts[0].ID, acts[0].Action, acts[0].ActionName, acts[0].Status.Peek())
 	}
 	if acts[0].Detail.Peek() != "找到 1 张照片" {
@@ -549,7 +549,7 @@ func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
 
 	applyTurnEvent(turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
 	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "部分回答。"))
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "search_photos"))
+	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "query_photos_by_content"))
 	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-2", "错误前的输出。"))
 	applyTurnEvent(turn, rt, events.NewRunErrorEvent("模型失败了"))
 
