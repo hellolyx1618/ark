@@ -46,7 +46,6 @@ func View(m *Model) {
 					notice(func() string { return m.Error.Get() }, s.Palette.Danger)
 				})
 				taskLayout(m)
-				upcomingSection()
 			})
 		})
 	})
@@ -103,19 +102,6 @@ func newTaskSection(m *Model) {
 					})
 				})
 			})
-		})
-	})
-}
-
-func upcomingSection() {
-	ui.Column().Label("即将支持").Style(s.Width(s.Fill), s.Padding(s.Pad(14, 16)), s.Radius(10),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(10)).Children(func() {
-		ui.Text("即将支持").Style(s.FontSize(14), s.FontWeight(s.Semibold))
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			for _, label := range []string{"定位轨迹", "微信朋友圈与聊天记录", "购物与账单"} {
-				ui.Text(label).Style(s.Padding(s.Pad(3, 10)), s.Radius(999), s.FontSize(12),
-					s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted))
-			}
 		})
 	})
 }
