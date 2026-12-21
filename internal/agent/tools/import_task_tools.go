@@ -14,37 +14,23 @@ import (
 // ---------- 导入任务工具 ----------
 
 func (t *Tools) buildImportTaskTools() ([]tool.Tool, error) {
-	create, err := newTool(ToolCreateImportTask,
-		"用户明确要求导入本地照片文件或文件夹时调用。单张照片也创建只含 1 个文件的任务。只创建任务并立即返回 task_id，不等待导入完成。paths 可以是用户明确说出的单张图片文件，也可以是用户确认或明确说出的文件夹。",
-		t.CreateImportTask)
-	if err != nil {
-		return nil, err
-	}
-	getTask, err := newTool(ToolGetImportTask,
-		"按 task_id 查询导入任务的状态、进度、统计和最近失败项。",
-		t.GetImportTask)
-	if err != nil {
-		return nil, err
-	}
-	listTasks, err := newTool(ToolListImportTasks,
-		"列出最近的导入任务。用户问“我之前的导入怎么样了”时调用。",
-		t.ListImportTasks)
-	if err != nil {
-		return nil, err
-	}
-	cancelTask, err := newTool(ToolCancelImportTask,
-		"取消排队、运行或暂停中的导入任务；已入库的照片不会被删除。只在用户明确要求取消时调用。",
-		t.CancelImportTask)
-	if err != nil {
-		return nil, err
-	}
-	retryTask, err := newTool(ToolRetryImportTask,
-		"重试导入任务的失败项；item_ids 为空表示重试全部失败项。",
-		t.RetryImportTask)
-	if err != nil {
-		return nil, err
-	}
-	return []tool.Tool{create, getTask, listTasks, cancelTask, retryTask}, nil
+	return build(
+		define(ToolCreateImportTask,
+			"用户明确要求导入本地照片文件或文件夹时调用。单张照片也创建只含 1 个文件的任务。只创建任务并立即返回 task_id，不等待导入完成。paths 可以是用户明确说出的单张图片文件，也可以是用户确认或明确说出的文件夹。",
+			false, t.CreateImportTask),
+		define(ToolGetImportTask,
+			"按 task_id 查询导入任务的状态、进度、统计和最近失败项。",
+			true, t.GetImportTask),
+		define(ToolListImportTasks,
+			"列出最近的导入任务。用户问“我之前的导入怎么样了”时调用。",
+			true, t.ListImportTasks),
+		define(ToolCancelImportTask,
+			"取消排队、运行或暂停中的导入任务；已入库的照片不会被删除。只在用户明确要求取消时调用。",
+			false, t.CancelImportTask),
+		define(ToolRetryImportTask,
+			"重试导入任务的失败项；item_ids 为空表示重试全部失败项。",
+			false, t.RetryImportTask),
+	)
 }
 
 // CreateImportTaskArgs 是 create_import_task 的入参。

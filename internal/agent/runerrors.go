@@ -5,12 +5,17 @@ import (
 	"errors"
 
 	adkagent "google.golang.org/adk/v2/agent"
+
+	"ark/internal/agent/guard"
 )
 
 // RUN_ERROR 里携带的稳定错误码。界面和日志用它区分预算失败，不解析错误文案。
 const (
 	RunErrorCodeWallClockExceeded = "wall_clock_exceeded"
 	RunErrorCodeModelCallBudget   = "model_call_budget"
+	RunErrorCodeToolCallBudget    = "tool_call_budget"
+	RunErrorCodeToolLoop          = "tool_loop"
+	RunErrorCodeToolErrorStreak   = "tool_error_streak"
 
 	// RunStopCodeUserStopped 是补写用户停止事件时 ErrorCode 字段里的标记。
 	// 它不走 RUN_ERROR；history 看到它恢复 TurnCancelled。
@@ -45,6 +50,12 @@ func RunErrorCode(err error) string {
 		return RunErrorCodeWallClockExceeded
 	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):
 		return RunErrorCodeModelCallBudget
+	case errors.Is(err, guard.ErrToolCallBudgetExceeded):
+		return RunErrorCodeToolCallBudget
+	case errors.Is(err, guard.ErrToolLoopDetected):
+		return RunErrorCodeToolLoop
+	case errors.Is(err, guard.ErrToolErrorStreakExceeded):
+		return RunErrorCodeToolErrorStreak
 	}
 	return ""
 }
@@ -57,6 +68,15 @@ func RunErrorMessage(err error) string {
 	}
 	if errors.Is(err, errWallClockExceeded) {
 		return errWallClockExceeded.Error()
+	}
+	if errors.Is(err, guard.ErrToolCallBudgetExceeded) {
+		return guard.ErrToolCallBudgetExceeded.Error()
+	}
+	if errors.Is(err, guard.ErrToolLoopDetected) {
+		return guard.ErrToolLoopDetected.Error()
+	}
+	if errors.Is(err, guard.ErrToolErrorStreakExceeded) {
+		return guard.ErrToolErrorStreakExceeded.Error()
 	}
 	if errors.Is(err, adkagent.ErrLLMCallsLimitExceeded) {
 		return "本轮模型调用次数已达上限，已停止。"

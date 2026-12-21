@@ -92,7 +92,13 @@ func (t *Tools) Memory(_ agent.Context, args MemoryArgs) (MemoryResult, error) {
 	}
 	if err := t.contextFiles.Write(file, next); err != nil {
 		if errors.Is(err, contextfiles.ErrTooLong) {
-			return MemoryResult{}, fmt.Errorf("%w。当前 %d / %d 字符；请先用 replace 或 remove 整合，再 add", err, utf8.RuneCountInString(content), limit)
+			return MemoryResult{}, newToolError(
+				CodeInvalidArgument,
+				false,
+				fmt.Sprintf("%s 超出上限：当前 %d / %d 字符。", file, utf8.RuneCountInString(content), limit),
+				fmt.Sprintf("先从 %s 删除或合并旧条目，再重新 add；不要原样重试。", file),
+				err,
+			)
 		}
 		return MemoryResult{}, err
 	}

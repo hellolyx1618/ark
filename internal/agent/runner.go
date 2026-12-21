@@ -24,6 +24,7 @@ import (
 	"google.golang.org/genai"
 
 	"ark/internal/agent/agui"
+	"ark/internal/agent/guard"
 	"ark/internal/agent/tools"
 	"ark/internal/config"
 	"ark/internal/contextfiles"
@@ -124,10 +125,12 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, err
 	}
-	tools, err := r.tools.Build()
+	builtTools, err := r.tools.Build()
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
+	toolGuard := guard.New(r.policy.Policy)
+	outputGuards := guard.ToolOutputGuards{}
 	a, err := llmagent.New(llmagent.Config{
 		Name:        "ark_agent",
 		Description: "",
@@ -140,7 +143,11 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 			}
 			return instruction, nil
 		},
-		Tools: tools,
+		Tools:                builtTools,
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel},
+		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{toolGuard.BeforeTool},
+		AfterToolCallbacks:   []llmagent.AfterToolCallback{toolGuard.AfterTool, outputGuards.AfterTool},
+		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.OnToolError},
 		GenerateContentConfig: &genai.GenerateContentConfig{
 			ThinkingConfig: thinkingConfig(in.Thinking),
 		},

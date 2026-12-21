@@ -244,6 +244,21 @@ func errorText(raw []byte) string {
 	if !exists || value == nil {
 		return ""
 	}
+	return shortErrorValue(value)
+}
+
+// shortErrorValue 兼容旧的字符串 error 和新的结构化 {message, hint} Object。
+func shortErrorValue(value any) string {
+	if m, ok := value.(map[string]any); ok {
+		message, _ := m["message"].(string)
+		hint, _ := m["hint"].(string)
+		if message != "" {
+			if hint != "" {
+				return shortValue(message + "；" + hint)
+			}
+			return shortValue(message)
+		}
+	}
 	return shortValue(value)
 }
 
@@ -256,7 +271,7 @@ func summarizeResult(raw []byte) string {
 		return shortValue(string(raw))
 	}
 	if errValue, exists := m["error"]; exists && errValue != nil {
-		return "错误：" + shortValue(errValue)
+		return "错误：" + shortErrorValue(errValue)
 	}
 	if value, exists := m["result"]; exists {
 		return summarizeValue(value)

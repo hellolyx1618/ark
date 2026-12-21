@@ -11,6 +11,13 @@ func TestSummarizeTruncatedReadFile(t *testing.T) {
 	}
 }
 
+func TestSummarizeStructuredToolError(t *testing.T) {
+	raw := []byte(`{"error":{"code":"invalid_argument","retryable":false,"message":"参数不合法","hint":"修正参数后再试"}}`)
+	if got, want := summarizeReadFileResult(raw), "错误：参数不合法；修正参数后再试"; got != want {
+		t.Errorf("structured error summary = %q, want %q", got, want)
+	}
+}
+
 func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name, tool, raw, want string

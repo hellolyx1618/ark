@@ -1,6 +1,10 @@
 package agent
 
-import "time"
+import (
+	"time"
+
+	"ark/internal/agent/guard"
+)
 
 // RunPolicy 是单轮运行的预算。字段为零时不启用对应预算；NewRunner 会填入默认值。
 type RunPolicy struct {
@@ -8,13 +12,18 @@ type RunPolicy struct {
 	WallClock time.Duration
 	// MaxLLMCalls 是一轮最多允许多少次模型调用，由 ADK 的 RunConfig 执行。
 	MaxLLMCalls int
+	guard.Policy
 }
 
 const (
-	DefaultWallClock   = 4 * time.Minute
+	DefaultWallClock   = time.Hour
 	DefaultMaxLLMCalls = 30
 )
 
 func defaultRunPolicy() RunPolicy {
-	return RunPolicy{WallClock: DefaultWallClock, MaxLLMCalls: DefaultMaxLLMCalls}
+	return RunPolicy{
+		WallClock:   DefaultWallClock,
+		MaxLLMCalls: DefaultMaxLLMCalls,
+		Policy:      guard.DefaultPolicy(),
+	}
 }
