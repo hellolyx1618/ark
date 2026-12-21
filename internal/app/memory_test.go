@@ -151,3 +151,19 @@ func TestMemoryPageEditsUserProfile(t *testing.T) {
 	}
 	uitest.CheckClean(t, tt)
 }
+
+func TestMemoryPageExplainsEntryBoundaryAndCounts(t *testing.T) {
+	ps := newTestPersonal(t)
+	content := "# 长期记忆\n\n- 第一条记忆\n  - 子项属于第一条\n\n- 第二条记忆\n\n普通段落不算条目\n"
+	if err := ps.Write(contextfiles.Memory, content); err != nil {
+		t.Fatal(err)
+	}
+	a, tt := openMemoryTester(t, ps)
+	uitest.WaitUntil(t, tt, func() bool { return a.Settings.Memory.Memory.Peek() == content })
+	if !tt.HasText("每条记忆是一个顶格") || !tt.HasText("空行不算新条目") {
+		t.Fatal("记忆编辑器应说明顶层列表项就是一条记忆")
+	}
+	if !tt.HasText("2 条记忆") {
+		t.Fatalf("条目数应为 2，界面文本：%v", tt.Texts())
+	}
+}

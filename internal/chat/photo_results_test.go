@@ -66,7 +66,7 @@ func TestTurnPhotoHitsDeduplicateAcrossCalls(t *testing.T) {
 }
 
 func TestTurnPhotoResultsOpenSidebarDetail(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := m.Current()
 	first := agenttools.PhotoHit{
 		ID: 7, Caption: "海边日落", TsStart: "2026-12-10 01:40", PlaceName: "青岛",
@@ -168,7 +168,7 @@ func TestTurnPhotoResultsOpenSidebarDetail(t *testing.T) {
 }
 
 func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
 	var hits []agenttools.PhotoHit
@@ -205,7 +205,7 @@ func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
 }
 
 func TestPhotoAndFileShareUnifiedSidebarTabs(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
 	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
@@ -271,7 +271,7 @@ func TestPhotoAndFileShareUnifiedSidebarTabs(t *testing.T) {
 }
 
 func TestOpenSessionClearsPhotoSidebar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s1 := m.Current()
 	s2 := NewSession("s2", "另一个会话")
 	m.sessionsByID[s2.ID] = s2

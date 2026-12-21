@@ -14,7 +14,7 @@ import (
 )
 
 type fileTestServices struct {
-	*FileService
+	*WorkspaceFileService
 }
 
 func newFileTestService(t *testing.T) (*fileTestServices, *store.Store) {
@@ -25,7 +25,7 @@ func newFileTestService(t *testing.T) (*fileTestServices, *store.Store) {
 		t.Fatalf("打开测试库：%v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return &fileTestServices{FileService: NewFileService(st)}, st
+	return &fileTestServices{WorkspaceFileService: NewWorkspaceFileService(st)}, st
 }
 
 func TestWriteUserFileSessionBoundaryAndOverwrite(t *testing.T) {

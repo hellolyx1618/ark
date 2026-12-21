@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ark/internal/chat"
+	"ark/internal/config"
 	"ark/internal/contextfiles"
 	"ark/internal/importer"
 	"ark/internal/media"
@@ -21,7 +22,7 @@ import (
 type testServices struct {
 	*service.PhotoService
 	*service.ConversationService
-	*service.FileService
+	*service.WorkspaceFileService
 	*service.ImportService
 	*service.SettingsService
 	*service.LocalModelService
@@ -31,6 +32,10 @@ func (s *testServices) Close() { s.ImportService.Close() }
 
 func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, manager service.LocalServiceManager) *testServices {
 	t.Helper()
+	paths, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	photos := service.NewPhotoService(st.Photos, client, nil)
 	settings, err := service.NewSettingsService(st, manager)
 	if err != nil {
@@ -41,12 +46,12 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, mana
 		t.Fatal(err)
 	}
 	return &testServices{
-		PhotoService:        photos,
-		ConversationService: service.NewConversationService(st),
-		FileService:         service.NewFileService(st),
-		ImportService:       imports,
-		SettingsService:     settings,
-		LocalModelService:   service.NewLocalModelService(client, manager),
+		PhotoService:         photos,
+		ConversationService:  service.NewConversationService(st),
+		WorkspaceFileService: service.NewWorkspaceFileService(st),
+		ImportService:        imports,
+		SettingsService:      settings,
+		LocalModelService:    service.NewLocalModelService(client, manager, paths),
 	}
 }
 
@@ -82,6 +87,7 @@ func newTestApp(svc *testServices, ps *contextfiles.Store) *App {
 		local = svc.LocalModelService
 	}
 	cache := thumbs.New(photos)
+	paths, _ := config.Load()
 	ready := false
 	if local != nil {
 		state, _ := local.LocalServiceStatus()
@@ -92,7 +98,7 @@ func newTestApp(svc *testServices, ps *contextfiles.Store) *App {
 		LocalModels: local,
 		Sidecar:     sidecarReady,
 		Thumbs:      cache,
-		Chat:        chat.NewModel(photos, conversations, nil, cache),
+		Chat:        chat.NewModel(photos, conversations, nil, cache, paths),
 		Media:       media.NewModel(photos, cache),
 		People:      people.NewModel(photos, ps, cache),
 		Importer:    importer.NewModel(imports, photos, local, sidecarReady),

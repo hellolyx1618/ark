@@ -89,7 +89,7 @@ func TestHostContextInjectedIntoModelRequestOnly(t *testing.T) {
 	if !strings.Contains(seen, "当前时间：") {
 		t.Fatalf("host_context 应包含当前时间：%q", seen)
 	}
-	dir, err := svc.FileService.SessionDir(convID)
+	dir, err := svc.WorkspaceFileService.SessionDir(convID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"ark/internal/icons"
 	"ark/internal/uikit"
@@ -319,18 +320,23 @@ func fileSidebarBody(m *Model, f *GeneratedFile) {
 		case FileImage:
 			fileImagePreview(m, f)
 		default:
-			fileTextPreview(f)
+			fileTextPreview(m, f)
 		}
 	})
 }
 
-func fileTextPreview(f *GeneratedFile) {
+func fileTextPreview(m *Model, f *GeneratedFile) {
 	if !isTextFileMime(f.MimeType.Get()) {
 		filePreviewNotice("暂不支持预览此类型文件")
 		return
 	}
 	if content := f.Content.Get(); content != "" {
+		markdownPreview := isMarkdownMime(f.MimeType.Get())
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(4, 14, 14))).Children(func() {
+			if markdownPreview {
+				markdown.View(f.Content, &m.md).Style(s.FontSize(13), s.LineHeight(1.55)).Label("生成物内容")
+				return
+			}
 			ui.Text(content).Style(s.FontSize(13), s.LineHeight(1.5)).Label("生成物内容").Selectable()
 		})
 		return

@@ -99,7 +99,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 		events.NewTextMessageEndEvent("msg-1"),
 		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
 	}}
-	m := NewModel(nil, nil, runner, nil)
+	m := NewModel(nil, nil, runner, nil, testPaths(t))
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -197,7 +197,7 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 		events.NewRunFinishedEventWithOptions("session-1", "run-2", events.WithSuccessOutcome()),
 	}
 	runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
-	m := NewModel(nil, nil, runner, nil)
+	m := NewModel(nil, nil, runner, nil, testPaths(t))
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()

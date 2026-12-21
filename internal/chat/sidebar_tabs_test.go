@@ -10,7 +10,7 @@ import (
 )
 
 func TestCloseFileTabsAndReopenFromFile(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := m.Current()
 	a := fileSidebarTestFile("file-a", "a.txt", "/tmp/a.txt", "a内容")
 	b := fileSidebarTestFile("file-b", "b.txt", "/tmp/b.txt", "b内容")
@@ -97,7 +97,7 @@ func TestCloseFileTabsAndReopenFromFile(t *testing.T) {
 }
 
 func TestClosePhotoTabAndReopenFromResults(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
 	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
@@ -150,7 +150,7 @@ func TestClosePhotoTabAndReopenFromResults(t *testing.T) {
 }
 
 func TestClosingOnlyPhotoTabHidesSidebar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
 	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})

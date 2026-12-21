@@ -8,6 +8,7 @@ import (
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 
+	"ark/internal/config"
 	"ark/internal/llm"
 	"ark/internal/store"
 )
@@ -16,7 +17,14 @@ import (
 // 密钥只在测试进程内流转，不写进代码或测试输出。
 func realSettingsStore(t *testing.T) *store.Store {
 	t.Helper()
-	real, err := store.Init()
+	paths, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := paths.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	real, err := store.InitWithWorkspaceRoot(paths.DBFile(), paths.WorkspaceDir)
 	if err != nil {
 		t.Fatal(err)
 	}

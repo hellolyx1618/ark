@@ -25,6 +25,7 @@ import (
 
 	"ark/internal/agent/agui"
 	"ark/internal/agent/tools"
+	"ark/internal/config"
 	"ark/internal/contextfiles"
 	"ark/internal/idutil"
 	"ark/internal/llm"
@@ -35,26 +36,29 @@ import (
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
 // RunnerDeps 是对话运行器需要注入的具体服务。
 type RunnerDeps struct {
-	Photos        *service.PhotoService
-	Conversations *service.ConversationService
-	Sessions      *service.ADKSessionService
-	Settings      *service.SettingsService
-	Imports       *service.ImportService
-	Files         *service.FileService
-	Registry      *llm.Registry
-	ContextFiles  *contextfiles.Store
+	Photos         *service.PhotoService
+	Conversations  *service.ConversationService
+	Sessions       *service.ADKSessionService
+	Settings       *service.SettingsService
+	Imports        *service.ImportService
+	WorkspaceFiles *service.WorkspaceFileService
+	Registry       *llm.Registry
+	ContextFiles   *contextfiles.Store
+	Paths          config.Paths
 }
 
 type Runner struct {
-	conversations *service.ConversationService
-	sessions      session.Service
-	settings      *service.SettingsService
-	tools         *tools.Tools
-	registry      *llm.Registry
-	model         adkmodel.LLM // 非空时覆盖注册表配置，主要给测试注入替身
-	contextFiles  *contextfiles.Store
-	snapshotsMu   sync.Mutex
-	snapshots     map[string]string // 会话 → 会话开始时的系统提示词快照
+	conversations  *service.ConversationService
+	sessions       session.Service
+	settings       *service.SettingsService
+	workspaceFiles *service.WorkspaceFileService
+	tools          *tools.Tools
+	registry       *llm.Registry
+	model          adkmodel.LLM // 非空时覆盖注册表配置，主要给测试注入替身
+	contextFiles   *contextfiles.Store
+	paths          config.Paths
+	snapshotsMu    sync.Mutex
+	snapshots      map[string]string // 会话 → 会话开始时的系统提示词快照
 
 	langfusePlugins  []*plugin.Plugin // Langfuse 追踪插件，未接入时为空
 	langfuseShutdown func(context.Context) error
@@ -64,15 +68,17 @@ type Runner struct {
 // 工具集由 NewRunner 构造，调用方无需直接创建 Tools。
 func NewRunner(deps RunnerDeps) *Runner {
 	r := &Runner{
-		conversations: deps.Conversations,
-		sessions:      deps.Sessions,
-		settings:      deps.Settings,
+		conversations:  deps.Conversations,
+		sessions:       deps.Sessions,
+		settings:       deps.Settings,
+		workspaceFiles: deps.WorkspaceFiles,
 		tools: tools.NewTools(tools.ToolDeps{
-			Photos: deps.Photos, Imports: deps.Imports, Files: deps.Files,
-			ContextFiles: deps.ContextFiles, Settings: deps.Settings,
+			Photos: deps.Photos, Imports: deps.Imports, WorkspaceFiles: deps.WorkspaceFiles,
+			ContextFiles: deps.ContextFiles, Settings: deps.Settings, Paths: deps.Paths,
 		}),
 		registry:     deps.Registry,
 		contextFiles: deps.ContextFiles,
+		paths:        deps.Paths,
 	}
 	// ~/.myark/langfuse.json 提供凭据时接入追踪；未配置时为空操作。
 	// 接入失败不影响运行器构造，追踪只是可选能力。
@@ -148,8 +154,8 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		return nil, fmt.Errorf("构造 Agent 失败：%w", err)
 	}
 	sessionDir := ""
-	if r.tools != nil {
-		if dir, dirErr := r.tools.SessionDir(sessionID); dirErr == nil {
+	if r.workspaceFiles != nil {
+		if dir, dirErr := r.workspaceFiles.SessionDir(sessionID); dirErr == nil {
 			sessionDir = dir
 		}
 	}

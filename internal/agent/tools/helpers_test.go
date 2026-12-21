@@ -8,6 +8,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
+	"ark/internal/config"
 	"ark/internal/contextfiles"
 	"ark/internal/service"
 	"ark/internal/sidecar"
@@ -17,7 +18,7 @@ import (
 type testServices struct {
 	*service.PhotoService
 	*service.ConversationService
-	*service.FileService
+	*service.WorkspaceFileService
 	*service.ImportService
 	*service.SettingsService
 	*service.LocalModelService
@@ -28,6 +29,10 @@ func (s *testServices) Close() { s.ImportService.Close() }
 
 func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, photos *service.PhotoService) *testServices {
 	t.Helper()
+	paths, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	settings, err := service.NewSettingsService(st, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -38,13 +43,13 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 	}
 	sessions := service.NewSessionService(st)
 	return &testServices{
-		PhotoService:        photos,
-		ConversationService: service.NewConversationService(st),
-		FileService:         service.NewFileService(st),
-		ImportService:       imports,
-		SettingsService:     settings,
-		LocalModelService:   service.NewLocalModelService(client, nil),
-		sessions:            sessions,
+		PhotoService:         photos,
+		ConversationService:  service.NewConversationService(st),
+		WorkspaceFileService: service.NewWorkspaceFileService(st),
+		ImportService:        imports,
+		SettingsService:      settings,
+		LocalModelService:    service.NewLocalModelService(client, nil, paths),
+		sessions:             sessions,
 	}
 }
 
@@ -64,6 +69,15 @@ func newTestPersonalAt(t *testing.T, dir string) *contextfiles.Store {
 		t.Fatal(err)
 	}
 	return ps
+}
+
+func testPaths(t *testing.T) config.Paths {
+	t.Helper()
+	paths, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths
 }
 
 // testToolContext 给直接调用工具方法的测试提供会话与人工确认能力。

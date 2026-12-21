@@ -11,7 +11,6 @@ import (
 
 	"google.golang.org/adk/v2/plugin"
 
-	"ark/internal/config"
 	"github.com/achetronic/adk-utils-go/plugin/langfuse"
 )
 
@@ -25,22 +24,9 @@ type langfuseFileConfig struct {
 	ServiceName string `json:"serviceName"`
 }
 
-// langfuseConfigPath 返回配置文件路径：~/.myark/langfuse.json。
-func langfuseConfigPath() (string, error) {
-	paths, err := config.Load()
-	if err != nil {
-		return "", err
-	}
-	return paths.LangfuseConfigFile(), nil
-}
-
 // setupLangfuse 从 ~/.myark/langfuse.json 读取 Langfuse 凭据。文件不存在或
 // 公钥/密钥为空时返回 nil，表示未接入、静默禁用。
-func setupLangfuse() ([]*plugin.Plugin, func(context.Context) error, error) {
-	path, err := langfuseConfigPath()
-	if err != nil {
-		return nil, nil, err
-	}
+func setupLangfuse(path string) ([]*plugin.Plugin, func(context.Context) error, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -83,10 +69,10 @@ func setupLangfuse() ([]*plugin.Plugin, func(context.Context) error, error) {
 // 空操作；接入成功后才把追踪插件并入每轮对话的 runner。NewRunner 只调用一次，
 // 因为 Setup 会启动批量导出协程并注册全局 OTel 提供者。
 func (r *Runner) enableLangfuse() error {
-	if r == nil {
+	if r == nil || strings.TrimSpace(r.paths.RootDir) == "" {
 		return nil
 	}
-	plugs, shutdown, err := setupLangfuse()
+	plugs, shutdown, err := setupLangfuse(r.paths.LangfuseConfigFile())
 	if err != nil {
 		return err
 	}

@@ -24,7 +24,7 @@ func importToolFixture(t *testing.T, fake *sidecartest.Fake) (*Tools, *testServi
 	svc := newTestService(t, st, fake.Start(t))
 	t.Cleanup(svc.Close)
 	return NewTools(ToolDeps{
-		Photos: svc.PhotoService, Imports: svc.ImportService, Files: svc.FileService,
+		Photos: svc.PhotoService, Imports: svc.ImportService, WorkspaceFiles: svc.WorkspaceFileService,
 	}), svc
 }
 

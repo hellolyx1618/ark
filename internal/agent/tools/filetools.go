@@ -49,16 +49,16 @@ func personalFileForPath(ps *contextfiles.Store, raw string) (contextfiles.File,
 }
 
 // fileDeps 返回文件工具依赖，兼容 nil *Tools 的调用。
-func (t *Tools) fileDeps() (*service.FileService, *contextfiles.Store) {
+func (t *Tools) fileDeps() (*service.WorkspaceFileService, *contextfiles.Store) {
 	if t == nil {
 		return nil, nil
 	}
-	return t.files, t.contextFiles
+	return t.workspaceFiles, t.contextFiles
 }
 
 // ReadFile 是 read_file 工具的执行逻辑。
 func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, error) {
-	files, ps := t.fileDeps()
+	workspaceFiles, ps := t.fileDeps()
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || !filepath.IsAbs(rawPath) {
 		return ReadFileResult{}, ErrInvalidArgs
@@ -87,17 +87,17 @@ func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, 
 			Truncated: truncated, NextOffset: next,
 		}, nil
 	}
-	if files == nil {
+	if workspaceFiles == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
 	}
-	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
+	resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return ReadFileResult{}, fmt.Errorf("ark/tools: 读取被拒绝：%w", err)
 	}
-	if isSensitiveReadPath(resolved.Path) {
+	if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
 		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
 	}
-	data, err := files.ReadUserFilePath(resolved, args.Offset, maxBytes)
+	data, err := workspaceFiles.ReadUserFilePath(resolved, args.Offset, maxBytes)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
@@ -110,7 +110,7 @@ func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, 
 // readUserFileAll 读取完整内容，供 edit_file 在拿到编辑许可后使用；它不做
 // 面向模型的截断，但仍然执行和 read_file 相同的路径与敏感文件限制。
 func (t *Tools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFileResult, error) {
-	files, ps := t.fileDeps()
+	workspaceFiles, ps := t.fileDeps()
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" || !filepath.IsAbs(rawPath) {
 		return ReadFileResult{}, ErrInvalidArgs
@@ -122,17 +122,17 @@ func (t *Tools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFileResu
 		}
 		return ReadFileResult{Path: path, Content: content, Size: int64(len(content)), TotalSize: int64(len(content))}, nil
 	}
-	if files == nil {
+	if workspaceFiles == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
 	}
-	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
+	resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
-	if isSensitiveReadPath(resolved.Path) {
+	if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
 		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
 	}
-	data, err := files.ReadUserFileAnywhere(ctx, resolved.Path)
+	data, err := workspaceFiles.ReadUserFileAnywhere(ctx, resolved.Path)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
@@ -189,7 +189,7 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 //
 // 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
 func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResult, error) {
-	files, ps := t.fileDeps()
+	workspaceFiles, ps := t.fileDeps()
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || strings.TrimSpace(args.Content) == "" {
 		return WriteFileResult{}, ErrInvalidArgs
@@ -213,13 +213,13 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 		return WriteFileResult{Path: path, Size: int64(len(args.Content))}, nil
 	}
 
-	if files == nil {
+	if workspaceFiles == nil {
 		return WriteFileResult{}, service.ErrNotImplemented
 	}
 	if !filepath.IsAbs(rawPath) {
 		return WriteFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 	}
-	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
+	resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return WriteFileResult{}, err
 	}
@@ -242,7 +242,7 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 			return WriteFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了写入：%s", resolved.Path)
 		}
 	}
-	userFile, err := files.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(args.Content), args.Overwrite)
+	userFile, err := workspaceFiles.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(args.Content), args.Overwrite)
 	if err != nil {
 		return WriteFileResult{}, err
 	}
@@ -304,7 +304,7 @@ func applyFileEdits(content string, edits []FileEdit) (string, int, error) {
 
 // EditFile 是 edit_file 工具的执行逻辑。
 func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, error) {
-	files, ps := t.fileDeps()
+	workspaceFiles, ps := t.fileDeps()
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || len(args.Edits) == 0 {
 		return EditFileResult{}, ErrInvalidArgs
@@ -316,17 +316,17 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 	// 与写回时的 WriteUserFilePath 约束一致；会话目录之外的目标首次不读不写，
 	// 先由用户确认。个人文件由 contextfiles.Store 的路径白名单管理，不需要确认。
 	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal {
-		if files == nil {
+		if workspaceFiles == nil {
 			return EditFileResult{}, service.ErrNotImplemented
 		}
 		if !filepath.IsAbs(rawPath) {
 			return EditFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 		}
-		resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
+		resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), rawPath)
 		if err != nil {
 			return EditFileResult{}, err
 		}
-		if isSensitiveReadPath(resolved.Path) {
+		if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
 			return EditFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
 		}
 		if !resolved.InSession {
@@ -367,11 +367,11 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 		}
 		return EditFileResult{Path: path, Replacements: replacements, Size: int64(len(next))}, nil
 	}
-	if files == nil {
+	if workspaceFiles == nil {
 		return EditFileResult{}, service.ErrNotImplemented
 	}
 
-	userFile, err := files.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(next), true)
+	userFile, err := workspaceFiles.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(next), true)
 	if err != nil {
 		return EditFileResult{}, err
 	}

@@ -10,8 +10,8 @@ import (
 	"ark/internal/uitest"
 )
 
-func scrollbarTestModel(turns int) *Model {
-	m := NewModel(nil, nil, nil, nil)
+func scrollbarTestModel(t *testing.T, turns int) *Model {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	sess := m.Current()
 	list := make([]*Turn, 0, turns)
 	for i := 0; i < turns; i++ {
@@ -63,7 +63,7 @@ func absDiff(a, b int) int {
 func TestChatScrollbarPinnedToPaneEdgeAndCapped(t *testing.T) {
 	for _, width := range []float32{1200, 600} {
 		t.Run(fmt.Sprintf("width-%d", int(width)), func(t *testing.T) {
-			tt := ui.NewTesterWith(mountChat(scrollbarTestModel(6)), width, 700, ui.TesterOptions{
+			tt := ui.NewTesterWith(mountChat(scrollbarTestModel(t, 6)), width, 700, ui.TesterOptions{
 				Preferences: ui.Preferences{AlwaysShowScrollbars: true},
 			})
 			defer tt.Close()
@@ -105,7 +105,7 @@ func TestChatScrollbarPinnedToPaneEdgeAndCapped(t *testing.T) {
 // 默认外观下，滚动条静止时隐藏，指针进入列表任何位置（包括右侧留白）才出现，
 // 离开列表后再次隐藏。这样不用加可见轨道，滚动条也不会常驻抢视线。
 func TestChatScrollbarFollowsPointerAcrossFullPane(t *testing.T) {
-	tt := ui.NewTesterWith(mountChat(scrollbarTestModel(6)), 1200, 700, ui.TesterOptions{})
+	tt := ui.NewTesterWith(mountChat(scrollbarTestModel(t, 6)), 1200, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
 
@@ -138,7 +138,7 @@ func TestChatScrollbarFollowsPointerAcrossFullPane(t *testing.T) {
 // 右上角的侧栏入口应是 28 像素见方的按钮，其图标中心与下方滚动条的中心
 // 在同一条垂直轴线上；侧栏展开、主面板变窄后也要保持对齐。
 func TestSidebarToggleAlignsWithChatScrollbar(t *testing.T) {
-	m := scrollbarTestModel(6)
+	m := scrollbarTestModel(t, 6)
 	m.Current().Files.Set([]*GeneratedFile{
 		fileSidebarTestFile("file-a", "a.txt", "/tmp/a.txt", "文件内容"),
 	})

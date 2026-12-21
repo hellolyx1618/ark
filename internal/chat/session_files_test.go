@@ -22,7 +22,7 @@ func TestLoadSessionFilesUsesIndexOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	files := service.NewFileService(st)
+	files := service.NewWorkspaceFileService(st)
 	conversations := service.NewConversationService(st)
 	dir, err := st.Workspaces.WorkspaceDir("s1")
 	if err != nil {
@@ -39,7 +39,7 @@ func TestLoadSessionFilesUsesIndexOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	m.conversations = conversations
 	s := NewSession("s1", "测试")
 	m.sessionsByID[s.ID] = s

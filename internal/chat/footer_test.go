@@ -23,7 +23,7 @@ func replyFooterTestTurn() *Turn {
 
 // 回答操作栏排成一行：复制、赞、踩、用量和时间；分享暂不提供，也不再展示模型名和完整 token 文案。
 func TestReplyFooterUsesCompactActionBar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	m.ModelLabel = ui.NewSignal("deepseek-v4-flash")
 	turn := replyFooterTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
@@ -76,7 +76,7 @@ func TestReplyFooterUsesCompactActionBar(t *testing.T) {
 }
 
 func TestReplyFooterActions(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	turn := replyFooterTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 
@@ -122,7 +122,7 @@ func TestReplyFooterActions(t *testing.T) {
 
 // 提问和回答的复制按钮使用同一套 30 像素热区、16 像素图标和对勾反馈，不再让提问侧多出“已复制”文字。
 func TestPromptAndReplyCopyButtonsMatch(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	turn := replyFooterTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 

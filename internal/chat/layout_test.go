@@ -13,7 +13,7 @@ import (
 
 // 轮次列表应限制在输入框上方并在其中滚动，不能把标题栏顶掉、把输入框挤出窗口。
 func TestChatFeedFitsWindowAndScrollsToOlderTurns(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	sess := m.Current()
 	var turns []*Turn
 	for i := 0; i < 6; i++ {
@@ -64,7 +64,7 @@ func TestChatFeedFitsWindowAndScrollsToOlderTurns(t *testing.T) {
 func TestChatColumnAlignsWithComposer(t *testing.T) {
 	for _, width := range []float32{1200, 600} {
 		t.Run(fmt.Sprintf("width-%d", int(width)), func(t *testing.T) {
-			m := NewModel(nil, nil, nil, nil)
+			m := NewModel(nil, nil, nil, nil, testPaths(t))
 			sess := m.Current()
 			turn := NewTurn("t0", "问题 0")
 			turn.Final.Set("回答 0")
@@ -100,7 +100,7 @@ func TestChatColumnAlignsWithComposer(t *testing.T) {
 
 // 一轮内的提问和回答保持紧凑；相邻两轮之间则要有明显更大的空白。
 func TestChatTurnSpacingSeparatesTurns(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	sess := m.Current()
 	prompts := []string{"第一轮的提问", "第二轮的提问"}
 	turns := make([]*Turn, 0, len(prompts))

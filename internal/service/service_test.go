@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"ark/internal/config"
 	"ark/internal/model"
 	"ark/internal/service"
 	"ark/internal/sidecar"
@@ -43,7 +44,7 @@ func TestNewServiceRejectsInvalidStoredHFEndpoint(t *testing.T) {
 type testServices struct {
 	*service.PhotoService
 	*service.ConversationService
-	*service.FileService
+	*service.WorkspaceFileService
 	*service.ImportService
 	*service.SettingsService
 	*service.LocalModelService
@@ -53,6 +54,10 @@ func (s *testServices) Close() { s.ImportService.Close() }
 
 func mustServices(t *testing.T, st *store.Store, client *sidecar.Client, manager service.LocalServiceManager) *testServices {
 	t.Helper()
+	paths, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	photos := service.NewPhotoService(st.Photos, client, nil)
 	settings, err := service.NewSettingsService(st, manager)
 	if err != nil {
@@ -63,12 +68,12 @@ func mustServices(t *testing.T, st *store.Store, client *sidecar.Client, manager
 		t.Fatal(err)
 	}
 	return &testServices{
-		PhotoService:        photos,
-		ConversationService: service.NewConversationService(st),
-		FileService:         service.NewFileService(st),
-		ImportService:       imports,
-		SettingsService:     settings,
-		LocalModelService:   service.NewLocalModelService(client, manager),
+		PhotoService:         photos,
+		ConversationService:  service.NewConversationService(st),
+		WorkspaceFileService: service.NewWorkspaceFileService(st),
+		ImportService:        imports,
+		SettingsService:      settings,
+		LocalModelService:    service.NewLocalModelService(client, manager, paths),
 	}
 }
 

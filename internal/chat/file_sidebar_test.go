@@ -16,7 +16,7 @@ func fileSidebarTestFile(id, name, path, content string) *GeneratedFile {
 }
 
 func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	m.sidebarOpen.Set(true) // 本用例只看打开后的展示；默认关闭由点击文件的用例覆盖
 	s := NewSession("s1", "测试")
 	a := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "当前内容")
@@ -94,7 +94,7 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 }
 
 func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := NewSession("s1", "测试")
 	a := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "a内容")
 	b := fileSidebarTestFile("file-b", "b.txt", "/Users/flyme/MyArk/session/b.txt", "b内容")
@@ -137,7 +137,7 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 }
 
 func TestFileSidebarDividerDrag(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
 	f := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "a内容")
@@ -170,4 +170,78 @@ func TestFileSidebarDividerDrag(t *testing.T) {
 		t.Errorf("向右拖到底侧栏宽度 = %v，期望 %v", got, minSidebarWidth)
 	}
 	uitest.CheckClean(t, tt)
+}
+
+func TestFileSidebarRendersMarkdownPreview(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m.sidebarOpen.Set(true)
+	s := NewSession("s1", "测试")
+	content := "# 结婚照拍摄日记\n\n**日期：2026-12-10**\n\n第一段。\n\n---\n\n- 第一项\n- 第二项\n"
+	f := NewGeneratedFile("file-md", "/Users/flyme/MyArk/session/日记.md", "日记.md",
+		"text/markdown; charset=utf-8", int64(len(content)), false)
+	f.Content.Set(content)
+	s.Files.Set([]*GeneratedFile{f})
+	m.sessionsByID[s.ID] = s
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.Sessions.Set([]*Session{s})
+	m.ActiveID.Set(s.ID)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	// Markdown 预览要按文档排版，不能把源码里的 #、** 和 --- 直接露出来。
+	for _, source := range []string{"# 结婚照拍摄日记", "**日期：2026-12-10**", "---"} {
+		if tt.HasText(source) {
+			t.Fatalf("Markdown 预览不应原样显示源码 %q，当前文本：%v", source, tt.Texts())
+		}
+	}
+	for _, want := range []string{"结婚照拍摄日记", "日期：2026-12-10", "第一段。", "第一项", "第二项"} {
+		if !tt.HasText(want) {
+			t.Fatalf("Markdown 预览应显示排版后的文本 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestFileSidebarKeepsPlainTextPreviewVerbatim(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m.sidebarOpen.Set(true)
+	s := NewSession("s1", "测试")
+	content := "# 不是标题\n\n---\n"
+	f := fileSidebarTestFile("file-txt", "原文.txt", "/Users/flyme/MyArk/session/原文.txt", content)
+	s.Files.Set([]*GeneratedFile{f})
+	m.sessionsByID[s.ID] = s
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.Sessions.Set([]*Session{s})
+	m.ActiveID.Set(s.ID)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if !tt.HasText("# 不是标题") || !tt.HasText("---") {
+		t.Fatalf("普通文本预览应保留原始内容，当前文本：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestIsMarkdownMime(t *testing.T) {
+	for _, test := range []struct {
+		mime string
+		want bool
+	}{
+		{"text/markdown", true},
+		{"text/markdown; charset=utf-8", true},
+		{"text/x-markdown", true},
+		{"TEXT/MARKDOWN", true},
+		{"text/plain", false},
+		{"application/json", false},
+		{"text/markdown-extra", false},
+		{"", false},
+	} {
+		if got := isMarkdownMime(test.mime); got != test.want {
+			t.Errorf("isMarkdownMime(%q) = %v，期望 %v", test.mime, got, test.want)
+		}
+	}
 }

@@ -5,6 +5,7 @@ package tools
 import (
 	"errors"
 
+	"ark/internal/config"
 	"ark/internal/contextfiles"
 	"ark/internal/service"
 )
@@ -21,38 +22,33 @@ var ErrInvalidArgs = errors.New("ark/tools: 工具参数不合法")
 
 // ToolDeps 是工具集依赖的领域服务。
 type ToolDeps struct {
-	Photos       *service.PhotoService
-	Imports      *service.ImportService
-	Files        *service.FileService
-	ContextFiles *contextfiles.Store
-	Settings     *service.SettingsService
+	Photos         *service.PhotoService
+	Imports        *service.ImportService
+	WorkspaceFiles *service.WorkspaceFileService
+	ContextFiles   *contextfiles.Store
+	Settings       *service.SettingsService
+	Paths          config.Paths
 }
 
 // Tools 是暴露给对话模型的工具集合，也是所有工具执行的唯一入口。
 // 对模型的参数校验、审批编排和结果整理都在这里，Runner 只负责构造和注册。
 type Tools struct {
-	photos       *service.PhotoService    // 非空时暴露照片检索工具
-	imports      *service.ImportService   // 非空时暴露导入任务工具
-	files        *service.FileService     // files 或 contextFiles 非空时暴露文件工具
-	contextFiles *contextfiles.Store      // 用于个人上下文文件和“我”的解析
-	settings     *service.SettingsService // generate_image 读取生成配置，可为 nil
-}
-
-// SessionDir 返回会话的工作目录；文件服务未接入时返回 ErrNotImplemented。
-func (t *Tools) SessionDir(sessionID string) (string, error) {
-	if t == nil || t.files == nil {
-		return "", ErrNotImplemented
-	}
-	return t.files.SessionDir(sessionID)
+	photos         *service.PhotoService         // 非空时暴露照片检索工具
+	imports        *service.ImportService        // 非空时暴露导入任务工具
+	workspaceFiles *service.WorkspaceFileService // workspaceFiles 或 contextFiles 非空时暴露文件工具
+	contextFiles   *contextfiles.Store           // 用于个人上下文文件和“我”的解析
+	settings       *service.SettingsService      // generate_image 读取生成配置，可为 nil
+	paths          config.Paths
 }
 
 // NewTools 创建工具集。依赖为 nil 时对应能力在注册阶段就不暴露。
 func NewTools(deps ToolDeps) *Tools {
 	return &Tools{
-		photos:       deps.Photos,
-		imports:      deps.Imports,
-		files:        deps.Files,
-		contextFiles: deps.ContextFiles,
-		settings:     deps.Settings,
+		photos:         deps.Photos,
+		imports:        deps.Imports,
+		workspaceFiles: deps.WorkspaceFiles,
+		contextFiles:   deps.ContextFiles,
+		settings:       deps.Settings,
+		paths:          deps.Paths,
 	}
 }

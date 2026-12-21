@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/adk/v2/model"
 
+	"ark/internal/config"
 	"ark/internal/contextfiles"
 	"ark/internal/llm"
 	"ark/internal/service"
@@ -15,10 +16,11 @@ import (
 type testServices struct {
 	*service.PhotoService
 	*service.ConversationService
-	*service.FileService
+	*service.WorkspaceFileService
 	*service.ImportService
 	*service.SettingsService
 	*service.LocalModelService
+	paths    config.Paths
 	sessions *service.ADKSessionService
 }
 
@@ -26,19 +28,24 @@ func (s *testServices) Close() { s.ImportService.Close() }
 
 func (s *testServices) runnerDeps(registry *llm.Registry, ps *contextfiles.Store) RunnerDeps {
 	return RunnerDeps{
-		Photos:        s.PhotoService,
-		Conversations: s.ConversationService,
-		Sessions:      s.sessions,
-		Settings:      s.SettingsService,
-		Imports:       s.ImportService,
-		Files:         s.FileService,
-		Registry:      registry,
-		ContextFiles:  ps,
+		Photos:         s.PhotoService,
+		Conversations:  s.ConversationService,
+		Sessions:       s.sessions,
+		Settings:       s.SettingsService,
+		Imports:        s.ImportService,
+		WorkspaceFiles: s.WorkspaceFileService,
+		Registry:       registry,
+		ContextFiles:   ps,
+		Paths:          s.paths,
 	}
 }
 
 func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, photos *service.PhotoService) *testServices {
 	t.Helper()
+	paths, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	settings, err := service.NewSettingsService(st, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -49,13 +56,14 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 	}
 	sessions := service.NewSessionService(st)
 	return &testServices{
-		PhotoService:        photos,
-		ConversationService: service.NewConversationService(st),
-		FileService:         service.NewFileService(st),
-		ImportService:       imports,
-		SettingsService:     settings,
-		LocalModelService:   service.NewLocalModelService(client, nil),
-		sessions:            sessions,
+		PhotoService:         photos,
+		ConversationService:  service.NewConversationService(st),
+		WorkspaceFileService: service.NewWorkspaceFileService(st),
+		ImportService:        imports,
+		SettingsService:      settings,
+		LocalModelService:    service.NewLocalModelService(client, nil, paths),
+		paths:                paths,
+		sessions:             sessions,
 	}
 }
 

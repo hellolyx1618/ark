@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"ark/internal/agent"
+	"ark/internal/config"
 	"ark/internal/idutil"
 	"ark/internal/service"
 	"ark/internal/thumbs"
@@ -39,6 +40,7 @@ type Model struct {
 	conversations *service.ConversationService
 	runner        Runner
 	thumbs        *thumbs.Cache
+	paths         config.Paths
 
 	// 由 app 注入的跨模块协作。
 	Navigate   func()
@@ -75,13 +77,14 @@ type Model struct {
 }
 
 // NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
-func NewModel(photos *service.PhotoService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache) *Model {
+func NewModel(photos *service.PhotoService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache, paths config.Paths) *Model {
 	m := &Model{
 		State:                NewState(),
 		photos:               photos,
 		conversations:        conversations,
 		runner:               runner,
 		thumbs:               cache,
+		paths:                paths,
 		Draft:                ui.NewSignal(""),
 		showAll:              ui.NewSignal(false),
 		renamingID:           ui.NewSignal(""),

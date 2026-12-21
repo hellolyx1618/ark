@@ -14,13 +14,18 @@ import (
 
 	"ark/internal/testutil"
 
+	"ark/internal/config"
 	"ark/internal/model"
 )
 
-func TestInitUsesRootDir(t *testing.T) {
+func TestInitWithRootPaths(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ARK_ROOT_DIR", dir)
-	st, err := Init()
+	paths, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := InitWithWorkspaceRoot(paths.DBFile(), paths.WorkspaceDir)
 	if err != nil {
 		t.Fatal(err)
 	}

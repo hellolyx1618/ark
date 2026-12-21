@@ -525,6 +525,8 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"不要编造",
 		"信息不足时先说明缺什么，再决定是否追问，不要硬答",
 		"默认用中文回答；用户明确要求其他语言时除外",
+		"默认用清晰、简洁的 Markdown 排版；不要用 --- 作为装饰性分隔线",
+		"创建 .md 文件时写入规范的 Markdown",
 		"只创建任务并提示到导入页查看进度",
 		"等待用户完成审批",
 		"凭据、密钥等敏感路径不可读取",
@@ -574,11 +576,11 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 
 func TestToolDescriptionsRouteFiles(t *testing.T) {
 	catalog := agenttools.NewTools(agenttools.ToolDeps{
-		Photos:       new(service.PhotoService),
-		Imports:      new(service.ImportService),
-		Files:        new(service.FileService),
-		ContextFiles: new(contextfiles.Store),
-		Settings:     new(service.SettingsService),
+		Photos:         new(service.PhotoService),
+		Imports:        new(service.ImportService),
+		WorkspaceFiles: new(service.WorkspaceFileService),
+		ContextFiles:   new(contextfiles.Store),
+		Settings:       new(service.SettingsService),
 	})
 	tools, err := catalog.Build()
 	if err != nil {
@@ -665,7 +667,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
-	tools := agenttools.NewTools(agenttools.ToolDeps{Files: svc.FileService})
+	tools := agenttools.NewTools(agenttools.ToolDeps{WorkspaceFiles: svc.WorkspaceFileService})
 	ctx := newTestToolContext("s1")
 
 	target := filepath.Join(root, "notes", "report.md")
@@ -879,7 +881,7 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
 	ps := newTestPersonalAt(t, root)
-	tools := agenttools.NewTools(agenttools.ToolDeps{Files: svc.FileService, ContextFiles: ps})
+	tools := agenttools.NewTools(agenttools.ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps})
 	ctx := newTestToolContext("s1")
 	path := ps.Path(contextfiles.Soul)
 	content := "- 回答先给结论\n"
@@ -966,7 +968,7 @@ func TestEditGeneratedFileUpdatesIndex(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
-	tools := agenttools.NewTools(agenttools.ToolDeps{Files: svc.FileService})
+	tools := agenttools.NewTools(agenttools.ToolDeps{WorkspaceFiles: svc.WorkspaceFileService})
 	ctx := newTestToolContext("s1")
 
 	dir, err := st.Workspaces.WorkspaceDir("s1")

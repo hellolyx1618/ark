@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ark/internal/config"
 	"ark/internal/model"
 
 	_ "modernc.org/sqlite"     // 驱动锁定：纯 Go、无 cgo（见 docs/design.md §4）
@@ -29,8 +28,7 @@ var ErrBadVector = fmt.Errorf("ark/store: 向量维度应为 %d", model.Embeddin
 // Store 是存储层的组合根：负责连接、schema 和生命周期，
 // 各领域的数据访问通过命名字段上的具体 Store 使用，不向调用方提升全部方法。
 type Store struct {
-	db            *sql.DB
-	workspaceRoot string
+	db *sql.DB
 
 	Photos       *PhotoStore
 	Sessions     *SessionStore
@@ -40,31 +38,10 @@ type Store struct {
 	Workspaces   *WorkspaceStore
 }
 
-// Init 按全局目录配置初始化默认媒体库：数据库为 RootDir/ark.db，
-// agent 工作区使用 WorkspaceDir；目录不存在时创建。
-func Init() (*Store, error) {
-	paths, err := config.Load()
-	if err != nil {
-		return nil, fmt.Errorf("ark/store: 读取目录配置：%w", err)
-	}
-	if err := paths.Ensure(); err != nil {
-		return nil, fmt.Errorf("ark/store: 创建数据目录 %s：%w", paths.RootDir, err)
-	}
-	return InitWithWorkspaceRoot(paths.DBFile(), paths.WorkspaceDir)
-}
-
-// InitAt 用指定路径初始化数据库并应用 schema，":memory:" 表示内存库。
-// 主要供测试或独立工具使用；应用启动走 Init。
+// InitAt 用指定路径初始化数据库并应用 schema，":memory:" 表示内存库。它不配置
+// Agent 工作区根目录；需要工作区的独立工具请用 InitWithWorkspaceRoot。
 func InitAt(path string) (*Store, error) {
-	root := ""
-	if path != ":memory:" {
-		paths, err := config.Load()
-		if err != nil {
-			return nil, err
-		}
-		root = paths.WorkspaceDir
-	}
-	return openStore(path, root)
+	return openStore(path, "")
 }
 
 // InitWithWorkspaceRoot 用指定数据库路径与显式 agent 工作区根目录初始化，主要给测试使用。
@@ -100,14 +77,13 @@ func openStore(path, root string) (*Store, error) {
 		return nil, fmt.Errorf("ark/store: 应用 schema：%w", err)
 	}
 	st := &Store{
-		db:            db,
-		workspaceRoot: root,
-		Photos:        &PhotoStore{db: db},
-		Sessions:      &SessionStore{db: db},
-		SessionFiles:  &SessionFileStore{db: db},
-		ImportTasks:   &ImportTaskStore{db: db},
-		Settings:      &SettingsStore{db: db},
-		Workspaces:    &WorkspaceStore{db: db, workspaceRoot: root},
+		db:           db,
+		Photos:       &PhotoStore{db: db},
+		Sessions:     &SessionStore{db: db},
+		SessionFiles: &SessionFileStore{db: db},
+		ImportTasks:  &ImportTaskStore{db: db},
+		Settings:     &SettingsStore{db: db},
+		Workspaces:   &WorkspaceStore{db: db, workspaceRoot: root},
 	}
 	return st, nil
 }

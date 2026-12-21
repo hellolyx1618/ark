@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"ark/internal/config"
 )
 
 // File 是允许读写的个人文件名，不接受调用方传入的任意路径。
@@ -55,28 +53,10 @@ const DefaultSoul = `# 表达风格
 - 简洁直接，不重复用户的问题，不罗列工具过程。
 - 遇到不确定的事，坦率说明，保持克制。`
 
-// Dir 返回助手人设目录：目录配置的 RootDir 下的 persona 子目录。
-func Dir() (string, error) {
-	paths, err := config.Load()
-	if err != nil {
-		return "", fmt.Errorf("ark/contextfiles: 读取数据目录：%w", err)
-	}
-	return paths.PersonaDir(), nil
-}
-
 // Store 持有一位用户的人设目录与记忆目录。
 type Store struct {
 	dir         string // persona：IDENTITY.md、SOUL.md
 	memoriesDir string // memories：USER.md、MEMORY.md
-}
-
-// New 按全局目录配置创建个人文件存储，目录为 RootDir 下的 persona/ 与 memories/。
-func New() (*Store, error) {
-	paths, err := config.Load()
-	if err != nil {
-		return nil, err
-	}
-	return NewAt(paths.RootDir)
 }
 
 // NewAt 在指定的数据目录下创建存储，文件位于 persona/ 与 memories/。

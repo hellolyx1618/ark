@@ -33,15 +33,15 @@ const (
 	MaxReadBytes = 64 << 10
 )
 
-// FileService 负责用户可见文件的读写与复制；会话内文件以工作区目录为边界。
-type FileService struct {
+// WorkspaceFileService 负责用户可见文件的读写与复制；会话内文件以工作区目录为边界。
+type WorkspaceFileService struct {
 	workspaces *store.WorkspaceStore
 	files      *store.SessionFileStore
 }
 
-// NewFileService 创建文件服务。st 提供会话工作区映射。
-func NewFileService(st *store.Store) *FileService {
-	return &FileService{workspaces: st.Workspaces, files: st.SessionFiles}
+// NewWorkspaceFileService 创建文件服务。st 提供会话工作区映射。
+func NewWorkspaceFileService(st *store.Store) *WorkspaceFileService {
+	return &WorkspaceFileService{workspaces: st.Workspaces, files: st.SessionFiles}
 }
 
 // UserFileResult 是写盘工具返回给 agent 的结果摘要。
@@ -64,7 +64,7 @@ type UserFileData struct {
 }
 
 // ReadUserFile 读取当前会话目录内的文本文件。
-func (s *FileService) ReadUserFile(ctx context.Context, sessionID, rawSource string) (UserFileData, error) {
+func (s *WorkspaceFileService) ReadUserFile(ctx context.Context, sessionID, rawSource string) (UserFileData, error) {
 	dir, err := s.workspaces.WorkspaceDir(sessionID)
 	if err != nil {
 		return UserFileData{}, err
@@ -78,7 +78,7 @@ func (s *FileService) ReadUserFile(ctx context.Context, sessionID, rawSource str
 
 // ReadUserFileAnywhere 按用户明确给出的路径读取文本文件。
 // 相对路径按进程工作目录解析；以 ~ 开头的路径按当前用户主目录展开。
-func (s *FileService) ReadUserFileAnywhere(_ context.Context, rawSource string) (UserFileData, error) {
+func (s *WorkspaceFileService) ReadUserFileAnywhere(_ context.Context, rawSource string) (UserFileData, error) {
 	source, err := resolveAnyUserPath(rawSource)
 	if err != nil {
 		return UserFileData{}, err
@@ -107,7 +107,7 @@ func readUserFileFromPath(source, rawSource string) (UserFileData, error) {
 // ReadUserFilePath 从已经由 ResolveUserFilePath 校验过的路径读取最多 maxBytes
 // 字节的文本窗口。offset 和 maxBytes 都按字节计；返回的 Content 保证落在
 // UTF-8 字符边界上，NextOffset 非零时可用它继续读取下一段。
-func (s *FileService) ReadUserFilePath(resolved UserFilePath, offset int64, maxBytes int) (UserFileData, error) {
+func (s *WorkspaceFileService) ReadUserFilePath(resolved UserFilePath, offset int64, maxBytes int) (UserFileData, error) {
 	if strings.TrimSpace(resolved.Path) == "" {
 		return UserFileData{}, errors.New("ark/service: 文件路径不能为空")
 	}
@@ -192,7 +192,7 @@ func (s *FileService) ReadUserFilePath(resolved UserFilePath, offset int64, maxB
 
 // WriteUserFile 是当前会话目录内唯一的用户文件写入门面。
 // rawTarget 可以是相对路径，也可以是落在当前会话目录内的绝对路径。
-func (s *FileService) WriteUserFile(ctx context.Context, sessionID, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
+func (s *WorkspaceFileService) WriteUserFile(ctx context.Context, sessionID, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
 	dir, err := s.workspaces.WorkspaceDir(sessionID)
 	if err != nil {
 		return UserFileResult{}, err
@@ -213,7 +213,7 @@ func (s *FileService) WriteUserFile(ctx context.Context, sessionID, rawTarget st
 
 // WriteUserFileInHome 按用户明确给出的绝对路径或 ~/ 路径写文件，
 // 目标必须落在当前用户主目录内；相对路径按进程工作目录解析，同样受主目录约束。
-func (s *FileService) WriteUserFileInHome(_ context.Context, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
+func (s *WorkspaceFileService) WriteUserFileInHome(_ context.Context, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
 	target, err := resolveAnyUserPath(rawTarget)
 	if err != nil {
 		return UserFileResult{}, err
@@ -232,14 +232,14 @@ type UserFilePath struct {
 
 // SessionDir 返回 sessionID 对应的会话目录绝对路径，必要时创建。
 // 供系统提示词把当前会话目录告诉模型。
-func (s *FileService) SessionDir(sessionID string) (string, error) {
+func (s *WorkspaceFileService) SessionDir(sessionID string) (string, error) {
 	return s.workspaces.WorkspaceDir(sessionID)
 }
 
 // ResolveUserFilePath 解析文件工具传入的路径。路径必须是绝对路径，目标必须位于
 // 当前会话目录或当前用户主目录内；相对路径、主目录之外的路径与符号链接目标一律拒绝。
 // 位于会话目录内时 InSession 为 true，位于主目录其他位置时为 false。
-func (s *FileService) ResolveUserFilePath(sessionID, raw string) (UserFilePath, error) {
+func (s *WorkspaceFileService) ResolveUserFilePath(sessionID, raw string) (UserFilePath, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsAny(raw, "\x00") {
 		return UserFilePath{}, errors.New("ark/service: 文件路径不能为空或包含 NUL")
@@ -270,7 +270,7 @@ func (s *FileService) ResolveUserFilePath(sessionID, raw string) (UserFilePath, 
 
 // WriteUserFilePath 按文件工具的路径规则写入绝对路径：目标必须位于当前会话目录或
 // 用户主目录内，相对路径拒绝；其余约束与 WriteUserFile 一致。
-func (s *FileService) WriteUserFilePath(ctx context.Context, sessionID, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
+func (s *WorkspaceFileService) WriteUserFilePath(ctx context.Context, sessionID, rawTarget string, src io.Reader, overwrite bool) (UserFileResult, error) {
 	resolved, err := s.ResolveUserFilePath(sessionID, rawTarget)
 	if err != nil {
 		return UserFileResult{}, err
@@ -411,7 +411,7 @@ func writeUserFileToTarget(target, rawTarget string, src io.Reader, overwrite bo
 }
 
 // CopyUserFile 在当前会话目录内复制真实文件。
-func (s *FileService) CopyUserFile(ctx context.Context, sessionID, rawSource, rawTarget string, overwrite bool) (UserFileResult, error) {
+func (s *WorkspaceFileService) CopyUserFile(ctx context.Context, sessionID, rawSource, rawTarget string, overwrite bool) (UserFileResult, error) {
 	dir, err := s.workspaces.WorkspaceDir(sessionID)
 	if err != nil {
 		return UserFileResult{}, err
@@ -444,7 +444,7 @@ func (s *FileService) CopyUserFile(ctx context.Context, sessionID, rawSource, ra
 
 // indexSessionFile 在当前文件写入成功后登记会话生成物索引。索引只记录当前文件，
 // 不保存内容或版本；写入失败不会留下记录。
-func (s *FileService) indexSessionFile(ctx context.Context, sessionID string, result *UserFileResult) error {
+func (s *WorkspaceFileService) indexSessionFile(ctx context.Context, sessionID string, result *UserFileResult) error {
 	if s.files == nil {
 		return errors.New("ark/service: 会话文件索引服务未初始化")
 	}

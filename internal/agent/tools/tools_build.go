@@ -25,7 +25,7 @@ func (t *Tools) Build() ([]tool.Tool, error) {
 		}
 		all = append(all, tools...)
 	}
-	if t.files != nil || t.contextFiles != nil {
+	if t.workspaceFiles != nil || t.contextFiles != nil {
 		tools, err := t.buildFileTools()
 		if err != nil {
 			return nil, err
@@ -41,7 +41,7 @@ func (t *Tools) Build() ([]tool.Tool, error) {
 		}
 		all = append(all, memoryTool)
 	}
-	if t.files != nil {
+	if t.workspaceFiles != nil {
 		tools, err := t.buildImageTools()
 		if err != nil {
 			return nil, err

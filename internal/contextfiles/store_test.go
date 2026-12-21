@@ -207,25 +207,3 @@ func TestOwnerPersonIDAndSetOwner(t *testing.T) {
 		t.Fatalf("更新后的本人 ID = %d, %v，期望 13, true", id, ok)
 	}
 }
-
-func TestDirUsesRootDir(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("ARK_ROOT_DIR", dir)
-	got, err := Dir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(dir, "persona"); got != want {
-		t.Fatalf("Dir() = %q，期望 %q", got, want)
-	}
-	s, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.Dir() != got {
-		t.Fatalf("New() 的目录 = %q，期望 %q", s.Dir(), got)
-	}
-	if want := filepath.Join(dir, "memories"); s.MemoriesDir() != want {
-		t.Fatalf("MemoriesDir() = %q，期望 %q", s.MemoriesDir(), want)
-	}
-}

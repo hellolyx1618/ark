@@ -56,15 +56,16 @@ func main() {
 
 // runtime 是主进程运行期持有的核心对象，退出时统一释放。
 type runtime struct {
-	store         *store.Store
-	runner        *agent.Runner
-	contextFiles  *contextfiles.Store
-	photos        *service.PhotoService
-	conversations *service.ConversationService
-	files         *service.FileService
-	imports       *service.ImportService
-	settings      *service.SettingsService
-	local         *service.LocalModelService
+	paths          config.Paths
+	store          *store.Store
+	runner         *agent.Runner
+	contextFiles   *contextfiles.Store
+	photos         *service.PhotoService
+	conversations  *service.ConversationService
+	workspaceFiles *service.WorkspaceFileService
+	imports        *service.ImportService
+	settings       *service.SettingsService
+	local          *service.LocalModelService
 }
 
 // initRuntime 按顺序完成初始化：解析路径、打开数据库、创建服务与 Runner。
@@ -98,36 +99,38 @@ func initRuntime() (*runtime, error) {
 	photos := service.NewPhotoService(st.Photos, client, nil)
 	sessions := service.NewSessionService(st)
 	conversations := service.NewConversationService(st)
-	files := service.NewFileService(st)
+	workspaceFiles := service.NewWorkspaceFileService(st)
 	settings, err := service.NewSettingsService(st, manager)
 	if err != nil {
 		return nil, err
 	}
-	local := service.NewLocalModelService(client, manager)
+	local := service.NewLocalModelService(client, manager, paths)
 	imports, err := service.NewImportService(st, client, photos)
 	if err != nil {
 		return nil, err
 	}
 	runner := agent.NewRunner(agent.RunnerDeps{
-		Photos:        photos,
-		Conversations: conversations,
-		Sessions:      sessions,
-		Settings:      settings,
-		Imports:       imports,
-		Files:         files,
-		Registry:      llm.NewRegistry(),
-		ContextFiles:  contextFiles,
+		Photos:         photos,
+		Conversations:  conversations,
+		Sessions:       sessions,
+		Settings:       settings,
+		Imports:        imports,
+		WorkspaceFiles: workspaceFiles,
+		Registry:       llm.NewRegistry(),
+		ContextFiles:   contextFiles,
+		Paths:          paths,
 	})
 	return &runtime{
-		store:         st,
-		runner:        runner,
-		contextFiles:  contextFiles,
-		photos:        photos,
-		conversations: conversations,
-		files:         files,
-		imports:       imports,
-		settings:      settings,
-		local:         local,
+		paths:          paths,
+		store:          st,
+		runner:         runner,
+		contextFiles:   contextFiles,
+		photos:         photos,
+		conversations:  conversations,
+		workspaceFiles: workspaceFiles,
+		imports:        imports,
+		settings:       settings,
+		local:          local,
 	}, nil
 }
 
@@ -156,7 +159,7 @@ func newApp(rt *runtime) *app.App {
 		LocalModels: rt.local,
 		Sidecar:     sidecarReady,
 		Thumbs:      cache,
-		Chat:        chat.NewModel(rt.photos, rt.conversations, rt.runner, cache),
+		Chat:        chat.NewModel(rt.photos, rt.conversations, rt.runner, cache, rt.paths),
 		Media:       media.NewModel(rt.photos, cache),
 		People:      people.NewModel(rt.photos, rt.contextFiles, cache),
 		Importer:    importer.NewModel(rt.imports, rt.photos, rt.local, sidecarReady),

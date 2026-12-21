@@ -16,6 +16,7 @@ import (
 type LocalModelService struct {
 	client  *sidecar.Client
 	manager LocalServiceManager
+	paths   config.Paths
 
 	localMu sync.Mutex
 	// 服务停止时无法向 Python 查询，缓存最后一次可见状态，避免把已下载模型显示成未下载。
@@ -36,10 +37,11 @@ type downloadRateSample struct {
 const minDownloadRateInterval = 250 * time.Millisecond
 
 // NewLocalModelService 创建本地模型服务。
-func NewLocalModelService(client *sidecar.Client, manager LocalServiceManager) *LocalModelService {
+func NewLocalModelService(client *sidecar.Client, manager LocalServiceManager, paths config.Paths) *LocalModelService {
 	return &LocalModelService{
 		client:        client,
 		manager:       manager,
+		paths:         paths,
 		localJobs:     make(map[string]LocalDownloadJob),
 		downloadRates: make(map[string]downloadRateSample),
 	}
@@ -357,10 +359,7 @@ func (s *LocalModelService) cachedLocalModelsLocked(ready bool) []LocalModelView
 	for _, view := range s.localModels {
 		cached[view.ID] = view
 	}
-	modelsDir := ""
-	if paths, err := config.Load(); err == nil {
-		modelsDir = paths.ModelsDir()
-	}
+	modelsDir := s.paths.ModelsDir()
 	views := make([]LocalModelView, 0, len(catalog))
 	for i, descriptor := range catalog {
 		view := newLocalModelView(descriptor, sidecar.ModelInfo{}, false)

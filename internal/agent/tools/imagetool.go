@@ -39,10 +39,10 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 	if prompt == "" {
 		return GenerateImageResult{}, ErrInvalidArgs
 	}
-	if t == nil || t.files == nil {
+	if t == nil || t.workspaceFiles == nil {
 		return GenerateImageResult{}, service.ErrNotImplemented
 	}
-	files, settings := t.files, t.settings
+	workspaceFiles, settings := t.workspaceFiles, t.settings
 	sessionID := strings.TrimSpace(ctx.SessionID())
 	if sessionID == "" {
 		return GenerateImageResult{}, ErrInvalidArgs
@@ -53,7 +53,7 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 		if !filepath.IsAbs(rawPath) {
 			return GenerateImageResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 		}
-		resolved, err := files.ResolveUserFilePath(sessionID, rawPath)
+		resolved, err := workspaceFiles.ResolveUserFilePath(sessionID, rawPath)
 		if err != nil {
 			return GenerateImageResult{}, err
 		}
@@ -105,7 +105,7 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 	}
 
 	if target == "" {
-		dir, err := files.SessionDir(sessionID)
+		dir, err := workspaceFiles.SessionDir(sessionID)
 		if err != nil {
 			return GenerateImageResult{}, err
 		}
@@ -116,7 +116,7 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 		target = filepath.Join(dir, "image-"+id+imageExtension(result.MimeType))
 	}
 
-	userFile, err := files.WriteUserFilePath(ctx, sessionID, target, bytes.NewReader(result.Data), args.Overwrite)
+	userFile, err := workspaceFiles.WriteUserFilePath(ctx, sessionID, target, bytes.NewReader(result.Data), args.Overwrite)
 	if err != nil {
 		return GenerateImageResult{}, err
 	}

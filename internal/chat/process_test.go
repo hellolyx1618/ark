@@ -79,7 +79,7 @@ func TestFormatElapsed(t *testing.T) {
 }
 
 func TestProcessStaysOpenWhileRunningAndCollapsesAfterCompletion(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	sess := m.Current()
 	turn := newProcessTestTurn()
 	sess.Turns.Set([]*Turn{turn})
@@ -126,7 +126,7 @@ func TestProcessStaysOpenWhileRunningAndCollapsesAfterCompletion(t *testing.T) {
 }
 
 func TestThinkingRowRevealsChevronOnHover(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	turn := newProcessTestTurn()
 	turn.Started = time.Unix(1_700_000_000, 0)
 	turn.Ended = turn.Started.Add(18 * time.Second)
@@ -183,7 +183,7 @@ func TestThinkingRowRevealsChevronOnHover(t *testing.T) {
 }
 
 func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	turn := NewTurn("t1", "帮我改一下笔记")
 	read := NewActivity("read-1", "read_file")
 	read.ActionName = "读文件"

@@ -39,7 +39,7 @@ func writeReadPolicyFile(t *testing.T, path, content string) {
 
 func TestReadFilePolicy(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{Files: svc.FileService, ContextFiles: ps})
+	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
 	ctx := newTestToolContext("s1")
 
 	homeFile := filepath.Join(root, "notes", "readme.txt")
@@ -79,7 +79,7 @@ func TestReadFilePolicy(t *testing.T) {
 
 func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{Files: svc.FileService, ContextFiles: ps})
+	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
 	ctx := newTestToolContext("s1")
 	content := strings.Repeat("记a忆b", 3000)
 	path := filepath.Join(root, "large.txt")
@@ -125,9 +125,9 @@ func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 
 func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
 	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{Files: svc.FileService, ContextFiles: ps})
+	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
 	ctx := newTestToolContext("s1")
-	dir, err := svc.FileService.SessionDir("s1")
+	dir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
 	}

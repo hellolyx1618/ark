@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-
-	"ark/internal/config"
 )
 
 // turnSnapshotLogMu 串行化快照追加，避免多个轮次同时写同一个文件时交错。
@@ -27,10 +25,13 @@ func (m *Model) logTurnIfDone(s *Session, turn *Turn) {
 		return
 	}
 	trt.logged = true
-	writeTurnSnapshot(s.ID, turn.ToSnapshot())
+	if m.paths.RootDir == "" {
+		return
+	}
+	writeTurnSnapshot(s.ID, turn.ToSnapshot(), m.paths.SessionsDir())
 }
 
-func writeTurnSnapshot(sessionID string, snap TurnSnapshot) {
+func writeTurnSnapshot(sessionID string, snap TurnSnapshot, sessionsDir string) {
 	if sessionID == "" || sessionID == "." || sessionID == ".." || filepath.Base(sessionID) != sessionID {
 		return
 	}
@@ -39,12 +40,6 @@ func writeTurnSnapshot(sessionID string, snap TurnSnapshot) {
 		return
 	}
 	data = append(data, '\n')
-
-	paths, err := config.Load()
-	if err != nil {
-		return
-	}
-	sessionsDir := paths.SessionsDir()
 
 	turnSnapshotLogMu.Lock()
 	defer turnSnapshotLogMu.Unlock()

@@ -101,6 +101,13 @@ func editorMemory(m *Model) {
 	ui.Column().Label("长期记忆").Style(memoryCardStyle, s.Width(s.Fill), s.Gap(16)).Children(func() {
 		memoryHeader(m)
 		ui.Text("跨会话保留的事实、偏好与结论。整份文件按 Markdown 原文保存，会话开始时进入冻结快照。").Style(memoryMutedText)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text("每条记忆是一个顶格的 Markdown 列表项（例如 “- ”）；缩进的子项、续行属于上一条，空行不算新条目。").
+				Label("长期记忆条目规则").Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text(func() string {
+				return strconv.Itoa(len(contextfiles.MemoryEntries(m.Memory.Get()))) + " 条记忆"
+			}).Label("长期记忆条目数").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		})
 		ui.TextArea(m.Memory).Key("memory-input").Label("长期记忆 Markdown 输入").
 			Placeholder("# 长期记忆\n\n- 用户喜欢周末去爬山\n- 用户不吃香菜").
 			Style(memoryTextAreaStyle, s.Height(300))
