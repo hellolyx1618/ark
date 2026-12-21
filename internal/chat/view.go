@@ -1,6 +1,7 @@
 package chat
 
 import (
+	agenttools "ark/internal/agent/tools"
 	"strconv"
 	"strings"
 	"time"
@@ -9,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
-	"ark/internal/agent"
 	"ark/internal/icons"
 	"ark/internal/uikit"
 )
@@ -721,31 +721,31 @@ func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
 		return icons.Square(), "步骤中断图标"
 	}
 	switch action {
-	case agent.ToolQueryPhotosByContent, "search_photos":
+	case agenttools.ToolQueryPhotosByContent, "search_photos":
 		return icons.Images(), "照片检索图标"
-	case agent.ToolQueryPhotosByTime, "query_timeline":
+	case agenttools.ToolQueryPhotosByTime, "query_timeline":
 		return icons.CalendarSearch(), "按时间查照片图标"
-	case agent.ToolQueryPhotosByPeople, "query_people":
+	case agenttools.ToolQueryPhotosByPeople, "query_people":
 		return icons.UserSearch(), "按人物找照片图标"
-	case agent.ToolQueryPhotosByPlace:
+	case agenttools.ToolQueryPhotosByPlace:
 		return icons.MapPinSearch(), "按地点找照片图标"
-	case agent.ToolReadFile:
+	case agenttools.ToolReadFile:
 		return icons.FileText(), "读文件图标"
-	case agent.ToolEditFile:
+	case agenttools.ToolEditFile:
 		return icons.SquarePen(), "编辑文件图标"
-	case agent.ToolWriteFile:
+	case agenttools.ToolWriteFile:
 		return icons.FilePen(), "写文件图标"
-	case agent.ToolGenerateImage:
+	case agenttools.ToolGenerateImage:
 		return icons.Image(), "生成图片图标"
-	case agent.ToolCreateImportTask:
+	case agenttools.ToolCreateImportTask:
 		return icons.FolderInput(), "创建导入任务图标"
-	case agent.ToolGetImportTask:
+	case agenttools.ToolGetImportTask:
 		return icons.ListChecks(), "查询导入任务图标"
-	case agent.ToolListImportTasks:
+	case agenttools.ToolListImportTasks:
 		return icons.ListTodo(), "导入任务列表图标"
-	case agent.ToolCancelImportTask:
+	case agenttools.ToolCancelImportTask:
 		return icons.CircleX(), "取消导入任务图标"
-	case agent.ToolRetryImportTask:
+	case agenttools.ToolRetryImportTask:
 		return icons.RotateCcw(), "重试导入任务图标"
 	case "run_command", "bash", "shell":
 		return icons.Terminal(), "命令图标"

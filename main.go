@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -15,11 +14,11 @@ import (
 	"ark/internal/app"
 	"ark/internal/chat"
 	"ark/internal/config"
+	"ark/internal/contextfiles"
 	"ark/internal/importer"
 	"ark/internal/llm"
 	"ark/internal/media"
 	"ark/internal/people"
-	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/settings"
 	"ark/internal/sidecar"
@@ -59,7 +58,7 @@ func main() {
 type runtime struct {
 	store         *store.Store
 	runner        *agent.Runner
-	personal      *personal.Store
+	contextFiles  *contextfiles.Store
 	photos        *service.PhotoService
 	conversations *service.ConversationService
 	files         *service.FileService
@@ -71,31 +70,27 @@ type runtime struct {
 // initRuntime 按顺序完成初始化：解析路径、打开数据库、创建服务与 Runner。
 // 可能失败的步骤都放在打开数据库之前，避免中途失败留下半开的资源。
 func initRuntime() (*runtime, error) {
-	dir, err := config.DataDir()
+	paths, err := config.Load()
 	if err != nil {
-		return nil, fmt.Errorf("找不到数据目录：%w", err)
+		return nil, fmt.Errorf("找不到数据目录配置：%w", err)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("创建数据目录 %s：%w", dir, err)
+	if err := paths.Ensure(); err != nil {
+		return nil, fmt.Errorf("创建数据目录 %s：%w", paths.RootDir, err)
 	}
-	modelsDir, err := config.ModelsDir()
-	if err != nil {
-		return nil, fmt.Errorf("找不到模型目录：%w", err)
-	}
-	ps, err := personal.New()
+	contextFiles, err := contextfiles.NewAt(paths.RootDir)
 	if err != nil {
 		return nil, fmt.Errorf("初始化个人记忆：%w", err)
 	}
 
-	st, err := store.Init()
+	st, err := store.InitWithWorkspaceRoot(paths.DBFile(), paths.WorkspaceDir)
 	if err != nil {
 		return nil, fmt.Errorf("打不开媒体库：%w", err)
 	}
 
 	manager := sidecar.NewManager(sidecar.Config{
 		BinaryPath: sidecar.DefaultBinaryPath(),
-		DataDir:    dir,
-		ModelsDir:  modelsDir,
+		DataDir:    paths.RootDir,
+		ModelsDir:  paths.ModelsDir(),
 		Port:       sidecar.DefaultPort,
 		Role:       sidecar.RoleAll,
 	})
@@ -121,12 +116,12 @@ func initRuntime() (*runtime, error) {
 		Imports:       imports,
 		Files:         files,
 		Registry:      llm.NewRegistry(),
-		Personal:      ps,
+		ContextFiles:  contextFiles,
 	})
 	return &runtime{
 		store:         st,
 		runner:        runner,
-		personal:      ps,
+		contextFiles:  contextFiles,
 		photos:        photos,
 		conversations: conversations,
 		files:         files,
@@ -163,8 +158,8 @@ func newApp(rt *runtime) *app.App {
 		Thumbs:      cache,
 		Chat:        chat.NewModel(rt.photos, rt.conversations, rt.runner, cache),
 		Media:       media.NewModel(rt.photos, cache),
-		People:      people.NewModel(rt.photos, rt.personal, cache),
+		People:      people.NewModel(rt.photos, rt.contextFiles, cache),
 		Importer:    importer.NewModel(rt.imports, rt.photos, rt.local, sidecarReady),
-		Settings:    settings.NewModel(rt.settings, rt.local, rt.personal, sidecarReady),
+		Settings:    settings.NewModel(rt.settings, rt.local, rt.contextFiles, sidecarReady),
 	})
 }

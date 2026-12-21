@@ -1,4 +1,4 @@
-package agent
+package tools
 
 import (
 	"encoding/json"
@@ -24,6 +24,7 @@ const (
 	ToolReadFile             = "read_file"
 	ToolWriteFile            = "write_file"
 	ToolEditFile             = "edit_file"
+	ToolMemory               = "memory"
 	ToolGenerateImage        = "generate_image"
 	ToolCreateImportTask     = "create_import_task"
 	ToolGetImportTask        = "get_import_task"

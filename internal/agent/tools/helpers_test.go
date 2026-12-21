@@ -1,0 +1,104 @@
+package tools
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
+
+	"ark/internal/contextfiles"
+	"ark/internal/service"
+	"ark/internal/sidecar"
+	"ark/internal/store"
+)
+
+type testServices struct {
+	*service.PhotoService
+	*service.ConversationService
+	*service.FileService
+	*service.ImportService
+	*service.SettingsService
+	*service.LocalModelService
+	sessions *service.ADKSessionService
+}
+
+func (s *testServices) Close() { s.ImportService.Close() }
+
+func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, photos *service.PhotoService) *testServices {
+	t.Helper()
+	settings, err := service.NewSettingsService(st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imports, err := service.NewImportService(st, client, photos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := service.NewSessionService(st)
+	return &testServices{
+		PhotoService:        photos,
+		ConversationService: service.NewConversationService(st),
+		FileService:         service.NewFileService(st),
+		ImportService:       imports,
+		SettingsService:     settings,
+		LocalModelService:   service.NewLocalModelService(client, nil),
+		sessions:            sessions,
+	}
+}
+
+func newTestService(t *testing.T, st *store.Store, client *sidecar.Client) *testServices {
+	return newTestServices(t, st, client, service.NewPhotoService(st.Photos, client, nil))
+}
+
+func newTestPersonal(t *testing.T) *contextfiles.Store {
+	t.Helper()
+	return newTestPersonalAt(t, t.TempDir())
+}
+
+func newTestPersonalAt(t *testing.T, dir string) *contextfiles.Store {
+	t.Helper()
+	ps, err := contextfiles.NewAt(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ps
+}
+
+// testToolContext 给直接调用工具方法的测试提供会话与人工确认能力。
+// 嵌入的 agent.Context 仅用于满足接口；测试只会走下面显式实现的方法。
+type testToolContext struct {
+	agent.Context
+	base         context.Context
+	sessionID    string
+	callID       string
+	confirmation *toolconfirmation.ToolConfirmation
+	hints        []string
+	payloads     []map[string]any
+}
+
+func newTestToolContext(sessionID string) *testToolContext {
+	return &testToolContext{base: context.Background(), sessionID: sessionID}
+}
+
+func (c *testToolContext) Deadline() (time.Time, bool) { return c.base.Deadline() }
+func (c *testToolContext) Done() <-chan struct{}       { return c.base.Done() }
+func (c *testToolContext) Err() error                  { return c.base.Err() }
+func (c *testToolContext) Value(key any) any           { return c.base.Value(key) }
+
+func (c *testToolContext) SessionID() string { return c.sessionID }
+
+func (c *testToolContext) FunctionCallID() string { return c.callID }
+
+func (c *testToolContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
+	return c.confirmation
+}
+
+func (c *testToolContext) RequestConfirmation(hint string, payload any) error {
+	c.hints = append(c.hints, hint)
+	if m, ok := payload.(map[string]any); ok {
+		c.payloads = append(c.payloads, m)
+	}
+	return nil
+}

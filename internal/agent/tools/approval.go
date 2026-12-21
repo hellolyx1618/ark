@@ -1,4 +1,4 @@
-package agent
+package tools
 
 import "google.golang.org/adk/v2/agent"
 

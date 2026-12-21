@@ -1,4 +1,4 @@
-package personal
+package contextfiles
 
 import (
 	"errors"
@@ -30,7 +30,7 @@ func TestStoreReadWriteAndLimits(t *testing.T) {
 	if err != nil || got != content {
 		t.Fatalf("读回内容不符：%q, %v", got, err)
 	}
-	info, err := os.Stat(filepath.Join(s.Dir(), string(User)))
+	info, err := os.Stat(s.Path(User))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestReadCreatesDefaultIdentityAndSoul(t *testing.T) {
 		if err != nil || got != tc.want {
 			t.Fatalf("首次读取 %s = %q, %v，期望默认值", tc.file, got, err)
 		}
-		content, err := os.ReadFile(filepath.Join(s.Dir(), string(tc.file)))
+		content, err := os.ReadFile(s.Path(tc.file))
 		if err != nil || string(content) != tc.want {
 			t.Fatalf("%s 未落盘默认值：%q, %v", tc.file, content, err)
 		}
@@ -86,7 +86,7 @@ func TestStoreRejectsInvalidFilesAndSymlinks(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("外部内容"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(s.Dir(), string(Identity))); err != nil {
+	if err := os.Symlink(outside, s.Path(Identity)); err != nil {
 		t.Skipf("当前环境不支持符号链接：%v", err)
 	}
 	if _, err := s.Read(Identity); err == nil {
@@ -97,7 +97,7 @@ func TestStoreRejectsInvalidFilesAndSymlinks(t *testing.T) {
 	}
 }
 
-func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
+func TestBlockUsesDefaultsAndInjectsUserFiles(t *testing.T) {
 	s := newTestStore(t)
 	block := s.ContextBlock()
 	if !strings.Contains(block, DefaultIdentity) || !strings.Contains(block, DefaultSoul) {
@@ -114,7 +114,7 @@ func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 			t.Errorf("空文件或旧标签不应出现在注入块里：%q", unwanted)
 		}
 	}
-	if strings.Contains(block, filepath.Join(s.Dir(), string(Identity))) {
+	if strings.Contains(block, s.Path(Identity)) {
 		t.Errorf("注入块不应出现个人文件绝对路径：%q", block)
 	}
 
@@ -125,7 +125,7 @@ func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(s.ContextBlock(), "<long_term_memory>") {
-		t.Error("空白长期记忆不应注入入口块")
+		t.Error("空白长期记忆不应注入")
 	}
 	if err := s.Write(Memory, "## 技术偏好\n- 编程主语言：Go\n"); err != nil {
 		t.Fatal(err)
@@ -133,21 +133,19 @@ func TestBlockUsesDefaultsAndUserFiles(t *testing.T) {
 	block = s.ContextBlock()
 	if !strings.Contains(block, `<user_profile source="USER.md">`) ||
 		!strings.Contains(block, "老李") ||
-		!strings.Contains(block, "<long_term_memory>") || !strings.Contains(block, "需要时 read_file") {
-		t.Errorf("长期记忆应注入按需读取入口块：%q", block)
+		!strings.Contains(block, `<long_term_memory source="MEMORY.md">`) ||
+		!strings.Contains(block, "编程主语言：Go") {
+		t.Errorf("用户档案与长期记忆内容应整份注入：%q", block)
 	}
 	if strings.Count(block, `<user_profile source="USER.md">`) != 1 || !strings.Contains(block, "</user_profile>") {
 		t.Errorf("用户档案应且仅应包一个 user_profile 块：%q", block)
 	}
-	if strings.Contains(block, "编程主语言：Go") {
-		t.Errorf("长期记忆内容不应整份注入：%q", block)
-	}
-	if strings.Index(block, "<agent_persona") > strings.Index(block, "<long_term_memory>") {
+	if strings.Index(block, "<agent_persona") > strings.Index(block, "<long_term_memory source=") {
 		t.Error("agent_persona 应排在长期记忆之前")
 	}
 }
 
-func TestPathsBlockListsContextFiles(t *testing.T) {
+func TestPathsBlockListsEditablePersonaFiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	s := newTestStore(t)
@@ -155,12 +153,8 @@ func TestPathsBlockListsContextFiles(t *testing.T) {
 	for _, want := range []string{
 		"<paths>",
 		"用户主目录：" + home,
-		filepath.Join(s.Dir(), string(Identity)),
-		filepath.Join(s.Dir(), string(Soul)),
-		filepath.Join(s.Dir(), string(User)),
-		filepath.Join(s.Dir(), string(Memory)),
-		"内容已注入",
-		"内容未注入，按需读取",
+		s.Path(Identity),
+		s.Path(Soul),
 		"</paths>",
 	} {
 		if !strings.Contains(got, want) {
@@ -169,6 +163,11 @@ func TestPathsBlockListsContextFiles(t *testing.T) {
 	}
 	if strings.Contains(got, "<context>") {
 		t.Error("PathsBlock 不应混入上下文内容")
+	}
+	for _, unwanted := range []string{s.Path(User), s.Path(Memory), "内容已注入", "会话开始时冻结注入"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("PathsBlock 只应列出可编辑的人设文件，不应包含 %q：%q", unwanted, got)
+		}
 	}
 }
 
@@ -209,14 +208,14 @@ func TestOwnerPersonIDAndSetOwner(t *testing.T) {
 	}
 }
 
-func TestDirUsesDataDir(t *testing.T) {
+func TestDirUsesRootDir(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("ARK_DATA_DIR", dir)
+	t.Setenv("ARK_ROOT_DIR", dir)
 	got, err := Dir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(dir, "personal"); got != want {
+	if want := filepath.Join(dir, "persona"); got != want {
 		t.Fatalf("Dir() = %q，期望 %q", got, want)
 	}
 	s, err := New()
@@ -225,5 +224,8 @@ func TestDirUsesDataDir(t *testing.T) {
 	}
 	if s.Dir() != got {
 		t.Fatalf("New() 的目录 = %q，期望 %q", s.Dir(), got)
+	}
+	if want := filepath.Join(dir, "memories"); s.MemoriesDir() != want {
+		t.Fatalf("MemoriesDir() = %q，期望 %q", s.MemoriesDir(), want)
 	}
 }

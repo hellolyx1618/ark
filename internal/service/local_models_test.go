@@ -159,8 +159,9 @@ func TestListLocalModelsClearsRuntimeWhenServiceStops(t *testing.T) {
 }
 
 func TestListLocalModelsFallsBackToCatalogWhenSidecarStopped(t *testing.T) {
-	modelsDir := t.TempDir()
-	t.Setenv("ARK_MODELS_DIR", modelsDir)
+	root := t.TempDir()
+	t.Setenv("ARK_ROOT_DIR", root)
+	modelsDir := filepath.Join(root, "models")
 	write := func(path string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

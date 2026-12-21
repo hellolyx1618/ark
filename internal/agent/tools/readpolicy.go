@@ -1,4 +1,4 @@
-package agent
+package tools
 
 import (
 	"os"
@@ -70,12 +70,12 @@ var sensitiveReadSuffixes = []string{
 }
 
 // isSensitiveReadPath 判断解析后的路径是否属于默认拒绝读取的敏感位置。
-// 只用于主目录内的普通文件；personal 的四个文件在调用本函数前已经单独放行。
+// 只用于主目录内的普通文件；contextFiles 的四个文件在调用本函数前已经单独放行。
 func isSensitiveReadPath(path string) bool {
 	clean := filepath.Clean(path)
 
-	if dataDir, err := config.DataDir(); err == nil && strings.TrimSpace(dataDir) != "" {
-		if pathWithin(canonicalReadPath(dataDir), clean) {
+	if paths, err := config.Load(); err == nil && strings.TrimSpace(paths.RootDir) != "" {
+		if pathWithin(canonicalReadPath(paths.RootDir), clean) {
 			return true
 		}
 	}

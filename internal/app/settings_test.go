@@ -11,8 +11,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/contextfiles"
 	"ark/internal/imagegen"
-	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/sidecar/sidecartest"
@@ -65,6 +65,139 @@ func (m *settingsManager) endpoint() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.hfEndpoint
+}
+
+func TestSettingsUsesVerticalNavigation(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	nav, ok := tt.Find("设置导航")
+	if !ok {
+		t.Fatal("未找到设置导航")
+	}
+	labels := []string{"对话模型", "本地模型", "助手人设", "记忆", "图像生成"}
+	previous := ui.Rect{}
+	for i, label := range labels {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("未找到设置导航项 %q", label)
+		}
+		if r.X < nav.X || r.X+r.W > nav.X+nav.W+0.5 || r.Y < nav.Y || r.Y+r.H > nav.Y+nav.H+0.5 {
+			t.Errorf("设置导航项 %q 超出导航区：项 %v，导航 %v", label, r, nav)
+		}
+		if i > 0 && r.Y < previous.Y+previous.H {
+			t.Errorf("设置导航项 %q 应位于上一项下方：上一项 %v，当前 %v", label, previous, r)
+		}
+		previous = r
+	}
+	if !tt.Checked("对话模型") || tt.Checked("本地模型") {
+		t.Error("设置导航应只选中当前分类")
+	}
+	card, ok := tt.Find("对话模型配置")
+	if !ok {
+		t.Fatal("未找到对话模型配置卡片")
+	}
+	if card.X < nav.X+nav.W {
+		t.Errorf("设置内容应位于导航右侧：导航 %v，卡片 %v", nav, card)
+	}
+	if gap := card.X - (nav.X + nav.W); gap > 40 {
+		t.Errorf("设置内容与导航之间留白过宽：%v", gap)
+	}
+
+	if err := tt.Focus("对话模型"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.Settings.Tab.Peek() != 1 || !tt.Checked("本地模型") {
+		t.Error("在竖向设置导航中按下方向键应切到下一项")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestSettingsLocalPanelStacksWhenNarrow(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fake := &sidecartest.Fake{
+		MemoryStats: sidecar.MemoryStats{RSSBytes: 128 * 1024 * 1024, PeakBytes: 256 * 1024 * 1024},
+		Models: []sidecar.ModelInfo{
+			{ID: "Qwen3-VL-4B-Instruct-4bit", Kind: "vlm", Downloaded: true, Loaded: true, DownloadStatus: "downloaded", RuntimeStatus: "active"},
+			{ID: "insightface", Kind: "faces", Downloaded: true, DownloadStatus: "downloaded", RuntimeStatus: "unloaded"},
+		},
+	}
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("本地模型"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return len(a.Settings.LocalModels.Peek()) == 4 })
+	tt.Frame()
+
+	wideService, ok := tt.Find("本地服务")
+	if !ok {
+		t.Fatal("未找到本地服务卡片")
+	}
+	wideModels, ok := tt.Find("内置模型")
+	if !ok {
+		t.Fatal("未找到内置模型标题")
+	}
+	if wideModels.X < wideService.X+wideService.W {
+		t.Errorf("宽布局下本地服务与内置模型应并排：服务 %v，模型 %v", wideService, wideModels)
+	}
+
+	a.SidebarWidth.Set(maxSidebarWidth)
+	tt.Resize(900, 700)
+	tt.Frame()
+	tt.Frame()
+
+	scroll, ok := tt.Find("本地模型设置内容")
+	if !ok {
+		t.Fatal("未找到本地模型设置滚动区")
+	}
+	if scroll.Y < 90 || scroll.Y+scroll.H > 700.5 {
+		t.Errorf("本地模型滚动区超出窗口：%v", scroll)
+	}
+	nav, ok := tt.Find("设置导航")
+	if !ok {
+		t.Fatal("窄布局下未找到设置导航")
+	}
+	service, ok := tt.Find("本地服务")
+	if !ok {
+		t.Fatal("窄布局下未找到本地服务卡片")
+	}
+	models, ok := tt.Find("内置模型")
+	if !ok {
+		t.Fatal("窄布局下未找到内置模型标题")
+	}
+	if service.Y+service.H > models.Y {
+		t.Errorf("窄布局下本地服务应排在模型列表上方：服务 %v，模型 %v", service, models)
+	}
+	if service.Y < scroll.Y || service.X < scroll.X || models.X+models.W > scroll.X+scroll.W+1 {
+		t.Errorf("窄布局内容越出滚动区：滚动区 %v，服务 %v，模型 %v", scroll, service, models)
+	}
+	if nav.X+nav.W >= scroll.X {
+		t.Errorf("竖向导航与设置内容重叠：导航 %v，滚动区 %v", nav, scroll)
+	}
+	uitest.CheckClean(t, tt)
 }
 
 func TestSettingsLocalModelsTab(t *testing.T) {
@@ -241,7 +374,7 @@ func TestSettingsLocalModelsTab(t *testing.T) {
 
 func TestSettingsLocalModelsShowCatalogWhenServiceStopped(t *testing.T) {
 	// 服务停止时按磁盘事实兜底；隔离出空目录，避免读到本机已下载模型。
-	t.Setenv("ARK_MODELS_DIR", t.TempDir())
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
 	fake := &sidecartest.Fake{ModelStatus: http.StatusServiceUnavailable}
 	st, err := store.InitAt(":memory:")
 	if err != nil {
@@ -706,8 +839,8 @@ func TestSettingsImageProviderTabSaves(t *testing.T) {
 	if err := tt.Click("图像生成"); err != nil {
 		t.Fatal(err)
 	}
-	if a.Settings.Tab.Peek() != 3 {
-		t.Fatalf("点击图像生成后标签 = %d，期望 3", a.Settings.Tab.Peek())
+	if a.Settings.Tab.Peek() != 4 {
+		t.Fatalf("点击图像生成后标签 = %d，期望 4", a.Settings.Tab.Peek())
 	}
 	if !tt.HasText("图像生成配置") || !tt.HasText("图像 API Key") {
 		t.Fatal("图像生成页应显示配置卡片和 API Key 输入")
@@ -724,14 +857,20 @@ func TestSettingsImageProviderTabSaves(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
-func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
+func TestSettingsAssistantTabEditsPersonaMarkdown(t *testing.T) {
 	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	ps := newTestPersonal(t)
-	if err := ps.Write(personal.User, "# 用户档案\n\n- 性别：男\n"); err != nil {
+	if err := ps.Write(contextfiles.Identity, "# 身份\n\n- 名字：旧名字\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.Write(contextfiles.Soul, "# 表达风格\n\n- 旧风格\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.Write(contextfiles.Memory, "- 不相关记忆\n"); err != nil {
 		t.Fatal(err)
 	}
 	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), ps)
@@ -741,44 +880,29 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("个性化"); err != nil {
+	if err := tt.Click("助手人设"); err != nil {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool {
-		return a.Settings.Identity.Peek() != "" && a.Settings.User.Peek() != ""
+		return strings.Contains(a.Settings.Identity.Peek(), "旧名字") && strings.Contains(a.Settings.Soul.Peek(), "旧风格")
 	})
-	if !strings.Contains(a.Settings.User.Peek(), "- 性别：男") {
-		t.Fatalf("用户档案应从 USER.md 加载：%q", a.Settings.User.Peek())
-	}
-	if a.Settings.PersonalMsg.Peek() != "" || tt.HasText("已读取本地文件") {
-		t.Fatalf("初始不应显示读取状态：%q", a.Settings.PersonalMsg.Peek())
-	}
 	if a.Settings.Tab.Peek() != 2 {
-		t.Fatalf("点击个性化后标签 = %d，期望 2", a.Settings.Tab.Peek())
+		t.Fatalf("点击助手人设后标签 = %d，期望 2", a.Settings.Tab.Peek())
 	}
-	if !tt.HasText("个性化") || !tt.HasText("助手身份（≤200 字符）") ||
-		!tt.HasText("表达风格（≤2000 字符）") || !tt.HasText("用户档案（≤1000 字符）") ||
-		!tt.HasText("长期记忆（≤4000 字符）") ||
-		!tt.HasText("定义助手的名字、身份与整体气质") ||
-		!tt.HasText("调整助手的语气、措辞与回答习惯") ||
-		!tt.HasText("记录你希望助手长期了解的信息") ||
-		!tt.HasText("跨会话保留的重要信息与结论") ||
-		!tt.HasText("保存助手身份") || !tt.HasText("保存表达风格") ||
-		!tt.HasText("保存用户档案") || !tt.HasText("保存长期记忆") {
-		t.Fatal("个性化页应显示四个语义字段、字符上限、字段说明与独立保存按钮")
+	if !tt.HasText("助手人设") || !tt.HasText("助手身份 · IDENTITY.md") || !tt.HasText("表达风格 · SOUL.md") {
+		t.Fatal("助手人设页应只用两个 Markdown 编辑器编辑 IDENTITY.md 与 SOUL.md")
 	}
-	if tt.HasText("Ark 的身份") || tt.HasText("设定 Ark 的回答原则") {
-		t.Fatal("个性化页不应出现 Ark 前缀")
+	if tt.HasText("用户档案") || tt.HasText("长期记忆") {
+		t.Fatal("助手人设页不应再包含用户档案或长期记忆字段")
 	}
-	if tt.HasText("IDENTITY.md") || tt.HasText("SOUL.md") ||
-		tt.HasText("USER.md") || tt.HasText("MEMORY.md") {
-		t.Fatal("个性化页不应显示文件名")
+	if tt.HasText("Creature") || tt.HasText("Vibe") {
+		t.Fatal("人设编辑器不应出现旧英文标签")
 	}
 	for _, tc := range []struct {
 		label string
 		minH  float32
 	}{
-		{"identity-input", 140}, {"soul-input", 180}, {"user-input", 140}, {"memory-input", 200},
+		{"identity-input", 140}, {"soul-input", 180},
 	} {
 		r, ok := tt.Find(tc.label)
 		if !ok || r.H < tc.minH {
@@ -786,7 +910,6 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 		}
 	}
 
-	// 文本域加高后一屏放不下四个字段：先把目标滚到窗口内再点击。
 	scrollTo := func(label string) {
 		t.Helper()
 		for i := 0; i < 20; i++ {
@@ -804,55 +927,37 @@ func TestSettingsAssistantTabLoadsAndSavesPersonalFiles(t *testing.T) {
 	if err := tt.Click("identity-input"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("- 身份更新")
-	if !strings.Contains(a.Settings.Identity.Peek(), "- 身份更新") {
+	tt.Type("- 名字更新")
+	if !strings.Contains(a.Settings.Identity.Peek(), "- 名字更新") {
 		t.Fatalf("身份输入 = %q", a.Settings.Identity.Peek())
 	}
 	if err := tt.Click("保存助手身份"); err != nil {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool {
-		content, err := ps.Read(personal.Identity)
-		return err == nil && strings.Contains(content, "- 身份更新") &&
+		content, err := ps.Read(contextfiles.Identity)
+		return err == nil && strings.Contains(content, "- 名字更新") &&
 			strings.Contains(a.Settings.PersonalMsg.Peek(), "助手身份已保存")
 	})
-	if content, err := ps.Read(personal.Memory); err != nil || strings.Contains(content, "- 身份更新") {
-		t.Fatalf("保存身份不应写入长期记忆：%q, %v", content, err)
+	if content, err := ps.Read(contextfiles.Memory); err != nil || content != "- 不相关记忆\n" {
+		t.Fatalf("保存身份不应改动长期记忆：%q, %v", content, err)
 	}
 
-	scrollTo("user-input")
-	if err := tt.Click("user-input"); err != nil {
+	scrollTo("soul-input")
+	if err := tt.Click("soul-input"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("- 称呼：老李")
-	if !strings.Contains(a.Settings.User.Peek(), "- 称呼：老李") {
-		t.Fatalf("用户档案输入 = %q", a.Settings.User.Peek())
+	tt.Type("- 风格更新")
+	if !strings.Contains(a.Settings.Soul.Peek(), "- 风格更新") {
+		t.Fatalf("表达风格输入 = %q", a.Settings.Soul.Peek())
 	}
-	if err := tt.Click("保存用户档案"); err != nil {
+	if err := tt.Click("保存表达风格"); err != nil {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool {
-		content, err := ps.Read(personal.User)
-		return err == nil && strings.Contains(content, "- 性别：男") &&
-			strings.Contains(content, "- 称呼：老李") &&
-			strings.Contains(a.Settings.PersonalMsg.Peek(), "用户档案已保存")
-	})
-
-	scrollTo("memory-input")
-	if err := tt.Click("memory-input"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Type("- 回答先给结论")
-	if a.Settings.Memory.Peek() != "- 回答先给结论" {
-		t.Fatalf("长期记忆输入 = %q", a.Settings.Memory.Peek())
-	}
-	if err := tt.Click("保存长期记忆"); err != nil {
-		t.Fatal(err)
-	}
-	uitest.WaitUntil(t, tt, func() bool {
-		content, err := ps.Read(personal.Memory)
-		return err == nil && content == "- 回答先给结论" &&
-			strings.Contains(a.Settings.PersonalMsg.Peek(), "长期记忆已保存")
+		content, err := ps.Read(contextfiles.Soul)
+		return err == nil && strings.Contains(content, "- 风格更新") &&
+			strings.Contains(a.Settings.PersonalMsg.Peek(), "表达风格已保存")
 	})
 	uitest.CheckClean(t, tt)
 }

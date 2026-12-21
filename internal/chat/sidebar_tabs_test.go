@@ -1,11 +1,11 @@
 package chat
 
 import (
+	agenttools "ark/internal/agent/tools"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/agent"
 	"ark/internal/uitest"
 )
 
@@ -100,7 +100,7 @@ func TestClosePhotoTabAndReopenFromResults(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil)
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
-	addPhotoResultActivity(t, turn, "call-1", []agent.PhotoHit{{ID: 7, Caption: "海边日落"}})
+	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
 	turn.Status.Set(TurnCompleted)
 	s.Turns.Set([]*Turn{turn})
 	s.Files.Set([]*GeneratedFile{fileSidebarTestFile("file-a", "a.txt", "/tmp/a.txt", "文件内容")})
@@ -153,7 +153,7 @@ func TestClosingOnlyPhotoTabHidesSidebar(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil)
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
-	addPhotoResultActivity(t, turn, "call-1", []agent.PhotoHit{{ID: 7, Caption: "海边日落"}})
+	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
 	turn.Status.Set(TurnCompleted)
 	s.Turns.Set([]*Turn{turn})
 	m.Sessions.Set([]*Session{s})

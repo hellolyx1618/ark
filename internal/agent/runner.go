@@ -1,3 +1,4 @@
+// Package agent 负责对话运行：模型选择、系统提示词快照、会话与事件桥接。
 package agent
 
 import (
@@ -7,6 +8,7 @@ import (
 	"iter"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
@@ -22,10 +24,11 @@ import (
 	"google.golang.org/genai"
 
 	"ark/internal/agent/agui"
+	"ark/internal/agent/tools"
+	"ark/internal/contextfiles"
 	"ark/internal/idutil"
 	"ark/internal/llm"
 	"ark/internal/model"
-	"ark/internal/personal"
 	"ark/internal/service"
 )
 
@@ -39,17 +42,19 @@ type RunnerDeps struct {
 	Imports       *service.ImportService
 	Files         *service.FileService
 	Registry      *llm.Registry
-	Personal      *personal.Store
+	ContextFiles  *contextfiles.Store
 }
 
 type Runner struct {
 	conversations *service.ConversationService
 	sessions      session.Service
 	settings      *service.SettingsService
-	tools         *Tools
+	tools         *tools.Tools
 	registry      *llm.Registry
 	model         adkmodel.LLM // 非空时覆盖注册表配置，主要给测试注入替身
-	personal      *personal.Store
+	contextFiles  *contextfiles.Store
+	snapshotsMu   sync.Mutex
+	snapshots     map[string]string // 会话 → 会话开始时的系统提示词快照
 
 	langfusePlugins  []*plugin.Plugin // Langfuse 追踪插件，未接入时为空
 	langfuseShutdown func(context.Context) error
@@ -62,12 +67,12 @@ func NewRunner(deps RunnerDeps) *Runner {
 		conversations: deps.Conversations,
 		sessions:      deps.Sessions,
 		settings:      deps.Settings,
-		tools: NewTools(ToolDeps{
+		tools: tools.NewTools(tools.ToolDeps{
 			Photos: deps.Photos, Imports: deps.Imports, Files: deps.Files,
-			Personal: deps.Personal, Settings: deps.Settings,
+			ContextFiles: deps.ContextFiles, Settings: deps.Settings,
 		}),
-		registry: deps.Registry,
-		personal: deps.Personal,
+		registry:     deps.Registry,
+		contextFiles: deps.ContextFiles,
 	}
 	// ~/.myark/langfuse.json 提供凭据时接入追踪；未配置时为空操作。
 	// 接入失败不影响运行器构造，追踪只是可选能力。
@@ -118,18 +123,20 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, err
 	}
-	tools, err := r.tools.buildTools()
+	tools, err := r.tools.Build()
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
-	instruction := r.instruction()
-	log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", sessionID, instruction)
 	a, err := llmagent.New(llmagent.Config{
 		Name:        "ark_agent",
 		Description: "",
 		Model:       mdl,
 		// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
 		InstructionProvider: func(_ agent.ReadonlyContext) (string, error) {
+			instruction, fresh := r.sessionInstruction(sessionID)
+			if fresh {
+				log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", sessionID, instruction)
+			}
 			return instruction, nil
 		},
 		Tools: tools,
@@ -141,8 +148,8 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		return nil, fmt.Errorf("构造 Agent 失败：%w", err)
 	}
 	sessionDir := ""
-	if r.tools != nil && r.tools.files != nil {
-		if dir, dirErr := r.tools.files.SessionDir(sessionID); dirErr == nil {
+	if r.tools != nil {
+		if dir, dirErr := r.tools.SessionDir(sessionID); dirErr == nil {
 			sessionDir = dir
 		}
 	}

@@ -6,10 +6,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ark/internal/chat"
+	"ark/internal/contextfiles"
 	"ark/internal/importer"
 	"ark/internal/media"
 	"ark/internal/people"
-	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/settings"
 	"ark/internal/sidecar"
@@ -58,9 +58,9 @@ func newTestServiceWithManager(t *testing.T, st *store.Store, client *sidecar.Cl
 	return newTestServices(t, st, client, manager)
 }
 
-func newTestPersonal(t *testing.T) *personal.Store {
+func newTestPersonal(t *testing.T) *contextfiles.Store {
 	t.Helper()
-	ps, err := personal.NewAt(t.TempDir())
+	ps, err := contextfiles.NewAt(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func newTestPersonal(t *testing.T) *personal.Store {
 }
 
 // newTestApp 按 main 的组装方式造一个外壳；runner 传 nil 时对话模块走示例数据。
-func newTestApp(svc *testServices, ps *personal.Store) *App {
+func newTestApp(svc *testServices, ps *contextfiles.Store) *App {
 	var photos *service.PhotoService
 	var conversations *service.ConversationService
 	var imports *service.ImportService

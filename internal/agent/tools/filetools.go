@@ -1,4 +1,4 @@
-package agent
+package tools
 
 import (
 	"errors"
@@ -12,7 +12,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
 
-	"ark/internal/personal"
+	"ark/internal/contextfiles"
 	"ark/internal/service"
 )
 
@@ -28,9 +28,9 @@ type ReadFileArgs struct {
 	MaxBytes int    `json:"max_bytes,omitempty"`
 }
 
-var errSensitiveRead = errors.New("ark/agent: 敏感或凭据路径不可读取")
+var errSensitiveRead = errors.New("ark/tools: 敏感或凭据路径不可读取")
 
-func personalFileForPath(ps *personal.Store, raw string) (personal.File, string, bool) {
+func personalFileForPath(ps *contextfiles.Store, raw string) (contextfiles.File, string, bool) {
 	if ps == nil {
 		return "", "", false
 	}
@@ -39,8 +39,8 @@ func personalFileForPath(ps *personal.Store, raw string) (personal.File, string,
 		return "", "", false
 	}
 	path := filepath.Clean(raw)
-	for _, file := range []personal.File{personal.Identity, personal.Soul, personal.User, personal.Memory} {
-		personalPath := filepath.Join(ps.Dir(), string(file))
+	for _, file := range []contextfiles.File{contextfiles.Identity, contextfiles.Soul, contextfiles.User, contextfiles.Memory} {
+		personalPath := ps.Path(file)
 		if path == personalPath {
 			return file, personalPath, true
 		}
@@ -49,11 +49,11 @@ func personalFileForPath(ps *personal.Store, raw string) (personal.File, string,
 }
 
 // fileDeps 返回文件工具依赖，兼容 nil *Tools 的调用。
-func (t *Tools) fileDeps() (*service.FileService, *personal.Store) {
+func (t *Tools) fileDeps() (*service.FileService, *contextfiles.Store) {
 	if t == nil {
 		return nil, nil
 	}
-	return t.files, t.personal
+	return t.files, t.contextFiles
 }
 
 // ReadFile 是 read_file 工具的执行逻辑。
@@ -92,7 +92,7 @@ func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, 
 	}
 	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
-		return ReadFileResult{}, fmt.Errorf("ark/agent: 读取被拒绝：%w", err)
+		return ReadFileResult{}, fmt.Errorf("ark/tools: 读取被拒绝：%w", err)
 	}
 	if isSensitiveReadPath(resolved.Path) {
 		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
@@ -170,7 +170,7 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 // WriteFile 是 write_file 工具的落盘逻辑，按目标路径分两条路径处理：
 //
 //  1. 个人上下文文件（IDENTITY/SOUL/USER/MEMORY）：属于宿主状态而非交付物，
-//     仅通过 personal.Store 写真实文件（含白名单校验与原子替换），不留生成物快照。
+//     仅通过 contextfiles.Store 写真实文件（含白名单校验与原子替换），不留生成物快照。
 //     默认不覆盖已有文件（返回错误），args.Overwrite 为 true 时才整份替换。
 //
 //  2. 普通文件：路径必须是绝对路径，且位于当前会话目录或用户主目录内（相对路径
@@ -197,9 +197,12 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 
 	// 个人上下文是宿主状态，不是本轮交付物：只写真实文件，不留生成物快照。
 	if file, path, ok := personalFileForPath(ps, rawPath); ok {
+		if file == contextfiles.User || file == contextfiles.Memory {
+			return WriteFileResult{}, memoryFileToolOnly(file)
+		}
 		if !args.Overwrite {
 			if _, err := os.Lstat(path); err == nil {
-				return WriteFileResult{}, fmt.Errorf("ark/agent: 文件已存在，未覆盖：%s", rawPath)
+				return WriteFileResult{}, fmt.Errorf("ark/tools: 文件已存在，未覆盖：%s", rawPath)
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				return WriteFileResult{}, err
 			}
@@ -236,7 +239,7 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 			return WriteFileResult{Path: resolved.Path}, nil
 		}
 		if !approved {
-			return WriteFileResult{}, fmt.Errorf("ark/agent: 用户拒绝了写入：%s", resolved.Path)
+			return WriteFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了写入：%s", resolved.Path)
 		}
 	}
 	userFile, err := files.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(args.Content), args.Overwrite)
@@ -306,9 +309,12 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 	if rawPath == "" || len(args.Edits) == 0 {
 		return EditFileResult{}, ErrInvalidArgs
 	}
+	if file, _, ok := personalFileForPath(ps, rawPath); ok && (file == contextfiles.User || file == contextfiles.Memory) {
+		return EditFileResult{}, memoryFileToolOnly(file)
+	}
 	// 编辑是先读后写：非个人文件在读取前就要求是会话目录或主目录内的绝对路径，
 	// 与写回时的 WriteUserFilePath 约束一致；会话目录之外的目标首次不读不写，
-	// 先由用户确认。个人文件由 personal.Store 的路径白名单管理，不需要确认。
+	// 先由用户确认。个人文件由 contextfiles.Store 的路径白名单管理，不需要确认。
 	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal {
 		if files == nil {
 			return EditFileResult{}, service.ErrNotImplemented
@@ -335,7 +341,7 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 				return EditFileResult{Path: resolved.Path}, nil
 			}
 			if !approved {
-				return EditFileResult{}, fmt.Errorf("ark/agent: 用户拒绝了编辑：%s", resolved.Path)
+				return EditFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了编辑：%s", resolved.Path)
 			}
 		}
 	}
@@ -353,6 +359,9 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 
 	// 个人上下文是宿主状态：原地更新真实文件，不产生生成物快照。
 	if file, path, ok := personalFileForPath(ps, rawPath); ok {
+		if file == contextfiles.User || file == contextfiles.Memory {
+			return EditFileResult{}, memoryFileToolOnly(file)
+		}
 		if err := ps.Write(file, next); err != nil {
 			return EditFileResult{}, err
 		}
@@ -374,21 +383,25 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 	}, nil
 }
 
+func memoryFileToolOnly(file contextfiles.File) error {
+	return fmt.Errorf("ark/tools: %s 只能通过 memory 工具（add / replace / remove）修改", file)
+}
+
 func (t *Tools) buildFileTools() ([]tool.Tool, error) {
 	readFile, err := newTool(ToolReadFile,
-		"读取文本文件内容。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件；当前会话目录见本轮 <host_context>，Agent 设定与用户上下文文件的绝对路径见系统提示中的 <paths>。凭据、密钥等敏感路径不可读取。默认最多返回 32KB，结果可能被截断；truncated 为 true 且 next_offset 非 0 时，用该值继续读取，不要假设未返回的内容。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
+		"读取文本文件内容。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件；当前会话目录见本轮 <host_context>，用户主目录与 Agent 设定文件的绝对路径见系统提示中的 <paths>。凭据、密钥等敏感路径不可读取。默认最多返回 32KB，结果可能被截断；truncated 为 true 且 next_offset 非 0 时，用该值继续读取，不要假设未返回的内容。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
 		t.ReadFile)
 	if err != nil {
 		return nil, err
 	}
 	editFile, err := newTool(ToolEditFile,
-		"对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定与用户上下文文件按系统提示中的 <paths> 更新，只改真实文件、不产生生成物；其他文件只登记生成物索引。当前会话目录之外的文件（Agent 设定与用户上下文文件除外）会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。",
+		"对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定文件按系统提示中的 <paths> 更新，只改真实文件、不产生生成物；其他文件只登记生成物索引。当前会话目录之外的文件（Agent 设定文件除外）会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。长期记忆与用户档案不能通过本工具修改，请使用 memory 工具。",
 		t.EditFile)
 	if err != nil {
 		return nil, err
 	}
 	writeFile, err := newTool(ToolWriteFile,
-		"写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需显式设 overwrite=true。当前会话目录之外的文件（Agent 设定与用户上下文文件除外）会先请求用户批准，批准前不会写入；批准后本次调用会自动继续执行。交付文件登记生成物索引；Agent 设定与用户上下文文件只改真实文件、不产生生成物，内容受字符上限约束。",
+		"写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需显式设 overwrite=true。当前会话目录之外的文件（Agent 设定文件除外）会先请求用户批准，批准前不会写入；批准后本次调用会自动继续执行。交付文件登记生成物索引；Agent 设定文件只改真实文件、不产生生成物，内容受字符上限约束。长期记忆与用户档案不能通过本工具写入，请使用 memory 工具。",
 		t.WriteFile)
 	if err != nil {
 		return nil, err

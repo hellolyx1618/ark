@@ -1,43 +1,64 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestDataDir(t *testing.T) {
-	// 默认目录是 ~/.myark：这里只放媒体库；模型权重另放 ~/.myark/models。
-	t.Setenv("ARK_DATA_DIR", "")
-	dir, err := DataDir()
+func TestLoadDefaultsAndDerivedPaths(t *testing.T) {
+	t.Setenv(envRootDir, "")
+	t.Setenv(envWorkspaceDir, "")
+	paths, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Base(dir) != ".myark" || !filepath.IsAbs(dir) {
-		t.Errorf("默认数据目录应是 ~/.myark 的绝对路径，实际 %q", dir)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// 环境变量可以把它改到别处；原样返回，不再拼接其他部分。
-	override := filepath.Join(t.TempDir(), "data")
-	t.Setenv("ARK_DATA_DIR", override)
-	dir, err = DataDir()
-	if err != nil || dir != override {
-		t.Errorf("设置 ARK_DATA_DIR 后应原样返回 %q，实际 %q, %v", override, dir, err)
+	if want := filepath.Join(home, ".myark"); paths.RootDir != want {
+		t.Errorf("RootDir = %q，期望 %q", paths.RootDir, want)
+	}
+	if want := filepath.Join(home, "MyArk"); paths.WorkspaceDir != want {
+		t.Errorf("WorkspaceDir = %q，期望 %q", paths.WorkspaceDir, want)
+	}
+	for got, want := range map[string]string{
+		paths.ModelsDir():          filepath.Join(paths.RootDir, "models"),
+		paths.DBFile():             filepath.Join(paths.RootDir, "ark.db"),
+		paths.PersonaDir():         filepath.Join(paths.RootDir, "persona"),
+		paths.MemoriesDir():        filepath.Join(paths.RootDir, "memories"),
+		paths.SessionsDir():        filepath.Join(paths.RootDir, "sessions"),
+		paths.LangfuseConfigFile(): filepath.Join(paths.RootDir, "langfuse.json"),
+	} {
+		if got != want {
+			t.Errorf("派生目录 = %q，期望 %q", got, want)
+		}
 	}
 }
 
-func TestModelsDir(t *testing.T) {
-	dir, err := ModelsDir()
+func TestLoadOverridesAndEnsure(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "root")
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	t.Setenv(envRootDir, root)
+	t.Setenv(envWorkspaceDir, workspace)
+	paths, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Base(dir) != "models" || filepath.Base(filepath.Dir(dir)) != ".myark" || !filepath.IsAbs(dir) {
-		t.Errorf("默认模型目录应是 ~/.myark/models 的绝对路径，实际 %q", dir)
+	if paths.RootDir != root || paths.WorkspaceDir != workspace {
+		t.Fatalf("Load() = %+v", paths)
 	}
-
-	override := filepath.Join(t.TempDir(), "models")
-	t.Setenv("ARK_MODELS_DIR", override)
-	dir, err = ModelsDir()
-	if err != nil || dir != override {
-		t.Errorf("设置 ARK_MODELS_DIR 后应原样返回 %q，实际 %q, %v", override, dir, err)
+	if want := filepath.Join(root, "models"); paths.ModelsDir() != want {
+		t.Errorf("ModelsDir 应从 RootDir 派生：%q", paths.ModelsDir())
+	}
+	if err := paths.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		t.Fatalf("Ensure 应创建 RootDir：%v", err)
+	}
+	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
+		t.Errorf("Ensure 不应提前创建工作区目录：%v", err)
 	}
 }

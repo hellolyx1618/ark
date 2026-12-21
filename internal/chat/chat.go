@@ -1,13 +1,12 @@
 package chat
 
 import (
+	agenttools "ark/internal/agent/tools"
 	"context"
 	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
-
-	"ark/internal/agent"
 )
 
 /**
@@ -101,10 +100,10 @@ type ActivityState struct {
 	Action     string // 原始动作/方法名，如 "query_photos_by_content"、"Think"
 	ActionName string // 展示给用户的名称，如 "照片检索"；非工具活动可留空
 	Detail     *ui.Signal[string]
-	Status     *ui.Signal[ActivityStatus]   // 替代 Done
-	Decision   *ui.Signal[ApprovalDecision] // 仅审批 Activity 使用
-	FileIDs    *ui.Signal[[]string]         // 该活动产生的生成物文件 ID
-	Photos     *ui.Signal[[]agent.PhotoHit] // 照片检索命中的证据；只由结果事件写入
+	Status     *ui.Signal[ActivityStatus]        // 替代 Done
+	Decision   *ui.Signal[ApprovalDecision]      // 仅审批 Activity 使用
+	FileIDs    *ui.Signal[[]string]              // 该活动产生的生成物文件 ID
+	Photos     *ui.Signal[[]agenttools.PhotoHit] // 照片检索命中的证据；只由结果事件写入
 }
 
 func NewActivity(id, action string) *ActivityState {
@@ -115,7 +114,7 @@ func NewActivity(id, action string) *ActivityState {
 		Status:   ui.NewSignal(ActivityRunning),
 		Decision: ui.NewSignal(ApprovalPending),
 		FileIDs:  ui.NewSignalFunc([]string{}, nil),
-		Photos:   ui.NewSignalFunc([]agent.PhotoHit{}, nil),
+		Photos:   ui.NewSignalFunc([]agenttools.PhotoHit{}, nil),
 	}
 }
 

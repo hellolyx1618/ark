@@ -6,7 +6,6 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -41,21 +40,17 @@ type Store struct {
 	Workspaces   *WorkspaceStore
 }
 
-// Init 初始化默认媒体库：数据库固定为 config.DataDir()/ark.db，应用 schema 并建立连接。
-// agent 工作区默认位于 ~/MyArk；目录不存在时创建。
+// Init 按全局目录配置初始化默认媒体库：数据库为 RootDir/ark.db，
+// agent 工作区使用 WorkspaceDir；目录不存在时创建。
 func Init() (*Store, error) {
-	dir, err := config.DataDir()
+	paths, err := config.Load()
 	if err != nil {
-		return nil, fmt.Errorf("ark/store: 读取数据目录：%w", err)
+		return nil, fmt.Errorf("ark/store: 读取目录配置：%w", err)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("ark/store: 创建数据目录 %s：%w", dir, err)
+	if err := paths.Ensure(); err != nil {
+		return nil, fmt.Errorf("ark/store: 创建数据目录 %s：%w", paths.RootDir, err)
 	}
-	root, err := defaultWorkspaceRoot()
-	if err != nil {
-		return nil, err
-	}
-	return openStore(filepath.Join(dir, "ark.db"), root)
+	return InitWithWorkspaceRoot(paths.DBFile(), paths.WorkspaceDir)
 }
 
 // InitAt 用指定路径初始化数据库并应用 schema，":memory:" 表示内存库。
@@ -63,11 +58,11 @@ func Init() (*Store, error) {
 func InitAt(path string) (*Store, error) {
 	root := ""
 	if path != ":memory:" {
-		var err error
-		root, err = defaultWorkspaceRoot()
+		paths, err := config.Load()
 		if err != nil {
 			return nil, err
 		}
+		root = paths.WorkspaceDir
 	}
 	return openStore(path, root)
 }
@@ -82,14 +77,6 @@ func InitWithWorkspaceRoot(path, root string) (*Store, error) {
 		return nil, fmt.Errorf("ark/store: 解析工作区根目录：%w", err)
 	}
 	return openStore(path, abs)
-}
-
-func defaultWorkspaceRoot() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("ark/store: 读取用户目录：%w", err)
-	}
-	return filepath.Join(home, "MyArk"), nil
 }
 
 func openStore(path, root string) (*Store, error) {

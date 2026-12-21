@@ -5,8 +5,8 @@ import (
 
 	"google.golang.org/adk/v2/model"
 
+	"ark/internal/contextfiles"
 	"ark/internal/llm"
-	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/store"
@@ -24,7 +24,7 @@ type testServices struct {
 
 func (s *testServices) Close() { s.ImportService.Close() }
 
-func (s *testServices) runnerDeps(registry *llm.Registry, ps *personal.Store) RunnerDeps {
+func (s *testServices) runnerDeps(registry *llm.Registry, ps *contextfiles.Store) RunnerDeps {
 	return RunnerDeps{
 		Photos:        s.PhotoService,
 		Conversations: s.ConversationService,
@@ -33,7 +33,7 @@ func (s *testServices) runnerDeps(registry *llm.Registry, ps *personal.Store) Ru
 		Imports:       s.ImportService,
 		Files:         s.FileService,
 		Registry:      registry,
-		Personal:      ps,
+		ContextFiles:  ps,
 	}
 }
 
@@ -72,14 +72,14 @@ func newTestRunnerWithModel(t *testing.T, st *store.Store, emb service.Embedder,
 	return r
 }
 
-func newTestPersonal(t *testing.T) *personal.Store {
+func newTestPersonal(t *testing.T) *contextfiles.Store {
 	t.Helper()
 	return newTestPersonalAt(t, t.TempDir())
 }
 
-func newTestPersonalAt(t *testing.T, dir string) *personal.Store {
+func newTestPersonalAt(t *testing.T, dir string) *contextfiles.Store {
 	t.Helper()
-	ps, err := personal.NewAt(dir)
+	ps, err := contextfiles.NewAt(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

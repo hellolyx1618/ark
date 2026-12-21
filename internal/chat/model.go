@@ -288,6 +288,9 @@ func (m *Model) deleteSession(id string) {
 				c.Toast("删除失败：" + err.Error())
 				return
 			}
+			if forgetter, ok := m.runner.(interface{ ForgetSessionSnapshot(string) }); ok {
+				forgetter.ForgetSessionSnapshot(id)
+			}
 			m.removeSession(id)
 			c.Toast("已删除会话")
 		})

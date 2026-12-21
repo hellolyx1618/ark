@@ -49,7 +49,7 @@ func TestInjectHostContextPrependsLatestUserText(t *testing.T) {
 }
 
 func TestHostContextInjectedIntoModelRequestOnly(t *testing.T) {
-	t.Setenv("ARK_DATA_DIR", t.TempDir())
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
 	root := t.TempDir()
 	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
 	if err != nil {

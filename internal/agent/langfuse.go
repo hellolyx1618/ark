@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"google.golang.org/adk/v2/plugin"
@@ -28,11 +27,11 @@ type langfuseFileConfig struct {
 
 // langfuseConfigPath 返回配置文件路径：~/.myark/langfuse.json。
 func langfuseConfigPath() (string, error) {
-	dataDir, err := config.DataDir()
+	paths, err := config.Load()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dataDir, "langfuse.json"), nil
+	return paths.LangfuseConfigFile(), nil
 }
 
 // setupLangfuse 从 ~/.myark/langfuse.json 读取 Langfuse 凭据。文件不存在或
@@ -98,7 +97,13 @@ func (r *Runner) enableLangfuse() error {
 
 // Shutdown 刷新并关闭 Langfuse 追踪导出；未接入时是空操作。
 func (r *Runner) Shutdown(ctx context.Context) error {
-	if r == nil || r.langfuseShutdown == nil {
+	if r == nil {
+		return nil
+	}
+	r.snapshotsMu.Lock()
+	r.snapshots = nil
+	r.snapshotsMu.Unlock()
+	if r.langfuseShutdown == nil {
 		return nil
 	}
 	return r.langfuseShutdown(ctx)

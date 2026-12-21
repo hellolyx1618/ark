@@ -17,9 +17,9 @@ import (
 	"ark/internal/model"
 )
 
-func TestInitUsesDefaultDataDir(t *testing.T) {
+func TestInitUsesRootDir(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("ARK_DATA_DIR", dir)
+	t.Setenv("ARK_ROOT_DIR", dir)
 	st, err := Init()
 	if err != nil {
 		t.Fatal(err)

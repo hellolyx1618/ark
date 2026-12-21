@@ -1,4 +1,4 @@
-// Package settings 是设置模块：对话模型、本地模型与镜像、个性化三页。
+// Package settings 是设置模块：对话模型、本地模型、助手人设、记忆与图像生成。
 //
 // 模块自包含「模型 + 视图」：Model 持有自己的信号与后台刷新入口，View 只读 Model。
 // 它不持有其它模块的引用：本地服务就绪信号由组装方注入，模型名信号由 app 读走给对话模块。
@@ -14,9 +14,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/contextfiles"
 	"ark/internal/imagegen"
 	"ark/internal/llm"
-	"ark/internal/personal"
+	"ark/internal/memory"
 	"ark/internal/service"
 	"ark/internal/sidecar"
 )
@@ -29,10 +30,10 @@ const (
 
 // Model 是设置模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	settings *service.SettingsService
-	local    *service.LocalModelService
-	personal *personal.Store
-	registry *llm.Registry
+	settings     *service.SettingsService
+	local        *service.LocalModelService
+	contextFiles *contextfiles.Store
+	registry     *llm.Registry
 
 	// Sidecar 是本地服务是否就绪的共享信号：本模块与导入模块都会写它，由组装方创建后注入。
 	Sidecar *ui.Signal[bool]
@@ -42,7 +43,7 @@ type Model struct {
 	BaseURL  *ui.Signal[string]
 	Model    *ui.Signal[string]
 	Status   *ui.Signal[string]
-	Tab      *ui.Signal[int] // 0 对话模型，1 本地模型，2 个性化，3 图像生成
+	Tab      *ui.Signal[int] // 0 对话模型，1 本地模型，2 助手人设，3 记忆，4 图像生成
 
 	ConvCheck  *ui.Signal[ConnectionCheck] // 最近一次“测试连接”及其对应的草稿指纹
 	ConvSaved  *ui.Signal[string]          // 已保存配置的指纹，用来判断是否有未保存改动
@@ -58,9 +59,8 @@ type Model struct {
 	ImageSaving   *ui.Signal[bool]
 	Identity      *ui.Signal[string]
 	Soul          *ui.Signal[string]
-	User          *ui.Signal[string]
-	Memory        *ui.Signal[string]
 	PersonalMsg   *ui.Signal[string]
+	Memory        *memory.Model
 
 	LocalModels   *ui.Signal[[]service.LocalModelView]
 	LocalOp       *ui.Signal[LocalModelOp]
@@ -74,8 +74,8 @@ type Model struct {
 }
 
 // NewModel 创建设置模块。settings、local 与 ps 都可以为 nil：没有服务时对应设置不落库，
-// 没有个人目录时个性化页不可用。sidecar 是 app 持有的共享就绪信号。
-func NewModel(settings *service.SettingsService, local *service.LocalModelService, ps *personal.Store, sidecarReady *ui.Signal[bool]) *Model {
+// 没有人设目录时助手人设页不可用。sidecar 是 app 持有的共享就绪信号。
+func NewModel(settings *service.SettingsService, local *service.LocalModelService, ps *contextfiles.Store, sidecarReady *ui.Signal[bool]) *Model {
 	ctx := context.Background()
 	hfEndpoint := ""
 	registry := llm.NewRegistry()
@@ -124,7 +124,7 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 	return &Model{
 		settings:      settings,
 		local:         local,
-		personal:      ps,
+		contextFiles:  ps,
 		registry:      registry,
 		Sidecar:       sidecarReady,
 		Provider:      ui.NewSignal(provider),
@@ -146,9 +146,8 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		ImageSaving:   ui.NewSignal(false),
 		Identity:      ui.NewSignal(""),
 		Soul:          ui.NewSignal(""),
-		User:          ui.NewSignal(""),
-		Memory:        ui.NewSignal(""),
 		PersonalMsg:   ui.NewSignal(""),
+		Memory:        memory.NewModel(ps),
 		LocalModels:   ui.NewSignalFunc(localModels, sameLocalModels),
 		LocalOp:       ui.NewSignal(LocalModelOp{}),
 		ServiceState:  ui.NewSignal(localState),
@@ -515,19 +514,17 @@ func (m *Model) cancelLocalDownload(model service.LocalModelView) {
 	})
 }
 
-// loadPersonal 在后台读取个性化文件，写回主线程的信号。
+// loadPersonal 在后台读取助手人设文件，写回主线程的信号。
 func (m *Model) loadPersonal(c *ui.Context) {
-	if m.personal == nil {
+	if m.contextFiles == nil {
 		return
 	}
 	fields := []struct {
-		file personal.File
+		file contextfiles.File
 		sig  *ui.Signal[string]
 	}{
-		{personal.Identity, m.Identity},
-		{personal.Soul, m.Soul},
-		{personal.User, m.User},
-		{personal.Memory, m.Memory},
+		{contextfiles.Identity, m.Identity},
+		{contextfiles.Soul, m.Soul},
 	}
 	type loadedValue struct {
 		sig     *ui.Signal[string]
@@ -536,7 +533,7 @@ func (m *Model) loadPersonal(c *ui.Context) {
 	values := make([]loadedValue, 0, len(fields))
 	var readErr error
 	for _, f := range fields {
-		content, err := m.personal.Read(f.file)
+		content, err := m.contextFiles.Read(f.file)
 		if err != nil {
 			readErr = err
 			break
@@ -555,21 +552,21 @@ func (m *Model) loadPersonal(c *ui.Context) {
 	})
 }
 
-// savePersonal 把一个个性化文件写回磁盘。
-func (m *Model) savePersonal(c *ui.Context, file personal.File, value *ui.Signal[string], name string) {
-	if m.personal == nil {
-		m.PersonalMsg.Set("个性化目录未接入，设置未保存")
+// savePersonal 把一个助手人设文件写回磁盘。
+func (m *Model) savePersonal(c *ui.Context, file contextfiles.File, value *ui.Signal[string], name string) {
+	if m.contextFiles == nil {
+		m.PersonalMsg.Set("人设目录未接入，设置未保存")
 		return
 	}
 	content := value.Peek()
 	go func() {
-		saveErr := m.personal.Write(file, content)
+		saveErr := m.contextFiles.Write(file, content)
 		c.Post(func() {
 			if saveErr != nil {
 				m.PersonalMsg.Set("保存失败：" + saveErr.Error())
 				return
 			}
-			m.PersonalMsg.Set(name + "已保存，下一轮对话生效")
+			m.PersonalMsg.Set(name + "已保存，新对话开始时生效")
 		})
 	}()
 }

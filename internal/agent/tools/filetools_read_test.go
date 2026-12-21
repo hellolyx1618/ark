@@ -1,4 +1,4 @@
-package agent
+package tools
 
 import (
 	"errors"
@@ -8,22 +8,22 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"ark/internal/personal"
+	"ark/internal/contextfiles"
 	"ark/internal/store"
 )
 
-func newReadPolicyTestEnv(t *testing.T) (*testServices, string, *personal.Store) {
+func newReadPolicyTestEnv(t *testing.T) (*testServices, string, *contextfiles.Store) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("HOME", root)
-	t.Setenv("ARK_DATA_DIR", filepath.Join(root, ".myark"))
+	t.Setenv("ARK_ROOT_DIR", filepath.Join(root, ".myark"))
 	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
-	ps := newTestPersonalAt(t, filepath.Join(root, ".myark", "personal"))
+	ps := newTestPersonalAt(t, filepath.Join(root, ".myark"))
 	return svc, root, ps
 }
 
@@ -39,7 +39,7 @@ func writeReadPolicyFile(t *testing.T, path, content string) {
 
 func TestReadFilePolicy(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{Files: svc.FileService, Personal: ps})
+	tools := NewTools(ToolDeps{Files: svc.FileService, ContextFiles: ps})
 	ctx := newTestToolContext("s1")
 
 	homeFile := filepath.Join(root, "notes", "readme.txt")
@@ -67,10 +67,10 @@ func TestReadFilePolicy(t *testing.T) {
 		t.Fatal("主目录外的文件应被拒绝")
 	}
 
-	if err := ps.Write(personal.User, "- 性别：男\n"); err != nil {
+	if err := ps.Write(contextfiles.User, "- 性别：男\n"); err != nil {
 		t.Fatal(err)
 	}
-	personalPath := filepath.Join(ps.Dir(), string(personal.User))
+	personalPath := ps.Path(contextfiles.User)
 	got, err = tools.ReadFile(ctx, ReadFileArgs{Path: personalPath})
 	if err != nil || got.Content != "- 性别：男\n" {
 		t.Fatalf("个人上下文文件应直接可读：%+v / %v", got, err)
@@ -79,7 +79,7 @@ func TestReadFilePolicy(t *testing.T) {
 
 func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{Files: svc.FileService, Personal: ps})
+	tools := NewTools(ToolDeps{Files: svc.FileService, ContextFiles: ps})
 	ctx := newTestToolContext("s1")
 	content := strings.Repeat("记a忆b", 3000)
 	path := filepath.Join(root, "large.txt")
@@ -125,7 +125,7 @@ func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 
 func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
 	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{Files: svc.FileService, Personal: ps})
+	tools := NewTools(ToolDeps{Files: svc.FileService, ContextFiles: ps})
 	ctx := newTestToolContext("s1")
 	dir, err := svc.FileService.SessionDir("s1")
 	if err != nil {

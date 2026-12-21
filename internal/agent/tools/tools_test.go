@@ -1,4 +1,4 @@
-package agent
+package tools
 
 import (
 	"context"
@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"ark/internal/contextfiles"
 	"ark/internal/model"
-	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/store"
@@ -230,16 +230,16 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 	ownerID := people[0].ID
 
 	ps := newTestPersonal(t)
-	if err := ps.Write(personal.User, personal.SetOwner("", ownerID, "妈妈")); err != nil {
+	if err := ps.Write(contextfiles.User, contextfiles.SetOwner("", ownerID, "妈妈")); err != nil {
 		t.Fatal(err)
 	}
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), Personal: ps})
+	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), ContextFiles: ps})
 	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"})
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("“我”应解析成本人关联照片：%+v, %v", got, err)
 	}
 
-	if err := ps.Write(personal.User, personal.SetOwner("", ownerID+999, "已失效")); err != nil {
+	if err := ps.Write(contextfiles.User, contextfiles.SetOwner("", ownerID+999, "已失效")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"}); err == nil || !strings.Contains(err.Error(), "已失效") {
@@ -248,12 +248,12 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 
 	noPersonal := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
 	if _, err := noPersonal.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"}); err == nil || !strings.Contains(err.Error(), "尚未配置") {
-		t.Fatalf("未注入 personal 时应给出提示，实际 %v", err)
+		t.Fatalf("未注入 contextFiles 时应给出提示，实际 %v", err)
 	}
 }
 
 func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
-	empty, err := NewTools(ToolDeps{}).buildTools()
+	empty, err := NewTools(ToolDeps{}).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
 		t.Fatalf("没有依赖时不应暴露工具：%v", empty)
 	}
 
-	onlyPhotos, err := NewTools(ToolDeps{Photos: new(service.PhotoService)}).buildTools()
+	onlyPhotos, err := NewTools(ToolDeps{Photos: new(service.PhotoService)}).Build()
 	if err != nil {
 		t.Fatal(err)
 	}

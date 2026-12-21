@@ -10,13 +10,30 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/contextfiles"
 	"ark/internal/icons"
 	"ark/internal/llm"
-	"ark/internal/personal"
+	"ark/internal/memory"
 	"ark/internal/service"
 	"ark/internal/sidecar"
 	"ark/internal/uikit"
 )
+
+const (
+	settingsNavWidth        float32 = 168
+	localPanelSplitMinWidth float32 = 640
+)
+
+var settingsSections = [...]struct {
+	Label string
+	Icon  func() *ui.SVG
+}{
+	{"对话模型", icons.MessageSquare},
+	{"本地模型", icons.Cpu},
+	{"助手人设", icons.Sparkles},
+	{"记忆", icons.Brain},
+	{"图像生成", icons.Image},
+}
 
 var (
 	localCard = s.Of(
@@ -124,9 +141,23 @@ var (
 	localMutedText    = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	localDetailPrefix = s.Of(localMutedText, s.NoShrink(true), s.SingleLine(true))
 	localDetailLink   = s.Of(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+	settingsNavList   = s.Of(
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(settingsNavWidth),
+		s.AlignSelf(s.Start), s.NoShrink(true), s.Gap(2),
+	)
+	settingsNavItem = s.Of(
+		s.Width(s.Fill), s.MinWidth(0), s.Height(38), s.Justify(s.Start), s.Gap(10),
+		s.Padding(s.Pad(0, 10)), s.Radius(9), s.BorderWidth(0),
+		s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted),
+		s.FontSize(14), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(uikit.NavHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		s.Checked(s.Background(uikit.NavOn), s.TextColor(s.Palette.Text), s.FontWeight(s.Semibold)),
+		s.Focused(s.TextColor(s.Palette.Text)),
+	)
 )
 
-// View 画设置页：四个标签页分别是对话模型、本地模型、个性化与图像生成。
+// View 画设置页：左侧竖向导航切换对话模型、本地模型、助手人设、记忆与图像生成。
 func View(m *Model) {
 	field := func(label string, value *ui.Signal[string], placeholder string) {
 		ui.Column().Style(s.Gap(6)).Children(func() {
@@ -213,7 +244,7 @@ func View(m *Model) {
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Gap(14), s.Width(s.Fill), s.Padding(s.Pad(0, 0, 24))).Children(func() {
 				ui.Column().Label("对话模型配置").Style(localCard, s.Width(s.Fill), s.MaxWidth(640),
-					s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(20), s.Gap(16)).Children(func() {
+					s.Align(s.Stretch), s.Padding(20), s.Gap(16)).Children(func() {
 					ui.Column().Style(s.Gap(4)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 							ui.Text("连接信息").Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
@@ -266,89 +297,96 @@ func View(m *Model) {
 		})
 	}
 	localPanel := func() {
-		ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
-			m.startRefresh()
-			ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Start)).Children(func() {
-				ui.Column().Style(s.Width(s.Percent(32)), s.MinWidth(220), s.MaxWidth(304), s.Gap(12)).Children(func() {
-					ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(12), s.MinHeight(104)).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-							ui.Text("本地服务").Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
-							ui.Row().Style(localStatusPill).Children(func() {
-								ui.Column().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(func() s.Color {
-									return stateColor(m.ServiceState.Get())
-								}))
-								ui.Text(func() string { return serviceLabel(m.ServiceState.Get()) }).Style(s.FontWeight(s.Semibold))
+		m.startRefresh()
+		ui.ScrollView().Label("本地模型设置内容").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+			panel := ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 0, 24)))
+			width := panel.Size()
+			panel.Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(16), s.Align(s.Start)).Children(func() {
+					ui.Column().Style(s.Gap(12), s.Dynamic(func() s.Attr {
+						if w := width.Get().Width; w > 0 && w < localPanelSplitMinWidth {
+							return s.Width(s.Fill)
+						}
+						return s.Of(s.Width(s.Percent(32)), s.MinWidth(220), s.MaxWidth(304))
+					})).Children(func() {
+						ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(12), s.MinHeight(104)).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+								ui.Text("本地服务").Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
+								ui.Row().Style(localStatusPill).Children(func() {
+									ui.Column().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(func() s.Color {
+										return stateColor(m.ServiceState.Get())
+									}))
+									ui.Text(func() string { return serviceLabel(m.ServiceState.Get()) }).Style(s.FontWeight(s.Semibold))
+								})
 							})
+							ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+								ui.Button("启动").Key("local-service-start").Style(localPrimaryBtn, s.Grow(1)).
+									Disabled(func() bool {
+										state := m.ServiceState.Get()
+										return state != sidecar.StateStopped && state != sidecar.StateError
+									}).
+									OnClick(func() {
+										m.runAction("本地服务已启动", func(ctx context.Context) error { return m.local.StartLocalService(ctx) })
+									})
+								ui.Button("关闭").Key("local-service-stop").Style(localSecondaryBtn, s.Grow(1)).
+									Disabled(func() bool { return m.ServiceState.Get() != sidecar.StateReady }).
+									OnClick(func() {
+										m.runAction("本地服务已关闭", func(context.Context) error { return m.local.StopLocalService() })
+									})
+								ui.Button("重启").Key("local-service-restart").Style(localSecondaryBtn, s.Grow(1)).
+									Disabled(func() bool { return m.ServiceState.Get() != sidecar.StateReady }).
+									OnClick(func() {
+										m.runAction("本地服务已重启", func(ctx context.Context) error { return m.local.RestartLocalService(ctx) })
+									})
+							})
+							ui.Text(func() string {
+								if m.ServiceState.Get() != sidecar.StateError {
+									return ""
+								}
+								return m.ServiceError.Get()
+							}).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+							ui.Text(func() string { return runningLocalModelsText(m.LocalModels.Get()) }).Style(localMutedText)
 						})
-						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-							ui.Button("启动").Key("local-service-start").Style(localPrimaryBtn, s.Grow(1)).
-								Disabled(func() bool {
-									state := m.ServiceState.Get()
-									return state != sidecar.StateStopped && state != sidecar.StateError
-								}).
-								OnClick(func() {
-									m.runAction("本地服务已启动", func(ctx context.Context) error { return m.local.StartLocalService(ctx) })
-								})
-							ui.Button("关闭").Key("local-service-stop").Style(localSecondaryBtn, s.Grow(1)).
-								Disabled(func() bool { return m.ServiceState.Get() != sidecar.StateReady }).
-								OnClick(func() {
-									m.runAction("本地服务已关闭", func(context.Context) error { return m.local.StopLocalService() })
-								})
-							ui.Button("重启").Key("local-service-restart").Style(localSecondaryBtn, s.Grow(1)).
-								Disabled(func() bool { return m.ServiceState.Get() != sidecar.StateReady }).
-								OnClick(func() {
-									m.runAction("本地服务已重启", func(ctx context.Context) error { return m.local.RestartLocalService(ctx) })
-								})
+						ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(5), s.MinHeight(104)).Children(func() {
+							ui.Text("本地服务内存").Style(localMutedText)
+							ui.Text(func() string {
+								return uikit.FormatMemoryBytes(m.MemoryStats.Get().RSSBytes)
+							}).Style(s.FontSize(18), s.FontWeight(s.Semibold))
+							ui.ProgressBar(func() float64 {
+								return memoryUsage(m.MemoryStats.Get())
+							}).Label("本地服务内存占用").Style(s.Width(s.Fill), s.Height(5))
+							ui.Text(func() string {
+								stats := m.MemoryStats.Get()
+								if stats.PeakBytes <= 0 {
+									return "每秒刷新"
+								}
+								return "峰值 " + uikit.FormatMemoryBytes(stats.PeakBytes) + " · 每秒刷新"
+							}).Style(localMutedText)
 						})
-						ui.Text(func() string {
-							if m.ServiceState.Get() != sidecar.StateError {
-								return ""
-							}
-							return m.ServiceError.Get()
-						}).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
-						ui.Text(func() string { return runningLocalModelsText(m.LocalModels.Get()) }).Style(localMutedText)
-					})
-					ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(5), s.MinHeight(104)).Children(func() {
-						ui.Text("本地服务内存").Style(localMutedText)
-						ui.Text(func() string {
-							return uikit.FormatMemoryBytes(m.MemoryStats.Get().RSSBytes)
-						}).Style(s.FontSize(18), s.FontWeight(s.Semibold))
-						ui.ProgressBar(func() float64 {
-							return memoryUsage(m.MemoryStats.Get())
-						}).Label("本地服务内存占用").Style(s.Width(s.Fill), s.Height(5))
-						ui.Text(func() string {
-							stats := m.MemoryStats.Get()
-							if stats.PeakBytes <= 0 {
-								return "每秒刷新"
-							}
-							return "峰值 " + uikit.FormatMemoryBytes(stats.PeakBytes) + " · 每秒刷新"
-						}).Style(localMutedText)
-					})
-					ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(10)).Children(func() {
-						ui.Text("模型下载镜像").Style(localMutedText)
-						ui.Select(m.EndpointMode, endpointModes).Label("镜像选择").Key("hf-endpoint-mode").
-							Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8),
-								s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-						ui.Show(func() bool { return m.EndpointMode.Get() == modeCustom }, func() {
-							ui.TextInput(m.EndpointValue).Placeholder("https://...").Label("自定义镜像地址").Key("hf-endpoint-custom").
+						ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(10)).Children(func() {
+							ui.Text("模型下载镜像").Style(localMutedText)
+							ui.Select(m.EndpointMode, endpointModes).Label("镜像选择").Key("hf-endpoint-mode").
 								Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8),
 									s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+							ui.Show(func() bool { return m.EndpointMode.Get() == modeCustom }, func() {
+								ui.TextInput(m.EndpointValue).Placeholder("https://...").Label("自定义镜像地址").Key("hf-endpoint-custom").
+									Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8),
+										s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+							})
+							ui.Button("保存镜像设置").Key("hf-endpoint-save").Style(localPrimaryBtn, s.Width(s.Fill)).
+								OnClick(func() { m.saveEndpoint() })
+							ui.Text(m.EndpointMsg).Style(localMutedText)
+							ui.Text("镜像用于 Hugging Face 与人脸模型下载；仅影响新下载。").Style(localMutedText)
 						})
-						ui.Button("保存镜像设置").Key("hf-endpoint-save").Style(localPrimaryBtn, s.Width(s.Fill)).
-							OnClick(func() { m.saveEndpoint() })
-						ui.Text(m.EndpointMsg).Style(localMutedText)
-						ui.Text("镜像用于 Hugging Face 与人脸模型下载；仅影响新下载。").Style(localMutedText)
 					})
-				})
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 2, 8)), s.Gap(10), s.Align(s.Center),
-						s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Selectable().Children(func() {
-						ui.Text("内置模型").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-						ui.Text(func() string {
-							return localModelsHeaderSummary(m.ServiceState.Get(), m.LocalModels.Get(), m.MemoryStats.Get(), m.DownloadJobs.Get())
-						}).Style(s.Grow(1), s.Align(s.End), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-					})
-					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Basis(360), s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 2, 8)), s.Gap(10), s.Align(s.Center),
+							s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Selectable().Children(func() {
+							ui.Text("内置模型").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+							ui.Text(func() string {
+								return localModelsHeaderSummary(m.ServiceState.Get(), m.LocalModels.Get(), m.MemoryStats.Get(), m.DownloadJobs.Get())
+							}).Style(s.Grow(1), s.Align(s.End), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+						})
 						ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
 							ui.For(m.LocalModels, func(model service.LocalModelView) string { return model.ID }, func(model service.LocalModelView) {
 								localModelRow(m, model)
@@ -360,11 +398,11 @@ func View(m *Model) {
 		})
 	}
 	assistantPanel := func() {
-		if m.personal != nil {
+		if m.contextFiles != nil {
 			c := ui.Current()
 			go m.loadPersonal(c)
 		}
-		personalField := func(label, desc, key, name string, file personal.File, value *ui.Signal[string], limit, height float64) {
+		personalField := func(label, desc, key, name string, file contextfiles.File, value *ui.Signal[string], limit, height float64) {
 			ui.Column().Style(s.Gap(8)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 					ui.Text(label).Style(s.FontSize(14), s.FontWeight(s.Semibold))
@@ -377,7 +415,7 @@ func View(m *Model) {
 						}
 						return s.Palette.TextMuted
 					}))
-					ui.Button("保存").Key("personal-save-" + key).Label("保存" + name).Style(personalSaveBtn).OnClick(func() {
+					ui.Button("保存").Key("contextFiles-save-" + key).Label("保存" + name).Style(personalSaveBtn).OnClick(func() {
 						c := ui.Current()
 						m.savePersonal(c, file, value, name)
 					})
@@ -385,22 +423,20 @@ func View(m *Model) {
 				if desc != "" {
 					ui.Text(desc).Style(localMutedText)
 				}
-				ui.TextArea(value).Key("personal-"+key).Label(key+"-input").Style(personalTextArea, s.Height(height))
+				ui.TextArea(value).Key("contextFiles-"+key).Label(key+"-input").Style(personalTextArea, s.Height(height))
 			})
 		}
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 24, 24, 24))).Children(func() {
-				ui.Column().Label("个性化").Style(localCard, s.Width(s.Fill), s.MaxWidth(900),
-					s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(24), s.Gap(20)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(0, 0, 24, 0))).Children(func() {
+				ui.Column().Label("助手人设").Style(localCard, s.Width(s.Fill), s.MaxWidth(900),
+					s.Align(s.Stretch), s.Padding(24), s.Gap(20)).Children(func() {
 					ui.Column().Style(s.Gap(6)).Children(func() {
-						ui.Text("个性化").Style(s.FontSize(16), s.FontWeight(s.Semibold))
-						ui.Text("管理助手人设、你的档案与长期记忆；这些内容作为背景注入，不覆盖系统规则和工具权限。").Style(localMutedText)
+						ui.Text("助手人设").Style(s.FontSize(16), s.FontWeight(s.Semibold))
+						ui.Text("直接编辑两份 Markdown 文件。它们会在对话开始时作为人设背景注入，不覆盖系统规则和工具权限。").Style(localMutedText)
 					})
 					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
-					personalField("助手身份（≤200 字符）", "定义助手的名字、身份与整体气质。作为人设背景注入对话，不覆盖系统规则。", "identity", "助手身份", personal.Identity, m.Identity, personal.IdentityLimit, 150)
-					personalField("表达风格（≤2000 字符）", "调整助手的语气、措辞与回答习惯。属于人设背景，不覆盖系统规则和工具限制。", "soul", "表达风格", personal.Soul, m.Soul, personal.SoulLimit, 190)
-					personalField("用户档案（≤1000 字符）", "记录你希望助手长期了解的信息，例如称呼、背景与习惯。每轮作为背景注入对话。", "user", "用户档案", personal.User, m.User, personal.UserLimit, 150)
-					personalField("长期记忆（≤4000 字符）", "跨会话保留的重要信息与结论。助手按需读取，经你明确要求或确认后才写入。", "memory", "长期记忆", personal.Memory, m.Memory, personal.MemoryLimit, 210)
+					personalField("助手身份 · IDENTITY.md", "它是谁：名字、身份与整体气质。这是 Markdown 原文，修改后可直接看到最终设定。", "identity", "助手身份", contextfiles.Identity, m.Identity, contextfiles.IdentityLimit, 150)
+					personalField("表达风格 · SOUL.md", "它怎样说话：语气、措辞、回答习惯与边界。同样按 Markdown 原文编辑。", "soul", "表达风格", contextfiles.Soul, m.Soul, contextfiles.SoulLimit, 190)
 					ui.Show(func() bool { return m.PersonalMsg.Get() != "" }, func() {
 						ui.Row().Style(s.Width(s.Fill),
 							s.Padding(s.Pad(12, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
@@ -411,11 +447,14 @@ func View(m *Model) {
 			})
 		})
 	}
+	memoryPanel := func() {
+		memory.Panel(m.Memory)
+	}
 	imagePanel := func() {
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Gap(14), s.Width(s.Fill), s.Padding(s.Pad(0, 0, 24))).Children(func() {
 				ui.Column().Label("图像生成配置").Style(localCard, s.Width(s.Fill), s.MaxWidth(640),
-					s.Align(s.Stretch), s.Margin(s.Pad(0, s.AutoMargin)), s.Padding(20), s.Gap(16)).Children(func() {
+					s.Align(s.Stretch), s.Padding(20), s.Gap(16)).Children(func() {
 					ui.Column().Style(s.Gap(4)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 							ui.Text("图像生成").Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
@@ -468,9 +507,25 @@ func View(m *Model) {
 			ui.Text("设置").Style(s.FontSize(20), s.FontWeight(s.Medium))
 		})
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(1080), s.Padding(s.Pad(16, 20)), s.Gap(14)).Children(func() {
-			ui.Tabs(m.Tab, "对话模型", "本地模型", "个性化", "图像生成")
-			ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel, imagePanel)
+			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(28), s.Align(s.Stretch)).Children(func() {
+				settingsNav(m.Tab)
+				ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel, memoryPanel, imagePanel)
+			})
 		})
+	})
+}
+
+// settingsNav 画设置分类的竖向导航。TabsBase 保留方向键、Home/End
+// 与标签页的无障碍语义，外观则是轻量的图标导航。
+func settingsNav(selected *ui.Signal[int]) {
+	tabs := ui.TabsBase(selected)
+	tabs.List.Label("设置导航").Style(settingsNavList).Children(func() {
+		for _, section := range settingsSections {
+			tabs.Tab().Label(section.Label).Style(settingsNavItem).Children(func() {
+				ui.Icon(section.Icon()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+				ui.Text(section.Label).Style(s.SingleLine(true), s.MinWidth(0))
+			})
+		}
 	})
 }
 

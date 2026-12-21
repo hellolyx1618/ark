@@ -7,8 +7,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/contextfiles"
 	"ark/internal/model"
-	"ark/internal/personal"
 	"ark/internal/sidecar/sidecartest"
 	"ark/internal/store"
 	"ark/internal/uitest"
@@ -16,7 +16,7 @@ import (
 
 // seedPeopleSnapshotStore 在媒体库快照的两位人物之外再补六位，让页面像真实
 // 人物页一样铺满网格；人像是原型目录里的占位素材。
-func seedPeopleSnapshotStore(t *testing.T) (*store.Store, *personal.Store) {
+func seedPeopleSnapshotStore(t *testing.T) (*store.Store, *contextfiles.Store) {
 	t.Helper()
 	st := seedMediaSnapshotStore(t)
 	ps := newTestPersonal(t)
@@ -43,7 +43,7 @@ func seedPeopleSnapshotStore(t *testing.T) (*store.Store, *personal.Store) {
 	}
 	for _, p := range people {
 		if p.Name == "小林" {
-			if err := ps.Write(personal.User, personal.SetOwner("", p.ID, p.Name)); err != nil {
+			if err := ps.Write(contextfiles.User, contextfiles.SetOwner("", p.ID, p.Name)); err != nil {
 				t.Fatal(err)
 			}
 			break

@@ -1,12 +1,11 @@
 package chat
 
 import (
+	agenttools "ark/internal/agent/tools"
 	"testing"
 	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
-
-	"ark/internal/agent"
 )
 
 func TestToSnapshotCopiesNestedState(t *testing.T) {
@@ -16,7 +15,7 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	act := NewActivity("call-1", "query_photos_by_content")
 	act.ActionName = "照片检索"
 	act.Detail.Set("找到 3 张照片")
-	act.Photos.Set([]agent.PhotoHit{{ID: 7, Caption: "海边日落", People: []string{"人物甲"}}})
+	act.Photos.Set([]agenttools.PhotoHit{{ID: 7, Caption: "海边日落", People: []string{"人物甲"}}})
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})

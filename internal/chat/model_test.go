@@ -79,7 +79,7 @@ func mountChat(m *Model) func() {
 
 func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 	dataDir := t.TempDir()
-	t.Setenv("ARK_DATA_DIR", dataDir)
+	t.Setenv("ARK_ROOT_DIR", dataDir)
 
 	meta := agent.NewSessionMetaEvent(agent.SessionMeta{ThreadID: "session-1", Title: "测试会话"})
 	runner := &fakeChatRunner{events: []events.Event{
@@ -170,7 +170,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 
 func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 	dataDir := t.TempDir()
-	t.Setenv("ARK_DATA_DIR", dataDir)
+	t.Setenv("ARK_ROOT_DIR", dataDir)
 
 	meta := agent.NewSessionMetaEvent(agent.SessionMeta{ThreadID: "session-1", Title: "审批测试"})
 	interrupt := types.Interrupt{

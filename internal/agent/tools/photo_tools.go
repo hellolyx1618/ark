@@ -1,4 +1,4 @@
-package agent
+package tools
 
 import (
 	"errors"
@@ -19,7 +19,7 @@ import (
 // 非照片工具（文件、导入任务、图片生成等）不在这里。
 
 // errPhotoServiceMissing 表示没有注入照片服务，照片类工具不可用。
-var errPhotoServiceMissing = errors.New("ark/agent: 尚未配置照片服务")
+var errPhotoServiceMissing = errors.New("ark/tools: 尚未配置照片服务")
 
 const (
 	// defaultPhotosByPlaceLimit 是 query_photos_by_place 未指定 limit 时的条数。
@@ -173,15 +173,15 @@ func photoMatchesPeople(have, want []string, match string) bool {
 }
 
 func (t *Tools) resolveOwnerName(ctx agent.Context) (string, error) {
-	if t == nil || t.personal == nil {
-		return "", errors.New("ark/agent: 尚未配置个人上下文文件，无法解析“我”")
+	if t == nil || t.contextFiles == nil {
+		return "", errors.New("ark/tools: 尚未配置个人上下文文件，无法解析“我”")
 	}
 	if t.photos == nil {
 		return "", errPhotoServiceMissing
 	}
-	id, ok := t.personal.OwnerPersonID()
+	id, ok := t.contextFiles.OwnerPersonID()
 	if !ok {
-		return "", errors.New("ark/agent: USER.md 还没有设置本人，请在人物卡点“设为我”")
+		return "", errors.New("ark/tools: USER.md 还没有设置本人，请在人物卡点“设为我”")
 	}
 	people, err := t.photos.ListPeople(ctx)
 	if err != nil {
@@ -192,7 +192,7 @@ func (t *Tools) resolveOwnerName(ctx agent.Context) (string, error) {
 			return p.Name, nil
 		}
 	}
-	return "", fmt.Errorf("ark/agent: USER.md 绑定的本人 person_id=%d 已失效，请在人物页重新“设为我”", id)
+	return "", fmt.Errorf("ark/tools: USER.md 绑定的本人 person_id=%d 已失效，请在人物页重新“设为我”", id)
 }
 
 // ---------- query_photos_by_place ----------

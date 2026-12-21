@@ -40,11 +40,11 @@ func writeTurnSnapshot(sessionID string, snap TurnSnapshot) {
 	}
 	data = append(data, '\n')
 
-	dir, err := config.DataDir()
+	paths, err := config.Load()
 	if err != nil {
 		return
 	}
-	sessionsDir := filepath.Join(dir, "sessions")
+	sessionsDir := paths.SessionsDir()
 
 	turnSnapshotLogMu.Lock()
 	defer turnSnapshotLogMu.Unlock()

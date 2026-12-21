@@ -1,6 +1,7 @@
 package chat
 
 import (
+	agenttools "ark/internal/agent/tools"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -8,18 +9,16 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"ark/internal/agent"
 )
 
 // toolDisplayName 把内部工具方法名转换成界面上的中文动作名。
 func toolDisplayName(name string) string {
 	switch name {
-	case agent.ToolQueryPhotosByContent:
+	case agenttools.ToolQueryPhotosByContent:
 		return "照片检索"
-	case agent.ToolQueryPhotosByTime:
+	case agenttools.ToolQueryPhotosByTime:
 		return "按时间查照片"
-	case agent.ToolQueryPhotosByPeople:
+	case agenttools.ToolQueryPhotosByPeople:
 		return "按人物找照片"
 	case "search_photos": // 旧会话里存下来的工具名，只为展示兼容
 		return "照片检索"
@@ -27,25 +26,25 @@ func toolDisplayName(name string) string {
 		return "按时间查照片"
 	case "query_people": // 旧会话里存下来的工具名，只为展示兼容
 		return "查询人物"
-	case agent.ToolQueryPhotosByPlace:
+	case agenttools.ToolQueryPhotosByPlace:
 		return "按地点找照片"
-	case agent.ToolReadFile:
+	case agenttools.ToolReadFile:
 		return "读文件"
-	case agent.ToolEditFile:
+	case agenttools.ToolEditFile:
 		return "编辑文件"
-	case agent.ToolWriteFile:
+	case agenttools.ToolWriteFile:
 		return "写文件"
-	case agent.ToolGenerateImage:
+	case agenttools.ToolGenerateImage:
 		return "生成图片"
-	case agent.ToolCreateImportTask:
+	case agenttools.ToolCreateImportTask:
 		return "创建导入任务"
-	case agent.ToolGetImportTask:
+	case agenttools.ToolGetImportTask:
 		return "查询导入任务"
-	case agent.ToolListImportTasks:
+	case agenttools.ToolListImportTasks:
 		return "导入任务列表"
-	case agent.ToolCancelImportTask:
+	case agenttools.ToolCancelImportTask:
 		return "取消导入任务"
-	case agent.ToolRetryImportTask:
+	case agenttools.ToolRetryImportTask:
 		return "重试导入任务"
 	}
 	return name
@@ -56,8 +55,8 @@ func toolDisplayName(name string) string {
 // 展示照片结果和简短摘要。
 func isPhotoToolName(name string) bool {
 	switch name {
-	case agent.ToolQueryPhotosByContent, agent.ToolQueryPhotosByTime,
-		agent.ToolQueryPhotosByPeople, agent.ToolQueryPhotosByPlace,
+	case agenttools.ToolQueryPhotosByContent, agenttools.ToolQueryPhotosByTime,
+		agenttools.ToolQueryPhotosByPeople, agenttools.ToolQueryPhotosByPlace,
 		"search_photos", "query_timeline", "query_people":
 		return true
 	}
@@ -88,16 +87,16 @@ func summarizeToolResult(name, raw string) string {
 		return summarizePhotoResult(b)
 	}
 	switch name {
-	case agent.ToolReadFile:
+	case agenttools.ToolReadFile:
 		return summarizeReadFileResult(b)
-	case agent.ToolEditFile:
+	case agenttools.ToolEditFile:
 		return summarizeEditFileResult(b)
-	case agent.ToolWriteFile:
+	case agenttools.ToolWriteFile:
 		return summarizeWriteFileResult(b)
-	case agent.ToolGenerateImage:
+	case agenttools.ToolGenerateImage:
 		return summarizeGenerateImageResult(b)
-	case agent.ToolCreateImportTask, agent.ToolGetImportTask, agent.ToolListImportTasks,
-		agent.ToolCancelImportTask, agent.ToolRetryImportTask:
+	case agenttools.ToolCreateImportTask, agenttools.ToolGetImportTask, agenttools.ToolListImportTasks,
+		agenttools.ToolCancelImportTask, agenttools.ToolRetryImportTask:
 		return summarizeTaskResult(b)
 	default:
 		return summarizeResult(b)
@@ -108,7 +107,7 @@ func summarizePhotoResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var items []agent.PhotoHit
+	var items []agenttools.PhotoHit
 	if !decodePayload(raw, &items) {
 		return "已完成照片检索"
 	}
@@ -122,7 +121,7 @@ func summarizeReadFileResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agent.ReadFileResult
+	var result agenttools.ReadFileResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -149,7 +148,7 @@ func summarizeEditFileResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agent.EditFileResult
+	var result agenttools.EditFileResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -164,7 +163,7 @@ func summarizeWriteFileResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agent.WriteFileResult
+	var result agenttools.WriteFileResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -175,7 +174,7 @@ func summarizeGenerateImageResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agent.GenerateImageResult
+	var result agenttools.GenerateImageResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -186,7 +185,7 @@ func summarizeTaskResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var summary agent.ImportTaskSummary
+	var summary agenttools.ImportTaskSummary
 	if decodePayload(raw, &summary) && summary.TaskID != "" {
 		text := "任务 " + briefText(summary.TaskID, 20)
 		if summary.Total > 0 {
@@ -197,7 +196,7 @@ func summarizeTaskResult(raw []byte) string {
 		}
 		return text
 	}
-	var items []agent.ImportTaskSummary
+	var items []agenttools.ImportTaskSummary
 	if decodePayload(raw, &items) && len(items) > 0 {
 		return "返回 " + strconv.Itoa(len(items)) + " 个任务"
 	}

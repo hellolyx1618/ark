@@ -12,8 +12,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ark/internal/contextfiles"
 	"ark/internal/model"
-	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/thumbs"
 )
@@ -34,9 +34,9 @@ const (
 
 // Model 是人物模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {
-	photos   *service.PhotoService
-	personal *personal.Store
-	thumbs   *thumbs.Cache
+	photos       *service.PhotoService
+	contextFiles *contextfiles.Store
+	thumbs       *thumbs.Cache
 
 	Items      *ui.Signal[[]Item]
 	Ignored    *ui.Signal[[]Item]
@@ -65,28 +65,28 @@ type Model struct {
 }
 
 // NewModel 创建人物模块。photos 与 ps 都可以为 nil：没有照片服务时不能聚类，没有个人目录时不能设本人。
-func NewModel(photos *service.PhotoService, ps *personal.Store, cache *thumbs.Cache) *Model {
+func NewModel(photos *service.PhotoService, ps *contextfiles.Store, cache *thumbs.Cache) *Model {
 	return &Model{
-		photos:     photos,
-		personal:   ps,
-		thumbs:     cache,
-		Items:      ui.NewSignalFunc([]Item(nil), sameItems),
-		Ignored:    ui.NewSignalFunc([]Item(nil), sameItems),
-		MeID:       ui.NewSignal(int64(0)),
-		Query:      ui.NewSignal(""),
-		Tab:        ui.NewSignal(TabAll),
-		Sort:       ui.NewSignal(SortRecent),
-		Editing:    ui.NewSignal(int64(0)),
-		Draft:      ui.NewSignal(""),
-		Merging:    ui.NewSignal(false),
-		Selected:   ui.NewSignalFunc([]int64(nil), sameIDs),
-		MergeOpen:  ui.NewSignal(false),
-		MergeKeep:  ui.NewSignal(int64(0)),
-		Clustering: ui.NewSignal(false),
-		Recluster:  ui.NewSignal(false),
-		ClusterEnd: ui.NewSignal(false),
-		Error:      ui.NewSignal(""),
-		Notice:     ui.NewSignal(""),
+		photos:       photos,
+		contextFiles: ps,
+		thumbs:       cache,
+		Items:        ui.NewSignalFunc([]Item(nil), sameItems),
+		Ignored:      ui.NewSignalFunc([]Item(nil), sameItems),
+		MeID:         ui.NewSignal(int64(0)),
+		Query:        ui.NewSignal(""),
+		Tab:          ui.NewSignal(TabAll),
+		Sort:         ui.NewSignal(SortRecent),
+		Editing:      ui.NewSignal(int64(0)),
+		Draft:        ui.NewSignal(""),
+		Merging:      ui.NewSignal(false),
+		Selected:     ui.NewSignalFunc([]int64(nil), sameIDs),
+		MergeOpen:    ui.NewSignal(false),
+		MergeKeep:    ui.NewSignal(int64(0)),
+		Clustering:   ui.NewSignal(false),
+		Recluster:    ui.NewSignal(false),
+		ClusterEnd:   ui.NewSignal(false),
+		Error:        ui.NewSignal(""),
+		Notice:       ui.NewSignal(""),
 	}
 }
 
@@ -118,11 +118,11 @@ func (m *Model) Refresh() {
 
 // refreshMe 从个人目录读本人绑定。只在主线程调用。
 func (m *Model) refreshMe() {
-	if m.personal == nil {
+	if m.contextFiles == nil {
 		m.MeID.Set(0)
 		return
 	}
-	if id, ok := m.personal.OwnerPersonID(); ok {
+	if id, ok := m.contextFiles.OwnerPersonID(); ok {
 		m.MeID.Set(id)
 	} else {
 		m.MeID.Set(0)
@@ -260,15 +260,15 @@ func (m *Model) openPerson(name string) {
 }
 
 func (m *Model) setOwner(id int64, name string) {
-	if m.personal == nil {
+	if m.contextFiles == nil {
 		m.Notice.Set("个人记忆目录未接入，无法设置本人")
 		return
 	}
 	c := ui.Current()
 	go func() {
-		content, err := m.personal.Read(personal.User)
+		content, err := m.contextFiles.Read(contextfiles.User)
 		if err == nil {
-			err = m.personal.Write(personal.User, personal.SetOwner(content, id, name))
+			err = m.contextFiles.Write(contextfiles.User, contextfiles.SetOwner(content, id, name))
 		}
 		c.Post(func() {
 			if err != nil {
@@ -282,16 +282,16 @@ func (m *Model) setOwner(id int64, name string) {
 }
 
 func (m *Model) clearOwner(name string) {
-	if m.personal == nil {
+	if m.contextFiles == nil {
 		m.Notice.Set("个人记忆目录未接入，无法取消本人")
 		return
 	}
 	c := ui.Current()
 	go func() {
-		content, err := m.personal.Read(personal.User)
+		content, err := m.contextFiles.Read(contextfiles.User)
 		if err == nil {
 			// 写入 0 会让 OwnerPersonID 返回 false；USER.md 里的正文不会受影响。
-			err = m.personal.Write(personal.User, personal.SetOwner(content, 0, ""))
+			err = m.contextFiles.Write(contextfiles.User, contextfiles.SetOwner(content, 0, ""))
 		}
 		c.Post(func() {
 			if err != nil {

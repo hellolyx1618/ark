@@ -1,6 +1,7 @@
 package pipeline_test
 
 import (
+	agenttools "ark/internal/agent/tools"
 	"context"
 	"image"
 	"image/color"
@@ -15,7 +16,6 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
-	"ark/internal/agent"
 	"ark/internal/model"
 	"ark/internal/pipeline"
 	"ark/internal/service"
@@ -89,8 +89,8 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 	}
 	t.Logf("生成的记忆：%+v", mustFind(t, st, photo.ID))
 
-	tools := agent.NewTools(agent.ToolDeps{Photos: service.NewPhotoService(st.Photos, client, nil)})
-	got, err := tools.SearchPhotos(pipelineToolContext{base: ctx}, agent.SearchPhotosArgs{Query: query})
+	tools := agenttools.NewTools(agenttools.ToolDeps{Photos: service.NewPhotoService(st.Photos, client, nil)})
+	got, err := tools.SearchPhotos(pipelineToolContext{base: ctx}, agenttools.SearchPhotosArgs{Query: query})
 	if err != nil {
 		t.Fatalf("检索 %q：%v", query, err)
 	}

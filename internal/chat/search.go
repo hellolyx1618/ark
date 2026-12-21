@@ -1,6 +1,7 @@
 package chat
 
 import (
+	agenttools "ark/internal/agent/tools"
 	"context"
 	"errors"
 	"fmt"
@@ -188,15 +189,15 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 			}
 			rt := m.turnRuntimeFor(s, turn)
 			step := NewStep("local-tools-"+turn.ID, StepTools, "执行过程")
-			act := NewActivity("local-search", agent.ToolQueryPhotosByContent)
-			act.ActionName = toolDisplayName(agent.ToolQueryPhotosByContent)
+			act := NewActivity("local-search", agenttools.ToolQueryPhotosByContent)
+			act.ActionName = toolDisplayName(agenttools.ToolQueryPhotosByContent)
 			if err != nil {
 				act.Status.Set(ActivityFailed)
 				act.Detail.Set("检索失败：" + streamErrorText(err))
 			} else {
 				act.Status.Set(ActivityCompleted)
 				act.Detail.Set("找到 " + strconv.Itoa(len(items)) + " 张照片")
-				act.Photos.Set(agent.PhotoHits(items))
+				act.Photos.Set(agenttools.PhotoHits(items))
 			}
 			appendStep(turn, rt, step)
 			appendActivity(rt, step, act)
@@ -215,8 +216,8 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 func (m *Model) sampleAnswer(s *Session, turn *Turn, query string, feed *chatFeed) {
 	rt := m.turnRuntimeFor(s, turn)
 	step := NewStep("sample-tools-"+turn.ID, StepTools, "执行过程")
-	act := NewActivity("sample-search", agent.ToolQueryPhotosByContent)
-	act.ActionName = toolDisplayName(agent.ToolQueryPhotosByContent)
+	act := NewActivity("sample-search", agenttools.ToolQueryPhotosByContent)
+	act.ActionName = toolDisplayName(agenttools.ToolQueryPhotosByContent)
 	act.Status.Set(ActivityCompleted)
 	act.Detail.Set("已找到相关记忆")
 	appendStep(turn, rt, step)

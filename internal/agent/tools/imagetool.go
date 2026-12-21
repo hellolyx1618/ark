@@ -1,4 +1,4 @@
-package agent
+package tools
 
 import (
 	"bytes"
@@ -73,7 +73,7 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 				return GenerateImageResult{Path: resolved.Path}, nil
 			}
 			if !approved {
-				return GenerateImageResult{}, fmt.Errorf("ark/agent: 用户拒绝了生成图片：%s", resolved.Path)
+				return GenerateImageResult{}, fmt.Errorf("ark/tools: 用户拒绝了生成图片：%s", resolved.Path)
 			}
 		}
 		if !args.Overwrite {

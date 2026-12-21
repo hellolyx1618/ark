@@ -357,7 +357,10 @@ func (s *LocalModelService) cachedLocalModelsLocked(ready bool) []LocalModelView
 	for _, view := range s.localModels {
 		cached[view.ID] = view
 	}
-	modelsDir, _ := config.ModelsDir()
+	modelsDir := ""
+	if paths, err := config.Load(); err == nil {
+		modelsDir = paths.ModelsDir()
+	}
 	views := make([]LocalModelView, 0, len(catalog))
 	for i, descriptor := range catalog {
 		view := newLocalModelView(descriptor, sidecar.ModelInfo{}, false)

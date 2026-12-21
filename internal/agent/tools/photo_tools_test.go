@@ -1,13 +1,13 @@
-package agent
+package tools
 
 import (
 	"errors"
 	"testing"
 	"time"
 
+	"ark/internal/contextfiles"
 	"ark/internal/media"
 	"ark/internal/model"
-	"ark/internal/personal"
 	"ark/internal/service"
 	"ark/internal/store"
 )
@@ -134,10 +134,10 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 		t.Fatal("测试人物列表里应有妈妈")
 	}
 	ps := newTestPersonal(t)
-	if err := ps.Write(personal.User, personal.SetOwner("", ownerID, "妈妈")); err != nil {
+	if err := ps.Write(contextfiles.User, contextfiles.SetOwner("", ownerID, "妈妈")); err != nil {
 		t.Fatal(err)
 	}
-	withOwner := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, nil), Personal: ps})
+	withOwner := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, nil), ContextFiles: ps})
 	mine, err := withOwner.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "北京", People: []string{"我"}})
 	if err != nil || len(mine) != 1 || mine[0].Caption != "北京 海淀" {
 		t.Fatalf("北京 + 我 应解析为本人妈妈并命中海淀：%+v %v", mine, err)

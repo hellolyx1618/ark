@@ -1,6 +1,7 @@
 package chat
 
 import (
+	agenttools "ark/internal/agent/tools"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -9,7 +10,6 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 
-	"ark/internal/agent"
 	agentagui "ark/internal/agent/agui"
 )
 
@@ -286,7 +286,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		}
 		act.Detail.Set(summarizeToolResult(name, e.Content))
 		if isPhotoToolName(name) {
-			act.Photos.Set(agent.PhotoHitsFromResult([]byte(e.Content)))
+			act.Photos.Set(agenttools.PhotoHitsFromResult([]byte(e.Content)))
 		}
 		// 工具结果只给出 agent_session_files 的文件 ID。
 		if ref, ok := toolResultFileRef(e.Content); ok {
