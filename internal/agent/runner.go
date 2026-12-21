@@ -57,6 +57,7 @@ type Runner struct {
 	model          adkmodel.LLM // 非空时覆盖注册表配置，主要给测试注入替身
 	contextFiles   *contextfiles.Store
 	paths          config.Paths
+	policy         RunPolicy
 	snapshotsMu    sync.Mutex
 	snapshots      map[string]string // 会话 → 会话开始时的系统提示词快照
 
@@ -79,6 +80,7 @@ func NewRunner(deps RunnerDeps) *Runner {
 		registry:     deps.Registry,
 		contextFiles: deps.ContextFiles,
 		paths:        deps.Paths,
+		policy:       defaultRunPolicy(),
 	}
 	// ~/.myark/langfuse.json 提供凭据时接入追踪；未配置时为空操作。
 	// 接入失败不影响运行器构造，追踪只是可选能力。
@@ -116,14 +118,7 @@ type RunInput struct {
 // 这里的错误都属于 RUN_STARTED 之前的失败，由上层以 error 产出；
 // 进入运行期后的失败由 ADK 事件流透出并由 streamAGUI 转成 RUN_ERROR。
 func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runner, error) {
-	text := strings.TrimSpace(in.Prompt)
-	if len(in.Resume) == 0 && text == "" {
-		return nil, errors.New("ark/agent: 消息不能为空")
-	}
 	sessionID := strings.TrimSpace(in.SessionID)
-	if sessionID == "" {
-		return nil, errors.New("ark/agent: 会话 ID 不能为空")
-	}
 
 	mdl, err := r.buildModel(ctx)
 	if err != nil {
@@ -183,10 +178,6 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	return ar, nil
 }
 
-// errStreamStopped 表示用户主动停止了本轮，不是运行错误；streamAGUI 据此
-// 产出 user_stop 的中断终态，而不是 RUN_ERROR。
-var errStreamStopped = errors.New("ark/agent: 用户停止了这一轮")
-
 // streamADK 准备并运行一轮 ADK，产出原始 ADK session.Event。
 //
 // 会话创建与标题设置由 Run 在调用前完成；这里假定 in.SessionID 非空。
@@ -212,16 +203,23 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 			yield(nil, err)
 			return
 		}
-		cfg := agent.RunConfig{StreamingMode: agent.StreamingModeSSE}
+		cfg := agent.RunConfig{
+			StreamingMode: agent.StreamingModeSSE,
+			MaxLLMCalls:   r.policy.MaxLLMCalls,
+		}
 		for ev, err := range ar.Run(ctx, model.AgentUserID, sessionID, msg, cfg) {
-			// 取消优先于错误：ctx 取消后框架多半会再吐一个 error，
-			// 那是「用户停了」而不是「这一轮失败了」。交给 streamAGUI
-			// 转成 user_stop 的 interrupt 终态。
+			// context 结束优先于框架随后返回的错误。
 			if ctx.Err() != nil {
-				yield(nil, errStreamStopped)
+				// cause 已经带最终原因：WithTimeoutCause 给的是 errWallClockExceeded，
+				// 用户取消是 context.Canceled；这里不再做二次转换。
+				yield(nil, context.Cause(ctx))
 				return
 			}
-			if !yield(ev, err) {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !yield(ev, nil) {
 				return
 			}
 		}
@@ -238,32 +236,38 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 		e := agui.NewEmitter(func(ev aguiev.Event) bool { return yield(ev, nil) })
 		c := agui.NewConverter(in.SessionID)
 		c.SetRunID(in.RunID)
-		started := false
+		// RUN_STARTED 之前只能把错误交回调用方；之后一律走 AG-UI 终态事件。
+		// finish 是唯一的错误出口：用户停止是中断终态，其他失败才是 RUN_ERROR。
+		// persist 为 true 表示错误来自 streamADK 的 error 通道；ADK 没有把它存成
+		// 会话事件，需要补一条，否则重启后无法从 agent_events 恢复失败轮次。
+		finish := func(err error, persist bool) {
+			switch {
+			case errors.Is(err, context.Canceled) && ctx.Err() != nil:
+				if c.RunStarted() {
+					r.persistRunStopped(ctx, in.SessionID, c.InvocationID())
+					e.Emit(c.FinishRunStopped()...)
+				}
+			case c.RunStarted():
+				if persist {
+					r.persistRunFailure(ctx, in.SessionID, c.InvocationID(), err)
+				}
+				e.Emit(c.ErrorRun(RunErrorMessage(err), RunErrorCode(err))...)
+			default:
+				yield(nil, err)
+			}
+		}
 		for ev, err := range r.streamADK(ctx, in) {
 			if err != nil {
-				if errors.Is(err, errStreamStopped) {
-					if !started {
-						return
-					}
-					e.Emit(c.FinishRunStopped()...)
-					return
-				}
-				if !started {
-					yield(nil, err)
-					return
-				}
-				e.Emit(c.ErrorRun(err)...)
+				finish(err, true)
 				return
 			}
 			if ev == nil {
 				continue
 			}
-			if !started {
-				c.SetInvocationID(ev.InvocationID)
-				if !e.Emit(c.StartRun()) {
+			if !c.RunStarted() {
+				if !e.Emit(c.StartRun(ev.InvocationID)) {
 					return
 				}
-				started = true
 				if meta != nil && !e.Emit(agui.NewSessionMetaEvent(*meta)) {
 					return
 				}
@@ -272,11 +276,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 			// 错误事件优先于同事件的正文：事件带错时这一轮已经结束，剩下的半截正文不该再出去。
 			if ev.ErrorMessage != "" || ev.ErrorCode != "" {
 				c.AddUsage(ev)
-				message := ev.ErrorMessage
-				if message == "" {
-					message = ev.ErrorCode
-				}
-				e.Emit(c.ErrorRun(errors.New(message))...)
+				finish(runErrorFromEvent(ev), false) // ADK 已把这个事件存进会话
 				return
 			}
 			// 转换层只造事件，投递层只送事件：两步分开。
@@ -285,15 +285,20 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 			}
 		}
 		// 没有 RUN_STARTED 就不发终态，避免出现只有 RUN_FINISHED 的非法序列。
-		if !started {
+		if !c.RunStarted() {
 			return
 		}
-		if len(c.PendingInterrupts()) > 0 {
-			e.Emit(c.FinishRunInterrupted()...)
-		} else {
-			e.Emit(c.FinishRun()...)
-		}
+		e.Emit(c.Finish()...)
 	}
+}
+
+// runErrorFromEvent 把 ADK 事件自带的错误字段变成同一套 RunError，交给 finish 输出。
+func runErrorFromEvent(ev *session.Event) error {
+	message := ev.ErrorMessage
+	if message == "" {
+		message = ev.ErrorCode
+	}
+	return &RunError{Code: ev.ErrorCode, Message: message}
 }
 
 // Run 实现 chat.Runner：自描述地跑完一轮对话，把 AG-UI 事件逐个产出。
@@ -304,64 +309,42 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 // 失败一律在事件流里表达为 RUN_ERROR。
 func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, error] {
 	return func(yield func(aguiev.Event, error) bool) {
-		resume := len(in.Resume) > 0
-		prompt := strings.TrimSpace(in.Prompt)
-		if !resume && prompt == "" {
-			yield(nil, errors.New("ark/agent: 消息不能为空"))
+		input := in
+		// 墙钟只作用于本轮；它是 streamTurn 传入 context 的子 context。
+		// 用户停止仍由父 context 的 cancel 触发，两者不能混成一个来源。
+		runCtx := ctx
+		if r.policy.WallClock > 0 {
+			var cancel context.CancelFunc
+			runCtx, cancel = context.WithTimeoutCause(ctx, r.policy.WallClock, errWallClockExceeded)
+			defer cancel()
+		}
+		if err := r.validateRunInput(runCtx, input); err != nil {
+			yield(nil, err)
 			return
 		}
-		if resume && prompt != "" {
-			yield(nil, errors.New("ark/agent: 恢复审批时不能同时发送消息"))
-			return
-		}
-		if resume && strings.TrimSpace(in.SessionID) == "" {
-			yield(nil, errors.New("ark/agent: 恢复审批需要会话 ID"))
-			return
-		}
-		if resume {
-			if err := r.validateResume(ctx, in); err != nil {
-				yield(nil, err)
-				return
-			}
-		}
-		if strings.TrimSpace(in.RunID) == "" {
+		if strings.TrimSpace(input.RunID) == "" {
 			runID, err := idutil.NewUUIDv7()
 			if err != nil {
 				yield(nil, err)
 				return
 			}
-			in.RunID = runID
+			input.RunID = runID
 		}
-		if resume {
-			for ev, err := range r.streamAGUI(ctx, in, nil) {
-				if err != nil {
-					yield(nil, err)
-					return
-				}
-				if ev == nil {
-					continue
-				}
-				if !yield(ev, nil) {
-					return
-				}
-			}
-			return
-		}
-		sessionId := strings.TrimSpace(in.SessionID)
+
+		input.SessionID = strings.TrimSpace(input.SessionID)
 		var meta *agui.SessionMeta
-		if sessionId == "" {
-			title := r.sessionTitle(ctx, prompt)
-			id, err := r.createSession(ctx, title)
+		if len(input.Resume) == 0 && input.SessionID == "" {
+			title := r.sessionTitle(runCtx, strings.TrimSpace(input.Prompt))
+			id, err := r.createSession(runCtx, title)
 			if err != nil {
 				yield(nil, err)
 				return
 			}
-			sessionId = id
+			input.SessionID = id
 			meta = &agui.SessionMeta{SessionID: id, Title: title}
 		}
-		runInput := in
-		runInput.SessionID = sessionId
-		for ev, err := range r.streamAGUI(ctx, runInput, meta) {
+
+		for ev, err := range r.streamAGUI(runCtx, input, meta) {
 			if err != nil {
 				yield(nil, err)
 				return
@@ -374,4 +357,21 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 			}
 		}
 	}
+}
+
+func (r *Runner) validateRunInput(ctx context.Context, in RunInput) error {
+	resume := len(in.Resume) > 0
+	prompt := strings.TrimSpace(in.Prompt)
+	switch {
+	case !resume && prompt == "":
+		return errors.New("ark/agent: 消息不能为空")
+	case resume && prompt != "":
+		return errors.New("ark/agent: 恢复审批时不能同时发送消息")
+	case resume && strings.TrimSpace(in.SessionID) == "":
+		return errors.New("ark/agent: 恢复审批需要会话 ID")
+	}
+	if resume {
+		return r.validateResume(ctx, in)
+	}
+	return nil
 }

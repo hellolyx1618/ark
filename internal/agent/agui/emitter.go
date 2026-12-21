@@ -24,6 +24,9 @@ import (
 // Emit 返回 false 表示消费者已停止（yield 回调返回 false），调用方必须立即停止。
 type Emitter struct {
 	yield func(events.Event) bool
+	// closed 记下消费者是否已经 break。iter.Seq2 的 yield 返回 false 后
+	// 不能再调用 yield；置位后 Emit 永远短路，即使调用方忘了 return。
+	closed bool
 }
 
 // NewEmitter 建一个投递器。yield 回调返回 false 表示消费者已经 break。
@@ -35,11 +38,15 @@ func NewEmitter(yield func(events.Event) bool) *Emitter {
 //
 // 返回 false 表示消费者已停止：已投递的事件留在消费者手里，剩下的不再投递。
 func (e *Emitter) Emit(evs ...events.Event) bool {
+	if e.closed {
+		return false
+	}
 	for _, ev := range evs {
 		if ev == nil {
 			continue
 		}
 		if !e.yield(ev) {
+			e.closed = true
 			return false
 		}
 	}

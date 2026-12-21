@@ -1,0 +1,332 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"iter"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	adkmodel "google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/session"
+	"google.golang.org/genai"
+
+	"ark/internal/model"
+	"ark/internal/store"
+)
+
+// budgetHangingModel 发出一个可选的部分正文后阻塞，直到 context 结束。
+type budgetHangingModel struct {
+	partial bool
+	calls   atomic.Int64
+}
+
+func (*budgetHangingModel) Name() string { return "fake-budget-hanging" }
+
+func (*budgetHangingModel) Capabilities() adkmodel.Capabilities {
+	return adkmodel.Capabilities{}
+}
+
+func (m *budgetHangingModel) GenerateContent(ctx context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		m.calls.Add(1)
+		if m.partial {
+			if !yield(&adkmodel.LLMResponse{
+				Content: genai.NewContentFromText("先想一下", genai.RoleModel),
+				Partial: true,
+			}, nil) {
+				return
+			}
+		}
+		<-ctx.Done()
+		yield(nil, ctx.Err())
+	}
+}
+
+// budgetToolLoopModel 每次都请求同一个工具，直到 ADK 的模型调用预算把它拦住。
+type budgetToolLoopModel struct {
+	calls atomic.Int64
+}
+
+func (*budgetToolLoopModel) Name() string { return "fake-budget-tool-loop" }
+
+func (*budgetToolLoopModel) Capabilities() adkmodel.Capabilities {
+	return adkmodel.Capabilities{}
+}
+
+func (m *budgetToolLoopModel) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		n := m.calls.Add(1)
+		yield(&adkmodel.LLMResponse{
+			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
+				FunctionCall: &genai.FunctionCall{
+					ID:   fmt.Sprintf("budget_call_%d", n),
+					Name: "read_file",
+					Args: map[string]any{"path": "/nonexistent/ark-budget-test.txt"},
+				},
+			}}},
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+func runErrorEventOf(evs []events.Event) *events.RunErrorEvent {
+	for _, ev := range evs {
+		if e, ok := ev.(*events.RunErrorEvent); ok {
+			return e
+		}
+	}
+	return nil
+}
+
+func storedSessionEvents(t *testing.T, r *Runner, sessionID string) []*session.Event {
+	t.Helper()
+	resp, err := r.sessions.Get(context.Background(), &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: sessionID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []*session.Event
+	for ev := range resp.Session.Events().All() {
+		out = append(out, ev)
+	}
+	return out
+}
+
+func storedErrorEvents(t *testing.T, r *Runner, sessionID string) []*session.Event {
+	t.Helper()
+	var out []*session.Event
+	for _, ev := range storedSessionEvents(t, r, sessionID) {
+		if ev.ErrorMessage != "" || ev.ErrorCode != "" {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func TestWallClockTimeoutProducesRunErrorCode(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{partial: true})
+	r.policy.WallClock = 30 * time.Millisecond
+	convID, err := r.createSession(ctx, "超时")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	evs := runStream(t, r, ctx, convID, "慢慢想")
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("墙钟没有及时生效：耗时 %s", elapsed)
+	}
+	runErr := runErrorEventOf(evs)
+	if runErr == nil {
+		t.Fatal("墙钟超时应产生 RUN_ERROR")
+	}
+	if runErr.Code == nil || *runErr.Code != RunErrorCodeWallClockExceeded {
+		t.Fatalf("RUN_ERROR code = %v，期望 %q", runErr.Code, RunErrorCodeWallClockExceeded)
+	}
+	if runErr.Message != errWallClockExceeded.Error() {
+		t.Fatalf("RUN_ERROR message = %q，期望 %q", runErr.Message, errWallClockExceeded.Error())
+	}
+	if got := streamText(evs); got != "先想一下" {
+		t.Fatalf("超时前的正文应保留，实际 %q", got)
+	}
+	stored := storedErrorEvents(t, r, convID)
+	if len(stored) != 1 || stored[0].ErrorCode != RunErrorCodeWallClockExceeded {
+		t.Fatalf("墙钟错误应补写进一条会话事件：%+v", stored)
+	}
+	if stored[0].InvocationID == "" {
+		t.Fatal("补写的会话错误事件必须带当前 InvocationID")
+	}
+	inSameInvocation := false
+	for _, ev := range storedSessionEvents(t, r, convID) {
+		if ev.Author == "user" && ev.InvocationID == stored[0].InvocationID {
+			inSameInvocation = true
+		}
+	}
+	if !inSameInvocation {
+		t.Fatal("补写的错误事件必须与当前轮的 user 事件属于同一 InvocationID 组")
+	}
+	if stored[0].Content != nil || stored[0].ErrorMessage == "" {
+		t.Fatalf("补写事件应只有错误字段、没有正文：%+v", stored[0])
+	}
+}
+
+func TestWallClockTimeoutBeforeRunStartedReturnsCodedError(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{})
+	r.policy.WallClock = 20 * time.Millisecond
+	convID, err := r.createSession(ctx, "超时")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, runErr := runRunner(t, r, ctx, convID, "还没开始就超时")
+	if runErr == nil {
+		t.Fatal("RUN_STARTED 之前的墙钟超时应作为 Run 错误返回")
+	}
+	if got := RunErrorCode(runErr); got != RunErrorCodeWallClockExceeded {
+		t.Fatalf("错误码 = %q，期望 %q", got, RunErrorCodeWallClockExceeded)
+	}
+	if !errors.Is(runErr, errWallClockExceeded) {
+		t.Fatalf("错误应能 errors.Is(errWallClockExceeded)：%v", runErr)
+	}
+}
+
+func TestCallerDeadlineExceededMapsToWallClockError(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{partial: true})
+	convID, err := r.createSession(context.Background(), "外部超时")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	evs := runStream(t, r, ctx, convID, "由调用方的 deadline 结束")
+	runErr := runErrorEventOf(evs)
+	if runErr == nil {
+		t.Fatal("调用方 deadline 到期应产生 RUN_ERROR")
+	}
+	if runErr.Code == nil || *runErr.Code != RunErrorCodeWallClockExceeded {
+		t.Fatalf("RUN_ERROR code = %v，期望 %q", runErr.Code, RunErrorCodeWallClockExceeded)
+	}
+	if runErr.Message != "本轮执行超过时限，已停止。" {
+		t.Fatalf("RUN_ERROR message = %q", runErr.Message)
+	}
+}
+
+func TestMaxLLMCallsStopsEndlessToolLoop(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	mdl := &budgetToolLoopModel{}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
+	r.policy.MaxLLMCalls = 3
+	convID, err := r.createSession(ctx, "循环")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	evs := runStream(t, r, ctx, convID, "一直查")
+	runErr := runErrorEventOf(evs)
+	if runErr == nil {
+		t.Fatal("模型调用预算耗尽应产生 RUN_ERROR")
+	}
+	if runErr.Code == nil || *runErr.Code != RunErrorCodeModelCallBudget {
+		t.Fatalf("RUN_ERROR code = %v，期望 %q", runErr.Code, RunErrorCodeModelCallBudget)
+	}
+	if runErr.Message != "本轮模型调用次数已达上限，已停止。" {
+		t.Fatalf("RUN_ERROR message = %q", runErr.Message)
+	}
+	if got := mdl.calls.Load(); got != 3 {
+		t.Fatalf("模型调用次数 = %d，期望 3（预算用完后不再发起模型调用）", got)
+	}
+	stored := storedErrorEvents(t, r, convID)
+	if len(stored) != 1 || stored[0].ErrorCode != RunErrorCodeModelCallBudget {
+		t.Fatalf("模型预算错误应补写进一条会话事件：%+v", stored)
+	}
+}
+
+func TestUserStopIsNotClassifiedAsWallClockTimeout(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{partial: true})
+	r.policy.WallClock = 5 * time.Second
+	convID, err := r.createSession(context.Background(), "停止")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var got []events.Event
+	stopped := false
+	for ev, runErr := range r.Run(ctx, RunInput{SessionID: convID, Prompt: "停一下"}) {
+		if runErr != nil {
+			t.Fatalf("用户停止不应作为 Run 错误返回：%v", runErr)
+		}
+		if ev != nil {
+			got = append(got, ev)
+		}
+		if !stopped {
+			if _, ok := ev.(*events.TextMessageContentEvent); ok {
+				stopped = true
+				cancel()
+			}
+		}
+	}
+	if !stopped {
+		t.Fatal("没有收到停止前的正文事件")
+	}
+	if runErr := runErrorEventOf(got); runErr != nil {
+		t.Fatalf("用户停止不应产生 RUN_ERROR：%+v", runErr)
+	}
+	interrupts := interruptOutcomeOf(t, got)
+	if len(interrupts) != 1 || interrupts[0].Reason != "user_stop" {
+		t.Fatalf("停止原因 = %+v，期望 user_stop", interrupts)
+	}
+	stored := storedErrorEvents(t, r, convID)
+	if len(stored) != 1 || stored[0].ErrorCode != RunStopCodeUserStopped {
+		t.Fatalf("用户停止应补写一条停止标记事件：%+v", stored)
+	}
+	if stored[0].ErrorMessage != "" {
+		t.Fatalf("停止标记不应带 ErrorMessage（否则会被恢复成失败）：%q", stored[0].ErrorMessage)
+	}
+}
+
+func TestFollowUpTurnAfterPersistedBudgetError(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{partial: true})
+	r.policy.WallClock = 30 * time.Millisecond
+	convID, err := r.createSession(ctx, "继续聊")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runErr := runErrorEventOf(runStream(t, r, ctx, convID, "先超时")); runErr == nil {
+		t.Fatal("第一轮应当因墙钟超时失败")
+	}
+
+	// 补写的错误事件没有正文，ADK 组装下一轮请求时应跳过它。
+	r.policy.WallClock = 5 * time.Second
+	r.model = &streamingModel{chunks: []string{"好"}}
+	evs := runStream(t, r, ctx, convID, "继续聊")
+	if runErr := runErrorEventOf(evs); runErr != nil {
+		t.Fatalf("错误事件不应污染下一轮请求：%+v", runErr)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
 
+	"ark/internal/agent"
 	"ark/internal/agent/agui"
 )
 
@@ -119,6 +120,7 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 	rt := newTurnRuntime(turn)
 	conv := agui.NewConverter(s.ID)
 	conv.SetRunID(group.InvocationID)
+	conv.StartRun(group.InvocationID)
 
 	var usage []events.TokenUsage
 	for _, ev := range group.Events {
@@ -134,6 +136,10 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		if ev.Partial {
 			continue
 		}
+		if ev.ErrorCode == agent.RunStopCodeUserStopped {
+			turn.finish(TurnCancelled)
+			break
+		}
 		if ev.ErrorMessage != "" || ev.ErrorCode != "" {
 			failTurn(turn, rt, ev.ErrorMessage, ev.ErrorCode)
 			break
@@ -142,13 +148,10 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 			applyTurnEvent(turn, rt, aev)
 		}
 	}
-	if turn.Status.Peek() == TurnRunning && len(conv.PendingInterrupts()) > 0 {
-		for _, aev := range conv.FinishRunInterrupted() {
+	if turn.Status.Peek() == TurnRunning {
+		for _, aev := range conv.Finish() {
 			applyTurnEvent(turn, rt, aev)
 		}
-	}
-	if turn.Status.Peek() == TurnRunning {
-		turn.finish(TurnCompleted)
 	}
 	if !ended.IsZero() && terminalStatus(turn.Status.Peek()) {
 		// 历史轮次用最后一个事件的时间作为结束时间，这样恢复后显示的

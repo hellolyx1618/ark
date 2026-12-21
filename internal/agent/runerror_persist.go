@@ -1,0 +1,64 @@
+package agent
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"google.golang.org/adk/v2/session"
+
+	"ark/internal/idutil"
+	"ark/internal/model"
+)
+
+const persistRunErrorTimeout = 2 * time.Second
+
+// persistRunFailure 把 streamADK 的错误补写成一条 ADK 会话事件，这样重启后
+// history.go 仍能从 agent_events 看到这一轮失败。事件与当前 invocation 同组，
+// 没有 Content：ADK 组装后续模型请求时会跳过它，不影响下一轮。
+//
+// 写库不能沿用调用方的 ctx：墙钟到期时 ctx 已经结束。这里从 WithoutCancel
+// 派生一个短超时的独立写入 context。
+func (r *Runner) persistRunFailure(ctx context.Context, sessionID, invocationID string, err error) {
+	if err == nil {
+		return
+	}
+	r.persistRunEvent(ctx, sessionID, invocationID, err.Error(), RunErrorCode(err))
+}
+
+// persistRunStopped 补写用户停止的会话事件。它只写 ErrorCode 标记，
+// 不写 ErrorMessage，避免 history 把它恢复成 TurnFailed。
+func (r *Runner) persistRunStopped(ctx context.Context, sessionID, invocationID string) {
+	r.persistRunEvent(ctx, sessionID, invocationID, "", RunStopCodeUserStopped)
+}
+
+func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, message, code string) {
+	if r.sessions == nil || sessionID == "" || invocationID == "" || (message == "" && code == "") {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistRunErrorTimeout)
+	defer cancel()
+
+	resp, getErr := r.sessions.Get(writeCtx, &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: sessionID,
+	})
+	if getErr != nil {
+		log.Printf("ark/agent: 读取会话以保存终态错误失败（session=%s）：%v", sessionID, getErr)
+		return
+	}
+	if resp == nil || resp.Session == nil {
+		return
+	}
+
+	event := session.NewEvent(writeCtx, invocationID)
+	if id, idErr := idutil.NewUUIDv7(); idErr == nil {
+		event.ID = id
+	}
+	event.Author = "ark_agent"
+	event.ErrorMessage = message
+	event.ErrorCode = code
+	event.TurnComplete = true
+	if appendErr := r.sessions.AppendEvent(writeCtx, resp.Session, event); appendErr != nil {
+		log.Printf("ark/agent: 保存终态错误失败（session=%s）：%v", sessionID, appendErr)
+	}
+}

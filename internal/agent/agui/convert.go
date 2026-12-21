@@ -2,7 +2,9 @@ package agui
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
@@ -36,8 +38,9 @@ type partialFlags struct {
 // 它是**纯转换**：不持有 Emitter，不投递任何东西，只产出 events.Event。
 // 调用方拿到结果交给 Emitter.Emit 即可（§5.4）。
 //
-// 它只持有转换所需的状态：threadID/runID、正文段与思考段的开合、用量。
-// 一轮的开始、错误、结束属于调用方的生命周期，不在 Converter 里记录。
+// 它持有转换与收口所需的状态：threadID/runID/invocationID、是否已经发出
+// RUN_STARTED、正文段与思考段的开合、待回答的 interrupt、用量。
+// 错误事件仍由调用方构造并传入。
 //
 // Converter 不是并发安全的：同一轮的 Convert、终止事件和后续读取应由调用方
 // 在同一条调用链上顺序进行。
@@ -47,6 +50,8 @@ type Converter struct {
 	runID string
 	// invocationID 是 ADK invocation ID：审批恢复时可能复用，只用于轮次归属。
 	invocationID string
+	// runStarted 表示 StartRun 已发出过 RUN_STARTED；一轮只能开始一次。
+	runStarted bool
 
 	// pending 是尚未被回答的 interrupt，按请求出现的顺序保存。
 	pending      []types.Interrupt
@@ -134,21 +139,7 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 	}
 	if ev.TurnComplete {
 		// TurnComplete 只表示一次模型响应完成，封口后继续，**不产终态**。
-		if c.reasoningMessageStarted {
-			id := c.currentReasoningMessageID
-			c.reasoningMessageStarted = false
-			c.currentReasoningMessageID = ""
-			out = append(out,
-				events.NewReasoningMessageEndEvent(id),
-				events.NewReasoningEndEvent(id),
-			)
-		}
-		if c.messageStarted {
-			id := c.currentMessageID
-			c.messageStarted = false
-			c.currentMessageID = ""
-			out = append(out, events.NewTextMessageEndEvent(id))
-		}
+		out = append(out, c.closeOpenMessages()...)
 	}
 	return out
 }
@@ -156,59 +147,85 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 // SetRunID 设置本轮 AG-UI runId。每次 Run 应由调用方生成独立的 ID。
 func (c *Converter) SetRunID(runID string) { c.runID = runID }
 
-// SetInvocationID 设置本轮 ADK invocation ID，写到 RUN_STARTED 的元数据里。
-func (c *Converter) SetInvocationID(invocationID string) { c.invocationID = invocationID }
-
 // AddUsage 累计一条 ADK 事件的用量。
 func (c *Converter) AddUsage(ev *session.Event) {
 	c.usage = AddUsage(c.usage, ev)
 }
 
-// StartRun generates the RUN_STARTED event
-func (c *Converter) StartRun() events.Event {
+// StartRun 生成 RUN_STARTED；invocationID 写进 metadata。
+// 一轮只能开始一次：已经开始时返回 nil。
+func (c *Converter) StartRun(invocationID string) events.Event {
+	if c.runStarted {
+		return nil
+	}
+	c.runStarted = true
+	c.invocationID = invocationID
 	ev := events.NewRunStartedEvent(c.threadID, c.runID)
-	if c.invocationID != "" {
-		ev.BaseEvent.Metadata = types.Metadata{InvocationIDMetadataKey: c.invocationID}
+	if invocationID != "" {
+		ev.BaseEvent.Metadata = types.Metadata{InvocationIDMetadataKey: invocationID}
 	}
 	return ev
 }
 
+// RunStarted 报告本轮是否已经发出过 RUN_STARTED。
+func (c *Converter) RunStarted() bool { return c.runStarted }
+
+// InvocationID 返回 StartRun 收到的 ADK invocation ID。
+func (c *Converter) InvocationID() string { return c.invocationID }
+
 // closeOpenMessages 关闭仍打开的思考/正文消息。
 func (c *Converter) closeOpenMessages() []events.Event {
-	var result []events.Event
-	if c.reasoningMessageStarted {
-		id := c.currentReasoningMessageID
-		c.reasoningMessageStarted = false
-		c.currentReasoningMessageID = ""
-		result = append(result,
-			events.NewReasoningMessageEndEvent(id),
-			events.NewReasoningEndEvent(id),
-		)
-	}
-	if c.messageStarted {
-		id := c.currentMessageID
-		c.messageStarted = false
-		c.currentMessageID = ""
-		result = append(result, events.NewTextMessageEndEvent(id))
-	}
+	result := c.closeReasoning()
+	result = append(result, c.closeMessage()...)
 	return result
 }
 
-// FinishRun generates the RUN_FINISHED event(s)
-func (c *Converter) FinishRun() []events.Event {
+func (c *Converter) closeReasoning() []events.Event {
+	if !c.reasoningMessageStarted {
+		return nil
+	}
+	id := c.currentReasoningMessageID
+	c.reasoningMessageStarted = false
+	c.currentReasoningMessageID = ""
+	return []events.Event{
+		events.NewReasoningMessageEndEvent(id),
+		events.NewReasoningEndEvent(id),
+	}
+}
+
+func (c *Converter) closeMessage() []events.Event {
+	if !c.messageStarted {
+		return nil
+	}
+	id := c.currentMessageID
+	c.messageStarted = false
+	c.currentMessageID = ""
+	return []events.Event{events.NewTextMessageEndEvent(id)}
+}
+
+// Finish 结束当前 run：仍有待回答的 interrupt 时以 interrupt outcome 结束，
+// 否则以成功结束。尚未发出 RUN_STARTED 时不产出任何事件。
+func (c *Converter) Finish() []events.Event {
+	if !c.runStarted {
+		return nil
+	}
+	if len(c.pending) > 0 {
+		return c.finishInterrupted()
+	}
+	return c.finishSuccess()
+}
+
+func (c *Converter) finishSuccess() []events.Event {
 	result := c.closeOpenMessages()
 	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
 		events.WithSuccessOutcome(), events.WithUsage(c.usage)))
 	return result
 }
 
-// FinishRunInterrupted 生成等待人工处理的终态。待处理的确认请求都来自
+// finishInterrupted 生成等待人工处理的终态。待处理的确认请求都来自
 // adk_request_confirmation，客户端用 RUN_FINISHED 里的 interrupt 列表恢复。
-func (c *Converter) FinishRunInterrupted() []events.Event {
+func (c *Converter) finishInterrupted() []events.Event {
 	interrupts := c.PendingInterrupts()
-	if len(interrupts) == 0 {
-		return c.FinishRun()
-	}
 	result := c.closeOpenMessages()
 	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
 		events.WithInterruptOutcome(interrupts), events.WithUsage(c.usage)))
@@ -218,25 +235,38 @@ func (c *Converter) FinishRunInterrupted() []events.Event {
 // FinishRunStopped 生成用户主动停止的终态：关闭仍打开的消息，并以 interrupt
 // outcome（reason=user_stop）结束本轮。用户停止不是 RUN_ERROR。
 func (c *Converter) FinishRunStopped() []events.Event {
+	if !c.runStarted {
+		return nil
+	}
 	result := c.closeOpenMessages()
 	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
 		events.WithInterruptOutcome([]types.Interrupt{{
-			ID:      "ark_stop_" + c.runID,
+			ID:      c.runID,
 			Reason:  InterruptReasonUserStop,
 			Message: "用户停止了这一轮",
 		}})))
 	return result
 }
 
-// ErrorRun generates the RUN_ERROR event(s)
-func (c *Converter) ErrorRun(err error) []events.Event {
-	if err == nil {
+// ErrorRun generates the RUN_ERROR event(s). message is the user-visible text;
+// code is the stable error code carried into the event. The caller owns both.
+func (c *Converter) ErrorRun(message, code string) []events.Event {
+	if message == "" {
+		message = code
+	}
+	if message == "" {
 		return nil
 	}
 
 	result := c.closeOpenMessages()
-	result = append(result, events.NewRunErrorEvent(err.Error(), events.WithRunID(c.runID),
-		events.WithErrorUsage(c.usage)))
+	opts := []events.RunErrorOption{
+		events.WithRunID(c.runID),
+		events.WithErrorUsage(c.usage),
+	}
+	if code != "" {
+		opts = append(opts, events.WithErrorCode(code))
+	}
+	result = append(result, events.NewRunErrorEvent(message, opts...))
 	return result
 }
 
@@ -285,23 +315,11 @@ func (c *Converter) handleTextPart(ev *session.Event, text string) []events.Even
 	if !ev.Partial && c.partialSeen[ev.ID].text {
 		return nil
 	}
-	var out []events.Event
 	// 正文前先封思考段。
-	if c.reasoningMessageStarted {
-		id := c.currentReasoningMessageID
-		c.reasoningMessageStarted = false
-		c.currentReasoningMessageID = ""
-		out = append(out,
-			events.NewReasoningMessageEndEvent(id),
-			events.NewReasoningEndEvent(id),
-		)
-	}
+	out := c.closeReasoning()
 	want := messageID(ev.ID)
 	if c.messageStarted && c.currentMessageID != want {
-		id := c.currentMessageID
-		c.messageStarted = false
-		c.currentMessageID = ""
-		out = append(out, events.NewTextMessageEndEvent(id))
+		out = append(out, c.closeMessage()...)
 	}
 	if !c.messageStarted {
 		c.currentMessageID = want
@@ -332,23 +350,8 @@ func (c *Converter) handleFunctionCall(ev *session.Event, call *genai.FunctionCa
 		c.collectConfirmation(call)
 		return nil
 	}
-	var out []events.Event
 	// 工具卡前先封思考段与正文段。
-	if c.reasoningMessageStarted {
-		id := c.currentReasoningMessageID
-		c.reasoningMessageStarted = false
-		c.currentReasoningMessageID = ""
-		out = append(out,
-			events.NewReasoningMessageEndEvent(id),
-			events.NewReasoningEndEvent(id),
-		)
-	}
-	if c.messageStarted {
-		id := c.currentMessageID
-		c.messageStarted = false
-		c.currentMessageID = ""
-		out = append(out, events.NewTextMessageEndEvent(id))
-	}
+	out := c.closeOpenMessages()
 	callID := call.ID
 	out = append(out, events.NewToolCallStartEvent(callID, call.Name))
 	if len(call.Args) > 0 {
@@ -372,7 +375,12 @@ func (c *Converter) handleFunctionResponse(resp *genai.FunctionResponse) []event
 	}
 	raw, err := json.Marshal(resp.Response)
 	if err != nil {
-		return nil
+		// JSON 序列化失败也要发出 TOOL_CALL_RESULT，否则前端的工具卡会
+		// 永远处于运行中。降级为可读文本，并保留错误原因给界面显示。
+		raw, _ = json.Marshal(map[string]any{
+			"error":  "工具结果无法序列化：" + err.Error(),
+			"result": fmt.Sprint(resp.Response),
+		})
 	}
 	content := string(raw)
 	return []events.Event{events.NewToolCallResultEvent(toolResultMessageID(resp.ID), resp.ID, content)}
@@ -487,9 +495,16 @@ func (c *Converter) handleStateDelta(delta map[string]any) []events.Event {
 	sort.Strings(keys)
 	ops := make([]events.JSONPatchOperation, 0, len(keys))
 	for _, key := range keys {
+		// RFC 6901：~ 先转义成 ~0，再把 / 转义成 ~1。
+		path := "/" + strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
+		if delta[key] == nil {
+			// ADK 的 StateDelta 用 nil 表示删除该键；JSON Patch 对应 remove。
+			ops = append(ops, events.JSONPatchOperation{Op: "remove", Path: path})
+			continue
+		}
 		ops = append(ops, events.JSONPatchOperation{
 			Op:    "replace",
-			Path:  "/" + key,
+			Path:  path,
 			Value: delta[key],
 		})
 	}

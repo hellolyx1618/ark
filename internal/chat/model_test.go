@@ -364,6 +364,43 @@ func TestBuildHistoryTurnUsesNewModel(t *testing.T) {
 	}
 }
 
+func TestBuildHistoryTurnRestoresUserStopped(t *testing.T) {
+	s := NewSession("s1", "测试")
+	t0 := time.Unix(1700000000, 0)
+	user := &session.Event{
+		ID:           "u1",
+		InvocationID: "inv-1",
+		Author:       "user",
+		Timestamp:    t0,
+		Content:      genai.NewContentFromText("写一个笔记", genai.RoleUser),
+	}
+	stopped := &session.Event{
+		ID:           "stop-1",
+		InvocationID: "inv-1",
+		Author:       "ark_agent",
+		Timestamp:    t0.Add(time.Second),
+	}
+	stopped.ErrorCode = agent.RunStopCodeUserStopped
+	stopped.TurnComplete = true
+
+	turn := buildHistoryTurn(s, invocationGroup{InvocationID: "inv-1", Events: []*session.Event{user, stopped}})
+	if turn == nil {
+		t.Fatal("历史应重建出一轮对话")
+	}
+	if turn.Status.Peek() != TurnCancelled {
+		t.Fatalf("历史轮次状态 = %v，期望 TurnCancelled", turn.Status.Peek())
+	}
+	if err := turn.Error.Peek(); err.Message != "" || err.Code != "" {
+		t.Fatalf("用户停止不应恢复成错误：%+v", err)
+	}
+	if turn.Prompt != "写一个笔记" {
+		t.Fatalf("历史提问 = %q", turn.Prompt)
+	}
+	if want := t0.Add(time.Second); !turn.Ended.Equal(want) {
+		t.Fatalf("历史轮次结束时间 = %v，期望 %v", turn.Ended, want)
+	}
+}
+
 func TestBuildHistoryTurnRestoresPendingApproval(t *testing.T) {
 	s := NewSession("s1", "测试")
 	original := &genai.FunctionCall{ID: "call-1", Name: "write_file", Args: map[string]any{"path": "/tmp/x"}}

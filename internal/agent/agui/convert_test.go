@@ -1,7 +1,9 @@
 package agui
 
 import (
-	"errors"
+	"encoding/json"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,7 +131,7 @@ func run(t *testing.T, evs ...*session.Event) (*collector, *Converter) {
 		}
 		if !started {
 			conv.SetRunID(ev.InvocationID)
-			if !e.Emit(conv.StartRun()) {
+			if !e.Emit(conv.StartRun(ev.InvocationID)) {
 				t.Fatal("收集器不应停止")
 			}
 			started = true
@@ -140,7 +142,7 @@ func run(t *testing.T, evs ...*session.Event) (*collector, *Converter) {
 			if message == "" {
 				message = ev.ErrorCode
 			}
-			if !e.Emit(conv.ErrorRun(errors.New(message))...) {
+			if !e.Emit(conv.ErrorRun(message, ev.ErrorCode)...) {
 				t.Fatal("收集器不应停止")
 			}
 			break
@@ -156,7 +158,7 @@ func run(t *testing.T, evs ...*session.Event) (*collector, *Converter) {
 func finalize(t *testing.T, c *collector, conv *Converter) {
 	t.Helper()
 	e := NewEmitter(c.yield)
-	e.Emit(conv.FinishRun()...)
+	e.Emit(conv.Finish()...)
 }
 
 func TestConvertPureTextRound(t *testing.T) {
@@ -236,6 +238,10 @@ func TestConvertErrorEventProducesRunError(t *testing.T) {
 	if got := c.count(events.EventTypeRunError); got != 1 {
 		t.Fatalf("RUN_ERROR 数 = %d，期望 1", got)
 	}
+	runErr, _ := c.find(events.EventTypeRunError).(*events.RunErrorEvent)
+	if runErr == nil || runErr.Code == nil || *runErr.Code != "E_MODEL" {
+		t.Fatalf("RUN_ERROR 应保留事件错误码 E_MODEL：%+v", runErr)
+	}
 	if got := c.count(events.EventTypeRunFinished); got != 0 {
 		t.Fatalf("错误轮不该产 RUN_FINISHED，实际 %d 条", got)
 	}
@@ -248,8 +254,8 @@ func TestFinishRunStoppedProducesUserStopInterrupt(t *testing.T) {
 	c := &collector{}
 	e := NewEmitter(c.yield)
 	conv := NewConverter("thread-1")
-	conv.SetRunID("inv-1")
-	e.Emit(conv.StartRun())
+	conv.SetRunID("run-1")
+	e.Emit(conv.StartRun("inv-1"))
 	e.Emit(conv.Convert(textEvent("ev-1", "inv-1", "ark_agent", "半截正文", false))...)
 	e.Emit(conv.FinishRunStopped()...)
 
@@ -259,6 +265,9 @@ func TestFinishRunStoppedProducesUserStopInterrupt(t *testing.T) {
 	}
 	if len(fin.Outcome.Interrupts) != 1 || fin.Outcome.Interrupts[0].Reason != "user_stop" {
 		t.Fatalf("停止原因应为 user_stop：%+v", fin.Outcome.Interrupts)
+	}
+	if got := fin.Outcome.Interrupts[0].ID; got != "run-1" {
+		t.Fatalf("停止 interrupt 的 ID 应直接使用 runID，实际 %q", got)
 	}
 	if err := events.ValidateSequence(c.events); err != nil {
 		t.Fatalf("官方序列非法：%v", err)
@@ -314,16 +323,16 @@ func TestConvertErrorKeepsAccumulatedUsage(t *testing.T) {
 	}
 }
 
-func TestConvertZeroEventSuccessHasEmptyRunID(t *testing.T) {
+func TestFinishWithoutRunStartedProducesNoTerminalEvent(t *testing.T) {
 	c := &collector{}
 	e := NewEmitter(c.yield)
 	conv := NewConverter("thread-1")
-	e.Emit(conv.FinishRun()...)
+	e.Emit(conv.Finish()...)
 	if got := c.count(events.EventTypeRunStarted); got != 0 {
 		t.Fatalf("RUN_STARTED 数 = %d，期望 0", got)
 	}
-	if got := c.count(events.EventTypeRunFinished); got != 1 {
-		t.Fatalf("RUN_FINISHED 数 = %d，期望 1", got)
+	if got := c.count(events.EventTypeRunFinished); got != 0 {
+		t.Fatalf("尚未 RUN_STARTED 时不应产出 RUN_FINISHED，实际 %d 条", got)
 	}
 }
 
@@ -331,12 +340,28 @@ func TestConvertZeroEventFailureProducesRunError(t *testing.T) {
 	c := &collector{}
 	e := NewEmitter(c.yield)
 	conv := NewConverter("thread-1")
-	e.Emit(conv.ErrorRun(errors.New("首事件前就失败了"))...)
+	e.Emit(conv.ErrorRun("首事件前就失败了", "")...)
 	if got := c.count(events.EventTypeRunError); got != 1 {
 		t.Fatalf("RUN_ERROR 数 = %d，期望 1", got)
 	}
 	if got := c.count(events.EventTypeTextMessageContent); got != 0 {
 		t.Fatalf("失败轮不该有正文，实际 %d 条", got)
+	}
+}
+
+func TestErrorRunCarriesExplicitCode(t *testing.T) {
+	c := &collector{}
+	e := NewEmitter(c.yield)
+	conv := NewConverter("thread-1")
+	conv.SetRunID("run-1")
+	e.Emit(conv.ErrorRun("预算已用完", "wall_clock_exceeded")...)
+
+	runErr, _ := c.find(events.EventTypeRunError).(*events.RunErrorEvent)
+	if runErr == nil || runErr.Code == nil || *runErr.Code != "wall_clock_exceeded" {
+		t.Fatalf("RUN_ERROR 应携带 ErrorCode：%+v", runErr)
+	}
+	if runErr.Message != "预算已用完" {
+		t.Fatalf("RUN_ERROR 文案 = %q", runErr.Message)
 	}
 }
 
@@ -392,16 +417,102 @@ func TestConvertToolCallWithoutArgsSkipsArgsEvent(t *testing.T) {
 func TestStartRunCarriesRunAndInvocationIDs(t *testing.T) {
 	conv := NewConverter("thread-1")
 	conv.SetRunID("run-1")
-	conv.SetInvocationID("inv-1")
-	start, ok := conv.StartRun().(*events.RunStartedEvent)
+	if conv.RunStarted() {
+		t.Fatal("StartRun 之前 RunStarted 应为 false")
+	}
+	start, ok := conv.StartRun("inv-1").(*events.RunStartedEvent)
 	if !ok {
 		t.Fatal("StartRun 应产出 RUN_STARTED")
+	}
+	if !conv.RunStarted() || conv.InvocationID() != "inv-1" {
+		t.Fatalf("StartRun 后状态不正确：runStarted=%v invocationID=%q", conv.RunStarted(), conv.InvocationID())
 	}
 	if start.RunID() != "run-1" {
 		t.Fatalf("runId = %q，期望 run-1", start.RunID())
 	}
 	if got, _ := start.BaseEvent.Metadata[InvocationIDMetadataKey].(string); got != "inv-1" {
 		t.Fatalf("invocationId 元数据 = %q，期望 inv-1", got)
+	}
+	if again := conv.StartRun("inv-2"); again != nil {
+		t.Fatalf("同一轮重复 StartRun 应返回 nil，实际 %+v", again)
+	}
+	if conv.InvocationID() != "inv-1" {
+		t.Fatalf("重复 StartRun 不应改写 invocationID：%q", conv.InvocationID())
+	}
+}
+
+func TestFunctionResponseMarshalFailureStillEmitsResult(t *testing.T) {
+	ev := &session.Event{
+		ID:           "ev-result-1",
+		InvocationID: "inv-1",
+		Author:       "ark_agent",
+		Timestamp:    testStart,
+		LLMResponse: model.LLMResponse{Content: &genai.Content{
+			Role: genai.RoleModel,
+			Parts: []*genai.Part{{
+				FunctionResponse: &genai.FunctionResponse{
+					ID:       "call-1",
+					Name:     "write_file",
+					Response: map[string]any{"value": math.NaN()},
+				},
+			}},
+		}},
+	}
+
+	c, _ := run(t, ev)
+	if got := c.count(events.EventTypeToolCallResult); got != 1 {
+		t.Fatalf("结果无法 JSON 序列化时仍应产出 TOOL_CALL_RESULT，实际 %d 条", got)
+	}
+	result, _ := c.find(events.EventTypeToolCallResult).(*events.ToolCallResultEvent)
+	if result == nil || result.ToolCallID != "call-1" {
+		t.Fatalf("TOOL_CALL_RESULT 缺失或没有对应调用 ID：%+v", result)
+	}
+	if !json.Valid([]byte(result.Content)) {
+		t.Fatalf("降级结果应为合法 JSON：%q", result.Content)
+	}
+	if !strings.Contains(result.Content, "无法序列化") || !strings.Contains(result.Content, "NaN") {
+		t.Fatalf("降级结果应包含错误说明和原始文本：%q", result.Content)
+	}
+}
+
+func TestStateDeltaEscapesJSONPointerAndRemovesNil(t *testing.T) {
+	ev := &session.Event{
+		ID:           "ev-state-1",
+		InvocationID: "inv-1",
+		Author:       "ark_agent",
+		Timestamp:    testStart,
+	}
+	ev.Actions.StateDelta = map[string]any{
+		"a/b":    1,
+		"a~b":    2,
+		"a~/b":   3,
+		"remove": nil,
+	}
+
+	c, _ := run(t, ev)
+	delta, _ := c.find(events.EventTypeStateDelta).(*events.StateDeltaEvent)
+	if delta == nil {
+		t.Fatal("StateDelta 应产出 STATE_DELTA 事件")
+	}
+	got := make(map[string]events.JSONPatchOperation, len(delta.Delta))
+	for _, op := range delta.Delta {
+		got[op.Path] = op
+	}
+	if len(got) != 4 {
+		t.Fatalf("JSON Patch 操作数 = %d，期望 4：%+v", len(got), delta.Delta)
+	}
+	for path, want := range map[string]any{
+		"/a~1b":   1,
+		"/a~0b":   2,
+		"/a~0~1b": 3,
+	} {
+		op, ok := got[path]
+		if !ok || op.Op != "replace" || op.Value != want {
+			t.Fatalf("路径 %q 的操作为 %+v，期望 replace %v", path, op, want)
+		}
+	}
+	if op, ok := got["/remove"]; !ok || op.Op != "remove" || op.Value != nil {
+		t.Fatalf("nil 状态值应产出 remove 操作：%+v", op)
 	}
 }
 
@@ -462,7 +573,7 @@ func TestConvertConfirmationBecomesInterrupt(t *testing.T) {
 		t.Fatalf("占位结果不应送出，实际 %d 条", got)
 	}
 	e := NewEmitter(c.yield)
-	e.Emit(conv.FinishRunInterrupted()...)
+	e.Emit(conv.Finish()...)
 	finished, ok := c.find(events.EventTypeRunFinished).(*events.RunFinishedEvent)
 	if !ok || finished.Outcome == nil || finished.Outcome.Type != events.RunFinishedOutcomeTypeInterrupt {
 		t.Fatalf("应以 interrupt 结束：%+v", finished)

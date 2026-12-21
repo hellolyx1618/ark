@@ -1,4 +1,3 @@
-// Ark 桌面应用入口（MyGo 主进程）。
 package main
 
 import (

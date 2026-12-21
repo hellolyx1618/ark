@@ -160,7 +160,7 @@ func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, feed *c
 			rt := m.turnRuntimeFor(s, turn)
 			switch {
 			case err != nil:
-				failTurn(turn, rt, "对话失败："+streamErrorText(err), "")
+				failTurn(turn, rt, "对话失败："+streamErrorText(err), agent.RunErrorCode(err))
 			case ctx.Err() != nil:
 				turn.finish(TurnCancelled)
 			default:
@@ -235,7 +235,7 @@ func streamErrorText(err error) string {
 	if err == nil {
 		return ""
 	}
-	return strings.TrimSpace(strings.ReplaceAll(err.Error(), "ark: ", ""))
+	return strings.TrimSpace(strings.ReplaceAll(agent.RunErrorMessage(err), "ark: ", ""))
 }
 
 // formatSearchAnswer 把检索结果写成可以直接显示的文本。
