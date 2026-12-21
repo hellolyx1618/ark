@@ -14,12 +14,12 @@ import (
 )
 
 // ConversationService 负责对话会话与消息的查询、改名和删除。
-// ADK session.Service 是它管理的会话存储，由对话运行器使用。
+// ADKSessionService 是它管理的 ADK 会话存储。
 type ConversationService struct {
 	sessions   *store.SessionStore
 	workspaces *store.WorkspaceStore
 	files      *store.SessionFileStore
-	adk        session.Service
+	adk        *ADKSessionService
 }
 
 // NewConversationService 创建会话服务。
@@ -32,8 +32,8 @@ func NewConversationService(st *store.Store) *ConversationService {
 	}
 }
 
-// SessionService 返回 ADK session.Service，供对话运行器读写事件。
-func (s *ConversationService) SessionService() session.Service {
+// SessionService 返回 ADK session.Service。
+func (s *ConversationService) SessionService() *ADKSessionService {
 	return s.adk
 }
 

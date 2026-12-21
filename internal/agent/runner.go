@@ -34,6 +34,7 @@ import (
 type RunnerDeps struct {
 	Photos        *service.PhotoService
 	Conversations *service.ConversationService
+	Sessions      *service.ADKSessionService
 	Settings      *service.SettingsService
 	Imports       *service.ImportService
 	Files         *service.FileService
@@ -59,6 +60,7 @@ type Runner struct {
 func NewRunner(deps RunnerDeps) *Runner {
 	r := &Runner{
 		conversations: deps.Conversations,
+		sessions:      deps.Sessions,
 		settings:      deps.Settings,
 		tools: NewTools(ToolDeps{
 			Photos: deps.Photos, Imports: deps.Imports, Files: deps.Files,
@@ -66,9 +68,6 @@ func NewRunner(deps RunnerDeps) *Runner {
 		}),
 		registry: deps.Registry,
 		personal: deps.Personal,
-	}
-	if deps.Conversations != nil {
-		r.sessions = deps.Conversations.SessionService()
 	}
 	// ~/.myark/langfuse.json 提供凭据时接入追踪；未配置时为空操作。
 	// 接入失败不影响运行器构造，追踪只是可选能力。

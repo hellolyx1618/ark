@@ -101,6 +101,7 @@ func initRuntime() (*runtime, error) {
 	})
 	client := manager.Client()
 	photos := service.NewPhotoService(st.Photos, client, nil)
+	sessions := service.NewSessionService(st)
 	conversations := service.NewConversationService(st)
 	files := service.NewFileService(st)
 	settings, err := service.NewSettingsService(st, manager)
@@ -115,6 +116,7 @@ func initRuntime() (*runtime, error) {
 	runner := agent.NewRunner(agent.RunnerDeps{
 		Photos:        photos,
 		Conversations: conversations,
+		Sessions:      sessions,
 		Settings:      settings,
 		Imports:       imports,
 		Files:         files,

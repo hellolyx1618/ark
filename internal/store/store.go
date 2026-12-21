@@ -128,8 +128,8 @@ func openStore(path, root string) (*Store, error) {
 // Close 关闭连接。
 func (s *Store) Close() error { return s.db.Close() }
 
-// DB 返回底层 SQLite 连接。只供 service 层的 ADK 适配器访问会话表，
-// 其他代码应使用各 Store 暴露的数据访问方法。
+// DB 返回底层 SQLite 连接，供测试与诊断直接核对落库结果；
+// 业务代码应使用各 Store 暴露的数据访问方法。
 func (s *Store) DB() *sql.DB { return s.db }
 
 func nullable(s string) any {

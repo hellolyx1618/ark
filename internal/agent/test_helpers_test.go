@@ -19,6 +19,7 @@ type testServices struct {
 	*service.ImportService
 	*service.SettingsService
 	*service.LocalModelService
+	sessions *service.ADKSessionService
 }
 
 func (s *testServices) Close() { s.ImportService.Close() }
@@ -27,6 +28,7 @@ func (s *testServices) runnerDeps(registry *llm.Registry, ps *personal.Store) Ru
 	return RunnerDeps{
 		Photos:        s.PhotoService,
 		Conversations: s.ConversationService,
+		Sessions:      s.sessions,
 		Settings:      s.SettingsService,
 		Imports:       s.ImportService,
 		Files:         s.FileService,
@@ -45,6 +47,7 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 	if err != nil {
 		t.Fatal(err)
 	}
+	sessions := service.NewSessionService(st)
 	return &testServices{
 		PhotoService:        photos,
 		ConversationService: service.NewConversationService(st),
@@ -52,6 +55,7 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 		ImportService:       imports,
 		SettingsService:     settings,
 		LocalModelService:   service.NewLocalModelService(client, nil),
+		sessions:            sessions,
 	}
 }
 
