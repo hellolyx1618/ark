@@ -2,9 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"iter"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +29,7 @@ import (
 	agentagui "ark/internal/agent/agui"
 	agenttools "ark/internal/agent/tools"
 	"ark/internal/contextfiles"
+	"ark/internal/llm"
 	"ark/internal/model"
 	"ark/internal/service"
 	"ark/internal/store"
@@ -210,19 +215,19 @@ func runResume(t *testing.T, r *Runner, ctx context.Context, sessionID string, e
 }
 
 // sessionMetaOf 返回事件流里的会话元数据事件与它的下标。
-func sessionMetaOf(t *testing.T, evs []events.Event) (SessionMeta, int) {
+func sessionMetaOf(t *testing.T, evs []events.Event) (agentagui.SessionMeta, int) {
 	t.Helper()
 	for i, ev := range evs {
 		ce, ok := ev.(*events.CustomEvent)
 		if !ok {
 			continue
 		}
-		if meta, ok := SessionMetaFromEvent(ce); ok {
+		if meta, ok := agentagui.SessionMetaFromEvent(ce); ok {
 			return meta, i
 		}
 	}
-	t.Fatalf("事件流里没有 %s 事件", EventSessionMeta)
-	return SessionMeta{}, -1
+	t.Fatalf("事件流里没有 %s 事件", agentagui.EventSessionMeta)
+	return agentagui.SessionMeta{}, -1
 }
 
 func TestRunnerRunCreatesFirstSessionAndAnnouncesMeta(t *testing.T) {
@@ -252,8 +257,8 @@ func TestRunnerRunCreatesFirstSessionAndAnnouncesMeta(t *testing.T) {
 	if metaAt != 1 {
 		t.Fatalf("session_meta 应紧跟在 RUN_STARTED 之后，实际下标 %d", metaAt)
 	}
-	if meta.ThreadID != started.ThreadID() || meta.Title != "你好" {
-		t.Fatalf("会话元数据与首问不一致：%+v / threadId=%q", meta, started.ThreadID())
+	if meta.SessionID != started.ThreadID() || meta.Title != "你好" {
+		t.Fatalf("会话元数据与首问不一致：%+v / sessionId=%q", meta, started.ThreadID())
 	}
 	firstText := -1
 	for i, ev := range evs {
@@ -285,7 +290,7 @@ func TestRunnerRunWithExistingSessionDoesNotCreateAnother(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &streamingModel{chunks: []string{"好"}})
-	id, err := r.CreateSession(ctx, "已有会话")
+	id, err := r.createSession(ctx, "已有会话")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +300,7 @@ func TestRunnerRunWithExistingSessionDoesNotCreateAnother(t *testing.T) {
 	}
 	for _, ev := range evs {
 		if ce, ok := ev.(*events.CustomEvent); ok {
-			if _, ok := SessionMetaFromEvent(ce); ok {
+			if _, ok := agentagui.SessionMetaFromEvent(ce); ok {
 				t.Fatalf("已有会话不应再产出 session_meta：%+v", ce)
 			}
 		}
@@ -392,7 +397,7 @@ func TestGenerateSessionTitle(t *testing.T) {
 		t.Fatalf("模型失败时应返回空串让调用方回退：得到 %q", got)
 	}
 
-	sessionID, err := r.CreateSession(ctx, "兜底标题")
+	sessionID, err := r.createSession(ctx, "兜底标题")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,6 +413,53 @@ func TestGenerateSessionTitle(t *testing.T) {
 	}
 }
 
+// TestGenerateSessionTitleDisablesDeepSeekReasoning 锁定真实标题链路：
+// DeepSeek 默认会先产生 reasoning_content，标题这类短请求必须关掉推理，
+// 否则输出预算全花在思考上，正文为空，界面只能回退到截断问句。
+func TestGenerateSessionTitleDisablesDeepSeekReasoning(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := newTestService(t, st, nil)
+	defer svc.Close()
+
+	requests := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(data, &body)
+		requests <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"测试标题"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	for key, value := range map[string]string{
+		llm.SettingProvider: string(llm.DeepSeek),
+		llm.SettingAPIKey:   "test-key",
+		llm.SettingBaseURL:  srv.URL,
+		llm.SettingModel:    "deepseek-test",
+	} {
+		if err := svc.SettingsService.SetSetting(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := NewRunner(svc.runnerDeps(llm.NewRegistry(), nil))
+	// 超过 20 字才会走模型摘要；这个长度也覆盖了实测失败的同类问句。
+	query := "写一个笔记吧 ，我今天学习了 agent 开发了 ，集成了记忆与上下文组装 很有收获；"
+	if got := r.GenerateSessionTitle(ctx, query); got != "测试标题" {
+		t.Fatalf("标题 = %q，期望模型返回的标题", got)
+	}
+
+	body := <-requests
+	if body["reasoning_effort"] != "none" {
+		t.Fatalf("标题请求应关闭推理：reasoning_effort = %v", body["reasoning_effort"])
+	}
+}
+
 func TestRunnerUsesNativeSessionHistory(t *testing.T) {
 	st, err := store.InitAt(":memory:")
 	if err != nil {
@@ -418,12 +470,12 @@ func TestRunnerUsesNativeSessionHistory(t *testing.T) {
 	mdl := &recordingModel{}
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
 
-	convID, err := r.CreateSession(ctx, "上次我说过北京")
+	convID, err := r.createSession(ctx, "上次我说过北京")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if convID == "" {
-		t.Fatal("CreateSession 没有返回 session ID")
+		t.Fatal("createSession 没有返回 session ID")
 	}
 	for _, prompt := range []string{"上次我说过北京", "你还记得吗"} {
 		if msg := streamError(runStream(t, r, ctx, convID, prompt)); msg != "" {
@@ -449,7 +501,7 @@ func TestRunnerStreamsAndPersists(t *testing.T) {
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &streamingModel{chunks: []string{"你", "好"}})
 
-	convID, err := r.CreateSession(ctx, "你好")
+	convID, err := r.createSession(ctx, "你好")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,7 +915,7 @@ func TestInstructionProviderKeepsLiteralBraces(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	convID, err := r.CreateSession(ctx, "花括号")
+	convID, err := r.createSession(ctx, "花括号")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1045,7 +1097,7 @@ func TestStreamWriteAbsolutePathToSession(t *testing.T) {
 	ctx := context.Background()
 
 	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
-	convID, err := r.CreateSession(ctx, "写日记")
+	convID, err := r.createSession(ctx, "写日记")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1076,7 +1128,7 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	ctx := context.Background()
 
 	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
-	convID, err := r.CreateSession(ctx, "审批写入")
+	convID, err := r.createSession(ctx, "审批写入")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1163,7 +1215,7 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	}
 
 	rejectTarget := filepath.Join(root, "outside", "rejected.md")
-	rejectConv, err := r.CreateSession(ctx, "审批拒绝")
+	rejectConv, err := r.createSession(ctx, "审批拒绝")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1304,7 +1356,7 @@ func TestStreamMixedResponseDeduplicatesAndKeepsFinalAnswer(t *testing.T) {
 	ctx := context.Background()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &mixedResponseModel{})
-	convID, err := r.CreateSession(ctx, "查相册")
+	convID, err := r.createSession(ctx, "查相册")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1329,7 +1381,7 @@ func TestStreamBlockingModelKeepsFinalAnswer(t *testing.T) {
 	ctx := context.Background()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &blockingModel{})
-	convID, err := r.CreateSession(ctx, "阻塞")
+	convID, err := r.createSession(ctx, "阻塞")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1357,7 +1409,7 @@ func TestStreamGeneratesUUIDv7EventIDs(t *testing.T) {
 	ctx := context.Background()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &mixedResponseModel{})
-	convID, err := r.CreateSession(ctx, "查相册")
+	convID, err := r.createSession(ctx, "查相册")
 	if err != nil {
 		t.Fatal(err)
 	}

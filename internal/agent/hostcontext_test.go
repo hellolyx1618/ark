@@ -64,7 +64,7 @@ func TestHostContextInjectedIntoModelRequestOnly(t *testing.T) {
 	r := NewRunner(svc.runnerDeps(nil, ps))
 	r.model = mdl
 
-	convID, err := r.CreateSession(ctx, "宿主上下文")
+	convID, err := r.createSession(ctx, "宿主上下文")
 	if err != nil {
 		t.Fatal(err)
 	}

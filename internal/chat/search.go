@@ -101,9 +101,9 @@ func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunIn
 // applyGUIEvent 在主线程折叠一条官方 AG-UI 事件。
 func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 	if ce, ok := ev.(*events.CustomEvent); ok {
-		if meta, ok := agent.SessionMetaFromEvent(ce); ok {
-			if meta.ThreadID != "" {
-				m.adoptSession(meta.ThreadID, meta.Title)
+		if meta, ok := agentagui.SessionMetaFromEvent(ce); ok {
+			if meta.SessionID != "" {
+				m.adoptSession(meta.SessionID, meta.Title)
 			}
 			return
 		}

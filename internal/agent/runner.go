@@ -122,7 +122,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	}
 	sessionID := strings.TrimSpace(in.SessionID)
 	if sessionID == "" {
-		return nil, errors.New("ark/agent: 会话 ID 不能为空，请先调用 CreateSession")
+		return nil, errors.New("ark/agent: 会话 ID 不能为空")
 	}
 
 	mdl, err := r.buildModel(ctx)
@@ -233,7 +233,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 //
 // RUN_STARTED 产出之前的失败以 error 产出；一旦 RUN_STARTED 产出，后续失败
 // 一律在事件流里表达为 RUN_ERROR。
-func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *SessionMeta) iter.Seq2[aguiev.Event, error] {
+func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.SessionMeta) iter.Seq2[aguiev.Event, error] {
 	return func(yield func(aguiev.Event, error) bool) {
 		e := agui.NewEmitter(func(ev aguiev.Event) bool { return yield(ev, nil) })
 		c := agui.NewConverter(in.SessionID)
@@ -264,7 +264,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *SessionMeta)
 					return
 				}
 				started = true
-				if meta != nil && !e.Emit(NewSessionMetaEvent(*meta)) {
+				if meta != nil && !e.Emit(agui.NewSessionMetaEvent(*meta)) {
 					return
 				}
 			}
@@ -299,7 +299,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *SessionMeta)
 // Run 实现 chat.Runner：自描述地跑完一轮对话，把 AG-UI 事件逐个产出。
 //
 // sessionId 为空表示首轮：先定标题、创建 ADK 会话，再在 RUN_STARTED 之后
-// 产出 CUSTOM session_meta 事件（携带真实 threadId 与标题），界面据此把草稿
+// 产出 CUSTOM session_meta 事件（携带真实会话 ID 与标题），界面据此把草稿
 // 会话切换成真实会话。RUN_STARTED 之前的失败以 error 产出；产出之后，后续
 // 失败一律在事件流里表达为 RUN_ERROR。
 func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, error] {
@@ -348,16 +348,16 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 			return
 		}
 		sessionId := strings.TrimSpace(in.SessionID)
-		var meta *SessionMeta
+		var meta *agui.SessionMeta
 		if sessionId == "" {
 			title := r.sessionTitle(ctx, prompt)
-			id, err := r.CreateSession(ctx, title)
+			id, err := r.createSession(ctx, title)
 			if err != nil {
 				yield(nil, err)
 				return
 			}
 			sessionId = id
-			meta = &SessionMeta{ThreadID: id, Title: title}
+			meta = &agui.SessionMeta{SessionID: id, Title: title}
 		}
 		runInput := in
 		runInput.SessionID = sessionId

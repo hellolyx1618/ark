@@ -67,7 +67,7 @@ func TestRealLLMStream(t *testing.T) {
 	ctx := context.Background()
 	st := realSettingsStore(t)
 	r := NewRunner(newTestService(t, st, nil).runnerDeps(llm.NewRegistry(), nil))
-	sessionID, err := r.CreateSession(ctx, "流式事件测试")
+	sessionID, err := r.createSession(ctx, "流式事件测试")
 	if err != nil {
 		t.Fatal(err)
 	}

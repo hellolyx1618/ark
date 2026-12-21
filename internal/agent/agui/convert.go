@@ -500,8 +500,7 @@ func (c *Converter) handleStateDelta(delta map[string]any) []events.Event {
 func (c *Converter) handleTransferToAgent(agentName string) []events.Event {
 	// 子 agent 切换：事件照转，界面不展示、不分组。
 	return []events.Event{
-		events.NewCustomEvent("agent_transfer",
-			events.WithValue(map[string]string{"agent": agentName})),
+		NewAgentTransferEvent(agentName),
 		events.NewStepStartedEvent(agentName),
 		events.NewStepFinishedEvent(agentName),
 	}

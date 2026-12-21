@@ -14,9 +14,9 @@ import (
 	"ark/internal/model"
 )
 
-// CreateSession 在 run 之前显式创建 ADK session，返回真实 session ID。
-// 对齐 adk-web：客户端先建 session，再带着 sessionID 去 run。
-func (r *Runner) CreateSession(ctx context.Context, title string) (string, error) {
+// createSession 创建 ADK session 并写入标题，返回真实 session ID。
+// 只由 Runner.Run 在首轮 SessionID 为空时调用。
+func (r *Runner) createSession(ctx context.Context, title string) (string, error) {
 	title = strings.TrimSpace(title)
 	state := map[string]any{}
 	if title != "" {
@@ -125,7 +125,7 @@ func (r *Runner) sessionTitle(ctx context.Context, query string) string {
 	return title
 }
 
-// UpdateSessionTitle 更新已创建会话的标题；首问流程在 CreateSession 前定稿，不再依赖它异步回填。
+// UpdateSessionTitle 更新已创建会话的标题；首问流程在 createSession 前定稿，不再依赖它异步回填。
 func (r *Runner) UpdateSessionTitle(ctx context.Context, sessionID, title string) error {
 	return r.conversations.RenameConversation(ctx, sessionID, title)
 }

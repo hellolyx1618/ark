@@ -81,7 +81,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("ARK_ROOT_DIR", dataDir)
 
-	meta := agent.NewSessionMetaEvent(agent.SessionMeta{ThreadID: "session-1", Title: "测试会话"})
+	meta := agentagui.NewSessionMetaEvent(agentagui.SessionMeta{SessionID: "session-1", Title: "测试会话"})
 	runner := &fakeChatRunner{events: []events.Event{
 		meta,
 		events.NewRunStartedEvent("session-1", "run-1"),
@@ -172,7 +172,7 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("ARK_ROOT_DIR", dataDir)
 
-	meta := agent.NewSessionMetaEvent(agent.SessionMeta{ThreadID: "session-1", Title: "审批测试"})
+	meta := agentagui.NewSessionMetaEvent(agentagui.SessionMeta{SessionID: "session-1", Title: "审批测试"})
 	interrupt := types.Interrupt{
 		ID:         "intr-1",
 		Reason:     "tool_call",

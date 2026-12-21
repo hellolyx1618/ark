@@ -1,4 +1,4 @@
-package agent
+package agui
 
 import (
 	"encoding/json"
@@ -6,16 +6,20 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 )
 
+// 这个文件集中声明 Ark 自己的 AG-UI CUSTOM 事件。官方事件类型仍直接使用
+// AG-UI SDK；这些载荷是 Ark 的应用级扩展，由 agent 产出、chat 消费。
+
 // EventSessionMeta 是首轮创建会话后回传给界面的会话元数据事件名。
 //
-// 这是 AG-UI 协议的应用级扩展（CUSTOM 事件）：标准 RUN_STARTED 只带 threadId，
-// 没有标题字段。界面收到它后把草稿会话切换成真实会话并更新标题。
+// 标准 RUN_STARTED 只带 threadId，没有标题字段。界面收到它后把草稿会话
+// 切换成真实会话并更新标题。
 const EventSessionMeta = "session_meta"
 
 // SessionMeta 是 EventSessionMeta 的载荷。
+// SessionID 与同一轮 RUN_STARTED 的 threadId 相同。
 type SessionMeta struct {
-	ThreadID string `json:"threadId"`
-	Title    string `json:"title"`
+	SessionID string `json:"sessionId"`
+	Title     string `json:"title"`
 }
 
 // NewSessionMetaEvent 构造会话元数据事件。
@@ -45,8 +49,21 @@ func SessionMetaFromEvent(e *events.CustomEvent) (SessionMeta, bool) {
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		return SessionMeta{}, false
 	}
-	if meta.ThreadID == "" && meta.Title == "" {
+	if meta.SessionID == "" && meta.Title == "" {
 		return SessionMeta{}, false
 	}
 	return meta, true
+}
+
+// EventAgentTransfer 是 ADK 把执行转给子 agent 时的 CUSTOM 事件名。
+const EventAgentTransfer = "agent_transfer"
+
+// AgentTransfer 是 EventAgentTransfer 的载荷。
+type AgentTransfer struct {
+	Agent string `json:"agent"`
+}
+
+// NewAgentTransferEvent 构造子 agent 切换事件。
+func NewAgentTransferEvent(agent string) *events.CustomEvent {
+	return events.NewCustomEvent(EventAgentTransfer, events.WithValue(AgentTransfer{Agent: agent}))
 }
