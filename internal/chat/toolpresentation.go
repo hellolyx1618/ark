@@ -16,17 +16,11 @@ import (
 func toolDisplayName(name string) string {
 	switch name {
 	case agenttools.ToolQueryPhotosByContent:
-		return "照片检索"
+		return "照片语义检索"
 	case agenttools.ToolQueryPhotosByTime:
 		return "按时间查照片"
 	case agenttools.ToolQueryPhotosByPeople:
 		return "按人物找照片"
-	case "search_photos": // 旧会话里存下来的工具名，只为展示兼容
-		return "照片检索"
-	case "query_timeline": // 旧会话里存下来的工具名，只为展示兼容
-		return "按时间查照片"
-	case "query_people": // 旧会话里存下来的工具名，只为展示兼容
-		return "查询人物"
 	case agenttools.ToolQueryPhotosByPlace:
 		return "按地点找照片"
 	case agenttools.ToolReadFile:

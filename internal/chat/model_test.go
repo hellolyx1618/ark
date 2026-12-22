@@ -162,7 +162,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 	if len(snap.Steps[1].Activities) != 1 {
 		t.Fatalf("快照工具活动不正确：%+v", snap.Steps[1])
 	}
-	if got := snap.Steps[1].Activities[0]; got.Action != "query_photos_by_content" || got.ActionName != "照片检索" {
+	if got := snap.Steps[1].Activities[0]; got.Action != "query_photos_by_content" || got.ActionName != "照片语义检索" {
 		t.Fatalf("快照工具动作不正确：%+v", got)
 	}
 	uitest.CheckClean(t, tt)
@@ -318,7 +318,7 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	if len(acts) != 1 {
 		t.Fatalf("工具活动数 = %d", len(acts))
 	}
-	if acts[0].ID != "call-1" || acts[0].Action != "query_photos_by_content" || acts[0].ActionName != "照片检索" || acts[0].Status.Peek() != ActivityCompleted {
+	if acts[0].ID != "call-1" || acts[0].Action != "query_photos_by_content" || acts[0].ActionName != "照片语义检索" || acts[0].Status.Peek() != ActivityCompleted {
 		t.Fatalf("工具活动不正确：id=%q action=%q actionName=%q status=%v", acts[0].ID, acts[0].Action, acts[0].ActionName, acts[0].Status.Peek())
 	}
 	if acts[0].Detail.Peek() != "找到 1 张照片" {

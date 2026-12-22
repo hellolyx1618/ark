@@ -62,10 +62,6 @@ func TestPeoplePhotoToolPresentation(t *testing.T) {
 	if got := toolDisplayName("query_photos_by_people"); got != "按人物找照片" {
 		t.Errorf("query_photos_by_people 展示名 = %q，想要 %q", got, "按人物找照片")
 	}
-	// 旧会话历史里存过 query_people，展示兼容别直接露内部名。
-	if got := toolDisplayName("query_people"); got != "查询人物" {
-		t.Errorf("旧 query_people 展示名 = %q，想要 %q", got, "查询人物")
-	}
 }
 
 func TestTimelinePhotoToolPresentation(t *testing.T) {
@@ -75,21 +71,14 @@ func TestTimelinePhotoToolPresentation(t *testing.T) {
 	if got := summarizeToolResult("query_photos_by_time", `[{"id":1,"caption":"早晨"}]`); got != "找到 1 张照片" {
 		t.Errorf("query_photos_by_time 结果摘要 = %q", got)
 	}
-	// 旧会话历史里存过的名字，只为展示兼容。
-	if got := toolDisplayName("query_timeline"); got != "按时间查照片" {
-		t.Errorf("旧 query_timeline 展示名 = %q，想要 %q", got, "按时间查照片")
-	}
 }
 
 func TestContentPhotoToolPresentation(t *testing.T) {
-	if got := toolDisplayName("query_photos_by_content"); got != "照片检索" {
-		t.Errorf("query_photos_by_content 展示名 = %q，想要 %q", got, "照片检索")
+	if got := toolDisplayName("query_photos_by_content"); got != "照片语义检索" {
+		t.Errorf("query_photos_by_content 展示名 = %q，想要 %q", got, "照片语义检索")
 	}
 	if got := summarizeToolResult("query_photos_by_content", `[{"id":1,"caption":"海边"}]`); got != "找到 1 张照片" {
 		t.Errorf("query_photos_by_content 结果摘要 = %q", got)
-	}
-	if got := toolDisplayName("search_photos"); got != "照片检索" {
-		t.Errorf("旧 search_photos 展示名 = %q，想要 %q", got, "照片检索")
 	}
 }
 
