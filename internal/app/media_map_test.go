@@ -23,7 +23,7 @@ func seedMediaMapStore(t *testing.T) *store.Store {
 	f := func(v float64) *float64 { return &v }
 	add := func(file string, day time.Time, lat, lng *float64, caption string) {
 		t.Helper()
-		path := "../../docs/mockups/media-map-redesign/assets/" + file
+		path := writeTestPhoto(t, file)
 		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
 			OriginPath: path, TsStart: &day, Latitude: lat, Longitude: lng, Caption: caption,
 		}, sidecartest.Vector(3)); err != nil {

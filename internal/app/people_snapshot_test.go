@@ -23,7 +23,7 @@ func seedPeopleSnapshotStore(t *testing.T) (*store.Store, *contextfiles.Store) {
 	ctx := context.Background()
 	add := func(name, file string, day time.Time) {
 		t.Helper()
-		path := "../../docs/mockups/people-redesign/assets/" + file
+		path := writeTestPhoto(t, file)
 		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
 			OriginPath: path, TsStart: &day, People: []string{name},
 		}, sidecartest.Vector(3)); err != nil {

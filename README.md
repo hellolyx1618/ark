@@ -9,9 +9,6 @@ Go 侧把描述变成向量、与照片一起写入 SQLite，之后用问句就�
 导入照片时会用 insightface 检测人脸并保存 512 维向量，一批照片导入完成后自动聚类生成人物；人物页也可手动点“重新聚类”。人脸模型未下载时照片照常导入，只是跳过人脸检测。
 地图页仍是占位；视频转写、文字识别和进程守护尚未实现，相关方法仍返回"尚未实现"。
 
-设计与选型见 [docs/design.md](docs/design.md)，模型说明见 [docs/models.md](docs/models.md)，
-界面设计见 [docs/ui-design.md](docs/ui-design.md)。
-
 ## 目录结构
 
 ```
@@ -29,8 +26,7 @@ ark/
 │   ├── sidecar/            本地 Python 服务的守护与客户端（含测试用的替身 sidecartest）
 │   └── store/              SQLite schema 与存储层
 ├── models/                 开发期本地模型权重（不入库；发布版默认 ~/.myark/models）
-├── sidecar/                Python 本地模型服务（FastAPI，127.0.0.1:8970）
-└── docs/                   设计文档
+└── sidecar/                Python 本地模型服务（FastAPI，127.0.0.1:8970）
 ```
 
 ## 开发

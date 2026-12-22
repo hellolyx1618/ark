@@ -27,3 +27,6 @@ ark.db-shm
 
 # macOS
 .DS_Store
+
+# 内部设计与原型文档，不随开源仓库发布
+/docs/

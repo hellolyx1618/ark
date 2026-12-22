@@ -24,7 +24,7 @@ func seedMediaSnapshotStore(t *testing.T) *store.Store {
 	ctx := context.Background()
 	add := func(file string, day time.Time, place string, people []string, caption string) {
 		t.Helper()
-		path := "../../docs/mockups/media-library-redesign/assets/" + file
+		path := writeTestPhoto(t, file)
 		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
 			OriginPath: path, TsStart: &day, PlaceName: place, People: people, Caption: caption,
 		}, sidecartest.Vector(3)); err != nil {
