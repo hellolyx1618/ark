@@ -364,7 +364,13 @@ func View(m *Model) {
 							}).Style(localMutedText)
 						})
 						ui.Column().Style(localCard, s.Width(s.Fill), s.Gap(10)).Children(func() {
-							ui.Text("模型下载镜像").Style(localMutedText)
+							// 标题和紧凑的保存按钮同一行，选择框与说明在下方整行显示。
+							ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+								ui.Text("模型下载镜像").Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+									s.FontSize(14), s.FontWeight(s.Semibold))
+								ui.Button("保存").Key("hf-endpoint-save").Label("保存镜像设置").Style(localPrimaryBtn).
+									OnClick(func() { m.saveEndpoint() })
+							})
 							ui.Select(m.EndpointMode, endpointModes).Label("镜像选择").Key("hf-endpoint-mode").
 								Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8),
 									s.BorderWidth(1), s.BorderColor(s.Palette.Border))
@@ -373,8 +379,6 @@ func View(m *Model) {
 									Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Background(s.Palette.Surface), s.Radius(8),
 										s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 							})
-							ui.Button("保存镜像设置").Key("hf-endpoint-save").Style(localPrimaryBtn, s.Width(s.Fill)).
-								OnClick(func() { m.saveEndpoint() })
 							ui.Text(m.EndpointMsg).Style(localMutedText)
 							ui.Text("镜像用于 Hugging Face 与人脸模型下载；仅影响新下载。").Style(localMutedText)
 						})

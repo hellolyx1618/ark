@@ -443,6 +443,18 @@ func TestSettingsHFEndpoint(t *testing.T) {
 		t.Error("镜像说明应覆盖人脸模型")
 	}
 
+	selectBox, ok := tt.Find("镜像选择")
+	if !ok {
+		t.Fatal("未找到镜像选择")
+	}
+	saveBox, ok := tt.Find("保存镜像设置")
+	if !ok {
+		t.Fatal("未找到保存镜像按钮")
+	}
+	if saveBox.W >= selectBox.W {
+		t.Errorf("保存镜像按钮应保持内容宽度，不再铺满整行（按钮 %.1f，选择框 %.1f）", saveBox.W, selectBox.W)
+	}
+
 	if err := tt.Click("镜像选择"); err != nil {
 		t.Fatal(err)
 	}
