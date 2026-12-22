@@ -47,6 +47,10 @@ func toolDisplayName(name string) string {
 		return "取消导入任务"
 	case agenttools.ToolRetryImportTask:
 		return "重试导入任务"
+	case agenttools.ToolListArtifacts:
+		return "生成物列表"
+	case agenttools.ToolLoadArtifacts:
+		return "加载生成物"
 	}
 	return name
 }

@@ -19,6 +19,7 @@ type ConversationService struct {
 	sessions   *store.SessionStore
 	workspaces *store.WorkspaceStore
 	files      *store.SessionFileStore
+	artifacts  *store.ArtifactStore
 	adk        *ADKSessionService
 }
 
@@ -28,6 +29,7 @@ func NewConversationService(st *store.Store) *ConversationService {
 		sessions:   st.Sessions,
 		workspaces: st.Workspaces,
 		files:      st.SessionFiles,
+		artifacts:  st.Artifacts,
 		adk:        NewSessionService(st),
 	}
 }
@@ -74,6 +76,11 @@ func (s *ConversationService) DeleteConversation(ctx context.Context, convID str
 	}
 	if s.files != nil {
 		if err := s.files.DeleteSessionFiles(ctx, convID); err != nil {
+			return err
+		}
+	}
+	if s.artifacts != nil {
+		if err := s.artifacts.DeleteSessionArtifacts(ctx, convID); err != nil {
 			return err
 		}
 	}

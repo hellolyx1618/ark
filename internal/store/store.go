@@ -34,6 +34,7 @@ type Store struct {
 	Photos       *PhotoStore
 	Sessions     *SessionStore
 	SessionFiles *SessionFileStore
+	Artifacts    *ArtifactStore
 	ImportTasks  *ImportTaskStore
 	Settings     *SettingsStore
 	Workspaces   *WorkspaceStore
@@ -58,6 +59,16 @@ func InitWithWorkspaceRoot(path, root string) (*Store, error) {
 }
 
 func openStore(path, root string) (*Store, error) {
+	artifactRoot := ""
+	if path != ":memory:" {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("ark/store: 解析数据库路径：%w", err)
+		}
+		artifactRoot = filepath.Join(filepath.Dir(abs), "sessions")
+	} else if root != "" {
+		artifactRoot = filepath.Join(root, ".artifacts")
+	}
 	if path != ":memory:" {
 		if err := restrictDBFilePermissions(path); err != nil {
 			return nil, fmt.Errorf("ark/store: 设置数据库文件权限：%w", err)
@@ -87,6 +98,7 @@ func openStore(path, root string) (*Store, error) {
 		Photos:       &PhotoStore{db: db},
 		Sessions:     &SessionStore{db: db},
 		SessionFiles: &SessionFileStore{db: db},
+		Artifacts:    &ArtifactStore{db: db, artifactRoot: artifactRoot},
 		ImportTasks:  &ImportTaskStore{db: db},
 		Settings:     &SettingsStore{db: db},
 		Workspaces:   &WorkspaceStore{db: db, workspaceRoot: root},

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	adkagent "google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/hellolyx1618/ark/internal/media"
 	"github.com/hellolyx1618/ark/internal/service"
@@ -99,18 +100,9 @@ func TestToolErrorResultAppliesReadOnlyPolicy(t *testing.T) {
 	}
 }
 
-func TestOnToolErrorReadsReadOnlyFromDefinition(t *testing.T) {
-	handler := func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
-		return retryTestResult{}, nil
-	}
-	readTool, err := define(ToolQueryPhotosByContent, "test", true, handler).Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTool, err := define(ToolWriteFile, "test", false, handler).Build()
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestOnToolErrorReadsReadOnlyFromMeta(t *testing.T) {
+	readTool := staticMetaTool{meta: readOnlyMeta()}
+	writeTool := staticMetaTool{meta: writeMeta()}
 
 	readPayload, _ := OnToolError(nil, readTool, nil, service.ErrSidecarUnavailable)
 	if got := readPayload["error"].(map[string]any)["retryable"]; got != true {
@@ -134,15 +126,15 @@ type runnableTool interface {
 	Run(adkagent.Context, any) (map[string]any, error)
 }
 
-func TestDefinitionRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
+func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 	calls := 0
-	tool, err := define(ToolReadFile, "test", true, func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
+	tool, err := NewManagedFunc(functiontool.Config{Name: ToolReadFile, Description: "test"}, readOnlyMeta(), func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
 		calls++
 		if calls == 1 {
 			return retryTestResult{}, service.ErrSidecarUnavailable
 		}
 		return retryTestResult{OK: true}, nil
-	}).Build()
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,12 +147,12 @@ func TestDefinitionRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 	}
 }
 
-func TestDefinitionDoesNotRetryWriteTool(t *testing.T) {
+func TestManagedFuncDoesNotRetryWriteTool(t *testing.T) {
 	calls := 0
-	tool, err := define(ToolWriteFile, "test", false, func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
+	tool, err := NewManagedFunc(functiontool.Config{Name: ToolWriteFile, Description: "test"}, writeMeta(), func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
 		calls++
 		return retryTestResult{}, service.ErrSidecarUnavailable
-	}).Build()
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

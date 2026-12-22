@@ -27,6 +27,7 @@ type ToolDeps struct {
 	WorkspaceFiles *service.WorkspaceFileService
 	ContextFiles   *contextfiles.Store
 	Settings       *service.SettingsService
+	Artifacts      *service.ArtifactService
 	Paths          config.Paths
 }
 
@@ -38,6 +39,7 @@ type Tools struct {
 	workspaceFiles *service.WorkspaceFileService // workspaceFiles 或 contextFiles 非空时暴露文件工具
 	contextFiles   *contextfiles.Store           // 用于个人上下文文件和“我”的解析
 	settings       *service.SettingsService      // generate_image 读取生成配置，可为 nil
+	artifacts      *service.ArtifactService      // 跨工具的大内容快照，可为 nil
 	paths          config.Paths
 }
 
@@ -49,6 +51,7 @@ func NewTools(deps ToolDeps) *Tools {
 		workspaceFiles: deps.WorkspaceFiles,
 		contextFiles:   deps.ContextFiles,
 		settings:       deps.Settings,
+		artifacts:      deps.Artifacts,
 		paths:          deps.Paths,
 	}
 }

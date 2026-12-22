@@ -20,6 +20,7 @@ type testServices struct {
 	*service.ImportService
 	*service.SettingsService
 	*service.LocalModelService
+	*service.ArtifactService
 	paths    config.Paths
 	sessions *service.ADKSessionService
 }
@@ -31,6 +32,7 @@ func (s *testServices) runnerDeps(registry *llm.Registry, ps *contextfiles.Store
 		Photos:         s.PhotoService,
 		Conversations:  s.ConversationService,
 		Sessions:       s.sessions,
+		Artifacts:      s.ArtifactService,
 		Settings:       s.SettingsService,
 		Imports:        s.ImportService,
 		WorkspaceFiles: s.WorkspaceFileService,
@@ -62,6 +64,7 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 		ImportService:        imports,
 		SettingsService:      settings,
 		LocalModelService:    service.NewLocalModelService(client, nil, paths),
+		ArtifactService:      service.NewArtifactService(st),
 		paths:                paths,
 		sessions:             sessions,
 	}

@@ -44,7 +44,7 @@ func newToolError(code string, retryable bool, message, hint string, cause error
 }
 
 // ClassifyError 把工具的任意 Go error 收成统一结构。它只认识错误本身，
-// 不管工具是否只读；只读策略由 Definition / OnToolError 调用方套用。
+// 不管工具是否只读；只读策略由 ToolMeta / OnToolError 调用方套用。
 // 业务特定的 code、message、hint 应由错误产生处先返回 *ToolError。
 func ClassifyError(err error) *ToolError {
 	if err == nil {
@@ -140,9 +140,6 @@ func OnToolError(_ adkagent.Context, t adktool.Tool, _ map[string]any, err error
 	if err == nil {
 		return nil, nil
 	}
-	readOnly := false
-	if rt, ok := t.(interface{ ReadOnly() bool }); ok {
-		readOnly = rt.ReadOnly()
-	}
+	readOnly := toolMetaOf(t).ReadOnly
 	return ToolErrorResult(err, readOnly), nil
 }

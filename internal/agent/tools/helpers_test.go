@@ -87,6 +87,7 @@ type testToolContext struct {
 	base         context.Context
 	sessionID    string
 	callID       string
+	artifacts    agent.Artifacts
 	confirmation *toolconfirmation.ToolConfirmation
 	hints        []string
 	payloads     []map[string]any
@@ -104,6 +105,8 @@ func (c *testToolContext) Value(key any) any           { return c.base.Value(key
 func (c *testToolContext) SessionID() string { return c.sessionID }
 
 func (c *testToolContext) FunctionCallID() string { return c.callID }
+
+func (c *testToolContext) Artifacts() agent.Artifacts { return c.artifacts }
 
 func (c *testToolContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
 	return c.confirmation

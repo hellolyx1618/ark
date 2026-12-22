@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
@@ -14,23 +15,42 @@ import (
 // ---------- 导入任务工具 ----------
 
 func (t *Tools) buildImportTaskTools() ([]tool.Tool, error) {
-	return build(
-		define(ToolCreateImportTask,
-			"用户明确要求导入本地照片文件或文件夹时调用。单张照片也创建只含 1 个文件的任务。只创建任务并立即返回 task_id，不等待导入完成。paths 可以是用户明确说出的单张图片文件，也可以是用户确认或明确说出的文件夹。",
-			false, t.CreateImportTask),
-		define(ToolGetImportTask,
-			"按 task_id 查询导入任务的状态、进度、统计和最近失败项。",
-			true, t.GetImportTask),
-		define(ToolListImportTasks,
-			"列出最近的导入任务。用户问“我之前的导入怎么样了”时调用。",
-			true, t.ListImportTasks),
-		define(ToolCancelImportTask,
-			"取消排队、运行或暂停中的导入任务；已入库的照片不会被删除。只在用户明确要求取消时调用。",
-			false, t.CancelImportTask),
-		define(ToolRetryImportTask,
-			"重试导入任务的失败项；item_ids 为空表示重试全部失败项。",
-			false, t.RetryImportTask),
-	)
+	createImportTask, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolCreateImportTask,
+		Description: "用户明确要求导入本地照片文件或文件夹时调用。单张照片也创建只含 1 个文件的任务。只创建任务并立即返回 task_id，不等待导入完成。paths 可以是用户明确说出的单张图片文件，也可以是用户确认或明确说出的文件夹。",
+	}, writeMeta(), t.CreateImportTask)
+	if err != nil {
+		return nil, err
+	}
+	getImportTask, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolGetImportTask,
+		Description: "按 task_id 查询导入任务的状态、进度、统计和最近失败项。",
+	}, readOnlyMeta(), t.GetImportTask)
+	if err != nil {
+		return nil, err
+	}
+	listImportTasks, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolListImportTasks,
+		Description: "列出最近的导入任务。用户问“我之前的导入怎么样了”时调用。",
+	}, readOnlyMeta(), t.ListImportTasks)
+	if err != nil {
+		return nil, err
+	}
+	cancelImportTask, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolCancelImportTask,
+		Description: "取消排队、运行或暂停中的导入任务；已入库的照片不会被删除。只在用户明确要求取消时调用。",
+	}, writeMeta(), t.CancelImportTask)
+	if err != nil {
+		return nil, err
+	}
+	retryImportTask, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolRetryImportTask,
+		Description: "重试导入任务的失败项；item_ids 为空表示重试全部失败项。",
+	}, writeMeta(), t.RetryImportTask)
+	if err != nil {
+		return nil, err
+	}
+	return []tool.Tool{createImportTask, getImportTask, listImportTasks, cancelImportTask, retryImportTask}, nil
 }
 
 // CreateImportTaskArgs 是 create_import_task 的入参。

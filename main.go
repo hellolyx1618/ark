@@ -99,6 +99,7 @@ func initRuntime() (*runtime, error) {
 	sessions := service.NewSessionService(st)
 	conversations := service.NewConversationService(st)
 	workspaceFiles := service.NewWorkspaceFileService(st)
+	artifacts := service.NewArtifactService(st)
 	settings, err := service.NewSettingsService(st, manager)
 	if err != nil {
 		return nil, err
@@ -112,6 +113,7 @@ func initRuntime() (*runtime, error) {
 		Photos:         photos,
 		Conversations:  conversations,
 		Sessions:       sessions,
+		Artifacts:      artifacts,
 		Settings:       settings,
 		Imports:        imports,
 		WorkspaceFiles: workspaceFiles,

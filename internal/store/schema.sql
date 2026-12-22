@@ -251,6 +251,27 @@ CREATE TABLE IF NOT EXISTS agent_session_files (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_session_files_session ON agent_session_files(session_id, created_at);
 
+-- ADK 生成物内容快照索引：保存文件路径与版本元数据，内容落在磁盘快照里。
+-- 这张表只服务 Agent 的 artifact.Service，不参与会话文件（agent_session_files）UI。
+CREATE TABLE IF NOT EXISTS agents_artifacts (
+  id              TEXT PRIMARY KEY,
+  session_id      TEXT NOT NULL,
+  app_name        TEXT NOT NULL,
+  user_id         TEXT NOT NULL,
+  file_name       TEXT NOT NULL,
+  version         INTEGER NOT NULL,
+  path            TEXT NOT NULL,
+  kind            TEXT NOT NULL,                 -- text | blob
+  mime_type       TEXT NOT NULL,
+  size            INTEGER NOT NULL,
+  sha256          TEXT NOT NULL DEFAULT '',
+  custom_metadata TEXT NOT NULL DEFAULT '{}',
+  create_time     INTEGER NOT NULL,              -- UTC 毫秒时间戳
+  UNIQUE (session_id, file_name, version)
+);
+CREATE INDEX IF NOT EXISTS idx_agents_artifacts_lookup
+  ON agents_artifacts (app_name, user_id, session_id, file_name);
+
 -- ---------------------------------------------------------------------------
 -- 设置与密钥（仅存本机）
 -- ---------------------------------------------------------------------------

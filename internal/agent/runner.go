@@ -40,6 +40,7 @@ type RunnerDeps struct {
 	Photos         *service.PhotoService
 	Conversations  *service.ConversationService
 	Sessions       *service.ADKSessionService
+	Artifacts      *service.ArtifactService
 	Settings       *service.SettingsService
 	Imports        *service.ImportService
 	WorkspaceFiles *service.WorkspaceFileService
@@ -51,6 +52,7 @@ type RunnerDeps struct {
 type Runner struct {
 	conversations  *service.ConversationService
 	sessions       session.Service
+	artifacts      *service.ArtifactService
 	settings       *service.SettingsService
 	workspaceFiles *service.WorkspaceFileService
 	tools          *tools.Tools
@@ -72,11 +74,13 @@ func NewRunner(deps RunnerDeps) *Runner {
 	r := &Runner{
 		conversations:  deps.Conversations,
 		sessions:       deps.Sessions,
+		artifacts:      deps.Artifacts,
 		settings:       deps.Settings,
 		workspaceFiles: deps.WorkspaceFiles,
 		tools: tools.NewTools(tools.ToolDeps{
 			Photos: deps.Photos, Imports: deps.Imports, WorkspaceFiles: deps.WorkspaceFiles,
-			ContextFiles: deps.ContextFiles, Settings: deps.Settings, Paths: deps.Paths,
+			ContextFiles: deps.ContextFiles, Settings: deps.Settings, Artifacts: deps.Artifacts,
+			Paths: deps.Paths,
 		}),
 		registry:     deps.Registry,
 		contextFiles: deps.ContextFiles,
@@ -172,9 +176,10 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	plugins := []*plugin.Plugin{hostContextPlugin, loggingPlugin}
 	plugins = append(plugins, r.langfusePlugins...)
 	ar, err := adkrunner.New(adkrunner.Config{
-		AppName:        model.AgentAppName,
-		Agent:          a,
-		SessionService: r.sessions,
+		AppName:         model.AgentAppName,
+		Agent:           a,
+		SessionService:  r.sessions,
+		ArtifactService: r.artifacts,
 		PluginConfig: adkrunner.PluginConfig{
 			Plugins: plugins,
 		},

@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
@@ -388,15 +389,26 @@ func memoryFileToolOnly(file contextfiles.File) error {
 }
 
 func (t *Tools) buildFileTools() ([]tool.Tool, error) {
-	return build(
-		define(ToolReadFile,
-			"读取文本文件内容。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件；当前会话目录见本轮 <host_context>，用户主目录与 Agent 设定文件的绝对路径见系统提示中的 <paths>。凭据、密钥等敏感路径不可读取。单次最多返回 32KB，结果可能被截断；truncated 为 true 且 next_offset 非 0 时，用该值继续读取，不要假设未返回的内容。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
-			true, t.ReadFile),
-		define(ToolEditFile,
-			"对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定文件按系统提示中的 <paths> 更新，只改真实文件、不产生生成物；其他文件只登记生成物索引。当前会话目录之外的文件（Agent 设定文件除外）会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。长期记忆与用户档案不能通过本工具修改，请使用 memory 工具。",
-			false, t.EditFile),
-		define(ToolWriteFile,
-			"写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需显式设 overwrite=true。当前会话目录之外的文件（Agent 设定文件除外）会先请求用户批准，批准前不会写入；批准后本次调用会自动继续执行。交付文件登记生成物索引；Agent 设定文件只改真实文件、不产生生成物，内容受字符上限约束。长期记忆与用户档案不能通过本工具写入，请使用 memory 工具。",
-			false, t.WriteFile),
-	)
+	readFile, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolReadFile,
+		Description: "读取文本文件内容。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件；当前会话目录见本轮 <host_context>，用户主目录与 Agent 设定文件的绝对路径见系统提示中的 <paths>。凭据、密钥等敏感路径不可读取。单次最多返回 32KB，结果可能被截断；truncated 为 true 且 next_offset 非 0 时，用该值继续读取，不要假设未返回的内容。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
+	}, readOnlyMeta(), t.ReadFile)
+	if err != nil {
+		return nil, err
+	}
+	editFile, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolEditFile,
+		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定文件按系统提示中的 <paths> 更新，只改真实文件、不产生生成物；其他文件只登记生成物索引。当前会话目录之外的文件（Agent 设定文件除外）会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。长期记忆与用户档案不能通过本工具修改，请使用 memory 工具。",
+	}, writeMeta(), t.EditFile)
+	if err != nil {
+		return nil, err
+	}
+	writeFile, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolWriteFile,
+		Description: "写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需显式设 overwrite=true。当前会话目录之外的文件（Agent 设定文件除外）会先请求用户批准，批准前不会写入；批准后本次调用会自动继续执行。交付文件登记生成物索引；Agent 设定文件只改真实文件、不产生生成物，内容受字符上限约束。长期记忆与用户档案不能通过本工具写入，请使用 memory 工具。",
+	}, writeMeta(), t.WriteFile)
+	if err != nil {
+		return nil, err
+	}
+	return []tool.Tool{readFile, editFile, writeFile}, nil
 }

@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/hellolyx1618/ark/internal/idutil"
 	"github.com/hellolyx1618/ark/internal/imagegen"
@@ -129,11 +130,14 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 }
 
 func (t *Tools) buildImageTools() ([]tool.Tool, error) {
-	return build(
-		define(ToolGenerateImage,
-			"根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；当前会话目录之外的目标会先请求用户批准，批准前不会生成也不会写入；批准后本次调用会自动继续执行。图片会保存为真实文件并登记生成物索引。",
-			false, t.GenerateImage),
-	)
+	generateImage, err := NewManagedFunc(functiontool.Config{
+		Name:        ToolGenerateImage,
+		Description: "根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；当前会话目录之外的目标会先请求用户批准，批准前不会生成也不会写入；批准后本次调用会自动继续执行。图片会保存为真实文件并登记生成物索引。",
+	}, writeMeta(), t.GenerateImage)
+	if err != nil {
+		return nil, err
+	}
+	return []tool.Tool{generateImage}, nil
 }
 
 func imageExtension(mime string) string {
