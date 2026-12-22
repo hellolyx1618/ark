@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -264,4 +265,144 @@ func TestActivityIconsAreDistinctByTool(t *testing.T) {
 	if icon, _ := activityIcon(ActivityFailed, "read_file"); icon != icons.X() {
 		t.Error("失败状态应显示失败图标，而不是抵消工具类型图标")
 	}
+}
+
+// selectAndCopyText 拖过整段文字，再用 Cmd+C 复制出选区。
+func selectAndCopyText(t *testing.T, tt *ui.Tester, text string) string {
+	t.Helper()
+	r, ok := tt.Find(text)
+	if !ok {
+		t.Fatalf("找不到文字 %q，当前文本：%v", text, tt.Texts())
+	}
+	tt.Drag(ui.Point{X: r.X + 1, Y: r.Y + r.H/2}, ui.Point{X: r.X + r.W - 1, Y: r.Y + r.H/2})
+	tt.Frame()
+	tt.SetClipboard("")
+	tt.Key(ui.Cmd, ui.KeyC)
+	return tt.Clipboard()
+}
+
+func TestProcessSummaryTextCanBeSelectedAndCopied(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turn := newProcessTestTurn()
+	turn.Started = time.Unix(1_700_000_000, 0)
+	turn.Ended = turn.Started.Add(18 * time.Second)
+	turn.Status.Set(TurnCompleted)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	summary := processSummary(turn, turn.Ended)
+	if got := selectAndCopyText(t, tt, summary); got != summary {
+		t.Fatalf("复制处理过程摘要 = %q，期望 %q", got, summary)
+	}
+	if tt.HasText("照片检索") {
+		t.Fatal("拖选摘要不应被当成点击，把处理过程展开")
+	}
+	if err := tt.Click("处理过程"); err != nil {
+		t.Fatalf("拖选后点击处理过程：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("照片检索") {
+		t.Fatal("拖选摘要后仍应能点击展开处理过程")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestProcessStepTextCanBeSelectedAndCopied(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turn := newProcessTestTurn()
+	turn.Started = time.Unix(1_700_000_000, 0)
+	turn.Ended = turn.Started.Add(18 * time.Second)
+	turn.Status.Set(TurnCompleted)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("处理过程"); err != nil {
+		t.Fatalf("展开处理过程：%v", err)
+	}
+	tt.Frame()
+
+	for _, want := range []string{"照片检索", "找到 1 张照片", "思考"} {
+		if got := selectAndCopyText(t, tt, want); got != want {
+			t.Errorf("复制处理过程里的 %q = %q", want, got)
+		}
+	}
+	if !tt.HasText("照片检索") || !tt.HasText("找到 1 张照片") {
+		t.Fatal("拖选文字不应把处理过程收起")
+	}
+	if tt.HasText("先想一想") {
+		t.Fatal("拖选“思考”不应把它展开")
+	}
+
+	// 拖选后焦点在文字上，回车或空格仍要像点击入口一样切换。
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if !tt.HasText("先想一想") {
+		t.Fatal("拖选“思考”后按回车应展开思考内容")
+	}
+	if got := selectAndCopyText(t, tt, "思考"); got != "思考" {
+		t.Fatalf("展开思考后再次拖选 = %q", got)
+	}
+	if err := tt.Click("思考"); err != nil {
+		t.Fatalf("拖选后点击思考：%v", err)
+	}
+	tt.Frame()
+	if tt.HasText("先想一想") {
+		t.Fatal("拖选后点击“思考”仍应把它收起")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// runningProcessSummary 返回当前帧里带用时的处理过程摘要。
+func runningProcessSummary(tt *ui.Tester) string {
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "处理过程 · ") && strings.Contains(text, "已用 ") {
+			return text
+		}
+	}
+	return ""
+}
+
+func TestRunningProcessSummarySelectionSurvivesClockTick(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turn := newProcessTestTurn()
+	turn.Started = base.Add(-12 * time.Second)
+	turn.Status.Set(TurnRunning)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{Now: base})
+	defer tt.Close()
+	tt.Frame()
+
+	summary := runningProcessSummary(tt)
+	if summary == "" {
+		t.Fatalf("生成中没有带用时的处理过程摘要：%v", tt.Texts())
+	}
+	if got := selectAndCopyText(t, tt, summary); got != summary {
+		t.Fatalf("复制进行中的处理过程摘要 = %q，期望 %q", got, summary)
+	}
+
+	// 摘要每秒都会刷新用时，正在拖选的文字不能因此被清掉。
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	tt.SetClipboard("")
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != summary {
+		t.Fatalf("选区在计时刷新后丢失：复制到 %q，期望 %q", got, summary)
+	}
+
+	// 焦点离开选区后，摘要要恢复计时，不能一直停住。
+	tt.ClickAt(ui.Point{X: 5, Y: 5})
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if got := runningProcessSummary(tt); got == "" || got == summary {
+		t.Fatalf("焦点离开选区后摘要没有继续计时：%q", got)
+	}
+	uitest.CheckClean(t, tt)
 }

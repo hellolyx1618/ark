@@ -382,7 +382,12 @@ func processView(m *Model, sess *Session, turn *Turn) {
 		processClosed
 	)
 	choice := ui.NewSignal(processDefault)
-	now := processClock(turn)
+	var summary ui.Element
+	// 计时每秒都会改摘要文字，而改字会丢掉正在拖选的选区；有选区时
+	// 先停住摘要刷新，复制完选区被点开后计时再跟上。
+	now := processClock(turn, func() bool {
+		return summary.FocusWithin() && len(summary.SelectedTexts()) > 0
+	})
 	isOpen := func() bool {
 		if turn.Status.Get() == TurnWaitingApproval {
 			return true
@@ -395,17 +400,25 @@ func processView(m *Model, sess *Session, turn *Turn) {
 		}
 		return !terminalStatus(turn.Status.Get())
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.ButtonBase().Label("处理过程").Key("process-"+turn.ID).
+	// 过程里的文字都要能选中复制；每个可折叠入口自己也是一个选区，
+	// 这样点击可以继续切换展开，拖选不会把它误当成点击。
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Selectable().Children(func() {
+		toggle := func() {
+			if isOpen() {
+				choice.Set(processClosed)
+			} else {
+				choice.Set(processOpen)
+			}
+		}
+		summary = ui.ButtonBase().Label("处理过程").Key("process-"+turn.ID).
 			Style(s.Width(s.Fill), s.Justify(s.Start), s.Gap(6),
 				s.Padding(s.Pad(3, 4)), s.Radius(7), s.Background(s.Transparent), s.BorderWidth(0),
 				s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
 			OnClick(func() {
-				if isOpen() {
-					choice.Set(processClosed)
-				} else {
-					choice.Set(processOpen)
+				if len(summary.SelectedTexts()) > 0 {
+					return // 拖选文字后松手仍会触发点击；有选区时不切换。
 				}
+				toggle()
 			}).Children(func() {
 			ui.Icon(func() *ui.SVG {
 				if isOpen() {
@@ -416,6 +429,8 @@ func processView(m *Model, sess *Session, turn *Turn) {
 			ui.Text(func() string { return processSummary(turn, now.Get()) }).
 				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("处理过程摘要")
 		})
+		summary.Selectable()
+		summary.OnKey(textToggleKey(toggle))
 		ui.Show(isOpen, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(s.Pad(2, 0, 2, 12)),
 				s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border)).
@@ -429,6 +444,18 @@ func processView(m *Model, sess *Session, turn *Turn) {
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0, 0, 0)))
 		})
 	})
+}
+
+// textToggleKey 让文字可选中后仍能用键盘切换：按下文字时焦点落在文字上，
+// 按钮自己的回车/空格激活不会作用到入口容器，由这里接回切换。
+func textToggleKey(toggle func()) func(ui.KeyEvent) bool {
+	return func(k ui.KeyEvent) bool {
+		if k.Mods == 0 && (k.Key == ui.KeyEnter || k.Key == ui.KeySpace) {
+			toggle()
+			return true
+		}
+		return false
+	}
 }
 
 func processStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
@@ -550,6 +577,15 @@ func thinkStepView(m *Model, turn *Turn, step *StepState) {
 			})
 			ui.Text(title).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
+		toggle := func() { open.Set(!open.Peek()) }
+		co.Trigger.Selectable()
+		co.Trigger.OnClick(func() {
+			if len(co.Trigger.SelectedTexts()) > 0 {
+				return // 拖选“思考”后松手仍会触发点击；有选区时不切换。
+			}
+			toggle()
+		})
+		co.Trigger.OnKey(textToggleKey(toggle))
 		co.Panel(func(panel ui.Element) {
 			panel.Style(s.Padding(s.Pad(2, 0, 2, 14)), s.Margin(s.Pad(2, 0, 0, 0)), s.Gap(7))
 			ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
@@ -575,16 +611,18 @@ func hasRunningActivity(step *StepState) bool {
 	return false
 }
 
-func processClock(turn *Turn) *ui.Signal[time.Time] {
-	now := ui.NewSignal(time.Now())
+func processClock(turn *Turn, paused func() bool) *ui.Signal[time.Time] {
+	c := ui.Current()
+	now := ui.NewSignal(c.Now())
 	if terminalStatus(turn.Status.Peek()) || turn.Started.IsZero() {
 		return now
 	}
-	c := ui.Current()
 	var cancel func()
 	var tick func()
 	tick = func() {
-		now.Set(time.Now())
+		if paused == nil || !paused() {
+			now.Set(c.Now())
+		}
 		if !terminalStatus(turn.Status.Peek()) {
 			cancel = c.After(time.Second, tick)
 		}
