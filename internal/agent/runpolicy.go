@@ -12,18 +12,23 @@ type RunPolicy struct {
 	WallClock time.Duration
 	// MaxLLMCalls 是一轮最多允许多少次模型调用，由 ADK 的 RunConfig 执行。
 	MaxLLMCalls int
-	guard.Policy
+	// MaxToolOutputBytes 是一轮所有工具结果累计的序列化字节上限；为 0 时关闭。
+	MaxToolOutputBytes int
+	// ToolBudget 是工具调用护栏的限制。
+	ToolBudget guard.ToolBudgetPolicy
 }
 
 const (
-	DefaultWallClock   = time.Hour
-	DefaultMaxLLMCalls = 30
+	DefaultWallClock          = time.Hour
+	DefaultMaxLLMCalls        = 30
+	DefaultMaxToolOutputBytes = guard.DefaultToolOutputBudgetBytes
 )
 
 func defaultRunPolicy() RunPolicy {
 	return RunPolicy{
-		WallClock:   DefaultWallClock,
-		MaxLLMCalls: DefaultMaxLLMCalls,
-		Policy:      guard.DefaultPolicy(),
+		WallClock:          DefaultWallClock,
+		MaxLLMCalls:        DefaultMaxLLMCalls,
+		MaxToolOutputBytes: DefaultMaxToolOutputBytes,
+		ToolBudget:         guard.DefaultToolBudgetPolicy(),
 	}
 }

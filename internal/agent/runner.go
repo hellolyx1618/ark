@@ -81,7 +81,7 @@ func NewRunner(deps RunnerDeps) *Runner {
 		registry:     deps.Registry,
 		contextFiles: deps.ContextFiles,
 		paths:        deps.Paths,
-		policy:       defaultRunPolicy(),
+		policy:       loadRunPolicy(deps.Paths.PolicyFile(), defaultRunPolicy()),
 	}
 	// ~/.myark/langfuse.json 提供凭据时接入追踪；未配置时为空操作。
 	// 接入失败不影响运行器构造，追踪只是可选能力。
@@ -129,8 +129,8 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
-	toolGuard := guard.New(r.policy.Policy)
-	outputGuards := guard.ToolOutputGuards{}
+	toolGuard := guard.NewToolBudgetGuard(r.policy.ToolBudget)
+	outputGuards := guard.NewToolOutputGuards(r.policy.MaxToolOutputBytes)
 	a, err := llmagent.New(llmagent.Config{
 		Name:        "ark_agent",
 		Description: "",

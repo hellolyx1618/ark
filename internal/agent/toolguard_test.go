@@ -22,9 +22,9 @@ func TestToolGuardStopsRepeatedSameCall(t *testing.T) {
 
 	mdl := &budgetToolLoopModel{}
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
-	r.policy.MaxToolCalls = 0
-	r.policy.MaxToolErrorStreak = 0
-	r.policy.MaxSameToolCall = 2
+	r.policy.ToolBudget.MaxToolCalls = 0
+	r.policy.ToolBudget.MaxToolErrorStreak = 0
+	r.policy.ToolBudget.MaxSameToolCall = 2
 	convID, err := r.createSession(context.Background(), "重复")
 	if err != nil {
 		t.Fatal(err)
@@ -47,9 +47,9 @@ func TestToolGuardStopsConsecutiveErrors(t *testing.T) {
 	defer st.Close()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetToolLoopModel{})
-	r.policy.MaxToolCalls = 0
-	r.policy.MaxSameToolCall = 0
-	r.policy.MaxToolErrorStreak = 2
+	r.policy.ToolBudget.MaxToolCalls = 0
+	r.policy.ToolBudget.MaxSameToolCall = 0
+	r.policy.ToolBudget.MaxToolErrorStreak = 2
 	convID, err := r.createSession(context.Background(), "失败")
 	if err != nil {
 		t.Fatal(err)
@@ -97,9 +97,9 @@ func TestToolGuardStopsTotalToolCalls(t *testing.T) {
 
 	mdl := &varyingToolCallModel{}
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
-	r.policy.MaxToolCalls = 2
-	r.policy.MaxSameToolCall = 0
-	r.policy.MaxToolErrorStreak = 0
+	r.policy.ToolBudget.MaxToolCalls = 2
+	r.policy.ToolBudget.MaxSameToolCall = 0
+	r.policy.ToolBudget.MaxToolErrorStreak = 0
 	convID, err := r.createSession(context.Background(), "工具预算")
 	if err != nil {
 		t.Fatal(err)

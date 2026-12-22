@@ -30,6 +30,7 @@ func TestLoadDefaultsAndDerivedPaths(t *testing.T) {
 		paths.MemoriesDir():        filepath.Join(paths.RootDir, "memories"),
 		paths.SessionsDir():        filepath.Join(paths.RootDir, "sessions"),
 		paths.LangfuseConfigFile(): filepath.Join(paths.RootDir, "langfuse.json"),
+		paths.PolicyFile():         filepath.Join(paths.RootDir, "policy.json"),
 	} {
 		if got != want {
 			t.Errorf("派生目录 = %q，期望 %q", got, want)

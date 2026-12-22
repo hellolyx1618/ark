@@ -13,8 +13,8 @@ import (
 	adktool "google.golang.org/adk/v2/tool"
 )
 
-// Policy 是工具调用护栏的限制；字段为零时不启用对应限制。
-type Policy struct {
+// ToolBudgetPolicy 是工具调用护栏的限制；字段为零时不启用对应限制。
+type ToolBudgetPolicy struct {
 	// MaxToolCalls 是一轮最多允许多少次工具调用。
 	MaxToolCalls int
 	// MaxSameToolCall 是同一工具、同一参数最多允许调用的次数，包含第一次。
@@ -29,9 +29,9 @@ const (
 	DefaultMaxToolErrorStreak = 3
 )
 
-// DefaultPolicy 返回默认的工具护栏限制。
-func DefaultPolicy() Policy {
-	return Policy{
+// DefaultToolBudgetPolicy 返回默认的工具护栏限制。
+func DefaultToolBudgetPolicy() ToolBudgetPolicy {
+	return ToolBudgetPolicy{
 		MaxToolCalls:       DefaultMaxToolCalls,
 		MaxSameToolCall:    DefaultMaxSameToolCall,
 		MaxToolErrorStreak: DefaultMaxToolErrorStreak,
@@ -44,10 +44,10 @@ var (
 	ErrToolErrorStreakExceeded = errors.New("工具连续失败次数过多，已停止。")
 )
 
-// ToolGuard 是本轮的工具调用护栏：限制工具调用总数、同一调用的重复次数
+// ToolBudgetGuard 是本轮的工具调用护栏：限制工具调用总数、同一调用的重复次数
 // 和连续失败次数。它只属于本轮 invocation；触发时记下终止原因，并在下一次
 // 模型调用前通过 BeforeModelCallback 结束 run。
-type ToolGuard struct {
+type ToolBudgetGuard struct {
 	mu sync.Mutex
 
 	maxToolCalls   int
@@ -60,8 +60,8 @@ type ToolGuard struct {
 	stopErr       error
 }
 
-func New(policy Policy) *ToolGuard {
-	return &ToolGuard{
+func NewToolBudgetGuard(policy ToolBudgetPolicy) *ToolBudgetGuard {
+	return &ToolBudgetGuard{
 		maxToolCalls:   policy.MaxToolCalls,
 		maxSameCall:    policy.MaxSameToolCall,
 		maxErrorStreak: policy.MaxToolErrorStreak,
@@ -71,7 +71,7 @@ func New(policy Policy) *ToolGuard {
 
 // BeforeModel 在每轮模型调用前检查 guard 是否已经触发；触发后返回哨兵错误，
 // ADK 会把它作为这一轮的运行错误结束。
-func (g *ToolGuard) BeforeModel(_ adkagent.Context, _ *adkmodel.LLMRequest) (*adkmodel.LLMResponse, error) {
+func (g *ToolBudgetGuard) BeforeModel(_ adkagent.Context, _ *adkmodel.LLMRequest) (*adkmodel.LLMResponse, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stopErr != nil {
@@ -80,7 +80,7 @@ func (g *ToolGuard) BeforeModel(_ adkagent.Context, _ *adkmodel.LLMRequest) (*ad
 	return nil, nil
 }
 
-func (g *ToolGuard) BeforeTool(_ adkagent.Context, t adktool.Tool, args map[string]any) (map[string]any, error) {
+func (g *ToolBudgetGuard) BeforeTool(_ adkagent.Context, t adktool.Tool, args map[string]any) (map[string]any, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stopErr != nil {
@@ -102,7 +102,7 @@ func (g *ToolGuard) BeforeTool(_ adkagent.Context, t adktool.Tool, args map[stri
 	return nil, nil
 }
 
-func (g *ToolGuard) AfterTool(_ adkagent.Context, _ adktool.Tool, _ map[string]any, result map[string]any, err error) (map[string]any, error) {
+func (g *ToolBudgetGuard) AfterTool(_ adkagent.Context, _ adktool.Tool, _ map[string]any, result map[string]any, err error) (map[string]any, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stopErr != nil {

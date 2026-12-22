@@ -78,3 +78,6 @@ func (p Paths) SessionsDir() string { return filepath.Join(p.RootDir, "sessions"
 
 // LangfuseConfigFile 返回 Langfuse 凭据文件：RootDir/langfuse.json。
 func (p Paths) LangfuseConfigFile() string { return filepath.Join(p.RootDir, "langfuse.json") }
+
+// PolicyFile 返回 Agent 运行策略文件：RootDir/policy.json。
+func (p Paths) PolicyFile() string { return filepath.Join(p.RootDir, "policy.json") }

@@ -228,9 +228,9 @@ func TestMaxLLMCallsStopsEndlessToolLoop(t *testing.T) {
 	mdl := &budgetToolLoopModel{}
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
 	r.policy.MaxLLMCalls = 3
-	r.policy.MaxToolCalls = 0
-	r.policy.MaxSameToolCall = 0
-	r.policy.MaxToolErrorStreak = 0
+	r.policy.ToolBudget.MaxToolCalls = 0
+	r.policy.ToolBudget.MaxSameToolCall = 0
+	r.policy.ToolBudget.MaxToolErrorStreak = 0
 	convID, err := r.createSession(ctx, "循环")
 	if err != nil {
 		t.Fatal(err)
