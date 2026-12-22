@@ -215,3 +215,34 @@ func (t *Tools) RetryImportTask(ctx agent.Context, args RetryImportTaskArgs) (Im
 	summary.Message = "失败项已重新排队，可在导入页查看进度。"
 	return summary, nil
 }
+
+// ImportItemSummary 是导入任务里单个文件的状态。
+type ImportItemSummary struct {
+	ID    int64  `json:"id"`
+	Path  string `json:"path"`
+	State string `json:"state"`
+	Error string `json:"error,omitempty"`
+}
+
+// ImportTaskSummary 是导入任务的概览。
+type ImportTaskSummary struct {
+	TaskID  string `json:"taskId"`
+	Title   string `json:"title"`
+	Status  string `json:"status"`
+	Total   int    `json:"total"`
+	Done    int    `json:"done"`
+	Success int    `json:"success"`
+	Failed  int    `json:"failed"`
+	Message string `json:"message,omitempty"`
+}
+
+// ImportTaskDetail 是导入任务的详情。
+type ImportTaskDetail struct {
+	ImportTaskSummary
+	SourceKind    string              `json:"sourceKind"`
+	SourceRef     string              `json:"sourceRef,omitempty"`
+	Skipped       int                 `json:"skipped"`
+	CurrentPath   string              `json:"currentPath,omitempty"`
+	Error         string              `json:"error,omitempty"`
+	RecentFailure []ImportItemSummary `json:"recentFailures,omitempty"`
+}

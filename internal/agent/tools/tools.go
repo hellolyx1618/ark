@@ -5,9 +5,40 @@ package tools
 import (
 	"errors"
 
+	"google.golang.org/adk/v2/tool"
+
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
+)
+
+// 这里是**工具契约**：工具叫什么、返回什么结构。
+//
+// 这一层不含任何展示文案——标题、参数摘要、结果摘要、图标类别都是「怎么显示」，
+// 归 gui 包（internal/gui/toolcard.go）。分界判据：「结果是什么」归 agent，
+// 「怎么显示」归 gui。改字段只动这里，改文案只动 gui。
+//
+// 工具名用常量导出：gui 包的 ToolPresenter 注册表用它们做 key，
+// 这样 internal/gui 下搜不到任何工具名字面串。
+
+// 工具名常量。
+const (
+	ToolQueryPhotosByContent = "query_photos_by_content"
+	ToolQueryPhotosByTime    = "query_photos_by_time"
+	ToolQueryPhotosByPeople  = "query_photos_by_people"
+	ToolQueryPhotosByPlace   = "query_photos_by_place"
+	ToolReadFile             = "read_file"
+	ToolWriteFile            = "write_file"
+	ToolEditFile             = "edit_file"
+	ToolMemory               = "memory"
+	ToolGenerateImage        = "generate_image"
+	ToolCreateImportTask     = "create_import_task"
+	ToolGetImportTask        = "get_import_task"
+	ToolListImportTasks      = "list_import_tasks"
+	ToolCancelImportTask     = "cancel_import_task"
+	ToolRetryImportTask      = "retry_import_task"
+	ToolListArtifacts        = "list_artifacts"
+	ToolLoadArtifacts        = "load_artifacts"
 )
 
 // ErrNotImplemented 表示该能力在当前骨架阶段尚未实现。
@@ -54,4 +85,55 @@ func NewTools(deps ToolDeps) *Tools {
 		artifacts:      deps.Artifacts,
 		paths:          deps.Paths,
 	}
+}
+
+// Build 汇总各领域的工具。依赖缺失的领域直接不暴露对应工具。
+func (t *Tools) Build() ([]tool.Tool, error) {
+	if t == nil {
+		return nil, nil
+	}
+	var all []tool.Tool
+	if t.photos != nil {
+		tools, err := t.buildPhotoTools()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, tools...)
+	}
+	if t.workspaceFiles != nil || t.contextFiles != nil {
+		tools, err := t.buildFileTools()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, tools...)
+	}
+	if t.contextFiles != nil {
+		memoryTool, err := t.buildMemoryTool()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, memoryTool)
+	}
+	if t.workspaceFiles != nil {
+		tools, err := t.buildImageTools()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, tools...)
+	}
+	if t.imports != nil {
+		tools, err := t.buildImportTaskTools()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, tools...)
+	}
+	if t.artifacts != nil {
+		tools, err := t.buildArtifactTools()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, tools...)
+	}
+	return all, nil
 }

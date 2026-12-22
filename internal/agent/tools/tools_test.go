@@ -2,253 +2,244 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/model"
+	adkagent "google.golang.org/adk/v2/agent"
+	adktool "google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/functiontool"
+
+	"github.com/hellolyx1618/ark/internal/media"
 	"github.com/hellolyx1618/ark/internal/service"
-	"github.com/hellolyx1618/ark/internal/sidecar"
-	"github.com/hellolyx1618/ark/internal/store"
-	"github.com/hellolyx1618/ark/internal/testutil"
 )
 
-// keywordEmbedder 是不依赖模型的替身：问句里出现哪个关键词，就返回哪个方向的单位向量。
-type keywordEmbedder map[string][]float32
+func TestClassifyError(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		code      string
+		retryable bool
+	}{
+		{
+			name: "invalid argument",
+			err:  fmt.Errorf("%w：path 不合法", ErrInvalidArgs),
+			code: CodeInvalidArgument,
+		},
+		{
+			name: "ambiguous place even when wrapped as invalid argument",
+			err:  fmt.Errorf("%w：%w", ErrInvalidArgs, media.ErrPlaceAmbiguous),
+			code: CodeAmbiguous,
+		},
+		{
+			name: "not found place",
+			err:  fmt.Errorf("%w：%w", ErrInvalidArgs, media.ErrPlaceNotFound),
+			code: CodeNotFound,
+		},
+		{
+			name: "permission denied",
+			err:  fmt.Errorf("%w：~/.ssh/id_rsa", errSensitiveRead),
+			code: CodePermissionDenied,
+		},
+		{
+			name:      "read-only tool can retry unavailable",
+			err:       service.ErrSidecarUnavailable,
+			code:      CodeUnavailable,
+			retryable: true,
+		},
+		{
+			name: "unknown error is internal",
+			err:  errors.New("boom"),
+			code: CodeInternal,
+		},
+	}
 
-func (k keywordEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	out := make([][]float32, 0, len(texts))
-	for _, text := range texts {
-		matched := false
-		for keyword, vector := range k {
-			if strings.Contains(text, keyword) {
-				out, matched = append(out, vector), true
-				break
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ClassifyError(tc.err)
+			if got == nil {
+				t.Fatal("ClassifyError 不应返回 nil")
 			}
-		}
-		if !matched {
-			return nil, errors.New("替身不认识这段文本")
+			if got.Code != tc.code || got.Retryable != tc.retryable {
+				t.Fatalf("classification = (%q, %v)，期望 (%q, %v)",
+					got.Code, got.Retryable, tc.code, tc.retryable)
+			}
+			if got.Message == "" || got.Hint == "" {
+				t.Fatalf("message/hint 不能为空：%+v", got)
+			}
+		})
+	}
+}
+
+func TestToolErrorResultShape(t *testing.T) {
+	result := ToolErrorResult(fmt.Errorf("%w：bad", ErrInvalidArgs), true)
+	errBody, ok := result["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("error 应是对象：%#v", result)
+	}
+	for _, key := range []string{"code", "retryable", "message", "hint"} {
+		if _, ok := errBody[key]; !ok {
+			t.Fatalf("error 缺少字段 %q：%#v", key, errBody)
 		}
 	}
-	return out, nil
+	if errBody["code"] != CodeInvalidArgument || errBody["retryable"] != false {
+		t.Fatalf("结构化错误内容不正确：%#v", errBody)
+	}
 }
 
-// axis 返回只有第 i 维为 1 的单位向量。
-func axis(i int) []float32 {
-	v := make([]float32, model.EmbeddingDim)
-	v[i] = 1
-	return v
+func TestToolErrorResultAppliesReadOnlyPolicy(t *testing.T) {
+	readBody := ToolErrorResult(service.ErrSidecarUnavailable, true)["error"].(map[string]any)
+	if readBody["retryable"] != true {
+		t.Fatalf("只读工具的 unavailable 应可重试：%#v", readBody)
+	}
+	writeBody := ToolErrorResult(service.ErrSidecarUnavailable, false)["error"].(map[string]any)
+	if writeBody["retryable"] != false {
+		t.Fatalf("写工具不能自动重试：%#v", writeBody)
+	}
+	if hint, _ := writeBody["hint"].(string); !strings.Contains(hint, "副作用") {
+		t.Fatalf("写工具 hint 应提示先确认状态：%#v", writeBody)
+	}
 }
 
-// newTestTools 建一个临时的媒体库，写入 items（描述 → 向量），并返回检索工具。
-func newTestTools(t *testing.T, emb service.Embedder, items map[string][]float32) *Tools {
-	t.Helper()
-	st, err := store.InitAt(testutil.DBPath(t))
+func TestOnToolErrorReadsReadOnlyFromMeta(t *testing.T) {
+	readTool := staticMetaTool{meta: readOnlyMeta()}
+	writeTool := staticMetaTool{meta: writeMeta()}
+
+	readPayload, _ := OnToolError(nil, readTool, nil, service.ErrSidecarUnavailable)
+	if got := readPayload["error"].(map[string]any)["retryable"]; got != true {
+		t.Fatalf("只读工具的 OnToolError 结果应可重试：%#v", readPayload)
+	}
+	writePayload, _ := OnToolError(nil, writeTool, nil, service.ErrSidecarUnavailable)
+	if got := writePayload["error"].(map[string]any)["retryable"]; got != false {
+		t.Fatalf("写工具的 OnToolError 结果不应可重试：%#v", writePayload)
+	}
+}
+
+type retryTestArgs struct {
+	Value string `json:"value,omitempty"`
+}
+
+type retryTestResult struct {
+	OK bool `json:"ok"`
+}
+
+type runnableTool interface {
+	Run(adkagent.Context, any) (map[string]any, error)
+}
+
+func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
+	calls := 0
+	tool, err := NewManagedFunc(functiontool.Config{Name: ToolReadFile, Description: "test"}, readOnlyMeta(), func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
+		calls++
+		if calls == 1 {
+			return retryTestResult{}, service.ErrSidecarUnavailable
+		}
+		return retryTestResult{OK: true}, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
-	for caption, vector := range items {
-		_, err := st.Photos.AddPhoto(context.Background(), model.Photo{Caption: caption}, vector)
-		if err != nil {
-			t.Fatal(err)
-		}
+	run := tool.(runnableTool)
+	if _, err := run.Run(newTestToolContext("s"), map[string]any{}); err != nil {
+		t.Fatalf("只读工具的可重试错误应自动重试成功：%v", err)
 	}
-	return NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, emb)})
+	if calls != 2 {
+		t.Fatalf("工具执行次数 = %d，期望 2（首次 + 一次重试）", calls)
+	}
 }
 
-var memories = map[string][]float32{
-	"海边日落，两人并肩坐在礁石上": axis(0),
-	"青岛栈桥上和妈妈的合影":    axis(1),
-	"深夜在办公室加班改方案":    axis(2),
-}
-
-func TestSearchPhotosFindsClosestPhoto(t *testing.T) {
-	tools := newTestTools(t, keywordEmbedder{"合照": axis(1)}, memories)
-
-	got, err := tools.SearchPhotos(newTestToolContext(""), SearchPhotosArgs{Query: "找找和妈妈的合照"})
+func TestManagedFuncDoesNotRetryWriteTool(t *testing.T) {
+	calls := 0
+	tool, err := NewManagedFunc(functiontool.Config{Name: ToolWriteFile, Description: "test"}, writeMeta(), func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
+		calls++
+		return retryTestResult{}, service.ErrSidecarUnavailable
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Caption != "青岛栈桥上和妈妈的合影" {
-		t.Fatalf("弱相关结果应被阈值过滤，实际 %+v", got)
+	run := tool.(runnableTool)
+	if _, err := run.Run(newTestToolContext("s"), map[string]any{}); !errors.Is(err, service.ErrSidecarUnavailable) {
+		t.Fatalf("写工具应直接返回原错误：%v", err)
 	}
-
-	limited, err := tools.SearchPhotos(newTestToolContext(""), SearchPhotosArgs{Query: "合照", Limit: 1})
-	if err != nil || len(limited) != 1 {
-		t.Fatalf("limit = 1 时应只返回 1 条：%+v %v", limited, err)
+	if calls != 1 {
+		t.Fatalf("写工具不应自动重试，实际执行 %d 次", calls)
 	}
 }
 
-func TestSearchPhotosRejectsBadArguments(t *testing.T) {
-	tools := newTestTools(t, keywordEmbedder{}, nil)
-	for _, args := range []SearchPhotosArgs{
-		{},
-		{Query: ""},
-		{Query: "a", Limit: -1},
-		{Query: "a", Limit: 999},
-	} {
-		if _, err := tools.SearchPhotos(newTestToolContext(""), args); !errors.Is(err, ErrInvalidArgs) {
-			t.Errorf("入参 %+v 应报 ErrInvalidArgs，实际 %v", args, err)
+func TestExecWithRetry(t *testing.T) {
+	t.Run("retries retryable error up to MaxRetries", func(t *testing.T) {
+		calls := 0
+		result, err := ExecWithRetry(context.Background(), RetryPolicy{MaxRetries: 2, Backoff: time.Millisecond}, func(context.Context) (int, error) {
+			calls++
+			if calls < 3 {
+				return 0, service.ErrSidecarUnavailable
+			}
+			return 42, nil
+		})
+		if err != nil || result != 42 {
+			t.Fatalf("重试后应成功：result=%d err=%v", result, err)
 		}
-	}
-}
-
-type failingEmbedder struct{}
-
-func (failingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	return nil, sidecar.ErrUnavailable
-}
-
-func TestSearchPhotosReportsEmbeddingProblems(t *testing.T) {
-	tools := newTestTools(t, failingEmbedder{}, nil)
-	_, err := tools.SearchPhotos(newTestToolContext(""), SearchPhotosArgs{Query: "海边"})
-	if !errors.Is(err, sidecar.ErrUnavailable) {
-		t.Errorf("嵌入服务不可用时应保留 ErrUnavailable，实际 %v", err)
-	}
-
-	tools = newTestTools(t, keywordEmbedder{"海边": make([]float32, 8)}, nil)
-	if _, err := tools.SearchPhotos(newTestToolContext(""), SearchPhotosArgs{Query: "海边"}); err == nil {
-		t.Error("向量维度不符时应出错")
-	}
-}
-
-func TestQueryEmbedderUsesQueryPriority(t *testing.T) {
-	var got struct {
-		Texts    []string              `json:"texts"`
-		Priority sidecar.EmbedPriority `json:"priority"`
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			t.Fatal(err)
+		if calls != 3 {
+			t.Fatalf("MaxRetries=2 应最多执行 3 次，实际 %d 次", calls)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"vectors":[[0.25]]}`))
-	}))
-	defer srv.Close()
+	})
 
-	client := sidecar.NewClientWithURL(srv.URL, srv.Client())
-	var _ service.Embedder = service.QueryEmbedder{Client: client} // 适配后满足 Embedder 接口
-	vectors, err := (service.QueryEmbedder{Client: client}).Embed(context.Background(), []string{"我去过哪些海边？"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Priority != sidecar.PriorityQuery || !slices.Equal(got.Texts, []string{"我去过哪些海边？"}) {
-		t.Errorf("请求体 = %+v", got)
-	}
-	if len(vectors) != 1 || len(vectors[0]) != 1 || vectors[0][0] != 0.25 {
-		t.Errorf("Embed = %v", vectors)
+	t.Run("custom classifier can stop retry", func(t *testing.T) {
+		calls := 0
+		_, err := ExecWithRetry(context.Background(), RetryPolicy{
+			MaxRetries: 2, Backoff: time.Millisecond,
+			Classifier: func(error) bool { return false },
+		}, func(context.Context) (int, error) {
+			calls++
+			return 0, service.ErrSidecarUnavailable
+		})
+		if !errors.Is(err, service.ErrSidecarUnavailable) || calls != 1 {
+			t.Fatalf("Classifier 返回 false 时不应重试：calls=%d err=%v", calls, err)
+		}
+	})
+
+	t.Run("non retryable error stops immediately", func(t *testing.T) {
+		calls := 0
+		boom := errors.New("boom")
+		_, err := ExecWithRetry(context.Background(), RetryPolicy{MaxRetries: 2, Backoff: time.Millisecond}, func(context.Context) (int, error) {
+			calls++
+			return 0, boom
+		})
+		if !errors.Is(err, boom) || calls != 1 {
+			t.Fatalf("不可重试错误应执行一次后直接返回：calls=%d err=%v", calls, err)
+		}
+	})
+
+}
+
+type staticMetaTool struct {
+	adktool.Tool
+	meta ToolMeta
+}
+
+func (t staticMetaTool) Meta() ToolMeta { return t.meta }
+
+func TestToolMetaOfReadsMetaProvider(t *testing.T) {
+	meta := ToolMeta{ReadOnly: true, Retry: RetryPolicy{MaxRetries: 2, Backoff: time.Millisecond}}
+	got := toolMetaOf(staticMetaTool{meta: meta})
+	if got.ReadOnly != meta.ReadOnly || got.Retry.MaxRetries != meta.Retry.MaxRetries ||
+		got.Retry.Backoff != meta.Retry.Backoff {
+		t.Fatalf("toolMetaOf = %+v，期望 %+v", got, meta)
 	}
 }
 
-func TestQueryPeopleFindsNamedMemories(t *testing.T) {
-	st, err := store.InitAt(":memory:")
-	if err != nil {
-		t.Fatal(err)
+func TestDefaultClassifier(t *testing.T) {
+	if !DefaultClassifier(service.ErrSidecarUnavailable) {
+		t.Fatal("可重试的 ToolError 应返回 true")
 	}
-	defer st.Close()
-	ctx := newTestToolContext("")
-	for _, item := range []model.Photo{
-		{Caption: "和妈妈的合影", People: []string{"妈妈"}},
-		{Caption: "和爸爸的合影", People: []string{"爸爸"}},
-	} {
-		if _, err := st.Photos.AddPhoto(ctx, item, axis(0)); err != nil {
-			t.Fatal(err)
-		}
+	if DefaultClassifier(context.Canceled) {
+		t.Fatal("context.Canceled 不应重试")
 	}
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
-	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "妈妈"})
-	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
-		t.Fatalf("query_photos_by_people 结果不符：%+v, %v", got, err)
-	}
-	if _, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: ""}); !errors.Is(err, ErrInvalidArgs) {
-		t.Errorf("空名字应报 ErrInvalidArgs，实际 %v", err)
-	}
-}
-
-func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
-	st, err := store.InitAt(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	ctx := newTestToolContext("")
-	at := func(hour int) *time.Time {
-		ts := time.Date(2026, time.March, 1, hour, 0, 0, 0, time.UTC)
-		return &ts
-	}
-	for _, item := range []model.Photo{
-		{Caption: "早晨", TsStart: at(9)},
-		{Caption: "中午", TsStart: at(12)},
-		{Caption: "傍晚", TsStart: at(18)},
-	} {
-		if _, err := st.Photos.AddPhoto(ctx, item, axis(0)); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
-	got, err := tools.QueryPhotoTimeline(ctx, QueryTimelineArgs{Start: "2026-03-01T09:00:00Z", End: "2026-03-01T12:00:00Z"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[0].Caption != "早晨" || got[1].Caption != "中午" {
-		t.Fatalf("时间范围结果不符：%+v", got)
-	}
-	for _, args := range []QueryTimelineArgs{
-		{},
-		{Start: "wrong", End: "2026-03-01T12:00:00Z"},
-		{Start: "2026-03-01T09:00:00Z", End: "wrong"},
-		{Start: "2026-03-01T12:00:00Z", End: "2026-03-01T09:00:00Z"},
-	} {
-		if _, err := tools.QueryPhotoTimeline(ctx, args); !errors.Is(err, ErrInvalidArgs) {
-			t.Errorf("入参 %+v 应报 ErrInvalidArgs，实际 %v", args, err)
-		}
-	}
-}
-
-func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
-	st, err := store.InitAt(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	ctx := newTestToolContext("")
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "和妈妈的合影", People: []string{"妈妈"}}, make([]float32, model.EmbeddingDim)); err != nil {
-		t.Fatal(err)
-	}
-	people, err := st.Photos.ListPeople(ctx)
-	if err != nil || len(people) != 1 {
-		t.Fatalf("初始化人物失败：%+v, %v", people, err)
-	}
-	ownerID := people[0].ID
-
-	ps := newTestPersonal(t)
-	if err := ps.Write(contextfiles.User, contextfiles.SetOwner("", ownerID, "妈妈")); err != nil {
-		t.Fatal(err)
-	}
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), ContextFiles: ps})
-	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"})
-	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
-		t.Fatalf("“我”应解析成本人关联照片：%+v, %v", got, err)
-	}
-
-	if err := ps.Write(contextfiles.User, contextfiles.SetOwner("", ownerID+999, "已失效")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"}); err == nil || !strings.Contains(err.Error(), "已失效") {
-		t.Fatalf("失效的本人绑定应给出提示，实际 %v", err)
-	}
-
-	noPersonal := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
-	if _, err := noPersonal.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"}); err == nil || !strings.Contains(err.Error(), "尚未配置") {
-		t.Fatalf("未注入 contextFiles 时应给出提示，实际 %v", err)
+	if DefaultClassifier(errors.New("boom")) {
+		t.Fatal("普通业务错误不应自动重试")
 	}
 }
 
