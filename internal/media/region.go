@@ -1,22 +1,21 @@
 package media
 
 import (
-	_ "embed"
 	"encoding/json"
 	"strings"
 	"sync"
+
+	"github.com/hellolyx1618/ark/thirdparty/datavageoatlas"
 )
 
-// region_boundaries.json 是离线行政区划边界的裁剪结果：
+// thirdparty/datavageoatlas/region_boundaries.json 是离线行政区划边界的裁剪结果：
 //
 //   - 北京、天津、上海、重庆、香港、澳门到区县级；
 //   - 其他省 / 自治区到地级市（省直辖县级行政区划也按数据中的层级保留）。
 //
 // 数据由 DataV GeoAtlas 的 areas_v3/bound/*_full.json 预处理而来，仅做本机
-// 查询，不发送坐标。台湾暂无对应的同源边界数据，不在这里。
-//
-//go:embed region_boundaries.json
-var regionBoundaryJSON []byte
+// 查询，不发送坐标。台湾暂无对应的同源边界数据，不在这里。许可状态见该目录
+// 的 README.md：在确认可再分发之前，这份数据不能随开源仓库发布。
 
 // RegionInfo 是一个离线行政区划命中的结果。
 type RegionInfo struct {
@@ -60,7 +59,7 @@ func loadRegions() []regionFeature {
 		var raw struct {
 			Features []regionFeature `json:"features"`
 		}
-		if err := json.Unmarshal(regionBoundaryJSON, &raw); err != nil {
+		if err := json.Unmarshal(datavageoatlas.RegionBoundariesJSON, &raw); err != nil {
 			return
 		}
 		regions.features = raw.Features
