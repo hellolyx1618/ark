@@ -13,9 +13,8 @@ import (
 	"google.golang.org/adk/v2/platform"
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/idutil"
 	"github.com/hellolyx1618/ark/internal/store"
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // NewSessionService 返回基于当前 SQLite 连接的 ADK session.Service。
@@ -122,12 +121,12 @@ func (s *ADKSessionService) Create(ctx context.Context, req *session.CreateReque
 	id := req.SessionID
 	if id == "" {
 		var err error
-		id, err = idutil.NewUUIDv7()
+		id, err = utils.NewUUIDv7()
 		if err != nil {
 			return nil, err
 		}
 	}
-	now := timeutil.Truncate(platform.Now(ctx))
+	now := utils.Truncate(platform.Now(ctx))
 	state, err := s.sessions.CreateSession(ctx, req.AppName, req.UserID, id, req.State, now)
 	if err != nil {
 		return nil, err
@@ -217,7 +216,7 @@ func (s *ADKSessionService) AppendEvent(ctx context.Context, curSession session.
 	// 同样保留调用方的 ID（只在为空时补 UUID），而框架内 partial 事件与完成
 	// 它的那次响应共享同一 ID——改写会破坏这个配对关系。
 	if event.ID == "" {
-		eventID, err := idutil.NewUUIDv7()
+		eventID, err := utils.NewUUIDv7()
 		if err != nil {
 			return err
 		}
@@ -226,7 +225,7 @@ func (s *ADKSessionService) AppendEvent(ctx context.Context, curSession session.
 	if event.Timestamp.IsZero() {
 		event.Timestamp = platform.Now(ctx)
 	}
-	event.Timestamp = timeutil.Truncate(event.Timestamp)
+	event.Timestamp = utils.Truncate(event.Timestamp)
 
 	// temp: 键只在当前会话内可见，不写入数据库，也不随事件持久化。
 	sess.mu.Lock()

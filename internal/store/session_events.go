@@ -12,7 +12,7 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // ListSessionEvents 按时间升序返回会话事件。
@@ -27,7 +27,7 @@ func (s *SessionStore) ListSessionEvents(ctx context.Context, appName, userID, s
 	args := []any{appName, userID, sessionID}
 	if !after.IsZero() {
 		query += ` AND timestamp >= ?`
-		args = append(args, timeutil.ToMillis(after))
+		args = append(args, utils.ToMillis(after))
 	}
 	query += ` ORDER BY timestamp DESC, id DESC`
 	if limit > 0 {
@@ -184,7 +184,7 @@ func eventFromColumns(c eventColumns) (*session.Event, error) {
 		ID:             c.ID,
 		InvocationID:   c.InvocationID,
 		Author:         c.Author,
-		Timestamp:      timeutil.FromMillis(c.Timestamp),
+		Timestamp:      utils.FromMillis(c.Timestamp),
 		Actions:        actions,
 		Branch:         eventString(c.Branch),
 		IsolationScope: eventString(c.IsolationScope),
@@ -305,7 +305,7 @@ func eventInsertArgs(appName, userID, sessionID string, event *session.Event) ([
 	return []any{
 		appName, userID, sessionID, event.ID, event.InvocationID, event.Author, actions,
 		longRunning, routes, output, nodeInfo, requestedInput,
-		nullableColumn(event.Branch), nullableColumn(event.IsolationScope), timeutil.ToMillis(event.Timestamp),
+		nullableColumn(event.Branch), nullableColumn(event.IsolationScope), utils.ToMillis(event.Timestamp),
 		content, grounding, custom, usage, citation, inputTranscription, outputTranscription,
 		cacheMetadata, boolColumn(event.Partial), boolColumn(event.TurnComplete),
 		nullableColumn(event.ErrorCode), nullableColumn(event.ErrorMessage),

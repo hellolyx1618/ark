@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/testutil"
-
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/model"
 )
@@ -143,7 +141,7 @@ func TestSchemaAppliesWithVec0(t *testing.T) {
 
 // TestAddPhotoAndSearchPhotos 覆盖 M1 需要的存储链路：写入照片与向量，再按查询向量检索。
 func TestAddPhotoAndSearchPhotos(t *testing.T) {
-	st, err := InitAt(testutil.DBPath(t))
+	st, err := InitAt(filepath.Join(t.TempDir(), "ark.db"))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -237,7 +235,7 @@ func TestAddPhotoAndSearchPhotos(t *testing.T) {
 }
 
 func TestSearchPhotosRelevantFiltersWeakMatches(t *testing.T) {
-	st, err := InitAt(testutil.DBPath(t))
+	st, err := InitAt(filepath.Join(t.TempDir(), "ark.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

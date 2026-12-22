@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"iter"
@@ -21,6 +22,7 @@ import (
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/artifact"
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
@@ -1439,5 +1441,348 @@ func TestStreamGeneratesUUIDv7EventIDs(t *testing.T) {
 	// 生成序即字典序。
 	if !slices.IsSorted(ids) {
 		t.Fatalf("事件 ID 的字典序应与生成序一致：%v", ids)
+	}
+}
+
+type artifactLoadModel struct {
+	text       string
+	calls      int
+	sawContent bool
+}
+
+func (*artifactLoadModel) Name() string { return "fake-artifact-load-model" }
+
+func (*artifactLoadModel) Capabilities() adkmodel.Capabilities {
+	return adkmodel.Capabilities{}
+}
+
+func (m *artifactLoadModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		m.calls++
+		if m.calls == 1 {
+			yield(&adkmodel.LLMResponse{
+				Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
+					FunctionCall: &genai.FunctionCall{
+						ID: "call_load_artifact", Name: agenttools.ToolLoadArtifacts,
+						Args: map[string]any{"artifact_names": []string{"notes.txt"}},
+					},
+				}}},
+				TurnComplete: true,
+			}, nil)
+			return
+		}
+		for _, content := range req.Contents {
+			for _, part := range content.Parts {
+				if part != nil && strings.Contains(part.Text, m.text) {
+					m.sawContent = true
+				}
+			}
+		}
+		yield(&adkmodel.LLMResponse{
+			Content: genai.NewContentFromText("生成物已加载", genai.RoleModel), TurnComplete: true,
+		}, nil)
+	}
+}
+
+func TestLoadArtifactsAppendsContentToNextModelRequest(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(dir, "ark.db"), filepath.Join(dir, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	const body = "artifact-secret-body"
+	mdl := &artifactLoadModel{text: body}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
+	ctx := context.Background()
+	convID, err := r.createSession(ctx, "artifact 测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.NewArtifactService(st).Save(ctx, &artifact.SaveRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: convID,
+		FileName: "notes.txt", Part: genai.NewPartFromText(body),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	evs := runStream(t, r, ctx, convID, "请加载生成物")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("加载生成物不应产生 RUN_ERROR：%s", msg)
+	}
+	if mdl.calls != 2 {
+		t.Fatalf("模型调用次数 = %d，期望 2", mdl.calls)
+	}
+	if !mdl.sawContent {
+		t.Fatal("load_artifacts 后的下一次模型请求没有包含生成物内容")
+	}
+}
+
+type largeReadFileModel struct {
+	path string
+}
+
+func (*largeReadFileModel) Name() string { return "fake-large-read-file" }
+
+func (*largeReadFileModel) Capabilities() adkmodel.Capabilities {
+	return adkmodel.Capabilities{}
+}
+
+func (m *largeReadFileModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		for _, c := range req.Contents {
+			for _, p := range c.Parts {
+				if p.FunctionResponse != nil && p.FunctionResponse.Name == "read_file" {
+					yield(&adkmodel.LLMResponse{
+						Content:      genai.NewContentFromText("读完了", genai.RoleModel),
+						TurnComplete: true,
+					}, nil)
+					return
+				}
+			}
+		}
+		yield(&adkmodel.LLMResponse{
+			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
+				FunctionCall: &genai.FunctionCall{
+					ID:   "call_read_large",
+					Name: "read_file",
+					Args: map[string]any{"path": m.path, "max_bytes": 65536},
+				},
+			}}},
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+func TestReadFileLimitAppliesToModelFunctionResponse(t *testing.T) {
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
+	root := t.TempDir()
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	model := &largeReadFileModel{}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, model)
+	convID, err := r.createSession(ctx, "读大文件")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := st.Workspaces.WorkspaceDir(convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.path = filepath.Join(dir, "large.txt")
+	if err := os.WriteFile(model.path, []byte(strings.Repeat("a", service.DefaultReadBytes+100)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	evs := runStream(t, r, ctx, convID, "读大文件")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("read_file 输出护栏不应导致 RUN_ERROR：%s", msg)
+	}
+
+	var response map[string]any
+	for _, ev := range storedSessionEvents(t, r, convID) {
+		if ev.Content == nil {
+			continue
+		}
+		for _, part := range ev.Content.Parts {
+			if part != nil && part.FunctionResponse != nil && part.FunctionResponse.Name == "read_file" {
+				response = part.FunctionResponse.Response
+			}
+		}
+	}
+	if response == nil {
+		t.Fatal("没有找到 read_file 的 FunctionResponse")
+	}
+	content, _ := response["content"].(string)
+	if len(content) != service.DefaultReadBytes {
+		t.Fatalf("模型看到 content 长度 = %d，期望被护栏限制为 %d", len(content), service.DefaultReadBytes)
+	}
+	if response["truncated"] != true {
+		t.Fatalf("护栏后的结果应标 truncated：%#v", response)
+	}
+	if got := fmt.Sprint(response["next_offset"]); got != fmt.Sprint(service.DefaultReadBytes) {
+		t.Fatalf("护栏后的 next_offset = %s，期望 %d", got, service.DefaultReadBytes)
+	}
+}
+
+func TestHostContextText(t *testing.T) {
+	now := time.Date(2026, 12, 19, 20, 12, 7, 0, time.FixedZone("CST", 8*60*60))
+	got := hostContextText("/Users/example/MyArk/会话", now)
+	want := "<host_context>\n" +
+		"当前时间：2026-12-19 20:12:07 +08:00\n" +
+		"当前会话目录：/Users/example/MyArk/会话\n" +
+		"</host_context>"
+	if got != want {
+		t.Fatalf("hostContextText = %q, want %q", got, want)
+	}
+	if withoutDir := hostContextText("", now); strings.Contains(withoutDir, "当前会话目录") {
+		t.Fatalf("没有会话目录时不应输出目录行：%q", withoutDir)
+	}
+}
+
+func TestInjectHostContextPrependsLatestUserText(t *testing.T) {
+	old := genai.NewContentFromText("上一轮", genai.RoleUser)
+	assistant := genai.NewContentFromText("上一条回答", genai.RoleModel)
+	current := genai.NewContentFromText("这一轮", genai.RoleUser)
+	req := &adkmodel.LLMRequest{Contents: []*genai.Content{old, assistant, current}}
+
+	host := "<host_context>\n当前时间：2026-12-19 20:12:07 +08:00\n</host_context>"
+	injectHostContext(req, host)
+
+	if got, want := req.Contents[0].Parts[0].Text, "上一轮"; got != want {
+		t.Fatalf("不应改动旧用户消息：%q", got)
+	}
+	if got := req.Contents[2].Parts[0].Text; got != host+"\n\n这一轮" {
+		t.Fatalf("宿主上下文应拼到最近用户消息前：%q", got)
+	}
+	if got := current.Parts[0].Text; got != "这一轮" {
+		t.Fatalf("不应改写原始内容：%q", got)
+	}
+}
+
+func TestHostContextInjectedIntoModelRequestOnly(t *testing.T) {
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
+	root := t.TempDir()
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	mdl := &recordingModel{}
+	ps := newTestPersonal(t)
+	svc := newTestService(t, st, nil)
+	r := NewRunner(svc.runnerDeps(nil, ps))
+	r.model = mdl
+
+	convID, err := r.createSession(ctx, "宿主上下文")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := streamError(runStream(t, r, ctx, convID, "你好")); msg != "" {
+		t.Fatalf("运行失败：%s", msg)
+	}
+
+	var seen string
+	for _, texts := range mdl.seen {
+		for _, text := range texts {
+			if strings.Contains(text, "<host_context>") {
+				seen = text
+			}
+		}
+	}
+	if seen == "" {
+		t.Fatal("模型请求里应包含 host_context")
+	}
+	if !strings.HasPrefix(seen, "<host_context>\n") || !strings.Contains(seen, "\n\n你好") {
+		t.Fatalf("host_context 应位于用户消息开头：%q", seen)
+	}
+	if !strings.Contains(seen, "当前时间：") {
+		t.Fatalf("host_context 应包含当前时间：%q", seen)
+	}
+	dir, err := svc.WorkspaceFileService.SessionDir(convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(seen, "当前会话目录："+dir) {
+		t.Fatalf("host_context 应包含会话目录 %q：%q", dir, seen)
+	}
+
+	events, err := svc.SessionEvents(ctx, convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		if ev == nil || ev.Content == nil {
+			continue
+		}
+		for _, part := range ev.Content.Parts {
+			if part != nil && strings.Contains(part.Text, "<host_context>") {
+				t.Fatalf("host_context 不应落进会话事件：%q", part.Text)
+			}
+		}
+	}
+}
+
+type invalidArgToolErrorModel struct {
+	calls atomic.Int64
+}
+
+func (*invalidArgToolErrorModel) Name() string { return "fake-invalid-arg-tool-error" }
+
+func (*invalidArgToolErrorModel) Capabilities() adkmodel.Capabilities {
+	return adkmodel.Capabilities{}
+}
+
+func (m *invalidArgToolErrorModel) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		if m.calls.Add(1) == 1 {
+			yield(&adkmodel.LLMResponse{
+				Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
+					FunctionCall: &genai.FunctionCall{
+						ID:   "call_bad_read",
+						Name: "read_file",
+						Args: map[string]any{"path": "relative.txt"},
+					},
+				}}},
+				TurnComplete: true,
+			}, nil)
+			return
+		}
+		yield(&adkmodel.LLMResponse{
+			Content:      genai.NewContentFromText("已完成", genai.RoleModel),
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+func TestToolErrorsReachModelAsStructuredFunctionResponse(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &invalidArgToolErrorModel{})
+	convID, err := r.createSession(ctx, "结构化错误")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := runStream(t, r, ctx, convID, "读一个相对路径")
+	if runErr := runErrorEventOf(evs); runErr != nil {
+		t.Fatalf("工具错误应交给模型恢复，而不是 RUN_ERROR：%+v", runErr)
+	}
+
+	var response map[string]any
+	for _, ev := range storedSessionEvents(t, r, convID) {
+		if ev.Content == nil {
+			continue
+		}
+		for _, part := range ev.Content.Parts {
+			if part != nil && part.FunctionResponse != nil && part.FunctionResponse.Name == "read_file" {
+				response = part.FunctionResponse.Response
+			}
+		}
+	}
+	if response == nil {
+		t.Fatal("会话事件里没有 read_file 的 FunctionResponse")
+	}
+	body, ok := response["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("FunctionResponse.error 应是结构化对象：%#v", response)
+	}
+	if body["code"] != "invalid_argument" || body["retryable"] != false {
+		t.Fatalf("结构化错误内容不正确：%#v", body)
+	}
+	if body["message"] == "" || body["hint"] == "" {
+		t.Fatalf("结构化错误必须带 message 和 hint：%#v", body)
 	}
 }

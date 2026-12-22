@@ -1,9 +1,5 @@
-// Package timeutil 统一 Ark 的时间存储口径。
-//
-// 数据库里的时间列一律存 UTC 毫秒时间戳（SQLite INTEGER）：它是绝对时刻，
-// 不受进程或机器时区影响，可直接按数值比较大小和排序。Go 代码里仍然使用
-// time.Time，只在读写数据库的边界转换；展示层再按用户时区格式化。
-package timeutil
+// 时间存储口径：数据库时间列统一存 UTC 毫秒时间戳（SQLite INTEGER）。
+package utils
 
 import "time"
 

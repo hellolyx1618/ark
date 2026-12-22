@@ -18,9 +18,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/hellolyx1618/ark/internal/idutil"
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // errOutsideSessionDir 表示路径不在当前会话目录内，供文件工具判断能否回退到主目录规则。
@@ -448,7 +448,7 @@ func (s *WorkspaceFileService) indexSessionFile(ctx context.Context, sessionID s
 	if s.files == nil {
 		return errors.New("ark/service: 会话文件索引服务未初始化")
 	}
-	id, err := idutil.NewUUIDv7()
+	id, err := utils.NewUUIDv7()
 	if err != nil {
 		return fmt.Errorf("ark/service: 生成会话文件 ID：%w", err)
 	}

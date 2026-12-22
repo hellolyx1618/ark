@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/hellolyx1618/ark/internal/model"
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // MergePeopleWithUndo 与 MergePeople 相同，另外返回合并前的快照。
@@ -155,7 +155,7 @@ func (s *PhotoStore) UndoPeopleMerge(ctx context.Context, undo *model.PeopleMerg
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE people SET face_count=(SELECT COUNT(*) FROM people_faces WHERE person_id=people.id), updated_at=? WHERE id=?",
-		timeutil.NowMillis(), undo.ToID); err != nil {
+		utils.NowMillis(), undo.ToID); err != nil {
 		return fmt.Errorf("ark/store: 撤销合并后修正计数：%w", err)
 	}
 	for _, p := range undo.People {

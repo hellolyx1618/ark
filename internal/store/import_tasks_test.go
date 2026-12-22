@@ -2,10 +2,9 @@ package store
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/hellolyx1618/ark/internal/testutil"
 
 	"github.com/hellolyx1618/ark/internal/model"
 )
@@ -68,7 +67,7 @@ func TestImportTaskTimesAreUTCMillis(t *testing.T) {
 }
 
 func TestImportTaskCRUD(t *testing.T) {
-	st, err := InitAt(testutil.DBPath(t))
+	st, err := InitAt(filepath.Join(t.TempDir(), "ark.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +143,7 @@ func TestImportTaskCRUD(t *testing.T) {
 }
 
 func TestRecoverRunningImportTasks(t *testing.T) {
-	st, err := InitAt(testutil.DBPath(t))
+	st, err := InitAt(filepath.Join(t.TempDir(), "ark.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

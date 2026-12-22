@@ -7,8 +7,8 @@ import (
 
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/idutil"
 	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 const persistRunErrorTimeout = 2 * time.Second
@@ -51,7 +51,7 @@ func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, m
 	}
 
 	event := session.NewEvent(writeCtx, invocationID)
-	if id, idErr := idutil.NewUUIDv7(); idErr == nil {
+	if id, idErr := utils.NewUUIDv7(); idErr == nil {
 		event.ID = id
 	}
 	event.Author = "ark_agent"

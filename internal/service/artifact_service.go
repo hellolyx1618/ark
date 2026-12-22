@@ -16,8 +16,8 @@ import (
 	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/idutil"
 	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 const maxArtifactSize = 200 << 20
@@ -52,7 +52,7 @@ func (s *ArtifactService) Save(ctx context.Context, req *artifact.SaveRequest) (
 	if len(data) > maxArtifactSize {
 		return nil, fmt.Errorf("ark/service: 生成物超过 %d 字节上限", maxArtifactSize)
 	}
-	id, err := idutil.NewUUIDv7()
+	id, err := utils.NewUUIDv7()
 	if err != nil {
 		return nil, fmt.Errorf("ark/service: 生成生成物 ID：%w", err)
 	}

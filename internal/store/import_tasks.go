@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/hellolyx1618/ark/internal/model"
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // ImportTaskStore 负责导入任务与明细表的数据访问。
@@ -64,7 +64,7 @@ func (s *ImportTaskStore) CreateImportTask(ctx context.Context, task model.Impor
 	if options == "" {
 		options = "{}"
 	}
-	now := timeutil.Now()
+	now := utils.Now()
 	if task.Status == "" {
 		task.Status = model.ImportTaskQueued
 	}
@@ -86,7 +86,7 @@ func (s *ImportTaskStore) CreateImportTask(ctx context.Context, task model.Impor
 		task.ID, task.Title, task.SourceKind, nullable(task.SourceRef), string(paths), task.Status,
 		task.Total, task.Done, task.Success, task.Failed, task.Skipped,
 		nullable(task.CurrentPath), options, nullable(task.Error), 0,
-		timeutil.ToMillis(task.CreatedAt), nullMillis(task.StartedAt), nullMillis(task.FinishedAt), timeutil.ToMillis(task.UpdatedAt))
+		utils.ToMillis(task.CreatedAt), nullMillis(task.StartedAt), nullMillis(task.FinishedAt), utils.ToMillis(task.UpdatedAt))
 	if err != nil {
 		return model.ImportTask{}, fmt.Errorf("ark/store: 创建导入任务：%w", err)
 	}
@@ -94,7 +94,7 @@ func (s *ImportTaskStore) CreateImportTask(ctx context.Context, task model.Impor
 		res, err := tx.ExecContext(ctx, `INSERT INTO import_task_items
 			(task_id, path, state, stage, error, retry_count, photo_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			task.ID, items[i].Path, model.ImportItemPending, "", "", 0, nil, timeutil.ToMillis(now), timeutil.ToMillis(now))
+			task.ID, items[i].Path, model.ImportItemPending, "", "", 0, nil, utils.ToMillis(now), utils.ToMillis(now))
 		if err != nil {
 			return model.ImportTask{}, fmt.Errorf("ark/store: 写入导入明细：%w", err)
 		}
@@ -203,7 +203,7 @@ func (s *ImportTaskStore) SaveImportTask(ctx context.Context, task model.ImportT
 		skipped=?, current_path=?, error=?, started_at=?, finished_at=?, updated_at=? WHERE id=?`,
 		task.Status, task.Total, task.Done, task.Success, task.Failed, task.Skipped,
 		nullable(task.CurrentPath), nullable(task.Error), nullMillis(task.StartedAt),
-		nullMillis(task.FinishedAt), timeutil.NowMillis(), task.ID)
+		nullMillis(task.FinishedAt), utils.NowMillis(), task.ID)
 	return err
 }
 
@@ -212,7 +212,7 @@ func (s *ImportTaskStore) SaveImportTaskItem(ctx context.Context, item model.Imp
 	_, err := s.db.ExecContext(ctx, `UPDATE import_task_items SET state=?, stage=?, error=?,
 		retry_count=?, photo_id=?, updated_at=? WHERE id=?`,
 		item.State, nullable(item.Stage), nullable(item.Error), item.RetryCount,
-		nullableID(item.PhotoID), timeutil.NowMillis(), item.ID)
+		nullableID(item.PhotoID), utils.NowMillis(), item.ID)
 	return err
 }
 
@@ -220,7 +220,7 @@ func (s *ImportTaskStore) SaveImportTaskItem(ctx context.Context, item model.Imp
 func (s *ImportTaskStore) ResetFailedImportItems(ctx context.Context, taskID string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE import_task_items
 		SET state=?, error=NULL, retry_count=retry_count+1, updated_at=?
-		WHERE task_id=? AND state=?`, model.ImportItemPending, timeutil.NowMillis(), taskID, model.ImportItemFailed)
+		WHERE task_id=? AND state=?`, model.ImportItemPending, utils.NowMillis(), taskID, model.ImportItemFailed)
 	if err != nil {
 		return 0, err
 	}
@@ -231,7 +231,7 @@ func (s *ImportTaskStore) ResetFailedImportItems(ctx context.Context, taskID str
 func (s *ImportTaskStore) IgnoreFailedImportItems(ctx context.Context, taskID string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE import_task_items
 		SET state=?, error=NULL, updated_at=?
-		WHERE task_id=? AND state=?`, model.ImportItemSkipped, timeutil.NowMillis(), taskID, model.ImportItemFailed)
+		WHERE task_id=? AND state=?`, model.ImportItemSkipped, utils.NowMillis(), taskID, model.ImportItemFailed)
 	if err != nil {
 		return 0, err
 	}
@@ -242,13 +242,13 @@ func (s *ImportTaskStore) IgnoreFailedImportItems(ctx context.Context, taskID st
 func (s *ImportTaskStore) CancelPendingImportItems(ctx context.Context, taskID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE import_task_items
 		SET state=?, updated_at=?
-		WHERE task_id=? AND state IN (?, ?)`, model.ImportItemCanceled, timeutil.NowMillis(), taskID, model.ImportItemPending, model.ImportItemRunning)
+		WHERE task_id=? AND state IN (?, ?)`, model.ImportItemCanceled, utils.NowMillis(), taskID, model.ImportItemPending, model.ImportItemRunning)
 	return err
 }
 
 // HideImportTask 只是把任务从列表里隐藏，不删除已入库的记忆或明细。
 func (s *ImportTaskStore) HideImportTask(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE import_tasks SET hidden=1, updated_at=? WHERE id=?", timeutil.NowMillis(), id)
+	_, err := s.db.ExecContext(ctx, "UPDATE import_tasks SET hidden=1, updated_at=? WHERE id=?", utils.NowMillis(), id)
 	return err
 }
 
@@ -260,11 +260,11 @@ func (s *ImportTaskStore) RecoverRunningImportTasks(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `UPDATE import_tasks SET status=?, current_path=NULL, updated_at=?
-		WHERE status=?`, model.ImportTaskQueued, timeutil.NowMillis(), model.ImportTaskRunning); err != nil {
+		WHERE status=?`, model.ImportTaskQueued, utils.NowMillis(), model.ImportTaskRunning); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE import_task_items SET state=?, updated_at=?
-		WHERE state=?`, model.ImportItemPending, timeutil.NowMillis(), model.ImportItemRunning); err != nil {
+		WHERE state=?`, model.ImportItemPending, utils.NowMillis(), model.ImportItemRunning); err != nil {
 		return err
 	}
 	return tx.Commit()

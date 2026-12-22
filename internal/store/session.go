@@ -14,7 +14,7 @@ import (
 	"google.golang.org/adk/v2/session"
 
 	"github.com/hellolyx1618/ark/internal/model"
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // SessionStore 负责会话、会话内消息与事件投影的数据访问。
@@ -56,7 +56,7 @@ func (s *SessionStore) ListConversations(ctx context.Context) ([]model.Conversat
 		if err := rows.Scan(&c.ID, &c.Title, &createdAt); err != nil {
 			return nil, err
 		}
-		c.CreatedAt = timeutil.FromMillis(createdAt)
+		c.CreatedAt = utils.FromMillis(createdAt)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -175,7 +175,7 @@ func (s *SessionStore) GetSession(ctx context.Context, appName, userID, sessionI
 		UserID:    userID,
 		ID:        sessionID,
 		State:     SessionState{App: appState, User: userState, Session: sessionState},
-		UpdatedAt: timeutil.FromMillis(updatedMS),
+		UpdatedAt: utils.FromMillis(updatedMS),
 	}, nil
 }
 
@@ -207,7 +207,7 @@ func (s *SessionStore) ListSessions(ctx context.Context, appName, userID string)
 		}
 		r.AppName = appName
 		r.State.Session = sessionState
-		r.UpdatedAt = timeutil.FromMillis(updatedMS)
+		r.UpdatedAt = utils.FromMillis(updatedMS)
 		found = append(found, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -289,7 +289,7 @@ func (s *SessionStore) AppendSessionEvent(ctx context.Context, appName, userID, 
 		}
 		return SessionStateDelta{}, err
 	}
-	updated := timeutil.FromMillis(updatedMS)
+	updated := utils.FromMillis(updatedMS)
 	if storedUpdate := updated.UnixMilli(); storedUpdate > before.UnixMilli() {
 		return SessionStateDelta{}, fmt.Errorf("stale session: request %s older than database %s", before, updated)
 	}
@@ -313,7 +313,7 @@ func (s *SessionStore) AppendSessionEvent(ctx context.Context, appName, userID, 
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE agent_sessions SET state=?, update_time=? WHERE app_name=? AND user_id=? AND id=?`,
-		stateJSON, timeutil.ToMillis(event.Timestamp), appName, userID, sessionID,
+		stateJSON, utils.ToMillis(event.Timestamp), appName, userID, sessionID,
 	); err != nil {
 		return SessionStateDelta{}, err
 	}
@@ -376,13 +376,13 @@ func saveState(ctx context.Context, tx *sql.Tx, table, appName, userID string, d
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO agent_app_states(app_name,state,update_time) VALUES(?,?,?)
 			 ON CONFLICT(app_name) DO UPDATE SET state=excluded.state, update_time=excluded.update_time`,
-			appName, encoded, timeutil.ToMillis(now),
+			appName, encoded, utils.ToMillis(now),
 		)
 	} else {
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO agent_user_states(app_name,user_id,state,update_time) VALUES(?,?,?,?)
 			 ON CONFLICT(app_name,user_id) DO UPDATE SET state=excluded.state, update_time=excluded.update_time`,
-			appName, userID, encoded, timeutil.ToMillis(now),
+			appName, userID, encoded, utils.ToMillis(now),
 		)
 	}
 	return current, err

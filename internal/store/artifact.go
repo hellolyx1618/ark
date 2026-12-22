@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 var errNoArtifactRoot = errors.New("ark/store: 未配置生成物版本目录")
@@ -66,7 +66,7 @@ func (s *ArtifactStore) SaveArtifactRecord(ctx context.Context, record ArtifactR
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		record.ID, record.SessionID, record.AppName, record.UserID, record.FileName, version,
 		record.Path, record.Kind, record.MimeType, record.Size, record.SHA256,
-		record.CustomMetadata, timeutil.NowMillis(),
+		record.CustomMetadata, utils.NowMillis(),
 	); err != nil {
 		return 0, err
 	}
@@ -268,7 +268,7 @@ func scanArtifactRow(scanner interface{ Scan(...any) error }) (ArtifactRecord, e
 	if err != nil {
 		return ArtifactRecord{}, err
 	}
-	row.CreateTime = timeutil.FromMillis(createdAt)
+	row.CreateTime = utils.FromMillis(createdAt)
 	return row, nil
 }
 

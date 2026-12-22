@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/hellolyx1618/ark/internal/model"
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // SessionFileStore 是 Agent 生成物索引表的数据访问层。
@@ -22,7 +22,7 @@ func (s *SessionFileStore) UpsertSessionFile(ctx context.Context, record model.S
 	if strings.TrimSpace(record.SessionID) == "" || strings.TrimSpace(record.Path) == "" || strings.TrimSpace(record.ID) == "" {
 		return model.SessionFile{}, errors.New("ark/store: 会话文件索引缺少必要字段")
 	}
-	now := timeutil.NowMillis()
+	now := utils.NowMillis()
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO agent_session_files (id, session_id, path, name, mime_type, size, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -74,6 +74,6 @@ func scanSessionFile(row interface{ Scan(...any) error }) (model.SessionFile, er
 	if err := row.Scan(&file.ID, &file.SessionID, &file.Path, &file.Name, &file.MimeType, &file.Size, &createdAt, &updatedAt); err != nil {
 		return model.SessionFile{}, err
 	}
-	file.CreatedAt, file.UpdatedAt = timeutil.FromMillis(createdAt), timeutil.FromMillis(updatedAt)
+	file.CreatedAt, file.UpdatedAt = utils.FromMillis(createdAt), utils.FromMillis(updatedAt)
 	return file, nil
 }

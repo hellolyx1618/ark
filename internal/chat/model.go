@@ -12,10 +12,10 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/config"
-	"github.com/hellolyx1618/ark/internal/idutil"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/thumbs"
 	"github.com/hellolyx1618/ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // draftSessionID 是尚未落库的新对话占位 ID。
@@ -189,7 +189,7 @@ func (m *Model) runtimeFor(s *Session) *sessionRuntime {
 }
 
 func newTurnID() string {
-	id, err := idutil.NewUUIDv7()
+	id, err := utils.NewUUIDv7()
 	if err != nil {
 		return "turn-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -331,5 +333,181 @@ func TestFollowUpTurnAfterPersistedBudgetError(t *testing.T) {
 	evs := runStream(t, r, ctx, convID, "继续聊")
 	if runErr := runErrorEventOf(evs); runErr != nil {
 		t.Fatalf("错误事件不应污染下一轮请求：%+v", runErr)
+	}
+}
+
+func TestParseRunPolicy(t *testing.T) {
+	defaults := defaultRunPolicy()
+	data := []byte(`{
+		"run": {
+			"wall_clock": "2m30s",
+			"max_llm_calls": 12
+		},
+		"tool": {
+			"max_calls": 20,
+			"max_same_call": 2,
+			"max_error_streak": 4,
+			"max_output_bytes": 65536
+		}
+	}`)
+	got, err := parseRunPolicy(data, defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.WallClock != 2*time.Minute+30*time.Second || got.MaxLLMCalls != 12 ||
+		got.ToolBudget.MaxToolCalls != 20 || got.ToolBudget.MaxSameToolCall != 2 ||
+		got.ToolBudget.MaxToolErrorStreak != 4 || got.MaxToolOutputBytes != 65536 {
+		t.Fatalf("解析结果不正确：%+v", got)
+	}
+}
+
+func TestParseRunPolicyZeroDisablesLimit(t *testing.T) {
+	defaults := defaultRunPolicy()
+	got, err := parseRunPolicy([]byte(`{"run":{"max_llm_calls":0},"tool":{"max_calls":0,"max_output_bytes":0}}`), defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxLLMCalls != 0 || got.ToolBudget.MaxToolCalls != 0 || got.MaxToolOutputBytes != 0 {
+		t.Fatalf("显式配置的 0 应覆盖默认值：%+v", got)
+	}
+	if got.ToolBudget.MaxSameToolCall != defaults.ToolBudget.MaxSameToolCall {
+		t.Fatal("未配置的字段应保持默认值")
+	}
+}
+
+func TestParseRunPolicyRejectsInvalidValues(t *testing.T) {
+	for _, data := range []string{
+		`{"run":{"wall_clock":"bad"}}`,
+		`{"run":{"wall_clock":"-1s"}}`,
+		`{"tool":{"max_calls":-1}}`,
+		`{"tool":{"max_output_bytes":-1}}`,
+		`{"unknown_field":1}`,
+		`{"run":{"max_llm_calls":1}}{"run":{"max_llm_calls":2}}`,
+	} {
+		if _, err := parseRunPolicy([]byte(data), defaultRunPolicy()); err == nil {
+			t.Errorf("非法配置应返回错误：%s", data)
+		}
+	}
+}
+
+func TestLoadRunPolicyFallsBackToDefaults(t *testing.T) {
+	defaults := defaultRunPolicy()
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if got := loadRunPolicy(path, defaults); got != defaults {
+		t.Fatalf("文件不存在时应使用默认值：%+v", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("文件不存在时应创建默认策略文件：%v", err)
+	}
+	if got, err := parseRunPolicy(data, defaults); err != nil || got != defaults {
+		t.Fatalf("默认策略文件内容不正确：%+v / %v", got, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"run":{"max_llm_calls":5}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadRunPolicy(path, defaults); got.MaxLLMCalls != 5 {
+		t.Fatalf("文件中的值没有生效：%+v", got)
+	}
+}
+
+func TestToolGuardStopsRepeatedSameCall(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	mdl := &budgetToolLoopModel{}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
+	r.policy.ToolBudget.MaxToolCalls = 0
+	r.policy.ToolBudget.MaxToolErrorStreak = 0
+	r.policy.ToolBudget.MaxSameToolCall = 2
+	convID, err := r.createSession(context.Background(), "重复")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runErr := runErrorEventOf(runStream(t, r, context.Background(), convID, "重复调用"))
+	if runErr == nil || runErr.Code == nil || *runErr.Code != RunErrorCodeToolLoop {
+		t.Fatalf("重复调用应触发 tool_loop RUN_ERROR：%+v", runErr)
+	}
+	if got := mdl.calls.Load(); got != 3 {
+		t.Fatalf("模型调用次数 = %d，期望 3（第三次重复被 BeforeTool 拦住）", got)
+	}
+}
+
+func TestToolGuardStopsConsecutiveErrors(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetToolLoopModel{})
+	r.policy.ToolBudget.MaxToolCalls = 0
+	r.policy.ToolBudget.MaxSameToolCall = 0
+	r.policy.ToolBudget.MaxToolErrorStreak = 2
+	convID, err := r.createSession(context.Background(), "失败")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runErr := runErrorEventOf(runStream(t, r, context.Background(), convID, "连续失败"))
+	if runErr == nil || runErr.Code == nil || *runErr.Code != RunErrorCodeToolErrorStreak {
+		t.Fatalf("连续工具失败应触发 tool_error_streak RUN_ERROR：%+v", runErr)
+	}
+}
+
+// varyingToolCallModel 每次都换一个 read_file 参数，避免被重复调用规则先拦住。
+type varyingToolCallModel struct {
+	calls atomic.Int64
+}
+
+func (*varyingToolCallModel) Name() string { return "fake-tool-guard-varying" }
+
+func (*varyingToolCallModel) Capabilities() adkmodel.Capabilities {
+	return adkmodel.Capabilities{}
+}
+
+func (m *varyingToolCallModel) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		n := m.calls.Add(1)
+		yield(&adkmodel.LLMResponse{
+			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
+				FunctionCall: &genai.FunctionCall{
+					ID:   fmt.Sprintf("varying_call_%d", n),
+					Name: "read_file",
+					Args: map[string]any{"path": fmt.Sprintf("/nonexistent/toolguard-%d.txt", n)},
+				},
+			}}},
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+func TestToolGuardStopsTotalToolCalls(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	mdl := &varyingToolCallModel{}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
+	r.policy.ToolBudget.MaxToolCalls = 2
+	r.policy.ToolBudget.MaxSameToolCall = 0
+	r.policy.ToolBudget.MaxToolErrorStreak = 0
+	convID, err := r.createSession(context.Background(), "工具预算")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runErr := runErrorEventOf(runStream(t, r, context.Background(), convID, "调用工具"))
+	if runErr == nil || runErr.Code == nil || *runErr.Code != RunErrorCodeToolCallBudget {
+		t.Fatalf("工具调用总数超限应触发 tool_call_budget RUN_ERROR：%+v", runErr)
+	}
+	if got := mdl.calls.Load(); got != 3 {
+		t.Fatalf("模型调用次数 = %d，期望 3（第三次工具调用被 BeforeTool 拦住）", got)
 	}
 }

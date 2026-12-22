@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 var errNoWorkspaceRoot = errors.New("ark/store: 未配置 agent 工作区根目录")
@@ -86,7 +86,7 @@ func (s *WorkspaceStore) workspaceDir(ctx context.Context, sessionID string, cre
 		}
 		_, err = s.db.ExecContext(ctx,
 			`INSERT INTO agent_workspaces(session_id, dir_name, created_at) VALUES (?, ?, ?)`,
-			sessionID, candidate, timeutil.NowMillis(),
+			sessionID, candidate, utils.NowMillis(),
 		)
 		if err == nil {
 			return path, nil

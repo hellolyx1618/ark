@@ -22,7 +22,6 @@ import (
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
-	"github.com/hellolyx1618/ark/internal/testutil"
 )
 
 // TestImportPhotoWithRealSidecar 走通 M1 的最小链路：导入一张照片 → 生成一条记录
@@ -60,7 +59,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 		t.Fatal("本地服务已启动，但嵌入模型没有加载（是否已下载？）")
 	}
 
-	st, err := store.InitAt(testutil.DBPath(t))
+	st, err := store.InitAt(filepath.Join(t.TempDir(), "ark.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

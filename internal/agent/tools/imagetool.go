@@ -13,9 +13,9 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"github.com/hellolyx1618/ark/internal/idutil"
 	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 type GenerateImageArgs struct {
@@ -110,7 +110,7 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 		if err != nil {
 			return GenerateImageResult{}, err
 		}
-		id, err := idutil.NewUUIDv7()
+		id, err := utils.NewUUIDv7()
 		if err != nil {
 			return GenerateImageResult{}, fmt.Errorf("生成图片文件名：%w", err)
 		}

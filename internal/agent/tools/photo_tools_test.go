@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
-	"github.com/hellolyx1618/ark/internal/testutil"
 )
 
 // keywordEmbedder 是不依赖模型的替身：问句里出现哪个关键词，就返回哪个方向的单位向量。
@@ -47,7 +47,7 @@ func axis(i int) []float32 {
 // newTestTools 建一个临时的媒体库，写入 items（描述 → 向量），并返回检索工具。
 func newTestTools(t *testing.T, emb service.Embedder, items map[string][]float32) *Tools {
 	t.Helper()
-	st, err := store.InitAt(testutil.DBPath(t))
+	st, err := store.InitAt(filepath.Join(t.TempDir(), "ark.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestSearchPhotosWithRealSidecar(t *testing.T) {
 		t.Fatal("本地服务已启动，但嵌入模型没有加载（是否已下载？）")
 	}
 
-	st, err := store.InitAt(testutil.DBPath(t))
+	st, err := store.InitAt(filepath.Join(t.TempDir(), "ark.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,10 +28,10 @@ import (
 	"github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/idutil"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
@@ -208,7 +208,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 		// platform.NewUUID(ctx)，装上 provider 后事件 ID 变成 UUIDv7。UUIDv7 的字典序
 		// 就是生成序，库内 ORDER BY timestamp, id 在时间戳并列时才能保住同一轮事件的
 		// 先后顺序；随机 v4 会让同一轮里的顺序随机。
-		ctx = platform.WithUUIDProvider(ctx, idutil.UUIDv7Provider())
+		ctx = platform.WithUUIDProvider(ctx, utils.UUIDv7Provider())
 		sessionID := strings.TrimSpace(in.SessionID)
 		msg, err := buildRunMessage(in)
 		if err != nil {
@@ -335,7 +335,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 			return
 		}
 		if strings.TrimSpace(input.RunID) == "" {
-			runID, err := idutil.NewUUIDv7()
+			runID, err := utils.NewUUIDv7()
 			if err != nil {
 				yield(nil, err)
 				return

@@ -1,5 +1,5 @@
-// Package idutil 提供本地 ID 生成工具。
-package idutil
+// Package utils 提供 Ark 的通用基础工具：本地 ID 生成与时间存储转换。
+package utils
 
 import (
 	"fmt"
@@ -11,7 +11,7 @@ import (
 func NewUUIDv7() (string, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
-		return "", fmt.Errorf("idutil: 生成 UUIDv7 失败：%w", err)
+		return "", fmt.Errorf("utils: 生成 UUIDv7 失败：%w", err)
 	}
 	return id.String(), nil
 }

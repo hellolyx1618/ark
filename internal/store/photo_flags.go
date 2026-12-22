@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/hellolyx1618/ark/internal/model"
-	"github.com/hellolyx1618/ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // SetPhotosFavorite 设置或取消这些照片的收藏标记。反复设置同一状态是幂等的。
@@ -21,7 +21,7 @@ func (s *PhotoStore) SetPhotosFavorite(ctx context.Context, ids []int64, favorit
 	for _, id := range ids {
 		if favorite {
 			_, err = tx.ExecContext(ctx, `INSERT INTO photo_flags(photo_id, favorite_at) VALUES (?, ?)
-				ON CONFLICT(photo_id) DO UPDATE SET favorite_at = excluded.favorite_at`, id, timeutil.NowMillis())
+				ON CONFLICT(photo_id) DO UPDATE SET favorite_at = excluded.favorite_at`, id, utils.NowMillis())
 		} else {
 			_, err = tx.ExecContext(ctx, `UPDATE photo_flags SET favorite_at = NULL WHERE photo_id = ?`, id)
 		}
@@ -45,7 +45,7 @@ func (s *PhotoStore) TrashPhotos(ctx context.Context, ids []int64) error {
 	for _, id := range ids {
 		_, err = tx.ExecContext(ctx, `INSERT INTO photo_flags(photo_id, deleted_at) VALUES (?, ?)
 			ON CONFLICT(photo_id) DO UPDATE SET deleted_at = COALESCE(photo_flags.deleted_at, excluded.deleted_at)`,
-			id, timeutil.NowMillis())
+			id, utils.NowMillis())
 		if err != nil {
 			return fmt.Errorf("ark/store: 删除照片 %d：%w", id, err)
 		}
