@@ -131,7 +131,7 @@ class ModelSpec:
         self.reason = reason
 
 
-# 当前定案的模型清单（见 docs/local-model-management-plan.md §4）。
+# 当前定案的模型清单。
 MODELS: dict[str, ModelSpec] = {
     spec.id: spec
     for spec in (

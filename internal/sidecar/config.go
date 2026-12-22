@@ -1,6 +1,6 @@
 // Package sidecar 负责本地 Python 服务的进程守护与 HTTP 客户端。
 //
-// P0 定案为单进程单端口（见 docs/design.md §3）：
+// P0 定案为单进程单端口：
 // 一个 Python 进程监听 127.0.0.1:8970，内部含在线（/embed）与离线（加工）两条队列。
 package sidecar
 

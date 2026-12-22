@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-// 导入任务与明细的状态值。任务状态与 docs/import-task-design.md 一致。
+// 导入任务与明细的状态值。
 const (
 	ImportTaskQueued    = "queued"
 	ImportTaskRunning   = "running"

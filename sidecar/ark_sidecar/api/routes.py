@@ -1,4 +1,4 @@
-"""HTTP 路由。接口契约见 docs/design.md §9。"""
+"""HTTP 路由。"""
 from __future__ import annotations
 
 import asyncio

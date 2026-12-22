@@ -1,4 +1,4 @@
--- Ark 媒体库 schema（设计见 docs/design.md §4）。
+-- Ark 媒体库 schema。
 -- 全部语句可重复执行，Open 时整体执行一次；开发阶段不做旧库迁移，结构变化直接重建本地库。
 --
 -- 时间列约定：一律存 UTC 毫秒时间戳（INTEGER，Unix epoch milliseconds）。
@@ -64,7 +64,7 @@ CREATE INDEX IF NOT EXISTS idx_source_videos_ts ON source_videos(ts_start);
 CREATE INDEX IF NOT EXISTS idx_source_videos_geo ON source_videos(latitude, longitude);
 
 -- 向量表（sqlite-vec 虚表）。维度 1024 对应锁定的 Qwen3-Embedding-0.6B-4bit-DWQ。
--- 【扩展位，P1/P2】多模态向量 source_photo_vec_mm / source_video_vec_mm 的说明见 docs/design.md §4。
+-- 【扩展位，P1/P2】多模态向量（source_photo_vec_mm / source_video_vec_mm）后续再加。
 CREATE VIRTUAL TABLE IF NOT EXISTS source_photo_vec USING vec0(
   photo_id   INTEGER PRIMARY KEY,
   embedding FLOAT[1024]

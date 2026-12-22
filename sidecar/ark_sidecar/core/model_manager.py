@@ -1,6 +1,6 @@
 """模型生命周期管理。
 
-两类生命周期（见 docs/design.md §3）：
+两类生命周期：
 - pinned：Qwen3-Embedding-0.6B-4bit-DWQ，随进程启动载入，永不卸载，不参与换挡
 - 按需：VLM / ASR / insightface，用到才加载；同一时间只允许一个 VLM 常驻
 

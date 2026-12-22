@@ -35,7 +35,7 @@ func TestInitWithRootPaths(t *testing.T) {
 	}
 }
 
-// TestSchemaAppliesWithVec0 实证锁定的基础设施选择（docs/design.md §4）：
+// TestSchemaAppliesWithVec0 实证锁定的基础设施选择：
 // 纯 Go 驱动 modernc.org/sqlite + 空导入的 modernc.org/sqlite/vec，
 // 无需 cgo、无需手动加载扩展，即可建出 vec0 虚表并做 KNN 查询。
 func TestSchemaAppliesWithVec0(t *testing.T) {

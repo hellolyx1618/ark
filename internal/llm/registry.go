@@ -3,7 +3,6 @@
 // 除尚未接入的 Claude 外，协议实现统一用 adk-utils-go 的
 // genai/openai/completions；它只走 Chat Completions，并允许按供应商
 // 选择方言（目前 DeepSeek 使用 completions.DeepSeek 处理推理内容回放）。
-// 接入硬约束见 docs/design.md §7。
 package llm
 
 import (
@@ -102,7 +101,7 @@ func (r *Registry) List() []Provider {
 
 // Build 按供应商与密钥构造一个 adk-go 模型实例。
 //
-// 实现时遵守 docs/design.md §7：
+// 实现时遵守以下约束：
 //  1. 非 Claude 供应商使用 completions，它只发送 Chat Completions 请求；
 //     DeepSeek 显式带 completions.DeepSeek 方言，推理内容按供应商要求回放；
 //  2. BaseURL 指向第三方时 apiKey 必须非空，避免 SDK 回退读取

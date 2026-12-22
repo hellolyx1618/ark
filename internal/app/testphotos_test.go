@@ -10,7 +10,7 @@ import (
 )
 
 // writeTestPhoto 在测试临时目录里生成一张可解码的 JPEG，并返回它的路径。
-// 测试只需要能解码的图片，不再依赖 docs/mockups 里的原型素材。
+// 测试只需要能解码的图片，不依赖任何外部素材。
 func writeTestPhoto(t *testing.T, name string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)

@@ -14,7 +14,6 @@ import (
 )
 
 // ---------- 主题 ----------
-// 颜色取自 docs/ui-design.md §5.2。
 
 // Theme 返回 Ark 的主题；dark 为 true 时是深色外观。
 func Theme(dark bool) *ui.Theme {

@@ -1,4 +1,4 @@
-"""加工管线的六个工位（见 docs/design.md §5）。
+"""加工管线的六个工位。
 
 Embedder 与 Captioner 已实现；其余各类只声明职责与输入输出，方法体在 M1 起分步实现：
   Embedder      Qwen3-Embedding-0.6B-4bit-DWQ   文本 → 向量（pinned 常驻）

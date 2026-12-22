@@ -28,7 +28,7 @@ const FaceEmbeddingDim = 512
 // 这类错误重试也不会变好，调用方应把任务标记为失败，而不是排队重试。
 var ErrRejected = errors.New("ark/sidecar: 本地服务拒绝了请求")
 
-// Client 是本地服务的 HTTP 客户端。接口契约见 docs/design.md §9。
+// Client 是本地服务的 HTTP 客户端。
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
