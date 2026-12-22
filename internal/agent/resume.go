@@ -12,7 +12,7 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 // buildRunMessage 把一轮输入变成 ADK 的用户消息。普通轮次是文本；人工审批

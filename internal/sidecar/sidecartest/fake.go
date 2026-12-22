@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/model"
-	"ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/sidecar"
 )
 
 // Fake 是替身的配置与记录。

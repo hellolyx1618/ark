@@ -10,9 +10,9 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
 
-	"ark/internal/media"
-	"ark/internal/model"
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // 这个文件放所有照片相关的 Agent 工具：查询、参数定义和 ADK 注册都在这里。

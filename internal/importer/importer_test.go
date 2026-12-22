@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 func TestFriendlyImportError(t *testing.T) {

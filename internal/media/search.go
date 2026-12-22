@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // SearchStatus 是媒体库语义搜索的一次请求所处状态。

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 func TestReadFileClampsMaxBytesAndPaginates(t *testing.T) {

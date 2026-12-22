@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"ark/internal/model"
-	"ark/internal/sidecar"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // Photo 是一张待入库的照片，以及调用方已经知道的拍摄信息。

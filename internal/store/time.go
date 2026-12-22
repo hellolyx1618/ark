@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"time"
 
-	"ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/timeutil"
 )
 
 // 库里可空的时间列是 INTEGER 毫秒时间戳：NULL 在 Go 里对应 time.Time 零值。

@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 // 轮次列表应限制在输入框上方并在其中滚动，不能把标题栏顶掉、把输入框挤出窗口。

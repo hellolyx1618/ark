@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"ark/internal/config"
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/sidecar"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 func newService(t *testing.T, fake *sidecartest.Fake) (*testServices, *store.Store) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 // TestSchemaTimeColumnsAreIntegerMillis 锁定时间存储约定：库里所有时间列都是

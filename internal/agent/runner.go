@@ -23,15 +23,15 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"ark/internal/agent/agui"
-	"ark/internal/agent/guard"
-	"ark/internal/agent/tools"
-	"ark/internal/config"
-	"ark/internal/contextfiles"
-	"ark/internal/idutil"
-	"ark/internal/llm"
-	"ark/internal/model"
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/agent/guard"
+	"github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/idutil"
+	"github.com/hellolyx1618/ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。

@@ -7,7 +7,7 @@ package memory
 import (
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
 )
 
 // Model 是记忆模块的状态。store 可以为 nil：页面仍可打开，但读写不可用。

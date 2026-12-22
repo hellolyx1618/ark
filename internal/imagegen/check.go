@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"strings"
 
-	"ark/internal/modelcheck"
+	"github.com/hellolyx1618/ark/internal/modelcheck"
 )
 
 // TestConnection 验证图像生成配置：图像接口可达、API Key 被接受、模型对这把密钥可用。

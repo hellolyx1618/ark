@@ -3,7 +3,7 @@ package chat
 import (
 	"testing"
 
-	"ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/config"
 )
 
 func testPaths(t *testing.T) config.Paths {

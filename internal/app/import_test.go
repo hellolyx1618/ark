@@ -11,11 +11,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/service"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
-	"ark/internal/uikit"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 // importShell 创建接入了真实服务层的外壳：媒体库在内存里，本地模型服务用替身。

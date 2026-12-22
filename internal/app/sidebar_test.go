@@ -8,11 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
 
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 // 会话多到超出侧栏高度时，展开后应能滚动到最早的会话，而不是把它放在窗口外。

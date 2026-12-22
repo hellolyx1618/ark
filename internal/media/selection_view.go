@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/icons"
 )
 
 var (

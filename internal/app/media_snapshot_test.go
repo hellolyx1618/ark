@@ -7,11 +7,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/media"
-	"ark/internal/model"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 // seedMediaSnapshotStore 用原型里的示例内容造一个小的媒体库，供布局快照和回归测试。

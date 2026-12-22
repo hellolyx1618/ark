@@ -1,7 +1,7 @@
 package chat
 
 import (
-	agenttools "ark/internal/agent/tools"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"strconv"
 	"strings"
 	"time"
@@ -10,8 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
-	"ark/internal/icons"
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 // ---------- 页面 ----------

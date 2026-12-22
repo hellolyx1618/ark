@@ -17,10 +17,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"ark/internal/model"
-	"ark/internal/pipeline"
-	"ark/internal/sidecar"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/pipeline"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // 任务与明细类型直接复用 Store 的定义，手动导入与 Agent 导入共用同一个 task_id 空间。

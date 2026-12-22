@@ -1,7 +1,6 @@
 package chat
 
 import (
-	agenttools "ark/internal/agent/tools"
 	"context"
 	"errors"
 	"fmt"
@@ -13,10 +12,11 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/agent"
-	agentagui "ark/internal/agent/agui"
-	"ark/internal/model"
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/agent"
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // realAnswer 用 Agent Runner 生成一轮回答，事件在后台产出、批量送回主线程折叠。

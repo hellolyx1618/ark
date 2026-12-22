@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 const (

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/sidecar"
 )
 
 // ErrNotImplemented 表示该能力在当前骨架阶段尚未实现。

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 func importToolFixture(t *testing.T, fake *sidecartest.Fake) (*Tools, *testServices) {

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"ark/internal/model"
-	"ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/timeutil"
 )
 
 // MergePeopleWithUndo 与 MergePeople 相同，另外返回合并前的快照。

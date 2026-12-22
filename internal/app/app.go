@@ -18,15 +18,15 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/chat"
-	"ark/internal/importer"
-	"ark/internal/media"
-	"ark/internal/people"
-	"ark/internal/service"
-	"ark/internal/settings"
-	"ark/internal/sidecar"
-	"ark/internal/thumbs"
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/chat"
+	"github.com/hellolyx1618/ark/internal/importer"
+	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/people"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/settings"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/thumbs"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 // Deps 是外壳组装所需的全部模块与共享设施，由 main 创建后交给 New。

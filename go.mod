@@ -1,4 +1,4 @@
-module ark
+module github.com/hellolyx1618/ark
 
 go 1.27.4
 

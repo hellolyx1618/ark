@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/contextfiles"
-	"ark/internal/media"
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {

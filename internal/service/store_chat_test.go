@@ -7,9 +7,9 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/session"
 
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 func TestSettingsRoundTrip(t *testing.T) {

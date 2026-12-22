@@ -3,7 +3,7 @@ package settings
 import (
 	"strings"
 
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // localModelPhase 是一张本地模型卡片此刻唯一的状态。下载、加载、运行与“不支持”

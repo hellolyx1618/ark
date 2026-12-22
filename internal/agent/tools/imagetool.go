@@ -12,9 +12,9 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
 
-	"ark/internal/idutil"
-	"ark/internal/imagegen"
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/idutil"
+	"github.com/hellolyx1618/ark/internal/imagegen"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 type GenerateImageArgs struct {

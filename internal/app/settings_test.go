@@ -11,13 +11,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/contextfiles"
-	"ark/internal/imagegen"
-	"ark/internal/service"
-	"ark/internal/sidecar"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/imagegen"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 type settingsManager struct {

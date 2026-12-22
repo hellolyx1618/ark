@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"strings"
 
-	"ark/internal/modelcheck"
+	"github.com/hellolyx1618/ark/internal/modelcheck"
 )
 
 const defaultOpenAIBaseURL = "https://api.openai.com/v1"

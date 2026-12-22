@@ -7,7 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
 )
 
 var (

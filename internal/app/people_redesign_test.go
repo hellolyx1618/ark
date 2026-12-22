@@ -6,9 +6,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/model"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 func TestPeoplePageTabsSearchAndKeyboard(t *testing.T) {

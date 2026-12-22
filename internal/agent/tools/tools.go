@@ -5,9 +5,9 @@ package tools
 import (
 	"errors"
 
-	"ark/internal/config"
-	"ark/internal/contextfiles"
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // ErrNotImplemented 表示该能力在当前骨架阶段尚未实现。

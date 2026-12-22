@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 func (m *Model) favoriteOf(id int64) bool {

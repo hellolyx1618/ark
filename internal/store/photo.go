@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"ark/internal/model"
-	"ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/timeutil"
 )
 
 // PhotoStore 是照片、人物与人脸的存储层实现：只做按向量/条件读写数据，

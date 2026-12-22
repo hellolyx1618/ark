@@ -7,7 +7,7 @@ import (
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 
-	"ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/llm"
 )
 
 // buildModel 按本机设置构造模型；没有保存过设置时用默认的 DeepSeek。

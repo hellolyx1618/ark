@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"ark/internal/model"
-	"ark/internal/sidecar"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // Embedder 把文本变成查询向量（由 sidecar 的 /embed 在线队列提供）。

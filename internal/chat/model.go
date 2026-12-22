@@ -10,12 +10,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
-	"ark/internal/agent"
-	"ark/internal/config"
-	"ark/internal/idutil"
-	"ark/internal/service"
-	"ark/internal/thumbs"
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/agent"
+	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/idutil"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/thumbs"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 // draftSessionID 是尚未落库的新对话占位 ID。

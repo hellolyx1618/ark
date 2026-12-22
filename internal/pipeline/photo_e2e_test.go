@@ -1,7 +1,6 @@
 package pipeline_test
 
 import (
-	agenttools "ark/internal/agent/tools"
 	"context"
 	"image"
 	"image/color"
@@ -16,13 +15,14 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
-	"ark/internal/model"
-	"ark/internal/pipeline"
-	"ark/internal/service"
-	"ark/internal/sidecar"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
-	"ark/internal/testutil"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/pipeline"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/testutil"
 )
 
 // TestImportPhotoWithRealSidecar 走通 M1 的最小链路：导入一张照片 → 生成一条记录

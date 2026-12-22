@@ -3,7 +3,7 @@ package people
 import (
 	s "github.com/egoist/mygo/style"
 
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 // 人物页改版沿用的几组随明暗变化的颜色。

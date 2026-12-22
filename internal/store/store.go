@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 
 	_ "modernc.org/sqlite"     // 驱动锁定：纯 Go、无 cgo（见 docs/design.md §4）
 	_ "modernc.org/sqlite/vec" // sqlite-vec：空导入自动注册 vec0；代价是不可用 RegisterPageCache

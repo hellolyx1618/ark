@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 func TestListPeopleRedesignFields(t *testing.T) {

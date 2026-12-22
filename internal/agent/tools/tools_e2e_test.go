@@ -4,11 +4,11 @@ import (
 	"os"
 	"testing"
 
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/sidecar"
-	"ark/internal/store"
-	"ark/internal/testutil"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/testutil"
 )
 
 // TestSearchPhotosWithRealSidecar 把 Go 侧与真实的 Python 服务连起来：

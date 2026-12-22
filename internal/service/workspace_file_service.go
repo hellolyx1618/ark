@@ -18,9 +18,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"ark/internal/idutil"
-	"ark/internal/model"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/idutil"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // errOutsideSessionDir 表示路径不在当前会话目录内，供文件工具判断能否回退到主目录规则。

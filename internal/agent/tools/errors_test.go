@@ -8,8 +8,8 @@ import (
 
 	adkagent "google.golang.org/adk/v2/agent"
 
-	"ark/internal/media"
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 func TestClassifyError(t *testing.T) {

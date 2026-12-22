@@ -6,7 +6,7 @@ import (
 
 	agui "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 
-	"ark/internal/agent"
+	"github.com/hellolyx1618/ark/internal/agent"
 )
 
 // Runner 负责产生一轮对话的 AG-UI 事件。

@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // hfEndpointSetter 由 sidecar.Manager 实现。用可选接口避免测试替身必须实现进程管理之外的能力。

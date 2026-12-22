@@ -6,8 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/contextfiles"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 // openMemoryTester 造一个带给定个人文件目录的外壳，并打开设置的“记忆”分页。

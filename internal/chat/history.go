@@ -9,8 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
 
-	"ark/internal/agent"
-	"ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/agent"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 // loadSessionTurns 在打开会话时从 ADK 事件恢复完整历史。

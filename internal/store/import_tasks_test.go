@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/testutil"
+	"github.com/hellolyx1618/ark/internal/testutil"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 // TestImportTaskTimesAreUTCMillis 时间列都是整数毫秒：NULL 读回零值；

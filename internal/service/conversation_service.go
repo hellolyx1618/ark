@@ -9,8 +9,8 @@ import (
 
 	"google.golang.org/adk/v2/session"
 
-	"ark/internal/model"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // ConversationService 负责对话会话与消息的查询、改名和删除。

@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/contextfiles"
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/sidecar"
-	"ark/internal/store"
-	"ark/internal/testutil"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/testutil"
 )
 
 // keywordEmbedder 是不依赖模型的替身：问句里出现哪个关键词，就返回哪个方向的单位向量。

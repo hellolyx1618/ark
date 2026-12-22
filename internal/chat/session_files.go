@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 // loadSessionFiles 从 agent_session_files 索引读取当前会话的生成物。索引不根据磁盘补入

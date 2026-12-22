@@ -7,8 +7,8 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
 
-	"ark/internal/model"
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // ---------- 导入任务工具 ----------

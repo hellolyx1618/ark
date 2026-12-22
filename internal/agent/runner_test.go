@@ -26,13 +26,13 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
-	agentagui "ark/internal/agent/agui"
-	agenttools "ark/internal/agent/tools"
-	"ark/internal/contextfiles"
-	"ark/internal/llm"
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/store"
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 type fakeEmbedder struct{}

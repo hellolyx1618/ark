@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 func scrollbarTestModel(t *testing.T, turns int) *Model {

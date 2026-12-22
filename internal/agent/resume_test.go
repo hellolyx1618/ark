@@ -10,7 +10,7 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 func TestResumeContentBuildsConfirmationResponses(t *testing.T) {

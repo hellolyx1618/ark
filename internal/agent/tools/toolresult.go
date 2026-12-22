@@ -3,7 +3,7 @@ package tools
 import (
 	"encoding/json"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 // 这里是**工具契约**：工具叫什么、返回什么结构。

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 func TestDeriveLocalModelStateCoversEveryPhase(t *testing.T) {

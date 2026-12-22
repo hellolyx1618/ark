@@ -6,9 +6,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/llm"
-	"ark/internal/service"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 func newSettingsServiceForTest(t *testing.T) *service.SettingsService {

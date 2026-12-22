@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 func addFlagTestPhotos(t *testing.T, st *Store, ctx context.Context) []int64 {

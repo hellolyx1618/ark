@@ -13,9 +13,9 @@ import (
 	"google.golang.org/adk/v2/platform"
 	"google.golang.org/adk/v2/session"
 
-	"ark/internal/idutil"
-	"ark/internal/store"
-	"ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/idutil"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/timeutil"
 )
 
 // NewSessionService 返回基于当前 SQLite 连接的 ADK session.Service。

@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 const generatedFileLinkPrefix = "ark-file:"

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/timeutil"
 )
 
 var errNoWorkspaceRoot = errors.New("ark/store: 未配置 agent 工作区根目录")

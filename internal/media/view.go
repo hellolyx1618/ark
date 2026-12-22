@@ -10,8 +10,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/icons"
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 var weekdayCN = []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}

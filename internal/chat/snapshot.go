@@ -1,12 +1,13 @@
 package chat
 
 import (
-	agenttools "ark/internal/agent/tools"
 	"fmt"
 	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
+
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
 // ActivitySnapshot 是 ActivityState 的纯值快照，不含界面信号。

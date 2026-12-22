@@ -10,9 +10,9 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/service"
-	"ark/internal/store"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 func TestLoadSessionFilesUsesIndexOnly(t *testing.T) {

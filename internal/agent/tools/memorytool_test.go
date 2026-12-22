@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
 )
 
 func TestMemoryToolAddReplaceRemove(t *testing.T) {

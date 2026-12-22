@@ -12,8 +12,8 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
 
-	"ark/internal/contextfiles"
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 type WriteFileArgs struct {

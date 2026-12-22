@@ -7,11 +7,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/contextfiles"
-	"ark/internal/model"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 // seedPeopleSnapshotStore 在媒体库快照的两位人物之外再补六位，让页面像真实

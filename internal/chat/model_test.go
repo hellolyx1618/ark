@@ -18,10 +18,10 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
-	"ark/internal/agent"
-	agentagui "ark/internal/agent/agui"
-	"ark/internal/uikit"
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/agent"
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 type fakeChatRunner struct {

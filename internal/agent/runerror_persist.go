@@ -7,8 +7,8 @@ import (
 
 	"google.golang.org/adk/v2/session"
 
-	"ark/internal/idutil"
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/idutil"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 const persistRunErrorTimeout = 2 * time.Second

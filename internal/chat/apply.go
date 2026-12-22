@@ -1,7 +1,6 @@
 package chat
 
 import (
-	agenttools "ark/internal/agent/tools"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -10,7 +9,8 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 
-	agentagui "ark/internal/agent/agui"
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
 func toolKey(id string) string { return strings.TrimPrefix(id, "tool-") }

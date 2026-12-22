@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"ark/internal/model"
-	"ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/timeutil"
 )
 
 // SetPhotosFavorite 设置或取消这些照片的收藏标记。反复设置同一状态是幂等的。

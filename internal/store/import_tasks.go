@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"ark/internal/model"
-	"ark/internal/timeutil"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/timeutil"
 )
 
 // ImportTaskStore 负责导入任务与明细表的数据访问。

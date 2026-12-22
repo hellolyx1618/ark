@@ -4,7 +4,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/agent"
+	"github.com/hellolyx1618/ark/internal/agent"
 )
 
 // hasWaitingTurn 表示会话里还有等待人工决定的轮次。这时不能发送新消息，

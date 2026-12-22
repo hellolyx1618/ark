@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"ark/internal/config"
-	"ark/internal/localmodels"
-	"ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/localmodels"
+	"github.com/hellolyx1618/ark/internal/sidecar"
 )
 
 // LocalModelService 负责本地模型服务进程、模型下载任务与下载缓存。

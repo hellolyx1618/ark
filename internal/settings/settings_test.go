@@ -3,8 +3,8 @@ package settings
 import (
 	"testing"
 
-	"ark/internal/service"
-	"ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar"
 )
 
 func TestLocalDownloadJobForModelPrefersDownloading(t *testing.T) {

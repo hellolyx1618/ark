@@ -8,9 +8,9 @@ import (
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 
-	"ark/internal/config"
-	"ark/internal/llm"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // realSettingsStore 从本机 Ark 数据库读出模型 settings，复制到内存库供真实模型测试使用。

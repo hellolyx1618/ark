@@ -6,7 +6,7 @@ import (
 
 	adkagent "google.golang.org/adk/v2/agent"
 
-	"ark/internal/agent/guard"
+	"github.com/hellolyx1618/ark/internal/agent/guard"
 )
 
 // RUN_ERROR 里携带的稳定错误码。界面和日志用它区分预算失败，不解析错误文案。

@@ -4,13 +4,13 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/chat"
-	"ark/internal/icons"
-	"ark/internal/importer"
-	"ark/internal/media"
-	"ark/internal/people"
-	"ark/internal/settings"
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/chat"
+	"github.com/hellolyx1618/ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/importer"
+	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/people"
+	"github.com/hellolyx1618/ark/internal/settings"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 const (

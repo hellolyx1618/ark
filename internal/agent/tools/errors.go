@@ -9,10 +9,10 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	adktool "google.golang.org/adk/v2/tool"
 
-	"ark/internal/contextfiles"
-	"ark/internal/media"
-	"ark/internal/service"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // 模型可见的结构化工具错误码。

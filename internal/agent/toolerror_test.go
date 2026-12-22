@@ -9,7 +9,7 @@ import (
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 type invalidArgToolErrorModel struct {

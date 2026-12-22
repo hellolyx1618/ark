@@ -9,8 +9,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/icons"
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 // View 画人物页：页头与搜索、筛选标签、人物头像网格、合并 / 重新聚类弹窗。

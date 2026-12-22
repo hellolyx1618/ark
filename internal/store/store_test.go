@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/testutil"
+	"github.com/hellolyx1618/ark/internal/testutil"
 
-	"ark/internal/config"
-	"ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/model"
 )
 
 func TestInitWithRootPaths(t *testing.T) {

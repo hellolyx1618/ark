@@ -1,12 +1,12 @@
 package chat
 
 import (
-	agenttools "ark/internal/agent/tools"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 func TestCloseFileTabsAndReopenFromFile(t *testing.T) {

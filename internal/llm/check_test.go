@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"ark/internal/modelcheck"
+	"github.com/hellolyx1618/ark/internal/modelcheck"
 )
 
 func modelsServer(t *testing.T, ids ...string) *httptest.Server {

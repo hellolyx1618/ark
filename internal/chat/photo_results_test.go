@@ -1,14 +1,14 @@
 package chat
 
 import (
-	agenttools "ark/internal/agent/tools"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"strconv"
 	"testing"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 func addPhotoResultActivity(t *testing.T, turn *Turn, id string, hits []agenttools.PhotoHit) *ActivityState {

@@ -8,7 +8,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 
-	"ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
 )
 
 // MemoryArgs 是 memory 工具的入参。target 默认 memory；old_text 是定位条目的唯一原文片段。

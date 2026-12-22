@@ -8,8 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"ark/internal/contextfiles"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 func newReadPolicyTestEnv(t *testing.T) (*testServices, string, *contextfiles.Store) {

@@ -15,7 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // Cache 缓存已解码的缩略图；解码在后台 goroutine 里做，结果通过 c.Post 回主线程写入。

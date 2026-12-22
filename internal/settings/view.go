@@ -10,13 +10,13 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/contextfiles"
-	"ark/internal/icons"
-	"ark/internal/llm"
-	"ark/internal/memory"
-	"ark/internal/service"
-	"ark/internal/sidecar"
-	"ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/memory"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 const (

@@ -8,7 +8,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 func replyFooterTestTurn() *Turn {

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"ark/internal/pipeline"
-	"ark/internal/sidecar"
-	"ark/internal/sidecar/sidecartest"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/pipeline"
+	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 func newStore(t *testing.T) *store.Store {

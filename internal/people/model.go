@@ -12,10 +12,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/contextfiles"
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/thumbs"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/thumbs"
 )
 
 // Item 是一个人物。

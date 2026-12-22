@@ -1,7 +1,6 @@
 package chat
 
 import (
-	agenttools "ark/internal/agent/tools"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -9,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
 // toolDisplayName 把内部工具方法名转换成界面上的中文动作名。

@@ -12,9 +12,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/model"
-	"ark/internal/service"
-	"ark/internal/thumbs"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/thumbs"
 )
 
 // Item 是媒体库里的一条记录。

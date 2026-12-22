@@ -14,8 +14,8 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"ark/internal/model"
-	"ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/store"
 )
 
 // budgetHangingModel 发出一个可选的部分正文后阻塞，直到 context 结束。

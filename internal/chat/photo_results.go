@@ -1,7 +1,6 @@
 package chat
 
 import (
-	agenttools "ark/internal/agent/tools"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,7 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"ark/internal/icons"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/icons"
 )
 
 var (
