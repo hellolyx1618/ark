@@ -158,3 +158,13 @@ ARK_E2E_SIDECAR=1 ARK_E2E_PHOTO=/path/to/photo.jpg ARK_E2E_QUERY=" 问句 " \
 ```
 
 `faces` 组已锁定 `insightface==2.1` 与 `onnxruntime==1.32.0`；模型包来源和许可证见上文。
+
+## 许可
+
+Ark 的源代码采用 [MIT License](LICENSE) 发布。
+
+第三方内容不在本项目许可范围内，各自遵循原始许可：
+
+- Lucide 图标见 [`internal/icons/LICENSE`](internal/icons/LICENSE)。
+- `thirdparty/datavageoatlas/` 的离线行政区划边界数据来自 DataV GeoAtlas，再分发许可尚未确认，见该目录的 [README](thirdparty/datavageoatlas/README.md)。
+- 模型权重不随仓库分发，下载和使用须遵守各自的模型许可；其中 `buffalo_l` 预训练权重仅限非商业研究。
