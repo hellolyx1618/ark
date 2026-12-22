@@ -187,11 +187,11 @@ func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
 	turn := NewTurn("t1", "帮我改一下笔记")
 	read := NewActivity("read-1", "read_file")
 	read.ActionName = "读文件"
-	read.Detail.Set(summarizeReadFileResult([]byte(`{"path":"/Users/flyme/MyArk/2026-12-21-notes.md","content":"abc","size":3}`)))
+	read.Detail.Set(summarizeReadFileResult([]byte(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`)))
 	read.Status.Set(ActivityCompleted)
 	edit := NewActivity("edit-1", "edit_file")
 	edit.ActionName = "编辑文件"
-	edit.Detail.Set(summarizeEditFileResult([]byte(`{"path":"/Users/flyme/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`)))
+	edit.Detail.Set(summarizeEditFileResult([]byte(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`)))
 	edit.Status.Set(ActivityCompleted)
 	toolsStep := NewStep("tools-1", StepTools, "执行过程")
 	toolsStep.Activities.Set([]*ActivityState{read, edit})
@@ -222,7 +222,7 @@ func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
 			t.Fatalf("工具行应显示 %q，当前文本：%v", want, tt.Texts())
 		}
 	}
-	if tt.HasText("/Users/flyme/MyArk") {
+	if tt.HasText("/Users/example/MyArk") {
 		t.Fatalf("工具行不应再被完整路径占满，当前文本：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)

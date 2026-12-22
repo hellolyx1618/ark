@@ -35,6 +35,50 @@ func TestInitWithRootPaths(t *testing.T) {
 	}
 }
 
+// TestDBFilePermissions 确认数据库及其 WAL/SHM 只对当前用户可读写。
+func TestDBFilePermissions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ark.db")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := InitAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.DB().Exec(`INSERT INTO settings(key, value) VALUES ('llm.apiKey', 'test')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{path, path + "-wal", path + "-shm"} {
+		fi, err := os.Stat(name)
+		if err != nil {
+			t.Fatalf("stat %s: %v", name, err)
+		}
+		if got := fi.Mode().Perm(); got != 0o600 {
+			t.Errorf("%s 权限 = %o，期望 600", filepath.Base(name), got)
+		}
+	}
+
+	// 新建的库也应按 0600 创建。
+	newPath := filepath.Join(dir, "new.db")
+	ns, err := InitAt(newPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ns.Close()
+	fi, err := os.Stat(newPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o600 {
+		t.Errorf("新建库权限 = %o，期望 600", got)
+	}
+}
+
 // TestSchemaAppliesWithVec0 实证锁定的基础设施选择：
 // 纯 Go 驱动 modernc.org/sqlite + 空导入的 modernc.org/sqlite/vec，
 // 无需 cgo、无需手动加载扩展，即可建出 vec0 虚表并做 KNN 查询。

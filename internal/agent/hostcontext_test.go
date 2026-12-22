@@ -15,10 +15,10 @@ import (
 
 func TestHostContextText(t *testing.T) {
 	now := time.Date(2026, 12, 19, 20, 12, 7, 0, time.FixedZone("CST", 8*60*60))
-	got := hostContextText("/Users/flyme/MyArk/会话", now)
+	got := hostContextText("/Users/example/MyArk/会话", now)
 	want := "<host_context>\n" +
 		"当前时间：2026-12-19 20:12:07 +08:00\n" +
-		"当前会话目录：/Users/flyme/MyArk/会话\n" +
+		"当前会话目录：/Users/example/MyArk/会话\n" +
 		"</host_context>"
 	if got != want {
 		t.Fatalf("hostContextText = %q, want %q", got, want)

@@ -5,7 +5,7 @@ import (
 )
 
 func TestSummarizeTruncatedReadFile(t *testing.T) {
-	raw := []byte(`{"path":"/Users/flyme/notes.md","content":"abc","size":40960,"total_size":1048576,"truncated":true,"next_offset":40960}`)
+	raw := []byte(`{"path":"/Users/example/notes.md","content":"abc","size":40960,"total_size":1048576,"truncated":true,"next_offset":40960}`)
 	if got, want := summarizeReadFileResult(raw), "notes.md · 已读取 40.0 KB / 共 1.0 MB（已截断）"; got != want {
 		t.Errorf("truncated read summary = %q, want %q", got, want)
 	}
@@ -25,19 +25,19 @@ func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 		{
 			name: "read",
 			tool: "read_file",
-			raw:  `{"path":"/Users/flyme/MyArk/2026-12-21-notes.md","content":"abc","size":3}`,
+			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`,
 			want: "2026-12-21-notes.md · 已读取 3 字符",
 		},
 		{
 			name: "edit",
 			tool: "edit_file",
-			raw:  `{"path":"/Users/flyme/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`,
+			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`,
 			want: "2026-12-21-notes.md · 已编辑 1 处",
 		},
 		{
 			name: "write",
 			tool: "write_file",
-			raw:  `{"path":"/Users/flyme/MyArk/report.md","size":8}`,
+			raw:  `{"path":"/Users/example/MyArk/report.md","size":8}`,
 			want: "report.md · 已保存",
 		},
 	} {

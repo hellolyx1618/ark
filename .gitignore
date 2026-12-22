@@ -1,6 +1,9 @@
 /build/
 /.mygo/
 
+# `go tool mygo build` 在根目录生成的开发版可执行文件
+/ark
+
 # IDE 的本地配置（工作区状态、窗口位置等），与项目代码无关
 /.idea/
 

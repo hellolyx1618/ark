@@ -8,7 +8,7 @@ import (
 )
 
 func TestFriendlyImportError(t *testing.T) {
-	path := "/Users/flyme/Downloads/IMG_20230311_110425.jpg"
+	path := "/Users/example/Downloads/IMG_20230311_110425.jpg"
 	cases := []struct {
 		name string
 		in   string

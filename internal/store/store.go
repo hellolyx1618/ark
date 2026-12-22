@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -57,6 +58,11 @@ func InitWithWorkspaceRoot(path, root string) (*Store, error) {
 }
 
 func openStore(path, root string) (*Store, error) {
+	if path != ":memory:" {
+		if err := restrictDBFilePermissions(path); err != nil {
+			return nil, fmt.Errorf("ark/store: 设置数据库文件权限：%w", err)
+		}
+	}
 	// 单连接：读写在应用内串行，不会出现"数据库被锁"；几千条照片的量级下这不是瓶颈。
 	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
 	if path == ":memory:" {
@@ -86,6 +92,25 @@ func openStore(path, root string) (*Store, error) {
 		Workspaces:   &WorkspaceStore{db: db, workspaceRoot: root},
 	}
 	return st, nil
+}
+
+// restrictDBFilePermissions 把数据库及其 WAL/SHM 伴随文件的权限收紧到 0600，
+// 避免本机其他用户读取 settings 里的 API Key 等数据。数据库文件不存在时按 0600 创建。
+func restrictDBFilePermissions(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	// 旧版本创建的库和伴随文件可能是 0644，打开时一并收紧。
+	for _, name := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
+		if err := os.Chmod(name, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // Close 关闭连接。

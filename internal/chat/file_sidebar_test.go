@@ -19,8 +19,8 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	m.sidebarOpen.Set(true) // 本用例只看打开后的展示；默认关闭由点击文件的用例覆盖
 	s := NewSession("s1", "测试")
-	a := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "当前内容")
-	b := fileSidebarTestFile("file-b", "b.txt", "/Users/flyme/MyArk/session/b.txt", "b内容")
+	a := fileSidebarTestFile("file-a", "a.txt", "/Users/example/MyArk/session/a.txt", "当前内容")
+	b := fileSidebarTestFile("file-b", "b.txt", "/Users/example/MyArk/session/b.txt", "b内容")
 	s.Files.Set([]*GeneratedFile{a, b})
 	m.sessionsByID[s.ID] = s
 	m.sessionRt[s.ID] = newSessionRuntime(s)
@@ -36,7 +36,7 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	if tt.HasText("text/plain") {
 		t.Fatal("文件名下方不应显示文件类型")
 	}
-	if tt.HasText("/Users/flyme/MyArk/session/a.txt") {
+	if tt.HasText("/Users/example/MyArk/session/a.txt") {
 		t.Fatal("文件路径不应作为独立正文显示，只应放在悬浮提示里")
 	}
 	if _, ok := tt.Find("文件路径图标"); !ok {
@@ -50,7 +50,7 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	}
 	tt.Advance(700 * time.Millisecond)
 	tt.Frame()
-	if !tt.HasText("/Users/flyme/MyArk/session/a.txt") {
+	if !tt.HasText("/Users/example/MyArk/session/a.txt") {
 		t.Fatal("悬浮文件路径图标应显示完整路径")
 	}
 	titleBar, ok := tt.Find("对话标题栏")
@@ -96,8 +96,8 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := NewSession("s1", "测试")
-	a := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "a内容")
-	b := fileSidebarTestFile("file-b", "b.txt", "/Users/flyme/MyArk/session/b.txt", "b内容")
+	a := fileSidebarTestFile("file-a", "a.txt", "/Users/example/MyArk/session/a.txt", "a内容")
+	b := fileSidebarTestFile("file-b", "b.txt", "/Users/example/MyArk/session/b.txt", "b内容")
 	s.Files.Set([]*GeneratedFile{a, b})
 	turn := NewTurn("t1", "写文件")
 	turn.FileIDs.Set([]string{b.ID})
@@ -140,7 +140,7 @@ func TestFileSidebarDividerDrag(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
-	f := fileSidebarTestFile("file-a", "a.txt", "/Users/flyme/MyArk/session/a.txt", "a内容")
+	f := fileSidebarTestFile("file-a", "a.txt", "/Users/example/MyArk/session/a.txt", "a内容")
 	s.Files.Set([]*GeneratedFile{f})
 	m.sessionsByID[s.ID] = s
 	m.sessionRt[s.ID] = newSessionRuntime(s)
@@ -177,7 +177,7 @@ func TestFileSidebarRendersMarkdownPreview(t *testing.T) {
 	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
 	content := "# 结婚照拍摄日记\n\n**日期：2026-12-10**\n\n第一段。\n\n---\n\n- 第一项\n- 第二项\n"
-	f := NewGeneratedFile("file-md", "/Users/flyme/MyArk/session/日记.md", "日记.md",
+	f := NewGeneratedFile("file-md", "/Users/example/MyArk/session/日记.md", "日记.md",
 		"text/markdown; charset=utf-8", int64(len(content)), false)
 	f.Content.Set(content)
 	s.Files.Set([]*GeneratedFile{f})
@@ -209,7 +209,7 @@ func TestFileSidebarKeepsPlainTextPreviewVerbatim(t *testing.T) {
 	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
 	content := "# 不是标题\n\n---\n"
-	f := fileSidebarTestFile("file-txt", "原文.txt", "/Users/flyme/MyArk/session/原文.txt", content)
+	f := fileSidebarTestFile("file-txt", "原文.txt", "/Users/example/MyArk/session/原文.txt", content)
 	s.Files.Set([]*GeneratedFile{f})
 	m.sessionsByID[s.ID] = s
 	m.sessionRt[s.ID] = newSessionRuntime(s)

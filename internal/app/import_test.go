@@ -508,7 +508,7 @@ func TestImportTaskCardHasNoProgress(t *testing.T) {
 	a := newTestApp(nil, nil)
 	taskID := "progress-done"
 	a.Importer.Tasks.Set([]service.ImportTask{{
-		ID: taskID, Title: "photos", SourceKind: "manual", Paths: []string{"/Users/flyme/Downloads/photos"},
+		ID: taskID, Title: "photos", SourceKind: "manual", Paths: []string{"/Users/example/Downloads/photos"},
 		Status: service.StoreTaskRunning, Total: 83, Done: 83, Success: 83,
 	}})
 	a.Importer.Tab.Set("active")
@@ -711,7 +711,7 @@ func TestImportTaskIDShownInFull(t *testing.T) {
 
 func TestImportPageTextIsCopyable(t *testing.T) {
 	taskID := "copyable"
-	path := "/Users/flyme/Downloads/IMG_20230311_110425.jpg"
+	path := "/Users/example/Downloads/IMG_20230311_110425.jpg"
 	rawError := `ark/pipeline: 加工照片 ` + path + `：ark/sidecar: 本地服务暂不可用：Post "http://127.0.0.1:8970/process/photo": dial tcp 127.0.0.1:8970: connect: connection refused`
 	a := newTestApp(nil, nil)
 	a.Importer.Tasks.Set([]service.ImportTask{{
@@ -723,7 +723,7 @@ func TestImportPageTextIsCopyable(t *testing.T) {
 	}}
 	for i := 2; i <= 5; i++ {
 		items = append(items, service.ImportTaskItem{
-			ID: int64(i), TaskID: taskID, Path: fmt.Sprintf("/Users/flyme/Downloads/IMG_%d.jpg", i),
+			ID: int64(i), TaskID: taskID, Path: fmt.Sprintf("/Users/example/Downloads/IMG_%d.jpg", i),
 			State: service.StoreItemSucceeded,
 		})
 	}
