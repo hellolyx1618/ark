@@ -522,15 +522,15 @@ func memoryFileToolOnly(file contextfiles.File) error {
 func (t *Tools) registerFileTools() {
 	RegisterFunc(t.registry, functiontool.Config{
 		Name:        ToolReadFile,
-		Description: "读取文本文件内容。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件；当前会话目录见本轮 <host_context>，用户主目录与 Agent 设定文件的绝对路径见系统提示中的 <paths>。凭据、密钥等敏感路径不可读取。单次最多返回 32KB，结果可能被截断；truncated 为 true 且 next_offset 非 0 时，用该值继续读取，不要假设未返回的内容。只在需要核对、引用或比较内容时调用，不要只凭文件名猜测内容。",
+		Description: "读取文本文件。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件（位置见 <host_context> 与 <paths>）；敏感、凭据路径不可读取。单次最多 32KB，可能被截断；truncated=true 且 next_offset 非 0 时用 next_offset 继续，不要假设未返回内容。只在需要核对、引用或比较时调用，不要只凭文件名猜测内容。",
 	}, t.ReadFile, readOnlyOption())
 	RegisterFunc(t.registry, functiontool.Config{
 		Name:        ToolEditFile,
-		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按系统提示中的 <paths> 更新，只改真实文件、不产生生成物，并会先展示修改前后 diff 请求用户批准，批准前不会修改文件；其他文件只登记生成物索引。当前会话目录之外的其他文件也会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。长期记忆与用户档案不能通过本工具修改，请使用 memory 工具。",
+		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，敏感路径不可编辑。先 read_file 获取原文；每个 old 必须完全匹配，默认只替换唯一命中处，replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按 <paths> 更新，不产生生成物，修改前展示 diff 并请求用户批准，批准前不会修改；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请用 memory 工具修改。",
 	}, t.EditFile, writeOption())
 	RegisterFunc(t.registry, functiontool.Config{
 		Name:        ToolWriteFile,
-		Description: "写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需显式设 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，并会先展示修改前后 diff 请求用户批准，批准前不会写入；当前会话目录之外的其他文件也会先请求用户批准；批准后本次调用会自动继续执行。交付文件登记生成物索引。长期记忆与用户档案不能通过本工具写入，请使用 memory 工具。",
+		Description: "写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，写入前展示 diff 并请求用户批准，批准前不会写入；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请使用 memory 工具。",
 	}, t.WriteFile, writeOption())
 }
 

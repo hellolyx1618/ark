@@ -356,7 +356,7 @@ func (t *Tools) registerPhotoTools() {
 	}, t.QueryPhotosByPerson, readOnlyOption())
 	RegisterFunc(t.registry, functiontool.Config{
 		Name:        ToolQueryPhotosByPlace,
-		Description: "按地名查询本机的带坐标照片，并可一次同时筛地点 + 时间 + 人物：地名先解析为离线行政区划边界，再按照片经纬度判断；不联网。用户说「我去西安的照片」「海淀区拍的照片」时用这个，不要只靠 query_photos_by_content 猜。place 可用省 / 市 / 区县名，如「西安」「西安市」「海淀区」「北京」。start、end 可选，是 RFC 3339 时间，范围包含两端。people 可选，是人物名列表（支持「我」）；peopleMatch 为 any 时出现任一人即可（默认），为 all 时需要所选人物同框。组合问句（如「在北京、去年十月和妈妈的照片」）优先用这个工具，所有条件过滤后才应用 limit。结果按拍摄时间从新到旧；默认最多 20 张，limit 最多 50。地名有歧义（例如「朝阳」）或查不到时会报错，请向用户确认完整地名后再调用。",
+		Description: "按地名查询本机的带坐标照片，可同时筛选地点、时间和人物：地名先解析为离线行政区划边界，再按照片经纬度判断，不联网。用户说「我去西安的照片」「海淀区拍的照片」时用这个，不要只靠 query_photos_by_content 猜；组合问句优先用这个工具。place 可用省 / 市 / 区县名；start、end 可选，为 RFC 3339 时间且包含两端；people 可选，是人物名列表（支持「我」）；peopleMatch 为 any 时出现任一人即可（默认），all 时需要所选人物同框。过滤后再应用 limit；结果按时间倒序，默认 20 张，limit 最多 50。地名有歧义或查不到会报错，请向用户确认完整地名后再调用。",
 	}, t.QueryPhotosByPlace, readOnlyOption())
 }
 

@@ -405,17 +405,13 @@ func (t *commandTailBuffer) Bytes() []byte {
 func (t *Tools) registerCommandTool() {
 	RegisterFunc(t.registry, functiontool.Config{
 		Name: ToolRunCommand,
-		Description: "在本机执行一条 shell 命令并返回退出码、stdout 和 stderr。" +
-			"command 是单个字符串，按用户本机 shell 语法解释（支持管道、重定向等）。" +
-			"cwd 可选，默认为当前会话目录；相对路径按当前会话目录解析，目标必须是当前会话目录或用户主目录内已存在的目录。" +
-			"cwd 在当前会话目录内时直接执行，不需要审批；cwd 在会话目录外时会先请求用户批准，批准前不会运行，不要在获得批准前声称命令已经执行。" +
-			"没有标准输入、不能交互，请使用非交互参数，否则可能一直等到超时。" +
-			"timeout_seconds 默认 120，最大 600。" +
-			"即使退出码非 0 也会正常返回结果而不是工具错误，必须检查 exit_code、stdout、stderr 并如实告知；" +
-			"timed_out 为 true 表示已超时且整个进程组被终止。" +
-			"stdout、stderr 各自最多保留约 16KB，超长时只保留开头和结尾，并分别用 stdout_truncated、stderr_truncated 标记；" +
-			"需要完整长输出时，把输出重定向到当前会话目录中的文件，再用 read_file 读取。" +
-			"优先用 read_file / write_file / edit_file 处理文件，不要用 run_command 绕过这些工具的路径限制或审批；" +
-			"不要执行无法向用户说明的命令。",
+		Description: "在本机用用户 shell 执行一条命令并返回 exit_code、stdout 和 stderr；支持管道、重定向。" +
+			"command 必填；cwd 可选，默认当前会话目录，相对路径按会话目录解析，只允许会话目录或用户主目录内已存在的目录；" +
+			"会话目录内直接执行，不需要审批；会话目录外会先请求用户批准，批准前不会运行，也不要声称命令已经执行。" +
+			"无 stdin、不能交互；timeout_seconds 默认 120，最大 600；timed_out 表示超时且进程组被终止。" +
+			"非零退出码仍正常返回结果而非工具错误，必须检查 exit_code、stdout、stderr 并如实说明。" +
+			"stdout、stderr 各最多约 16KB，超长只保留首尾，用 stdout_truncated、stderr_truncated 标记；" +
+			"完整长输出重定向到当前会话目录文件，再用 read_file 读取。" +
+			"优先用 read_file / write_file / edit_file 处理文件，不要用 run_command 绕过路径限制或审批。",
 	}, t.RunCommand, writeOption(), WithTimeout(MaxCommandTimeout+30*time.Second))
 }

@@ -131,7 +131,7 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 func (t *Tools) registerImageTools() {
 	RegisterFunc(t.registry, functiontool.Config{
 		Name:        ToolGenerateImage,
-		Description: "根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；当前会话目录之外的目标会先请求用户批准，批准前不会生成也不会写入；批准后本次调用会自动继续执行。图片会保存为真实文件并登记生成物索引。",
+		Description: "根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；目标在会话目录外时会先请求用户批准，批准前不会生成或写入。图片保存为真实文件并登记生成物索引。",
 	}, t.GenerateImage, writeOption())
 }
 

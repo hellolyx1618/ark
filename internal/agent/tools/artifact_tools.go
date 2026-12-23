@@ -94,16 +94,16 @@ func (*loadArtifactsTool) Declaration() *genai.FunctionDeclaration {
 			Properties: map[string]*genai.Schema{
 				"artifact_names": {
 					Type:        "ARRAY",
-					Description: "Names of artifacts to load, or whose revisions to list when list_versions is true.",
+					Description: "Artifact names to load, or to list revisions for when list_versions is true.",
 					Items:       &genai.Schema{Type: "STRING"},
 				},
 				"version": {
 					Type:        "INTEGER",
-					Description: "Optional revision number to load for each artifact in artifact_names. Revisions are numbered from 1. If omitted, the latest revision is loaded.",
+					Description: "Revision to load (1-based); omit for latest.",
 				},
 				"artifact_versions": {
 					Type:        "ARRAY",
-					Description: "Optional list of specific artifact revisions to load (for example, to load or compare two revisions in one call).",
+					Description: "Specific revisions to load; omit for latest.",
 					Items: &genai.Schema{
 						Type: "OBJECT",
 						Properties: map[string]*genai.Schema{
@@ -113,7 +113,7 @@ func (*loadArtifactsTool) Declaration() *genai.FunctionDeclaration {
 							},
 							"version": {
 								Type:        "INTEGER",
-								Description: "Revision number to load. Revisions are numbered from 1. If omitted, the latest revision is loaded.",
+								Description: "Revision (1-based); omit for latest.",
 							},
 						},
 						Required: []string{"name"},
@@ -121,7 +121,7 @@ func (*loadArtifactsTool) Declaration() *genai.FunctionDeclaration {
 				},
 				"list_versions": {
 					Type:        "BOOLEAN",
-					Description: "If true, lists the available revisions and their metadata for each artifact in artifact_names instead of loading content.",
+					Description: "Only list available revisions; do not load content.",
 				},
 			},
 		},
@@ -606,8 +606,8 @@ func parseStringSliceArg(m map[string]any, key string) ([]string, error) {
 func (t *Tools) registerArtifactTools() {
 	RegisterFunc(t.registry, functiontool.Config{
 		Name: ToolListArtifacts,
-		Description: "列出当前会话可用的生成物及各自保留的版本。生成物通常是大块中间结果或超长工具输出的快照；" +
-			"查看内容时用 load_artifacts 按名称加载。只在需要了解有哪些生成物时调用，不要每轮都调用。",
+		Description: "列出当前会话可用的生成物及各自保留的版本。查看内容用 load_artifacts 按名称加载；" +
+			"只在需要了解生成物时调用，不要每轮都调用。",
 	}, t.ListArtifacts, readOnlyOption())
 	// 手写工具：Register 会读取它的 MetaProvider 实现。
 	t.registry.Register(newLoadArtifactsTool(t.artifacts))
