@@ -174,4 +174,5 @@ func (m *Model) refreshRegionLabels() {
 	AnnotateRegionLabels(items)
 	m.Items.Set(items)
 	m.MapPlaces.Set(buildMapPlaces(items))
+	m.resetMapView()
 }

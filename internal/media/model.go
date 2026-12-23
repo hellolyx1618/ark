@@ -38,8 +38,14 @@ type Model struct {
 	DetailID   *ui.Signal[int64]
 
 	// 地图：聚类结果由 Items 的经纬度派生，不落库；筛选只从中挑可见的簇。
+	// MapPan 是相对自动视野的平移偏移，单位是 900×600 画布上的像素，零值表示
+	// 自动适配全部地点；筛选、搜索、数据刷新和重置视角都会把它归零。
 	MapPlaces   *ui.Signal[[]MapPlace]
 	MapSelected *ui.Signal[string]
+	MapPan      *ui.Signal[ui.Point]
+	MapPanning  *ui.Signal[bool]
+	// MapZoom 是相对自动适配视野的缩放倍率，1 表示自动适配全部地点。
+	MapZoom *ui.Signal[float32]
 
 	// 离线行政区划数据：仓库不再内嵌，首次使用时下载到本机；缺失时地图仍可
 	// 展示地点簇，只是没有区县边界和地名。PickRegionFile 允许测试替换文件选择框。
@@ -50,6 +56,15 @@ type Model struct {
 	regionDownloading bool
 	regionPicking     bool
 	regionAutoStarted bool
+
+	// 以下是主线程上的地图拖动状态：按下位置、上一次位置和按下时的偏移。
+	mapDragActive bool
+	mapDragMoved  bool
+	mapDragStart  ui.Point
+	mapDragLast   ui.Point
+	mapPanStart   ui.Point
+	// mapDragClickSuppress 表示这次按下已经变成拖动，松手时的气泡点击要忽略。
+	mapDragClickSuppress bool
 
 	// 批量写入（第 4 批）：删除确认、最近删除列表。
 	DeleteConfirmOpen *ui.Signal[bool]
@@ -86,6 +101,9 @@ func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 		DetailID:          ui.NewSignal(int64(0)),
 		MapPlaces:         ui.NewSignalFunc([]MapPlace(nil), sameMapPlaces),
 		MapSelected:       ui.NewSignal(""),
+		MapPan:            ui.NewSignal(ui.Point{}),
+		MapPanning:        ui.NewSignal(false),
+		MapZoom:           ui.NewSignal(float32(1)),
 		RegionData:        ui.NewSignal(regionState),
 		PickRegionFile:    pickRegionFile,
 		DeleteConfirmOpen: ui.NewSignal(false),
@@ -120,6 +138,7 @@ func (m *Model) Refresh() {
 		c.Post(func() {
 			m.Items.Set(enriched)
 			m.MapPlaces.Set(places)
+			m.resetMapView()
 		})
 	}()
 }
@@ -147,6 +166,7 @@ func (m *Model) ShowPhotoIDs(ids []int64) {
 	m.clearSelection()
 	m.Filters.Set(FilterSet{PhotoIDs: slices.Clone(ids)})
 	m.Query.Set("")
+	m.resetMapView()
 	m.Tab.Set("timeline")
 	m.FilterOpen.Set(false)
 	m.SearchOpen.Set(false)
@@ -179,6 +199,7 @@ func (m *Model) setFilters(fn func(*FilterSet)) {
 		return f
 	})
 	m.clearSelection()
+	m.resetMapView()
 }
 
 func (m *Model) pickYear(year string) {
@@ -227,12 +248,14 @@ func (m *Model) filterByPerson(name string) {
 func (m *Model) clearFilters() {
 	m.clearSelection()
 	m.Filters.Set(FilterSet{})
+	m.resetMapView()
 }
 
 func (m *Model) clearAll() {
 	m.clearSelection()
 	m.Filters.Set(FilterSet{})
 	m.Query.Set("")
+	m.resetMapView()
 }
 
 func (m *Model) toggleExpanded(id int64) {

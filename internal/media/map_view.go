@@ -17,6 +17,12 @@ import (
 const (
 	mapCanvasW = 900
 	mapCanvasH = 600
+	// mapPanThreshold 是指针移动多少 DIP 后才开始平移，低于它视为点击时的手抖。
+	mapPanThreshold = 4
+	// mapZoomMin / mapZoomMax / mapZoomStep 是缩放范围与 ± 按钮的步长。
+	mapZoomMin  = 1.0
+	mapZoomMax  = 12.0
+	mapZoomStep = 1.25
 )
 
 // mapGroup 是当前筛选结果里的一个地点簇：簇的范围来自全库聚类，照片和计数
@@ -124,6 +130,178 @@ func mapProject(vp mapViewport, lat, lng float64) (float32, float32) {
 func mapPercent(vp mapViewport, lat, lng float64) (float32, float32) {
 	x, y := mapProject(vp, lat, lng)
 	return x / mapCanvasW * 100, y / mapCanvasH * 100
+}
+
+// mapViewportFor 在自动适配的视野上叠加缩放倍率和用户拖动产生的偏移。pan 的
+// 单位是 900×600 画布像素：向右拖时视野向西移动，向下拖时视野向北移动，地点
+// 跟随指针；缩放以自动视野的中心为基准，再通过调整 pan 实现指针锚点缩放。
+func mapViewportFor(vp mapViewport, pan ui.Point, zoom float32) mapViewport {
+	if vp.maxLng <= vp.minLng || vp.maxLat <= vp.minLat {
+		return vp
+	}
+	if zoom < mapZoomMin {
+		zoom = mapZoomMin
+	}
+	if zoom > mapZoomMax {
+		zoom = mapZoomMax
+	}
+	lngSpan := (vp.maxLng - vp.minLng) / float64(zoom)
+	latSpan := (vp.maxLat - vp.minLat) / float64(zoom)
+	midLng := (vp.minLng + vp.maxLng) / 2
+	midLat := (vp.minLat + vp.maxLat) / 2
+	lngShift := float64(pan.X) / mapCanvasW * lngSpan
+	latShift := float64(pan.Y) / mapCanvasH * latSpan
+	return mapViewport{
+		minLng: midLng - lngSpan/2 - lngShift, maxLng: midLng + lngSpan/2 - lngShift,
+		minLat: midLat - latSpan/2 + latShift, maxLat: midLat + latSpan/2 + latShift,
+	}
+}
+
+// mapViewportWithPan 是未缩放时的视野换算，保留给只需要平移的调用方和测试。
+func mapViewportWithPan(vp mapViewport, pan ui.Point) mapViewport {
+	return mapViewportFor(vp, pan, 1)
+}
+
+func mapPanIsZero(pan ui.Point) bool { return pan.X == 0 && pan.Y == 0 }
+
+func clampMapZoom(zoom float32) float32 {
+	if zoom < mapZoomMin {
+		return mapZoomMin
+	}
+	if zoom > mapZoomMax {
+		return mapZoomMax
+	}
+	return zoom
+}
+
+func mapCanvasPoint(x, y float32, bounds ui.Rect) (float32, float32) {
+	if bounds.W <= 0 || bounds.H <= 0 {
+		return 0, 0
+	}
+	return x / bounds.W * mapCanvasW, y / bounds.H * mapCanvasH
+}
+
+// mapWheelZoomFactor 把滚动量换算成缩放倍率：向上（dy 为负）放大，向下缩小。
+func mapWheelZoomFactor(dy float32) float32 {
+	return float32(math.Exp(-float64(dy) * 0.003))
+}
+
+// panMapByScroll 用触控板双指滑动平移地图，方向和平台的自然滚动设置一致：
+// 向上的滑动让地图内容向上走。惯性滚动也按同样方向平移。
+func (m *Model) panMapByScroll(dx, dy float32, bounds ui.Rect) {
+	if bounds.W <= 0 || bounds.H <= 0 {
+		return
+	}
+	m.MapPan.Update(func(pan ui.Point) ui.Point {
+		return ui.Point{
+			X: pan.X - dx*mapCanvasW/bounds.W,
+			Y: pan.Y - dy*mapCanvasH/bounds.H,
+		}
+	})
+}
+
+// zoomMapAt 以画布坐标 (canvasX, canvasY) 处的经纬度为锚点缩放。缩放前后锚点
+// 在屏幕上的位置不变：先更新倍率，再按倍率差修正平移偏移。
+func (m *Model) zoomMapAt(canvasX, canvasY, factor float32) {
+	if factor <= 0 || math.IsNaN(float64(factor)) || math.IsInf(float64(factor), 0) {
+		return
+	}
+	old := m.MapZoom.Peek()
+	if old < mapZoomMin {
+		old = mapZoomMin
+	}
+	next := clampMapZoom(old * factor)
+	if next == old {
+		return
+	}
+	k := next/old - 1
+	pan := m.MapPan.Peek()
+	m.MapZoom.Set(next)
+	m.MapPan.Set(ui.Point{
+		X: pan.X - (canvasX-mapCanvasW/2-pan.X)*k,
+		Y: pan.Y - (canvasY-mapCanvasH/2-pan.Y)*k,
+	})
+}
+
+// mapViewIsDefault 报告地图是否处于自动适配全部地点的初始视野（没有平移或缩放）。
+func (m *Model) mapViewIsDefault() bool {
+	zoom := m.MapZoom.Get()
+	return mapPanIsZero(m.MapPan.Get()) && zoom <= mapZoomMin
+}
+
+// resetMapView 回到自动适配全部地点的视野：平移、缩放和进行中的拖动状态都清零。
+func (m *Model) resetMapView() {
+	if !mapPanIsZero(m.MapPan.Peek()) {
+		m.MapPan.Set(ui.Point{})
+	}
+	if m.MapZoom.Peek() > mapZoomMin {
+		m.MapZoom.Set(1)
+	}
+	if m.MapPanning.Peek() {
+		m.MapPanning.Set(false)
+	}
+	m.mapDragActive = false
+	m.mapDragMoved = false
+	m.mapDragClickSuppress = false
+}
+
+// onMapPointer 处理地图上的指针拖动，可以从空白处或地点气泡上开始。指针按下后
+// 先超过一个小阈值才算拖动，避免轻微抖动被当成平移；按住期间由系统把指针捕获到
+// 被按下的元素，移出地图也继续。坐标一律用窗口坐标，避免指针捕获的元素自己跟着
+// 平移时坐标基准一起移动。bounds 是地图画布的位置和大小。
+func (m *Model) onMapPointer(ev ui.PointerEvent, bounds ui.Rect) {
+	switch ev.Kind {
+	case ui.PointerPress:
+		if ev.Button != 0 {
+			return
+		}
+		m.mapDragActive = true
+		m.mapDragMoved = false
+		m.mapDragClickSuppress = false
+		m.mapDragStart = ev.Window
+		m.mapDragLast = ev.Window
+		m.mapPanStart = m.MapPan.Peek()
+	case ui.PointerMove:
+		if !m.mapDragActive || ev.Button != 0 {
+			return
+		}
+		pos := ev.Window
+		if !m.mapDragMoved {
+			dx, dy := pos.X-m.mapDragStart.X, pos.Y-m.mapDragStart.Y
+			if dx*dx+dy*dy < mapPanThreshold*mapPanThreshold {
+				return
+			}
+			m.mapDragMoved = true
+			m.mapDragClickSuppress = true
+			m.MapPanning.Set(true)
+		}
+		dx, dy := pos.X-m.mapDragLast.X, pos.Y-m.mapDragLast.Y
+		m.mapDragLast = pos
+		if bounds.W <= 0 || bounds.H <= 0 {
+			return
+		}
+		m.MapPan.Update(func(pan ui.Point) ui.Point {
+			return ui.Point{
+				X: pan.X + dx*mapCanvasW/bounds.W,
+				Y: pan.Y + dy*mapCanvasH/bounds.H,
+			}
+		})
+	case ui.PointerRelease:
+		m.mapDragActive = false
+		m.mapDragMoved = false
+		if m.MapPanning.Peek() {
+			m.MapPanning.Set(false)
+		}
+	case ui.PointerCancel:
+		if m.mapDragActive {
+			m.MapPan.Set(m.mapPanStart)
+		}
+		m.mapDragActive = false
+		m.mapDragMoved = false
+		if m.MapPanning.Peek() {
+			m.MapPanning.Set(false)
+		}
+	}
 }
 
 func countLocated(items []Item) int {
@@ -264,39 +442,106 @@ func mapCard(m *Model, groups []mapGroup, selected string, vp mapViewport) {
 			break
 		}
 	}
+	var mapBox ui.Element
 	ui.Column().Style(
 		s.Grow(1), s.Basis(0), s.MinWidth(0), s.Background(mapPaper),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(16), s.Overflow(s.Clip),
 	).Children(func() {
-		ui.Box().Style(
+		ui.Box().Ref(&mapBox).Style(
 			s.Width(s.Fill), s.AspectRatio(float32(mapCanvasW)/float32(mapCanvasH)),
 			s.Position(s.Relative), s.Overflow(s.Clip), s.Background(mapPaper),
-		).Draw(func(p *ui.Painter, r ui.Rect) {
+		).OnPinch(func(pn ui.Pinch) {
+			// Mac 触控板捏合：Scale 是相对上一个事件的增量倍率。
+			bounds := mapBox.Bounds()
+			x, y := mapCanvasPoint(pn.X, pn.Y, bounds)
+			m.zoomMapAt(x, y, pn.Scale)
+			mapBox.Repaint()
+		}).OnScroll(func(ev ui.ScrollEvent) bool {
+			// 地图在媒体库的 ScrollView 里：这里必须消费滚动，否则页面会跟着滚。
+			// 惯性事件不再缩放或平移，避免松手后视图还在变。
+			if ev.Momentum {
+				return true
+			}
+			bounds := mapBox.Bounds()
+			if bounds.W <= 0 || bounds.H <= 0 {
+				return true
+			}
+			dx, dy := ev.Distance()
+			switch {
+			case ev.Mods&(ui.Cmd|ui.Ctrl) != 0 || !ev.Precise:
+				// 鼠标滚轮，或触控板按住 ⌘ / Ctrl：以指针为锚点缩放。
+				x, y := mapCanvasPoint(ev.X, ev.Y, bounds)
+				m.zoomMapAt(x, y, mapWheelZoomFactor(dy))
+			default:
+				// 触控板双指滑动：平移地图。
+				m.panMapByScroll(dx, dy, bounds)
+			}
+			mapBox.Repaint()
+			return true
+		}).Draw(func(p *ui.Painter, r ui.Rect) {
+			// Draw 不订阅信号：平移、缩放后由事件处理器和按钮显式 Repaint。
+			painted := mapViewportFor(vp, m.MapPan.Peek(), m.MapZoom.Peek())
 			p.Clip(r, 0, func() {
 				p.Transform(ui.Translation(r.X, r.Y).Then(ui.Scaling(r.W/mapCanvasW, r.H/mapCanvasH)), func() {
-					paintMapBackground(p, vp, selectedRegion)
+					paintMapBackground(p, painted, selectedRegion)
 				})
 			})
 		}).Children(func() {
+			// 位于地点气泡下方的拖拽层：只有没点到气泡或按钮的空白处才接收拖动。
+			ui.Box().Label("地图拖拽区域").Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				s.Cursor(func() s.CursorShape {
+					if m.MapPanning.Get() {
+						return s.CursorGrabbing
+					}
+					return s.CursorGrab
+				}),
+			).OnPointer(func(ev ui.PointerEvent) {
+				m.onMapPointer(ev, mapBox.Bounds())
+				mapBox.Repaint()
+			})
 			ui.Row().Style(
 				s.Position(s.Absolute), s.Left(12), s.Top(12), s.Padding(s.Pad(4, 9)),
 				s.Radius(999), s.Background(s.Palette.Surface), s.BorderWidth(1),
 				s.BorderColor(s.Palette.Border), s.Gap(4), s.Align(s.Center),
-			).Children(func() {
+			).IgnoreInput(true).Children(func() {
 				ui.Icon(icons.MapPin()).Style(s.Width(13), s.Height(13), s.TextColor(mediaAccentInk), s.NoShrink(true))
 				ui.Text(mapScopeLabel(groups)).Style(s.FontSize(11), s.FontWeight(s.Medium))
 			})
 			ui.Row().Style(
 				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(12),
-				s.Padding(s.Pad(0, 12)), s.Justify(s.End),
-			).Children(func() {
-				ui.Text("点击圆点查看地点").Style(
+				s.Padding(s.Pad(0, 12)), s.Justify(s.End), s.Gap(6), s.Align(s.Center),
+			).PassThrough(true).Children(func() {
+				ui.Text("拖动平移 · 滚轮/捏合缩放 · 点击圆点").Style(
 					s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.Background(s.Palette.Surface),
 					s.Padding(s.Pad(3, 8)), s.Radius(999), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				)
+				).IgnoreInput(true)
+				ui.Row().Style(mapZoomPillStyle).Children(func() {
+					ui.Button("−").Label("缩小地图").Style(mapZoomButtonStyle).OnClick(func() {
+						m.zoomMapAt(mapCanvasW/2, mapCanvasH/2, 1/mapZoomStep)
+						mapBox.Repaint()
+					})
+					ui.Text(func() string {
+						z := m.MapZoom.Get()
+						if z < mapZoomMin {
+							z = mapZoomMin
+						}
+						return fmt.Sprintf("%d%%", int(math.Round(float64(z*100))))
+					}).Label("地图缩放比例").Style(s.MinWidth(34), s.Align(s.Center), s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+					ui.Button("+").Label("放大地图").Style(mapZoomButtonStyle).OnClick(func() {
+						m.zoomMapAt(mapCanvasW/2, mapCanvasH/2, mapZoomStep)
+						mapBox.Repaint()
+					})
+				})
+				ui.Show(func() bool { return !m.mapViewIsDefault() }, func() {
+					ui.Button("重置视角").Label("重置地图视角").Style(mapResetStyle).OnClick(func() {
+						m.resetMapView()
+						mapBox.Repaint()
+					})
+				})
 			})
 			for _, g := range groups {
-				mapMarker(m, g, vp, g.Place.Key == selected)
+				mapMarker(m, g, vp, g.Place.Key == selected, &mapBox)
 			}
 		})
 		ui.Row().Style(
@@ -304,14 +549,32 @@ func mapCard(m *Model, groups []mapGroup, selected string, vp mapViewport) {
 			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		).Children(func() {
 			ui.Icon(icons.Info()).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-			ui.Text("圆点数字 = 照片数 · 区县/城市名来自离线行政区划边界，不是详细地址 · 固定视角").
+			ui.Text("圆点数字 = 照片数 · 区县/城市名来自离线行政区划边界，不是详细地址 · 可拖动平移、滚轮/捏合缩放").
 				Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }
 
-func mapMarker(m *Model, g mapGroup, vp mapViewport, selected bool) {
-	x, y := mapPercent(vp, g.Place.CenterLat, g.Place.CenterLng)
+var mapResetStyle = s.Of(
+	s.Padding(s.Pad(3, 8)), s.Radius(999), s.Background(s.Palette.Surface),
+	s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(10.5),
+	s.TextColor(s.Palette.Text), s.Cursor(s.CursorPointer),
+	s.Hover(s.Background(mediaSubtle)),
+)
+
+var mapZoomPillStyle = s.Of(
+	s.Padding(s.Pad(2, 4)), s.Radius(999), s.Background(s.Palette.Surface),
+	s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(2), s.Align(s.Center),
+)
+
+var mapZoomButtonStyle = s.Of(
+	s.Width(22), s.Height(22), s.Padding(0), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
+	s.Background(s.Transparent), s.BorderWidth(0), s.FontSize(13), s.TextColor(s.Palette.Text),
+	s.Cursor(s.CursorPointer), s.Hover(s.Background(mediaSubtle)),
+)
+
+func mapMarker(m *Model, g mapGroup, vp mapViewport, selected bool, mapBox *ui.Element) {
+	lat, lng := g.Place.CenterLat, g.Place.CenterLng
 	d := float32(32)
 	if len(g.Items) > 1 {
 		d = 42
@@ -320,10 +583,30 @@ func mapMarker(m *Model, g mapGroup, vp mapViewport, selected bool) {
 		d += 6
 	}
 	ui.Column().Style(
-		s.Position(s.Absolute), s.Left(s.Percent(x)), s.Top(s.Percent(y)),
-		s.TranslatePercent(-50, -50), s.Align(s.Center), s.Gap(4), s.Cursor(s.CursorPointer), s.NoShrink(true),
+		s.Position(s.Absolute),
+		s.Dynamic(func() s.Attr {
+			x, y := mapPercent(mapViewportFor(vp, m.MapPan.Get(), m.MapZoom.Get()), lat, lng)
+			return s.Of(s.Left(s.Percent(x)), s.Top(s.Percent(y)))
+		}),
+		s.TranslatePercent(-50, -50), s.Align(s.Center), s.Gap(4), s.NoShrink(true),
+		s.Cursor(func() s.CursorShape {
+			if m.MapPanning.Get() {
+				return s.CursorGrabbing
+			}
+			return s.CursorPointer
+		}),
 	).Label(fmt.Sprintf("地点：%s，%d 张照片", g.Place.Title, len(g.Items))).
-		OnClick(func() { m.selectMapPlace(g.Place.Key) }).Children(func() {
+		OnPointer(func(ev ui.PointerEvent) {
+			m.onMapPointer(ev, mapBox.Bounds())
+			mapBox.Repaint()
+		}).
+		OnClick(func() {
+			if m.mapDragClickSuppress {
+				m.mapDragClickSuppress = false
+				return
+			}
+			m.selectMapPlace(g.Place.Key)
+		}).Children(func() {
 		ui.Box().Style(
 			s.Width(d), s.Height(d), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
 			s.Background(selectedBubble(selected)), s.BorderWidth(2),

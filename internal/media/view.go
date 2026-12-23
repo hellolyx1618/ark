@@ -190,7 +190,12 @@ func viewTabs(m *Model) {
 					}
 					return s.Regular
 				}),
-			).OnClick(func() { m.Tab.Set(tab.ID) })
+			).OnClick(func() {
+				if tab.ID == "map" {
+					m.resetMapView()
+				}
+				m.Tab.Set(tab.ID)
+			})
 		}
 	})
 }

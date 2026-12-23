@@ -57,6 +57,7 @@ func (m *Model) stopSearch() {
 func (m *Model) onQueryChanged(c *ui.Context, raw string) {
 	m.stopSearch()
 	m.clearSelection()
+	m.resetMapView()
 	q := strings.TrimSpace(raw)
 	if q == "" {
 		m.Search.Set(SearchState{})
