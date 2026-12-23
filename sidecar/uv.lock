@@ -74,6 +74,7 @@ dependencies = [
 [package.optional-dependencies]
 dev = [
     { name = "httpx" },
+    { name = "huggingface-hub" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -94,6 +95,7 @@ vlm = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27" },
+    { name = "huggingface-hub", marker = "extra == 'dev'", specifier = ">=2.4" },
     { name = "huggingface-hub", marker = "extra == 'embedding'", specifier = ">=2.4" },
     { name = "insightface", marker = "extra == 'faces'", specifier = "==2.1" },
     { name = "mlx", marker = "extra == 'embedding'", specifier = ">=0.32.5" },

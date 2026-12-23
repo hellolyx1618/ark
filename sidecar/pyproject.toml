@@ -37,6 +37,7 @@ dev = [
   "pytest>=8",
   "pytest-asyncio>=1.0", # 运行异步测试
   "httpx>=0.27",        # FastAPI TestClient 依赖
+  "huggingface-hub>=2.4", # 模型下载进度测试；不需要 ML 运行时
 ]
 
 [tool.pytest.ini_options]

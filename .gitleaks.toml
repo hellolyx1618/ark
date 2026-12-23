@@ -1,0 +1,10 @@
+title = "Ark gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholder API keys used by local tests"
+regexes = [
+  '''sk-test-1234567890''',
+]
