@@ -1,6 +1,6 @@
 {
   "name": "Ark",
-  "identifier": "com.example.ark",
+  "identifier": "io.github.hellolyx1618.ark",
   "version": "0.1.0",
   "out": "build"
 }

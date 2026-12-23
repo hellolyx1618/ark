@@ -2,6 +2,13 @@
 name = "ark-sidecar"
 version = "0.1.0"
 description = "Ark 本地模型服务：单进程单端口，在线（/embed）与离线（加工）双队列"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+  { name = "Ark contributors" },
+]
+keywords = ["ark", "photos", "local-first", "agent", "embeddings"]
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
@@ -51,3 +58,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["ark_sidecar"]
+
+[project.urls]
+Repository = "https://github.com/hellolyx1618/ark"
+Issues = "https://github.com/hellolyx1618/ark/issues"
