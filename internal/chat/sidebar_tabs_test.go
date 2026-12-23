@@ -204,3 +204,55 @@ func TestClosingOnlyPhotoTabHidesSidebar(t *testing.T) {
 		t.Fatal("重新打开后照片结果页签应恢复")
 	}
 }
+
+// 右上角的侧栏入口始终显示；没有可打开的页签时也能展开空侧栏并再次收起。
+func TestSidebarToggleAlwaysVisibleAndOpensEmptyPanel(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if _, ok := tt.Find("打开侧栏"); !ok {
+		t.Fatal("右上角应始终显示侧栏入口")
+	}
+	if _, ok := tt.Find("侧栏页签栏"); ok {
+		t.Fatal("默认应保持两栏，不显示侧栏页签栏")
+	}
+	if err := tt.Click("打开侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !m.sidebarOpen.Peek() {
+		t.Fatal("点击右上角入口应能展开空侧栏")
+	}
+	if _, ok := tt.Find("侧栏页签栏"); !ok {
+		t.Fatal("展开后应显示侧栏页签栏")
+	}
+	if !tt.HasText("暂无打开的页签") {
+		t.Fatalf("空侧栏应显示占位说明：%v", tt.Texts())
+	}
+	if _, ok := tt.Find("收起侧栏"); !ok {
+		t.Fatal("展开后入口应变为收起侧栏")
+	}
+	if err := tt.Click("收起侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if m.sidebarOpen.Peek() {
+		t.Fatal("再次点击右上角入口应收起侧栏")
+	}
+	if _, ok := tt.Find("侧栏页签栏"); ok {
+		t.Fatal("收起后不应显示侧栏页签栏")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// 开始新对话时回到默认两栏布局，不保留上一个会话打开的右侧栏。
+func TestStartNewChatClosesRightSidebar(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m.sidebarOpen.Set(true)
+	m.startNewChat()
+	if m.sidebarOpen.Peek() {
+		t.Fatal("新对话应默认收起右侧栏")
+	}
+}

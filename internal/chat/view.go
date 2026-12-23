@@ -21,12 +21,14 @@ import (
 // chatHeaderHeight 让对话标题栏与右侧生成物页签栏的分隔线对齐。
 const chatHeaderHeight float32 = 56
 
-// 对话正文与输入框共用同一个居中列：中间是 chatColumnWidth 宽的可读区，
-// 两侧的 chatColumnGutter 是留白。滚动条不再贴着正文列的右缘：列表铺满主面板，
-// 滚动条落在主面板右缘，这样宽窗口下它不会像正文的边界线。
+// 对话正文与输入框共用中间栏：不再限制为 800 像素居中列，而是随中间栏伸缩，
+// 两侧只留 chatColumnGutter。列表仍铺满主面板，滚动条落在主面板右缘。
+const chatColumnGutter float32 = 32
+
+// 空白新会话的欢迎区和输入框单独收窄居中，并比已有对话的输入框更高。
 const (
-	chatColumnWidth  float32 = 800
-	chatColumnGutter float32 = 32
+	emptyChatColumnWidth       float32 = 800
+	emptyChatComposerMinHeight float32 = 100
 )
 
 // 一轮问答内部尽量紧凑，完整轮次之间留出明显更大的空白，便于扫读对话结构。
@@ -44,68 +46,72 @@ func View(m *Model) {
 	feed := &chatFeed{}
 	mainPanel := func() {
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			// 右侧只留 4 像素：28 像素见方的侧栏入口与下方滚动条共用一条垂直轴线。
-			ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 4, 0, 20)), s.BorderWidth(0, 0, 1, 0),
+			// 右上角留给固定在整页右上角的侧栏开关，标题过长时截断并保留完整提示。
+			ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 48, 0, 20)), s.BorderWidth(0, 0, 1, 0),
 				s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(func() string {
 					if c := m.Current(); c != nil {
 						return c.Title.Get()
 					}
 					return "新对话"
-				}).Style(s.FontSize(20), s.FontWeight(s.Medium))
-				ui.Spacer().Style(s.Grow(1))
-				ui.Show(func() bool {
-					return m.sidebarCanOpen()
-				}, func() {
-					ui.ButtonBase().Label(func() string {
-						if m.sidebarVisible() {
-							return "收起侧栏"
-						}
-						return "打开侧栏"
-					}).Key("open-sidebar").
-						Style(fileToggleStyle, s.Background(func() s.Color {
-							if m.sidebarVisible() {
-								return s.Palette.SurfaceHover
-							}
-							return s.Transparent
-						})).OnClick(m.toggleSidebar).Children(func() {
-						ui.Icon(icons.PanelRight()).Label("侧栏图标").
-							Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.Text))
-					})
-				})
+				}).TooltipTruncated().Style(s.FontSize(20), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1))
 			})
 			ui.Show(func() bool {
 				c := m.Current()
 				return c != nil && len(c.Turns.Get()) > 0
 			}, func() {
 				ui.Dynamic(func() { chatView(m, feed) })
-				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(chatColumnWidth+2*chatColumnGutter),
-					s.Margin(s.Pad(0, s.AutoMargin))).Children(func() {
-					composerSlot(m, feed)
-				})
+				composerSlot(m, feed, false)
 			}, func() {
 				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-					s.MaxWidth(chatColumnWidth+2*chatColumnGutter), s.Margin(s.Pad(0, s.AutoMargin)),
 					s.Justify(s.Center), s.Padding(s.Pad(20, 0))).Children(func() {
-					emptyChatWelcome()
-					composerSlot(m, feed)
+					ui.Column().Style(s.Width(s.Fill), s.MaxWidth(emptyChatColumnWidth+2*chatColumnGutter),
+						s.Margin(s.Pad(0, s.AutoMargin))).Children(func() {
+						emptyChatWelcome()
+						composerSlot(m, feed, true)
+					})
 				})
 			})
 		})
 	}
-	ui.Show(func() bool {
-		return m.sidebarVisible()
-	}, func() {
-		ui.Split(m.sidebarWidth, mainPanel, func() { sidebarPanel(m) }).
-			Second().
-			Limits(ui.SplitLimits{
-				FirstMin:  minChatPaneWidth,
-				SecondMin: minSidebarWidth,
-				SecondMax: maxSidebarWidth,
-			}).
-			Reset(defaultSidebarWidth).
-			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
-	}, mainPanel)
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Position(s.Relative)).Children(func() {
+		ui.Show(func() bool {
+			return m.sidebarVisible()
+		}, func() {
+			ui.Split(m.sidebarWidth, mainPanel, func() { sidebarPanel(m) }).
+				Second().
+				Limits(ui.SplitLimits{
+					FirstMin:  minChatPaneWidth,
+					SecondMin: minSidebarWidth,
+					SecondMax: maxSidebarWidth,
+				}).
+				Reset(defaultSidebarWidth).
+				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+		}, mainPanel)
+		// 侧栏开关始终挂在整页右上角，中间栏伸缩或右侧栏展开时都不会跟着移动。
+		ui.Box().Style(s.Position(s.Absolute), s.Top((chatHeaderHeight-28)/2), s.Right(10)).Children(func() {
+			sidebarToggle(m)
+		})
+	})
+}
+
+// sidebarToggle 是固定在对话页右上角的右侧栏开关。
+func sidebarToggle(m *Model) {
+	ui.ButtonBase().Label(func() string {
+		if m.sidebarVisible() {
+			return "收起侧栏"
+		}
+		return "打开侧栏"
+	}).Key("open-sidebar").
+		Style(fileToggleStyle, s.Background(func() s.Color {
+			if m.sidebarVisible() {
+				return s.Palette.SurfaceHover
+			}
+			return s.Transparent
+		})).OnClick(m.toggleSidebar).Children(func() {
+		ui.Icon(icons.PanelRight()).Label("侧栏图标").
+			Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.Text))
+	})
 }
 
 // SidebarNewChat 画侧栏顶部的「新对话」按钮；路由由模块自己交给 app。
@@ -298,16 +304,18 @@ func chatView(m *Model, feed *chatFeed) {
 		return
 	}
 	list := ui.List(c.Turns, func(t *Turn) string { return t.ID }, func(t *Turn, _ ui.ListRow) {
-		ui.Column().Label("对话轮次").Style(s.Width(s.Fill), s.MaxWidth(chatColumnWidth),
-			s.Align(s.Stretch), s.Gap(turnInnerGap),
-			s.Margin(s.Pad(turnGap/2, s.AutoMargin))).Children(func() {
+		ui.Column().Label("对话轮次").Style(s.Width(s.Fill), s.Align(s.Stretch), s.Gap(turnInnerGap),
+			s.Margin(s.Pad(turnGap/2, 0))).Children(func() {
 			turnView(m, c, t)
 		})
 	}).FollowEnd()
-	// 列表铺满主面板，每行再限制到与输入框相同的 800 像素居中列；
+	// 列表铺满中间栏，每行和输入框共用同样的左右留白；
 	// 滚动条因此贴住主面板右缘，而不是停在正文列边上。
 	list.Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(10, chatColumnGutter)))
-	list.ScrollbarInsets(s.Pad(10, 10, 10, 0))
+	// 对话列表单独用更窄的滚动条轨道，让 6 像素滑块尽量贴近中间栏右缘；
+	// 内容自身的 32 像素留白不受影响。
+	list.ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 10}).
+		ScrollbarInsets(s.Pad(10, 0, 10, 0))
 	if feed != nil {
 		feed.list = list
 	}
@@ -1403,15 +1411,22 @@ func turnText(turn *Turn) string {
 // ---------- 输入区 ----------
 
 // composerSlot 给输入框套上与正文相同的左右留白，保证两者左右边缘对齐。
-func composerSlot(m *Model, feed *chatFeed) {
+func composerSlot(m *Model, feed *chatFeed, empty bool) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(0, chatColumnGutter))).Children(func() {
-		composer(m, feed)
+		composer(m, feed, empty)
 	})
 }
 
-func composer(m *Model, feed *chatFeed) {
-	ui.Row().Label("聊天输入框").Style(s.Width(s.Fill), s.Margin(s.Pad(16, 0, 40, 0)), s.Gap(10), s.Align(s.Center),
-		s.Padding(s.Pad(14, 16, 14, 18)), s.MinHeight(56), s.Radius(14), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+func composer(m *Model, feed *chatFeed, empty bool) {
+	styleAttrs := []s.Attr{
+		s.Width(s.Fill), s.Margin(s.Pad(16, 0, 40, 0)), s.Gap(10), s.Align(s.Center),
+		s.Padding(s.Pad(14, 16, 14, 18)), s.MinHeight(56), s.Radius(14),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	}
+	if empty {
+		styleAttrs = append(styleAttrs, s.Padding(s.Pad(20, 16, 20, 18)), s.MinHeight(emptyChatComposerMinHeight))
+	}
+	ui.Row().Label("聊天输入框").Style(styleAttrs...).Children(func() {
 		ui.TextArea(m.Draft).Placeholder("问点什么……").Lines(1, 6).Label("问点什么").Key("draft").
 			OnKey(func(e ui.KeyEvent) bool {
 				if e.Key == ui.KeyEnter && e.Mods&ui.Shift == 0 {

@@ -49,7 +49,7 @@ func sidebarPanel(m *Model) {
 
 func sidebarTabs(m *Model) {
 	ui.Row().Label("侧栏页签栏").Style(
-		s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 10)), s.Gap(4), s.Align(s.Center),
+		s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 46, 0, 10)), s.Gap(4), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.ScrollX)).Children(func() {
@@ -117,14 +117,8 @@ func (m *Model) sidebarHasContent() bool {
 	return len(m.visibleSidebarFiles()) > 0 || m.hasPhotoResults()
 }
 
-// sidebarCanOpen 报告当前会话是否还有可打开的页签。用户把所有页签都
-// 关掉后，侧栏会收起，但顶栏入口仍要保留，方便重新展开。
-func (m *Model) sidebarCanOpen() bool {
-	return len(m.activeFiles.Get()) > 0 || m.photoSidebarTurn() != nil
-}
-
 func (m *Model) sidebarVisible() bool {
-	return m.sidebarOpen.Get() && m.sidebarCanOpen()
+	return m.sidebarOpen.Get()
 }
 
 // sidebarActiveTab 在当前页签无内容时退回到另一个有内容的页签，

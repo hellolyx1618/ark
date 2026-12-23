@@ -60,7 +60,7 @@ func TestChatFeedFitsWindowAndScrollsToOlderTurns(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
-// 对话列与输入框必须在同一条居中列里，左右边缘对齐；窄窗口下也要保持一致。
+// 对话列与输入框共用中间栏，左右边缘对齐并随中间栏伸展；窄窗口下也要保持一致。
 func TestChatColumnAlignsWithComposer(t *testing.T) {
 	for _, width := range []float32{1200, 600} {
 		t.Run(fmt.Sprintf("width-%d", int(width)), func(t *testing.T) {
@@ -90,8 +90,13 @@ func TestChatColumnAlignsWithComposer(t *testing.T) {
 			if diff := turnRight - composerRight; diff > 0.5 || diff < -0.5 {
 				t.Fatalf("对话列与输入框右边缘未对齐：轮次右 %v，输入框右 %v", turnRight, composerRight)
 			}
-			if width == 1200 && turnBox.W != chatColumnWidth {
-				t.Fatalf("宽窗口下对话列宽应为 %v，实际 %v", chatColumnWidth, turnBox.W)
+			if width == 1200 {
+				if composer.X > chatColumnGutter+0.5 {
+					t.Fatalf("输入框左侧应只留 %.0f 像素，实际 x=%v", chatColumnGutter, composer.X)
+				}
+				if gap := width - (composer.X + composer.W); gap < chatColumnGutter-0.5 || gap > chatColumnGutter+0.5 {
+					t.Fatalf("输入框右侧应只留 %.0f 像素，实际 %.1f", chatColumnGutter, gap)
+				}
 			}
 			uitest.CheckClean(t, tt)
 		})
@@ -170,6 +175,30 @@ func TestSendDisabledWhileDraftEmpty(t *testing.T) {
 	}
 	if turns := m.Current().Turns.Peek(); len(turns) != 1 {
 		t.Fatalf("发送后应新增一轮对话，实际 %d 轮", len(turns))
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// 空白新会话的欢迎区和输入框应收窄居中，输入框比已有对话时更高。
+func TestEmptyChatComposerIsCenteredAndTaller(t *testing.T) {
+	const windowWidth, windowHeight float32 = 1400, 800
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	tt := ui.NewTesterWith(mountChat(m), windowWidth, windowHeight, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	composer, ok := tt.Find("聊天输入框")
+	if !ok {
+		t.Fatal("找不到聊天输入框")
+	}
+	if composer.W != emptyChatColumnWidth {
+		t.Fatalf("新对话输入框宽度应为 %v，实际 %v", emptyChatColumnWidth, composer.W)
+	}
+	if center := composer.X + composer.W/2; center < windowWidth/2-0.5 || center > windowWidth/2+0.5 {
+		t.Fatalf("新对话输入框应水平居中：中心 %.1f，窗口中心 %.1f", center, windowWidth/2)
+	}
+	if composer.H < emptyChatComposerMinHeight {
+		t.Fatalf("新对话输入框高度应至少为 %v，实际 %v", emptyChatComposerMinHeight, composer.H)
 	}
 	uitest.CheckClean(t, tt)
 }

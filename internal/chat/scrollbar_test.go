@@ -82,8 +82,8 @@ func TestChatScrollbarPinnedToPaneEdgeAndCapped(t *testing.T) {
 			if barWidth := b.maxX - b.minX + 1; barWidth < 5 || barWidth > 8 {
 				t.Fatalf("滚动条视觉宽度应保持 6 左右，实际 %d", barWidth)
 			}
-			if gap := right - 1 - b.maxX; gap < 12 || gap > 18 {
-				t.Fatalf("滚动条应与窗口右缘留出 12–18 像素，实际 %d", gap)
+			if gap := right - 1 - b.maxX; gap < 1 || gap > 4 {
+				t.Fatalf("滚动条应贴近窗口右缘，只留约 2 像素，实际 %d", gap)
 			}
 			contentRight := composer.X + composer.W
 			if float32(b.minX) < contentRight+8 {
@@ -119,8 +119,7 @@ func TestChatScrollbarFollowsPointerAcrossFullPane(t *testing.T) {
 		t.Fatal("没有悬停或滚动时不应显示滚动条")
 	}
 
-	// 500 在正文列（1200 宽窗口中居中，左右各到 1000）之外；
-	// 列表铺满主面板后，移到这段留白也应能让滚动条出现。
+	// 指针进入铺满中间栏的列表时应显示滚动条。
 	tt.MoveTo(ui.Point{X: 1100, Y: 300})
 	tt.Frame()
 	if b := visibleScrollbarBounds(tt.Image(), right, scanTop, int(composer.Y)); b.count == 0 {
@@ -135,56 +134,48 @@ func TestChatScrollbarFollowsPointerAcrossFullPane(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
-// 右上角的侧栏入口应是 28 像素见方的按钮，其图标中心与下方滚动条的中心
-// 在同一条垂直轴线上；侧栏展开、主面板变窄后也要保持对齐。
-func TestSidebarToggleAlignsWithChatScrollbar(t *testing.T) {
+// 右上角的侧栏入口固定在整页右上角，中间栏变窄或侧栏展开时都不移动。
+func TestSidebarToggleStaysFixedAtTopRight(t *testing.T) {
+	const windowWidth, windowHeight float32 = 1200, 700
 	m := scrollbarTestModel(t, 6)
 	m.Current().Files.Set([]*GeneratedFile{
 		fileSidebarTestFile("file-a", "a.txt", "/tmp/a.txt", "文件内容"),
 	})
-	tt := ui.NewTesterWith(mountChat(m), 1200, 700, ui.TesterOptions{
-		Preferences: ui.Preferences{AlwaysShowScrollbars: true},
-	})
+	tt := ui.NewTesterWith(mountChat(m), windowWidth, windowHeight, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
 
-	check := func(toggleLabel string) {
+	find := func(label string) ui.Rect {
 		t.Helper()
-		header, ok := tt.Find("对话标题栏")
+		rect, ok := tt.Find(label)
 		if !ok {
-			t.Fatal("找不到对话标题栏")
+			t.Fatalf("找不到「%s」按钮", label)
 		}
-		toggle, ok := tt.Find(toggleLabel)
-		if !ok {
-			t.Fatalf("找不到「%s」按钮", toggleLabel)
+		if rect.W != 28 || rect.H != 28 {
+			t.Fatalf("侧栏入口应为 28×28 的方形按钮，实际 %v×%v", rect.W, rect.H)
 		}
-		if toggle.W != 28 || toggle.H != 28 {
-			t.Fatalf("侧栏入口应为 28×28 的方形按钮，实际 %v×%v", toggle.W, toggle.H)
+		if inset := windowWidth - rect.X - rect.W; inset != 10 {
+			t.Fatalf("侧栏入口右侧应留 10 像素，实际 %v", inset)
 		}
-		if inset := header.X + header.W - toggle.X - toggle.W; inset != 4 {
-			t.Fatalf("侧栏入口右侧应留 4 像素，实际 %v", inset)
+		if rect.Y != (chatHeaderHeight-28)/2 {
+			t.Fatalf("侧栏入口应在标题栏垂直居中，实际 y=%v", rect.Y)
 		}
-		composer, ok := tt.Find("聊天输入框")
-		if !ok {
-			t.Fatal("找不到聊天输入框")
-		}
-		right := int(header.X + header.W)
-		b := visibleScrollbarBounds(tt.Image(), right, int(chatHeaderHeight)+12, int(composer.Y))
-		if b.count == 0 {
-			t.Fatal("内容溢出时应显示滚动条")
-		}
-		toggleCenter := toggle.X + toggle.W/2
-		barCenter := (float32(b.minX) + float32(b.maxX+1)) / 2
-		if diff := barCenter - toggleCenter; diff < -1 || diff > 1 {
-			t.Fatalf("侧栏入口与滚动条没有对齐：按钮中心 %.1f，滚动条中心 %.1f", toggleCenter, barCenter)
-		}
+		return rect
 	}
 
-	check("打开侧栏")
+	before := find("打开侧栏")
 	if err := tt.Click("打开侧栏"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	check("收起侧栏")
+	after := find("收起侧栏")
+	if before.X != after.X || before.Y != after.Y {
+		t.Fatalf("打开侧栏后入口不应随中间栏移动：%+v -> %+v", before, after)
+	}
+	if err := tt.Click("收起侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	find("打开侧栏")
 	uitest.CheckClean(t, tt)
 }

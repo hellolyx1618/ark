@@ -248,6 +248,8 @@ func (m *Model) touchSession(s *Session) {
 
 // startNewChat 创建一个还没有落库的草稿会话；首问发送时才由 agent 创建真实 session。
 func (m *Model) startNewChat() {
+	// 新会话回到默认两栏布局；侧栏仍可随时从右上角重新打开。
+	m.sidebarOpen.Set(false)
 	if s := m.sessionsByID[draftSessionID]; s != nil {
 		m.resetSession(s)
 		m.ActiveID.Set(draftSessionID)
