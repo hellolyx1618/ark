@@ -44,11 +44,7 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
-# 包来源固定为清华镜像：uv.lock 里的下载地址与之对应。
-# 在网络可以直接访问 PyPI 的环境下，删掉这一段后重新执行 uv lock 即可换回官方源。
-[[tool.uv.index]]
-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
-default = true
+# 包来源使用官方 PyPI，避免把镜像地址写进 uv.lock 拖累境外 CI。
 
 [project.scripts]
 ark-sidecar = "ark_sidecar.main:main"

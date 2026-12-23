@@ -104,6 +104,26 @@ cd ..
 go tool mygo dev
 ```
 
+Python 依赖默认从官方 PyPI 安装，`uv.lock` 记录的也是官方地址，避免境外 CI 访问镜像失败。国内本机访问官方 PyPI 较慢时，可以在用户级 `~/.config/uv/uv.toml` 里配置 uv 的 proxy index，让解析和下载走镜像、`uv.lock` 仍保持官方地址（不要写进仓库配置）：
+
+```toml
+preview-features = ["proxy-index"]
+
+[[index]]
+name = "pypi"
+url = "https://pypi.org/simple/"
+
+[[proxy-index]]
+name = "tuna"
+url = "https://pypi.tuna.tsinghua.edu.cn/simple/"
+artifact-base-url = "https://pypi.tuna.tsinghua.edu.cn/packages/"
+proxy-for = "pypi"
+```
+
+配置后照常执行 `uv sync`；`uv lock --check` 应通过，`uv.lock` 不应被改写。proxy-index 目前是 uv 的 preview 功能，不同版本的行为可能变化；不再需要加速时删掉这段配置即可。
+
+如果只是临时换源，也可以用 `UV_DEFAULT_INDEX` 环境变量，但这会让 uv 重新解析并把 `uv.lock` 改成镜像地址，提交前需要还原 lock。
+
 然后在应用里完成首次配置：
 
 1. 进入“设置 → 对话模型”，默认供应商是 DeepSeek，填写 API Key 并保存；可以点“测试连接”确认配置。
@@ -121,7 +141,7 @@ uv run ark-sidecar   # 监听 127.0.0.1:8970
 
 应用启动时不会自动拉起它；如果服务已经在运行，设置页里的启动操作会直接接管现有进程。若应用找不到 `ark-sidecar` 可执行文件，可以用 `ARK_SIDECAR_BINARY` 指定路径，或把它放到 `PATH` 中。
 
-默认数据目录是 `~/.myark`，模型放在 `~/.myark/models`；开发或测试时可用 `ARK_ROOT_DIR` 把整个数据根目录指到别处。Python 的 `pyproject.toml` 目前把默认包索引设为清华镜像；能够直连 PyPI 时可以删除 `[[tool.uv.index]]` 后重新生成 lock。
+默认数据目录是 `~/.myark`，模型放在 `~/.myark/models`；开发或测试时可用 `ARK_ROOT_DIR` 把整个数据根目录指到别处。
 
 ## 数据与隐私
 

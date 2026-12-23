@@ -23,6 +23,30 @@ cd sidecar
 uv sync --extra dev --extra embedding --extra vlm --extra faces
 ```
 
+依赖默认从官方 PyPI 安装。国内本机访问官方 PyPI 较慢时，可以在用户级配置
+`~/.config/uv/uv.toml` 里配置 proxy index，让解析和下载走镜像、`uv.lock` 仍保持官方地址
+（不要写进仓库配置）：
+
+```toml
+preview-features = ["proxy-index"]
+
+[[index]]
+name = "pypi"
+url = "https://pypi.org/simple/"
+
+[[proxy-index]]
+name = "tuna"
+url = "https://pypi.tuna.tsinghua.edu.cn/simple/"
+artifact-base-url = "https://pypi.tuna.tsinghua.edu.cn/packages/"
+proxy-for = "pypi"
+```
+
+配置后照常执行 `uv sync`；`uv lock --check` 应通过，`uv.lock` 不应被改写。proxy-index 目前是
+uv 的 preview 功能，不同版本的行为可能变化；不再需要加速时删掉这段配置即可。
+
+如果只是临时换源，也可以用 `UV_DEFAULT_INDEX` 环境变量，但这会让 uv 重新解析并把
+`uv.lock` 改成镜像地址，提交前需要还原 lock。
+
 `--extra embedding`、`--extra vlm` 和 `--extra faces` 分别安装文本向量、视觉理解和人脸模型
 所需的运行时。本地模型运行时（MLX）面向 Apple Silicon。
 
