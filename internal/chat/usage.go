@@ -25,6 +25,92 @@ func usageTotal(usage []events.TokenUsage) int64 {
 	return total
 }
 
+// usageBreakdown 是一轮累计后的用量明细。Has* 用来区分「服务商没有上报」
+// （nil）和真实上报的 0：前者显示 —，后者显示 0 tok。
+type usageBreakdown struct {
+	Total           int64
+	Input           int64
+	CachedInput     int64
+	CacheWriteInput int64
+	Output          int64
+	Reasoning       int64
+
+	HasInput           bool
+	HasCachedInput     bool
+	HasCacheWriteInput bool
+	HasOutput          bool
+	HasReasoning       bool
+}
+
+// usageBreakdownOf 把同一轮多次模型调用的用量字段逐项相加。
+func usageBreakdownOf(usage []events.TokenUsage) usageBreakdown {
+	b := usageBreakdown{Total: usageTotal(usage)}
+	for _, u := range usage {
+		if u.InputTokens != nil {
+			b.Input += *u.InputTokens
+			b.HasInput = true
+		}
+		if u.CachedInputTokens != nil {
+			b.CachedInput += *u.CachedInputTokens
+			b.HasCachedInput = true
+		}
+		if u.CacheWriteInputTokens != nil {
+			b.CacheWriteInput += *u.CacheWriteInputTokens
+			b.HasCacheWriteInput = true
+		}
+		if u.OutputTokens != nil {
+			b.Output += *u.OutputTokens
+			b.HasOutput = true
+		}
+		if u.ReasoningTokens != nil {
+			b.Reasoning += *u.ReasoningTokens
+			b.HasReasoning = true
+		}
+	}
+	return b
+}
+
+// uncachedInput 是输入里既没有命中缓存、也不是新写入缓存的部分。
+func (b usageBreakdown) uncachedInput() int64 {
+	n := b.Input - b.CachedInput - b.CacheWriteInput
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// cacheHitRate 返回缓存命中百分比；没有输入或没有缓存字段时为 false。
+func (b usageBreakdown) cacheHitRate() (float64, bool) {
+	if !b.HasInput || !b.HasCachedInput || b.Input <= 0 {
+		return 0, false
+	}
+	return float64(b.CachedInput) / float64(b.Input) * 100, true
+}
+
+// formatTokenCountExact 把 token 数按千分位写全，例如 2,328,310。
+func formatTokenCountExact(n int64) string {
+	if n < 0 {
+		return "—"
+	}
+	digits := strconv.FormatInt(n, 10)
+	if len(digits) <= 3 {
+		return digits
+	}
+	var b strings.Builder
+	lead := len(digits) % 3
+	if lead > 0 {
+		b.WriteString(digits[:lead])
+		b.WriteByte(',')
+	}
+	for i := lead; i < len(digits); i += 3 {
+		if i > lead {
+			b.WriteByte(',')
+		}
+		b.WriteString(digits[i : i+3])
+	}
+	return b.String()
+}
+
 // formatTokenCount 把 token 数写成紧凑的短文本，例如 28.6K。
 func formatTokenCount(n int64) string {
 	if n <= 0 {

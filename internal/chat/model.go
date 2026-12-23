@@ -46,6 +46,9 @@ type Model struct {
 	Navigate   func()
 	OnChatPage func() bool
 	ModelLabel *ui.Signal[string]
+	// ProviderLabel 是当前设置的提供方 ID，仅供用量明细卡片展示；历史轮次
+	// 的用量记录里没有持久化提供方和模型，拿不到逐轮值时用它兜底。
+	ProviderLabel *ui.Signal[string]
 
 	Draft *ui.Signal[string]
 

@@ -89,10 +89,11 @@ func New(deps Deps) *App {
 		ProcessUsage: ui.NewSignalFunc(processUsage{}, sameProcessUsage),
 	}
 
-	// 对话模块：切页与高亮都问外壳；回复信息栏的模型名取设置页的模型信号。
+	// 对话模块：切页与高亮都问外壳；用量明细卡片的模型/提供方取设置页的信号。
 	a.Chat.Navigate = func() { a.Page.Set("chat") }
 	a.Chat.OnChatPage = func() bool { return a.Page.Get() == "chat" }
 	a.Chat.ModelLabel = a.Settings.Model
+	a.Chat.ProviderLabel = a.Settings.Provider
 
 	// 人物 → 媒体库：点开人物时带上人物筛选并切到媒体页。
 	a.People.OpenMedia = func(name string) {

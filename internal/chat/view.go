@@ -2,10 +2,12 @@ package chat
 
 import (
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -367,7 +369,7 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 		errorView(turn)
 		statusNotice(turn)
 		turnFilesView(m, sess, turn)
-		replyFooter(turn)
+		replyFooter(m, turn)
 	})
 }
 
@@ -1152,9 +1154,10 @@ func fileCard(m *Model, f *GeneratedFile) {
 	})
 }
 
-func replyFooter(turn *Turn) {
+func replyFooter(m *Model, turn *Turn) {
 	ui.Show(func() bool {
-		return turn.Status.Get() == TurnCompleted && (strings.TrimSpace(turn.Final.Get()) != "" || len(turn.Usage.Get()) > 0)
+		st := turn.Status.Get()
+		return (st == TurnCompleted || st == TurnCancelled) && (strings.TrimSpace(turn.Final.Get()) != "" || len(turn.Usage.Get()) > 0)
 	}, func() {
 		copied := ui.NewSignal(false)
 		liked := func() bool { return turn.Feedback.Get() == ReplyFeedbackUp }
@@ -1205,12 +1208,7 @@ func replyFooter(turn *Turn) {
 			})
 
 			ui.Show(func() bool { return usageTotal(turn.Usage.Get()) > 0 }, func() {
-				ui.Row().Style(s.Gap(5), s.Align(s.Center), s.Margin(s.Pad(0, 0, 0, 8))).Children(func() {
-					ui.Icon(icons.Database()).Label("用量图标").Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
-					ui.Text(func() string {
-						return "用量 " + formatTokenCount(usageTotal(turn.Usage.Get())) + " tok"
-					}).Label("回答用量").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-				})
+				usageTriggerView(m, turn)
 			})
 			ui.Text(func() string {
 				if t := turn.Started; !t.IsZero() {
@@ -1220,6 +1218,117 @@ func replyFooter(turn *Turn) {
 			}).Label("回答时间").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Margin(s.Pad(0, 0, 0, 12)))
 		})
 	})
+}
+
+// usageTriggerView 是回答操作栏里的「用量」入口。悬停或点击后弹出本轮
+// 用量明细卡片；卡片按当前 turn.Usage 现算，不另存一份统计值。
+func usageTriggerView(m *Model, turn *Turn) {
+	open := ui.NewSignal(false)
+	trigger := ui.ButtonBase().Key("usage-reply-" + turn.ID).Label("本轮用量明细").
+		Style(s.Of(
+			s.Height(30), s.Padding(s.Pad(0, 6)), s.Radius(8), s.NoShrink(true),
+			s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.Pressed(s.Background(s.Palette.SurfacePressed)),
+			s.Gap(5), s.Align(s.Center), s.Margin(s.Pad(0, 0, 0, 8)),
+		)).
+		OnClick(func() { open.Set(!open.Peek()) })
+	trigger.Children(func() {
+		ui.Icon(icons.Database()).Label("用量图标").Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+		ui.Text(func() string {
+			return "用量 " + formatTokenCount(usageTotal(turn.Usage.Get())) + " tok"
+		}).Label("回答用量").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	})
+	ui.PreviewCard(trigger, func(panel ui.Element) {
+		usageDetailCard(panel, m, turn)
+	}, ui.PreviewCardOptions{
+		Open:      open,
+		Placement: ui.Placement{Side: ui.SideTop},
+	})
+}
+
+// usageDetailCard 是「本轮用量」悬浮卡片：总数、提供方/模型以及缓存的
+// 分项。没有上报的字段显示 —，不把「不知道」写成 0。
+func usageDetailCard(panel ui.Element, m *Model, turn *Turn) {
+	usage := turn.Usage.Peek()
+	b := usageBreakdownOf(usage)
+	panel.Style(s.Width(320), s.Padding(s.Pad(14, 16)), s.Gap(9))
+
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Icon(icons.Database()).Label("本轮用量图标").Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.Text))
+		ui.Text("本轮用量").Style(s.FontSize(15), s.FontWeight(s.Medium)).Label("本轮用量标题")
+		ui.Spacer().Style(s.Grow(1))
+		ui.Text(formatTokenCountExact(b.Total)+" tok").Style(s.FontSize(15), s.FontWeight(s.Medium)).Label("本轮用量总数")
+	})
+	ui.Divider()
+
+	if model := usageProviderModel(m, usage); model != "" {
+		usageDetailRow("提供方 / 模型", model)
+	}
+	usageDetailRow("缓存命中", usageHitRateText(b))
+	usageDetailRow("未缓存输入", usageTokenText(b.uncachedInput(), b.HasInput))
+	usageDetailRow("缓存读取", usageTokenText(b.CachedInput, b.HasCachedInput))
+	usageDetailRow("缓存写入", usageTokenText(b.CacheWriteInput, b.HasCacheWriteInput))
+	usageDetailRow("输出", usageTokenText(b.Output, b.HasOutput))
+}
+
+// usageDetailRow 是一行「左标签、右数值」的用量明细。
+func usageDetailRow(label, value string) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label("用量明细-" + label)
+		ui.Spacer().Style(s.Grow(1))
+		ui.Text(value).Style(s.FontSize(13), s.TextColor(s.Palette.Text)).Label("用量数值-" + label)
+	})
+}
+
+func usageTokenText(n int64, present bool) string {
+	if !present {
+		return "—"
+	}
+	return formatTokenCountExact(n) + " tok"
+}
+
+func usageHitRateText(b usageBreakdown) string {
+	rate, ok := b.cacheHitRate()
+	if !ok {
+		return "—"
+	}
+	return strconv.FormatFloat(rate, 'f', 1, 64) + "%"
+}
+
+// usageProviderModel 优先用 usage 自带的标签；真实链路的历史事件没有持久化
+// 这两个字段，退回当前设置页的提供方和模型。不同模型混在一轮时按出现顺序
+// 列出。
+func usageProviderModel(m *Model, usage []events.TokenUsage) string {
+	var providers, models []string
+	for _, u := range usage {
+		if u.Provider != "" && !slices.Contains(providers, u.Provider) {
+			providers = append(providers, u.Provider)
+		}
+		if u.Model != "" && !slices.Contains(models, u.Model) {
+			models = append(models, u.Model)
+		}
+	}
+	if len(providers) == 0 && m != nil && m.ProviderLabel != nil {
+		if v := strings.TrimSpace(m.ProviderLabel.Peek()); v != "" {
+			providers = []string{v}
+		}
+	}
+	if len(models) == 0 && m != nil && m.ModelLabel != nil {
+		if v := strings.TrimSpace(m.ModelLabel.Peek()); v != "" {
+			models = []string{v}
+		}
+	}
+	provider := strings.Join(providers, " / ")
+	model := strings.Join(models, " / ")
+	switch {
+	case provider != "" && model != "":
+		return provider + " / " + model
+	case model != "":
+		return model
+	default:
+		return provider
+	}
 }
 
 // turnText 拼出可复制的助手正文：中间消息与最终回答，不含思考与工具详情。

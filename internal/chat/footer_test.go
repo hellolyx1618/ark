@@ -21,6 +21,18 @@ func replyFooterTestTurn() *Turn {
 	return turn
 }
 
+func usageDetailTestTurn() *Turn {
+	turn := replyFooterTestTurn()
+	turn.Usage.Set([]events.TokenUsage{{
+		InputTokens:       events.TokenCount(2_324_676),
+		CachedInputTokens: events.TokenCount(2_322_560),
+		OutputTokens:      events.TokenCount(3_634),
+		ReasoningTokens:   events.TokenCount(196),
+		TotalTokens:       events.TokenCount(2_328_310),
+	}})
+	return turn
+}
+
 // 回答操作栏排成一行：复制、赞、踩、用量和时间；分享暂不提供，也不再展示模型名和完整 token 文案。
 func TestReplyFooterUsesCompactActionBar(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
@@ -186,4 +198,67 @@ func TestFormatTokenCount(t *testing.T) {
 			t.Errorf("formatTokenCount(%d) = %q，期望 %q", n, got, want)
 		}
 	}
+}
+
+func TestReplyFooterUsageDetailCard(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m.ModelLabel = ui.NewSignal("deepseek-flash")
+	m.ProviderLabel = ui.NewSignal("deepseek")
+	turn := usageDetailTestTurn()
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if tt.HasExactText("本轮用量") {
+		t.Fatal("用量明细卡片不应在悬停前出现")
+	}
+	if err := tt.Hover("本轮用量明细"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(650 * time.Millisecond)
+	if !tt.HasExactText("本轮用量") {
+		t.Fatalf("悬停后应出现用量明细卡片：%v", tt.Texts())
+	}
+	for _, want := range []string{
+		"2,328,310 tok",
+		"deepseek / deepseek-flash",
+		"99.9%",
+		"2,116 tok",
+		"2,322,560 tok",
+		"3,634 tok",
+	} {
+		if !tt.HasExactText(want) {
+			t.Fatalf("用量明细缺少 %q：%v", want, tt.Texts())
+		}
+	}
+	if tt.HasExactText("0 tok") {
+		t.Fatalf("DeepSeek 没有上报缓存写入，不应显示成 0 tok：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestReplyFooterUsageDetailCardClickToggles(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turn := usageDetailTestTurn()
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Click("本轮用量明细"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasExactText("本轮用量") {
+		t.Fatalf("点击用量入口后应展开明细卡片：%v", tt.Texts())
+	}
+	if err := tt.Click("本轮用量明细"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasExactText("本轮用量") {
+		t.Fatalf("再次点击用量入口应收起明细卡片：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
 }

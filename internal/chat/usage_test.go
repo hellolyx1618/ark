@@ -68,6 +68,9 @@ func TestStopDeliversUsageFromCancelledRun(t *testing.T) {
 	if turn.Status.Peek() != TurnCancelled {
 		t.Fatalf("轮次状态 = %v，期望 TurnCancelled", turn.Status.Peek())
 	}
+	if !tt.HasExactText("用量 15 tok") {
+		t.Fatalf("停止后的轮次也应显示用量入口：%v", tt.Texts())
+	}
 	uitest.CheckClean(t, tt)
 }
 
@@ -90,5 +93,51 @@ func TestApplyTurnEventKeepsUsageAfterStop(t *testing.T) {
 	}
 	if turn.Status.Peek() != TurnCancelled {
 		t.Fatalf("停止后的轮次状态不应被终态事件改写：%v", turn.Status.Peek())
+	}
+}
+
+func TestUsageBreakdownAggregatesCalls(t *testing.T) {
+	got := usageBreakdownOf([]events.TokenUsage{
+		{
+			InputTokens: events.TokenCount(100), CachedInputTokens: events.TokenCount(80),
+			OutputTokens: events.TokenCount(20), ReasoningTokens: events.TokenCount(4),
+			TotalTokens: events.TokenCount(120),
+		},
+		{
+			InputTokens: events.TokenCount(50), CachedInputTokens: events.TokenCount(20),
+			CacheWriteInputTokens: events.TokenCount(10),
+			OutputTokens:          events.TokenCount(10), TotalTokens: events.TokenCount(60),
+		},
+	})
+	if got.Total != 180 || got.Input != 150 || got.CachedInput != 100 || got.CacheWriteInput != 10 ||
+		got.Output != 30 || got.Reasoning != 4 {
+		t.Fatalf("用量分项汇总不正确：%+v", got)
+	}
+	if got.uncachedInput() != 40 {
+		t.Fatalf("未缓存输入 = %d，期望 40", got.uncachedInput())
+	}
+	if rate, ok := got.cacheHitRate(); !ok || rate < 66.66 || rate > 66.67 {
+		t.Fatalf("缓存命中率 = %v（%v），期望约 66.67%%", rate, ok)
+	}
+	if got := usageBreakdownOf([]events.TokenUsage{{TotalTokens: events.TokenCount(7)}}); got.HasInput || got.HasCachedInput || got.HasCacheWriteInput {
+		t.Fatalf("nil 字段不应被当成已上报：%+v", got)
+	}
+	if rate, ok := (usageBreakdown{}).cacheHitRate(); ok || rate != 0 {
+		t.Fatalf("没有输入时不应计算缓存命中率：%v %v", rate, ok)
+	}
+}
+
+func TestFormatTokenCountExact(t *testing.T) {
+	for n, want := range map[int64]string{
+		0:         "0",
+		999:       "999",
+		1_000:     "1,000",
+		2_116:     "2,116",
+		2_328_310: "2,328,310",
+		1_000_000: "1,000,000",
+	} {
+		if got := formatTokenCountExact(n); got != want {
+			t.Errorf("formatTokenCountExact(%d) = %q，期望 %q", n, got, want)
+		}
 	}
 }
