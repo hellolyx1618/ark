@@ -12,6 +12,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/memory"
 	"github.com/hellolyx1618/ark/internal/service"
@@ -25,14 +26,15 @@ const (
 )
 
 var settingsSections = [...]struct {
-	Label string
-	Icon  func() *ui.SVG
+	Label   string
+	Icon    func() *ui.SVG
+	Enabled bool
 }{
-	{"对话模型", icons.MessageSquare},
-	{"本地模型", icons.Cpu},
-	{"助手人设", icons.Sparkles},
-	{"记忆", icons.Brain},
-	{"图像生成", icons.Image},
+	{"对话模型", icons.MessageSquare, true},
+	{"本地模型", icons.Cpu, true},
+	{"助手人设", icons.Sparkles, true},
+	{"记忆", icons.Brain, true},
+	{"图像生成", icons.Image, imagegen.Enabled},
 }
 
 var (
@@ -157,7 +159,8 @@ var (
 	)
 )
 
-// View 画设置页：左侧竖向导航切换对话模型、本地模型、助手人设、记忆与图像生成。
+// View 画设置页：左侧竖向导航切换对话模型、本地模型、助手人设与记忆；
+// 图像生成入口由 imagegen.Enabled 控制，入口隐藏时面板代码仍保留。
 func View(m *Model) {
 	field := func(label string, value *ui.Signal[string], placeholder string) {
 		ui.Column().Style(s.Gap(6)).Children(func() {
@@ -513,7 +516,11 @@ func View(m *Model) {
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(1080), s.Padding(s.Pad(16, 20)), s.Gap(14)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(28), s.Align(s.Stretch)).Children(func() {
 				settingsNav(m.Tab)
-				ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel, memoryPanel, imagePanel)
+				if imagegen.Enabled {
+					ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel, memoryPanel, imagePanel)
+				} else {
+					ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel, memoryPanel)
+				}
 			})
 		})
 	})
@@ -525,6 +532,9 @@ func settingsNav(selected *ui.Signal[int]) {
 	tabs := ui.TabsBase(selected)
 	tabs.List.Label("设置导航").Style(settingsNavList).Children(func() {
 		for _, section := range settingsSections {
+			if !section.Enabled {
+				continue
+			}
 			tabs.Tab().Label(section.Label).Style(settingsNavItem).Children(func() {
 				ui.Icon(section.Icon()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
 				ui.Text(section.Label).Style(s.SingleLine(true), s.MinWidth(0))

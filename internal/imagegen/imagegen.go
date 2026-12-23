@@ -30,6 +30,10 @@ const (
 	DefaultModel    = "gpt-image-1"
 )
 
+// Enabled 控制图像生成在对话工具和设置页中的入口。当前先关闭该功能，
+// 实现、配置读取与测试都保留；改成 true 后入口会重新出现。
+const Enabled = false
+
 // Config 是图像生成后端的连接配置。
 type Config struct {
 	Provider string

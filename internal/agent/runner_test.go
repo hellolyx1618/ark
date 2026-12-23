@@ -31,6 +31,7 @@ import (
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
@@ -662,9 +663,14 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		descriptions[tl.Name()] = tl.Description()
 	}
 	wantOrder := []string{
-		"query_photos_by_content", "query_photos_by_time", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "run_command", "memory", "generate_image",
-		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
+		"query_photos_by_content", "query_photos_by_time", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "run_command", "memory",
 	}
+	if imagegen.Enabled {
+		wantOrder = append(wantOrder, "generate_image")
+	}
+	wantOrder = append(wantOrder,
+		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
+	)
 	if got := strings.Join(names, ","); got != strings.Join(wantOrder, ",") {
 		t.Errorf("工具顺序应为 %v，实际 %v", wantOrder, names)
 	}
@@ -718,11 +724,15 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 			t.Errorf("write_file 描述应包含 %q：%q", want, d)
 		}
 	}
-	imageDesc := descriptions["generate_image"]
-	for _, want := range []string{"生成图片", "prompt", "绝对路径", "默认不覆盖", "请求用户批准"} {
-		if !strings.Contains(imageDesc, want) {
-			t.Errorf("generate_image 描述应包含 %q：%q", want, imageDesc)
+	if imagegen.Enabled {
+		imageDesc := descriptions["generate_image"]
+		for _, want := range []string{"生成图片", "prompt", "绝对路径", "默认不覆盖", "请求用户批准"} {
+			if !strings.Contains(imageDesc, want) {
+				t.Errorf("generate_image 描述应包含 %q：%q", want, imageDesc)
+			}
 		}
+	} else if _, ok := descriptions["generate_image"]; ok {
+		t.Error("图像生成关闭时不应注册 generate_image 工具")
 	}
 	for name, desc := range descriptions {
 		for _, unwanted := range []string{"每轮提示词", "不要自行设置确认标志"} {

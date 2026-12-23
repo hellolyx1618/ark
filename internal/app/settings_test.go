@@ -86,7 +86,10 @@ func TestSettingsUsesVerticalNavigation(t *testing.T) {
 	if !ok {
 		t.Fatal("未找到设置导航")
 	}
-	labels := []string{"对话模型", "本地模型", "助手人设", "记忆", "图像生成"}
+	labels := []string{"对话模型", "本地模型", "助手人设", "记忆"}
+	if imagegen.Enabled {
+		labels = append(labels, "图像生成")
+	}
 	previous := ui.Rect{}
 	for i, label := range labels {
 		r, ok := tt.Find(label)
@@ -835,6 +838,9 @@ func TestLocalModelLinkStaysSingleLineWhenNarrow(t *testing.T) {
 }
 
 func TestSettingsImageProviderTabSaves(t *testing.T) {
+	if !imagegen.Enabled {
+		t.Skip("图像生成入口当前关闭")
+	}
 	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)

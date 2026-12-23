@@ -245,6 +245,9 @@ func TestSettingsProviderSelectFillsDefaults(t *testing.T) {
 }
 
 func TestSettingsImageConnectionCheckAndSave(t *testing.T) {
+	if !imagegen.Enabled {
+		t.Skip("图像生成入口当前关闭")
+	}
 	const apiKey = "sk-image-123456"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer "+apiKey {
