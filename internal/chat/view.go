@@ -308,7 +308,7 @@ func chatView(m *Model, feed *chatFeed) {
 			s.Margin(s.Pad(turnGap/2, 0))).Children(func() {
 			turnView(m, c, t)
 		})
-	}).FollowEnd()
+	}).FollowEnd().FollowAnimation(ui.Smooth)
 	// 列表铺满中间栏，每行和输入框共用同样的左右留白；
 	// 滚动条因此贴住主面板右缘，而不是停在正文列边上。
 	list.Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(10, chatColumnGutter)))
@@ -679,9 +679,11 @@ func thinkStepView(m *Model, turn *Turn, step *StepState) {
 					return
 				}
 				ui.Show(func() bool { return strings.TrimSpace(act.Detail.Get()) != "" }, func() {
-					markdown.Stream(act.Detail, func() bool {
-						return act.Status.Get() != ActivityRunning || terminalStatus(turn.Status.Get())
-					}, &m.md).Style(s.FontSize(13), s.LineHeight(1.55), s.TextColor(s.Palette.TextMuted))
+					// 思考内容是模型的原始推演，按纯文本显示，不解析 Markdown；
+					// 否则标题、加粗等格式会和最终回答抢层级，也让过程显得冗长。
+					ui.Text(func() string { return act.Detail.Get() }).
+						Style(s.FontSize(13), s.LineHeight(1.55), s.TextColor(s.Palette.TextMuted)).
+						Label("思考内容").Selectable()
 				})
 			})
 		})
@@ -1177,17 +1179,18 @@ func turnFiles(s *Session, turn *Turn) []*GeneratedFile {
 }
 
 var fileCardStyle = s.Of(
-	s.Width(s.Fill), s.Gap(10), s.Padding(8), s.Radius(10),
-	s.Background(s.Palette.Surface), s.Align(s.Center),
-	s.BorderWidth(0), s.Cursor(s.CursorPointer), s.TextColor(s.Palette.Text),
-	s.Hover(s.Background(s.Palette.SurfaceHover)),
-	s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	s.Width(s.Fill), s.MinWidth(0), s.Gap(12), s.Padding(s.Pad(10, 12)), s.Radius(12),
+	s.Background(s.Palette.Accent.Alpha(0.08)), s.Align(s.Center),
+	s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.22)),
+	s.Cursor(s.CursorPointer), s.TextColor(s.Palette.Text),
+	s.Hover(s.Background(s.Palette.Accent.Alpha(0.13)), s.BorderColor(s.Palette.Accent.Alpha(0.36))),
+	s.Pressed(s.Background(s.Palette.Accent.Alpha(0.18))),
 )
 
 func turnFilesView(m *Model, sess *Session, turn *Turn) {
 	ui.Show(func() bool { return len(turnFiles(sess, turn)) > 0 }, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Margin(s.Pad(4, 0, 0))).Children(func() {
-			ui.Text("生成物").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Margin(s.Pad(8, 0, 0))).Children(func() {
+			ui.Text("交付文件").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 			ui.For(func() []*GeneratedFile { return turnFiles(sess, turn) }, func(f *GeneratedFile) string { return f.ID }, func(f *GeneratedFile) {
 				fileCard(m, f)
 			})
@@ -1196,17 +1199,41 @@ func turnFilesView(m *Model, sess *Session, turn *Turn) {
 }
 
 func fileCard(m *Model, f *GeneratedFile) {
-	ui.ButtonBase().Label(func() string { return "生成物卡片：" + f.Name }).Key("file-card-" + f.ID).
+	ui.ButtonBase().Label(func() string { return "交付文件卡片：" + f.Name }).Key("file-card-" + f.ID).
 		Style(fileCardStyle).OnClick(func() {
 		m.selectGeneratedFile(f)
 	}).Children(func() {
-		ui.Icon(icons.Check()).Label("生成物图标").Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
-		ui.Text(f.Name).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Label("生成物名称")
+		ui.Box().Style(s.Width(36), s.Height(36), s.Radius(10), s.NoShrink(true),
+			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.16)),
+			s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Icon(func() *ui.SVG { return fileCardIcon(f.Kind.Get()) }).Label("交付文件类型图标").
+				Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(s.Palette.Accent))
+		})
+		ui.Text(f.Name).TooltipTruncated().
+			Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Label("交付文件名称")
 		ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
-			ui.Icon(icons.Monitor()).Label("生成物文件路径图标").Tooltip(f.Path).
+			ui.Icon(icons.Monitor()).Label("交付文件路径图标").Tooltip(f.Path).
 				Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		})
+		ui.Icon(icons.ChevronRight()).Label("打开交付文件图标").
+			Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 	})
+}
+
+// fileCardIcon 按文件类型给交付文件卡片选图标；未知类型按普通文档展示。
+func fileCardIcon(kind FileKind) *ui.SVG {
+	switch kind {
+	case FileImage:
+		return icons.FileImage()
+	case FileCode:
+		return icons.FileCode()
+	case FileDiff:
+		return icons.FileDiff()
+	case FileLink:
+		return icons.Link()
+	default:
+		return icons.FileText()
+	}
 }
 
 // turnReplyTime 是回答的完成时刻；旧数据没有 Ended 时退回开始时刻。

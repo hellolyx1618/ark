@@ -77,7 +77,7 @@ func sidebarEmptyState() {
 		ui.Icon(icons.PanelRight()).Label("空侧栏图标").
 			Style(s.Width(26), s.Height(26), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 		ui.Text("暂无打开的页签").Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
-		ui.Text("从对话中的生成物或照片结果重新打开").Style(
+		ui.Text("从对话中的交付文件或照片结果重新打开").Style(
 			s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center),
 		).Label("空侧栏说明")
 	})
@@ -264,7 +264,7 @@ func fileSidebarTab(m *Model, f *GeneratedFile) {
 		return cur != nil && cur.ID == f.ID
 	}
 	sidebarTabChrome(
-		func() string { return "生成物：" + f.Name },
+		func() string { return "交付文件：" + f.Name },
 		"file-tab-"+f.ID,
 		"关闭文件页签："+f.Name,
 		selected,
@@ -276,7 +276,7 @@ func fileSidebarTab(m *Model, f *GeneratedFile) {
 		func() {
 			ui.Text(f.Name).Style(
 				s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(128),
-			).Label("生成物页签").TooltipTruncated()
+			).Label("交付文件页签").TooltipTruncated()
 		},
 	)
 }
@@ -286,14 +286,14 @@ func fileSidebarPreview(m *Model) {
 		f := m.activeFile.Get()
 		if f == nil {
 			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text("暂无生成物").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text("暂无交付文件").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			})
 			return
 		}
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 14, 8)), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text(f.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).
-					Label("生成物名称")
+					Label("交付文件名称")
 				ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
 					ui.Icon(icons.Monitor()).Label("文件路径图标").Tooltip(f.Path).
 						Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
@@ -328,10 +328,10 @@ func fileTextPreview(m *Model, f *GeneratedFile) {
 		markdownPreview := isMarkdownMime(f.MimeType.Get())
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(4, 14, 14))).Children(func() {
 			if markdownPreview {
-				markdown.View(f.Content, &m.md).Style(s.FontSize(13), s.LineHeight(1.55)).Label("生成物内容")
+				markdown.View(f.Content, &m.md).Style(s.FontSize(13), s.LineHeight(1.55)).Label("交付文件内容")
 				return
 			}
-			ui.Text(content).Style(s.FontSize(13), s.LineHeight(1.5)).Label("生成物内容").Selectable()
+			ui.Text(content).Style(s.FontSize(13), s.LineHeight(1.5)).Label("交付文件内容").Selectable()
 		})
 		return
 	}
@@ -360,7 +360,7 @@ func fileImagePreview(m *Model, f *GeneratedFile) {
 		}
 		bitmap := m.thumbs.Photo(path, 0)
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(8, 14))).Children(func() {
-			ui.Image(bitmap).Fit(ui.Contain).Label("生成物图片预览").
+			ui.Image(bitmap).Fit(ui.Contain).Label("交付文件图片预览").
 				Style(s.Width(s.Fill), s.Height(240), s.Radius(8))
 		})
 	})

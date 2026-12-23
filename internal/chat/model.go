@@ -455,17 +455,22 @@ func (m *Model) Send(feed *chatFeed) {
 		return append(slices.Clone(turns), turn)
 	})
 	s.Running.Set(true)
+	// 发送时把视图带回最新一轮；流式过程中由列表的 FollowEnd 自行跟随，
+	// 不再逐批强制滚到底，用户向上查看历史时不会被不断拽回来。
+	if feed != nil {
+		feed.scrollToEnd()
+	}
 
 	c := ui.Current()
 	if realAgent {
-		m.realAnswer(c, s, turn, q, feed)
+		m.realAnswer(c, s, turn, q)
 		return
 	}
 	if m.photos != nil {
-		m.localSearch(c, s, turn, q, feed)
+		m.localSearch(c, s, turn, q)
 		return
 	}
-	m.sampleAnswer(s, turn, q, feed)
+	m.sampleAnswer(s, turn, q)
 }
 
 // Stop 结束当前会话正在生成的回答。

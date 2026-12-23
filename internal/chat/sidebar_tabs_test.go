@@ -37,7 +37,7 @@ func TestCloseFileTabsAndReopenFromFile(t *testing.T) {
 	if m.fileSelectedID.Peek() != b.ID {
 		t.Fatalf("关闭当前文件页签后应选中下一个文件：selected=%q", m.fileSelectedID.Peek())
 	}
-	if _, ok := tt.Find("生成物：a.txt"); ok || tt.HasExactText("a.txt") {
+	if _, ok := tt.Find("交付文件：a.txt"); ok || tt.HasExactText("a.txt") {
 		t.Fatal("已关闭的 a.txt 页签不应继续出现")
 	}
 	if !tt.HasText("b内容") {
@@ -81,13 +81,13 @@ func TestCloseFileTabsAndReopenFromFile(t *testing.T) {
 	if !tt.HasText("暂无打开的页签") {
 		t.Fatalf("空侧栏应提示没有打开的页签：%v", tt.Texts())
 	}
-	if _, ok := tt.Find("生成物：a.txt"); ok {
+	if _, ok := tt.Find("交付文件：a.txt"); ok {
 		t.Fatal("点顶栏入口不应自动恢复已经关闭的 a.txt 页签")
 	}
 	// 文件内容仍在，从对话里重新选择文件会把对应页签打开。
 	m.selectGeneratedFile(a)
 	tt.Frame()
-	if _, ok := tt.Find("生成物：a.txt"); !ok {
+	if _, ok := tt.Find("交付文件：a.txt"); !ok {
 		t.Fatal("重新选择文件后 a.txt 页签应重新出现")
 	}
 	if !tt.HasText("a内容") {

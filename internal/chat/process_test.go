@@ -183,6 +183,33 @@ func TestThinkingRowRevealsChevronOnHover(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestThinkingDetailShowsMarkdownAsPlainText(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turn := newProcessTestTurn()
+	think := turn.Steps.Peek()[0].Activities.Peek()[0]
+	think.Detail.Set("## 计划\n**重点**：先检索")
+	turn.Started = time.Unix(1_700_000_000, 0)
+	turn.Status.Set(TurnCompleted)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("处理过程"); err != nil {
+		t.Fatalf("展开处理过程：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("思考"); err != nil {
+		t.Fatalf("展开思考：%v", err)
+	}
+	tt.Frame()
+
+	if !tt.HasText("## 计划") || !tt.HasText("**重点**") {
+		t.Fatalf("思考内容应按纯文本显示 Markdown 源码，当前文本：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	turn := NewTurn("t1", "帮我改一下笔记")

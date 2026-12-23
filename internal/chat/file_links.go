@@ -412,7 +412,7 @@ func (m *Model) linkPreview(dest string) func(tip ui.Element) {
 		if path != "" {
 			ui.Text(path).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}
-		ui.Text("在右侧生成物栏打开").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		ui.Text("在右侧打开交付文件").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	}
 }
 

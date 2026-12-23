@@ -45,9 +45,9 @@ func toolDisplayName(name string) string {
 	case agenttools.ToolRetryImportTask:
 		return "重试导入任务"
 	case agenttools.ToolListArtifacts:
-		return "生成物列表"
+		return "文件列表"
 	case agenttools.ToolLoadArtifacts:
-		return "加载生成物"
+		return "读取文件"
 	case agenttools.ToolMemory:
 		return "记忆"
 	}

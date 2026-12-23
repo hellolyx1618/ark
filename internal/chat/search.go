@@ -20,13 +20,13 @@ import (
 )
 
 // realAnswer 用 Agent Runner 生成一轮回答，事件在后台产出、批量送回主线程折叠。
-func (m *Model) realAnswer(c *ui.Context, s *Session, turn *Turn, query string, feed *chatFeed) {
-	m.streamTurn(c, s, turn, agent.RunInput{SessionID: s.ID, Prompt: query}, feed)
+func (m *Model) realAnswer(c *ui.Context, s *Session, turn *Turn, query string) {
+	m.streamTurn(c, s, turn, agent.RunInput{SessionID: s.ID, Prompt: query})
 }
 
 // streamTurn 用给定的 RunInput 跑一轮并把事件折回同一 Turn。普通新消息与
 // 审批恢复共用这条链路，区别只在 RunInput 带的是 Prompt 还是 Resume。
-func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunInput, feed *chatFeed) {
+func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunInput) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	go func() {
@@ -68,9 +68,6 @@ func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunIn
 			batch = make([]events.Event, 0, eventBatchMax)
 			c.Post(func() {
 				m.applyGUIEvents(s, turn, pending)
-				if feed != nil {
-					feed.scrollToEnd()
-				}
 			})
 		}
 		for {
@@ -83,7 +80,7 @@ func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunIn
 					case err = <-runErr:
 					default:
 					}
-					m.finishStreamReply(c, s, turn, feed, err, ctx)
+					m.finishStreamReply(c, s, turn, err, ctx)
 					return
 				}
 				batch = append(batch, ev)
@@ -152,7 +149,7 @@ func (m *Model) turnRuntimeFor(s *Session, turn *Turn) *turnRuntime {
 }
 
 // finishStreamReply 在主线程收口一轮真实回复。
-func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, feed *chatFeed, err error, ctx context.Context) {
+func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, err error, ctx context.Context) {
 	c.Post(func() {
 		s.Running.Set(false)
 		if turn.Status.Peek() == TurnRunning {
@@ -168,14 +165,11 @@ func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, feed *c
 		}
 		m.loadSessionFiles(s)
 		m.logTurnIfDone(s, turn)
-		if feed != nil {
-			feed.scrollToEnd()
-		}
 	})
 }
 
 // localSearch 是没有注入 Runner 时的降级路径：直接用服务层检索照片并给出结果。
-func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string, feed *chatFeed) {
+func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	go func() {
@@ -204,15 +198,12 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 			turn.finish(TurnCompleted)
 			s.Running.Set(false)
 			m.logTurnIfDone(s, turn)
-			if feed != nil {
-				feed.scrollToEnd()
-			}
 		})
 	}()
 }
 
 // sampleAnswer 是没有服务层时的示例回答，直接填一段可展示的最终文本。
-func (m *Model) sampleAnswer(s *Session, turn *Turn, query string, feed *chatFeed) {
+func (m *Model) sampleAnswer(s *Session, turn *Turn, query string) {
 	rt := m.turnRuntimeFor(s, turn)
 	step := NewStep("sample-tools-"+turn.ID, StepTools, "执行过程")
 	act := NewActivity("sample-search", agenttools.ToolQueryPhotosByContent)
@@ -225,9 +216,6 @@ func (m *Model) sampleAnswer(s *Session, turn *Turn, query string, feed *chatFee
 	turn.finish(TurnCompleted)
 	s.Running.Set(false)
 	m.logTurnIfDone(s, turn)
-	if feed != nil {
-		feed.scrollToEnd()
-	}
 }
 
 func streamErrorText(err error) string {

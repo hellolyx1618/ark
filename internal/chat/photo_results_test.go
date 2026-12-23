@@ -233,13 +233,13 @@ func TestPhotoAndFileShareUnifiedSidebarTabs(t *testing.T) {
 	if !photoSidebarIsOpen(m) {
 		t.Fatal("点击照片后应打开照片页签")
 	}
-	if _, ok := tt.Find("生成物：a.txt"); !ok {
+	if _, ok := tt.Find("交付文件：a.txt"); !ok {
 		t.Fatal("照片页签旁应保留同栏的生成物页签")
 	}
 	if _, ok := tt.Find("照片结果：1 张"); !ok {
 		t.Fatal("侧栏应有照片结果页签")
 	}
-	if err := tt.Click("生成物：a.txt"); err != nil {
+	if err := tt.Click("交付文件：a.txt"); err != nil {
 		t.Fatalf("切到生成物页签：%v", err)
 	}
 	tt.Frame()

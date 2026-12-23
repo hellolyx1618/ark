@@ -65,7 +65,7 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 		t.Fatalf("标题栏与页签栏的分隔线应对齐：标题栏 y=%v h=%v，页签栏 y=%v h=%v", titleBar.Y, titleBar.H, tabBar.Y, tabBar.H)
 	}
 
-	if err := tt.Click("生成物：b.txt"); err != nil {
+	if err := tt.Click("交付文件：b.txt"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -116,7 +116,10 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	if tt.HasText("b内容") {
 		t.Fatal("侧栏关闭时不应显示文件内容")
 	}
-	if err := tt.Click("生成物卡片：b.txt"); err != nil {
+	if !tt.HasText("交付文件") {
+		t.Fatal("交付文件区域应有明确标题")
+	}
+	if err := tt.Click("交付文件卡片：b.txt"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -130,7 +133,7 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	if tt.HasText("text/plain") {
 		t.Fatal("生成物卡片不应显示文件类型")
 	}
-	if _, ok := tt.Find("生成物文件路径图标"); !ok {
+	if _, ok := tt.Find("交付文件路径图标"); !ok {
 		t.Fatal("生成物卡片文件名右侧应显示路径图标")
 	}
 	uitest.CheckClean(t, tt)
