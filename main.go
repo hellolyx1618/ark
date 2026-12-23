@@ -45,6 +45,7 @@ func main() {
 			BackgroundColor: "light-dark(#f6f7f9, #0f1115)", // 需与 uikit.Theme 的页面底色保持一致
 			StateKey:        "main",                         // 在上次关闭的位置打开
 			TitleBarStyle:   mygo.TitleBarHiddenInset,       // 自绘标题栏，右上角放进程资源指标
+			TitleBarHeight:  34,                             // 与自绘标题栏同高，让红黄绿按钮垂直居中
 			Content:         ui.View(func() { app.View(a) }),
 		})
 	})
