@@ -97,3 +97,18 @@ func TestBuildFileDiffTrailingNewlineOnly(t *testing.T) {
 		t.Error("文本审批仍应提示有细微变化")
 	}
 }
+
+func TestBuildFileDiffCleansInvisibleCharacters(t *testing.T) {
+	diff := buildFileDiff("/tmp/note.md", "旧\u200B内容\n", "新\u202E内容\n")
+	if diff == nil {
+		t.Fatal("应有 diff")
+	}
+	for _, line := range diff.Lines {
+		if strings.ContainsAny(line.Text, "\u200B\u202E") {
+			t.Fatalf("diff 行不应包含不可见字符：%q", line.Text)
+		}
+	}
+	if diff.Lines[0].Text != "旧内容" || diff.Lines[1].Text != "新内容" {
+		t.Fatalf("应保留普通正文：%#v", diff.Lines)
+	}
+}

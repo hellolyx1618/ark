@@ -7,6 +7,8 @@ import (
 
 	adkagent "google.golang.org/adk/v2/agent"
 	adktool "google.golang.org/adk/v2/tool"
+
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // ToolOutputGuard 是跨工具的输出护栏：每次工具调用结束后、结果写入
@@ -36,15 +38,16 @@ func NewToolOutputProvenance() *ToolOutputProvenance {
 	return &ToolOutputProvenance{}
 }
 
-// Guard 返回一个浅拷贝的新 map，原始结果的其他字段保持不变；即使工具结果
-// 自带同名键也会被宿主标注覆盖，不能由工具内容伪造来源。
+// Guard 返回一个清洗过的副本：所有字符串值中的不可见字符被删掉，其它字段
+// 语义保持不变。原始结果不会被修改；即使工具结果自带同名键也会被宿主标注
+// 覆盖，不能由工具内容伪造来源。
 func (*ToolOutputProvenance) Guard(_ adkagent.Context, t adktool.Tool, _, result map[string]any) (map[string]any, bool) {
 	if result == nil || t == nil {
 		return nil, false
 	}
 	out := make(map[string]any, len(result)+1)
 	for k, v := range result {
-		out[k] = v
+		out[k] = cleanOutputValue(v)
 	}
 	out[ToolOutputProvenanceKey] = map[string]any{
 		"source": "tool",
@@ -52,6 +55,44 @@ func (*ToolOutputProvenance) Guard(_ adkagent.Context, t adktool.Tool, _, result
 		"trust":  "untrusted",
 	}
 	return out, true
+}
+
+// cleanOutputValue 递归清洗 JSON 形状的工具结果值。functiontool 的结果经过
+// JSON 编解码，容器只可能是 map[string]any、[]any 这类形状。
+func cleanOutputValue(value any) any {
+	switch v := value.(type) {
+	case string:
+		return utils.CleanInvisibleText(v)
+	case map[string]any:
+		if v == nil {
+			return v
+		}
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = cleanOutputValue(item)
+		}
+		return out
+	case []any:
+		if v == nil {
+			return v
+		}
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = cleanOutputValue(item)
+		}
+		return out
+	case []string:
+		if v == nil {
+			return v
+		}
+		out := make([]string, len(v))
+		for i, item := range v {
+			out[i] = utils.CleanInvisibleText(item)
+		}
+		return out
+	default:
+		return value
+	}
 }
 
 // NewToolOutputGuards 返回本轮跨工具输出护栏：先总量预算，再统一给结果

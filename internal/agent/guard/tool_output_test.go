@@ -184,3 +184,30 @@ func TestToolOutputGuardsAlwaysAddProvenance(t *testing.T) {
 		t.Fatalf("预算替换后的结果也应带来源标注：%#v", got)
 	}
 }
+
+func TestToolOutputProvenanceCleansInvisibleCharactersRecursively(t *testing.T) {
+	result := map[string]any{
+		"content": "a\u200Bb\u202Ec",
+		"items": []any{
+			map[string]any{"caption": "d\u2066e\u2069"},
+		},
+		"tags": []string{"f\uFEFFg"},
+	}
+	out, changed := NewToolOutputProvenance().Guard(nil, outputTestTool("read_file"), nil, result)
+	if !changed {
+		t.Fatal("结果应被清洗或标注")
+	}
+	if out["content"] != "abc" || out["tags"].([]string)[0] != "fg" {
+		t.Fatalf("顶层字符串或字符串切片里的不可见字符应被清除：%#v", out)
+	}
+	item := out["items"].([]any)[0].(map[string]any)
+	if item["caption"] != "de" {
+		t.Fatalf("嵌套结果里的不可见字符应被清除：%#v", item)
+	}
+	if result["content"] != "a\u200Bb\u202Ec" {
+		t.Fatal("不应修改传入的原始结果")
+	}
+	if out[ToolOutputProvenanceKey] == nil {
+		t.Fatal("清洗后仍应带来源标注")
+	}
+}

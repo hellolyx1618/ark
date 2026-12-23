@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // File 是允许读写的个人文件名，不接受调用方传入的任意路径。
@@ -256,7 +258,7 @@ var contextTextEscaper = strings.NewReplacer(
 )
 
 func escapeContextText(s string) string {
-	return contextTextEscaper.Replace(s)
+	return contextTextEscaper.Replace(utils.CleanInvisibleText(s))
 }
 
 // ContextBlock 返回按固定顺序拼好的 <context> 背景块。IDENTITY / SOUL 合并为

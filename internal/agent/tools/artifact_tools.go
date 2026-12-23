@@ -21,6 +21,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // ListArtifactsArgs 是 list_artifacts 的入参（没有参数）。
@@ -294,10 +295,24 @@ func (t *loadArtifactsTool) processLoadArtifactsFunctionCall(ctx agent.Context, 
 	}
 	for _, content := range results {
 		if content != nil {
+			cleanArtifactContent(content)
 			req.Contents = append(req.Contents, content)
 		}
 	}
 	return nil
+}
+
+// cleanArtifactContent 清洗 load_artifacts 直接追加到 LLMRequest 的文本。
+// 这条路径绕过工具结果的 AfterTool 护栏，需要单独清理不可见字符。
+func cleanArtifactContent(content *genai.Content) {
+	if content == nil {
+		return
+	}
+	for _, part := range content.Parts {
+		if part != nil && part.Text != "" {
+			part.Text = utils.CleanInvisibleText(part.Text)
+		}
+	}
 }
 
 type loadItem struct {

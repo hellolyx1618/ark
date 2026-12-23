@@ -3,6 +3,8 @@ package tools
 import (
 	"strconv"
 	"strings"
+
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // FileDiff 是写入/编辑文件后给界面展示的结构化逐行差异。
@@ -92,13 +94,13 @@ func buildFileDiff(path, before, after string) *FileDiff {
 		case ' ':
 			oldNo++
 			newNo++
-			line = FileDiffLine{Op: DiffOpContext, Text: op.text, OldLine: oldNo, NewLine: newNo}
+			line = FileDiffLine{Op: DiffOpContext, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo, NewLine: newNo}
 		case '-':
 			oldNo++
-			line = FileDiffLine{Op: DiffOpDeleted, Text: op.text, OldLine: oldNo}
+			line = FileDiffLine{Op: DiffOpDeleted, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo}
 		case '+':
 			newNo++
-			line = FileDiffLine{Op: DiffOpAdded, Text: op.text, NewLine: newNo}
+			line = FileDiffLine{Op: DiffOpAdded, Text: utils.CleanInvisibleText(op.text), NewLine: newNo}
 		}
 		if !include[i] {
 			continue

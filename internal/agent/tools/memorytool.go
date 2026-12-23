@@ -35,7 +35,8 @@ type MemoryResult struct {
 // 它只做 add / replace / remove，操作对象是 contextfiles.Store 里的 MEMORY.md 或
 // USER.md。replace/remove 用 old_text 在目标文件里定位唯一一条顶层 Markdown
 // 列表项，并整条替换/删除；写回仍走 contextfiles.Store 的字符上限与原子替换。
-func (t *Tools) Memory(_ agent.Context, args MemoryArgs) (MemoryResult, error) {
+// 每次写盘前展示修改前后 diff 并请求用户批准；批准前不写盘。
+func (t *Tools) Memory(ctx agent.Context, args MemoryArgs) (MemoryResult, error) {
 	if t == nil || t.contextFiles == nil {
 		return MemoryResult{}, ErrNotImplemented
 	}
@@ -92,22 +93,73 @@ func (t *Tools) Memory(_ agent.Context, args MemoryArgs) (MemoryResult, error) {
 	default:
 		return MemoryResult{}, fmt.Errorf("%w：action 只能是 add、replace 或 remove", ErrInvalidArgs)
 	}
+	if utf8.RuneCountInString(next) > limit {
+		return MemoryResult{}, memoryTooLongError(file, content, limit, nil)
+	}
+	diff := buildFileDiff(t.contextFiles.Path(file), content, next)
+	note := memoryApprovalNote(action, file)
+	approved, pending, err := requestApproval(ctx, note+"\n\n"+approvalDiffText(content, next), map[string]any{
+		"kind":   ApprovalKindFileDiff,
+		"path":   t.contextFiles.Path(file),
+		"file":   string(file),
+		"target": target,
+		"action": action,
+		"note":   note,
+		"diff":   diff,
+	})
+	if err != nil {
+		return MemoryResult{}, err
+	}
+	if pending {
+		return MemoryResult{
+			Target: target, Action: action, Used: utf8.RuneCountInString(content), Limit: limit,
+		}, nil
+	}
+	if !approved {
+		return MemoryResult{}, fmt.Errorf("ark/tools: 用户拒绝了记忆写入：%s", file)
+	}
 	if err := t.contextFiles.Write(file, next); err != nil {
 		if errors.Is(err, contextfiles.ErrTooLong) {
-			return MemoryResult{}, newToolError(
-				CodeInvalidArgument,
-				false,
-				fmt.Sprintf("%s 超出上限：当前 %d / %d 字符。", file, utf8.RuneCountInString(content), limit),
-				fmt.Sprintf("先从 %s 删除或合并旧条目，再重新 add；不要原样重试。", file),
-				err,
-			)
+			return MemoryResult{}, memoryTooLongError(file, content, limit, err)
 		}
 		return MemoryResult{}, err
 	}
+	recordFileDiff(ctx, diff)
 	return MemoryResult{
 		Target: target, Action: action, Used: utf8.RuneCountInString(next), Limit: limit,
 		Message: "已写入 " + string(file),
 	}, nil
+}
+
+func memoryTooLongError(file contextfiles.File, content string, limit int, cause error) error {
+	if cause == nil {
+		cause = contextfiles.ErrTooLong
+	}
+	return newToolError(
+		CodeInvalidArgument,
+		false,
+		fmt.Sprintf("%s 超出上限：当前 %d / %d 字符。", file, utf8.RuneCountInString(content), limit),
+		fmt.Sprintf("先从 %s 删除或合并旧条目，再重新 add；不要原样重试。", file),
+		cause,
+	)
+}
+
+// memoryApprovalNote 是 memory 写入审批卡片的说明文字。
+func memoryApprovalNote(action string, file contextfiles.File) string {
+	label := "长期记忆"
+	if file == contextfiles.User {
+		label = "用户档案"
+	}
+	verb := "更新"
+	switch action {
+	case "add":
+		verb = "新增一条"
+	case "replace":
+		verb = "修改一条"
+	case "remove":
+		verb = "删除一条"
+	}
+	return fmt.Sprintf("将%s%s（%s）。\n这会改变 Agent 之后会话中的记忆。", verb, label, file)
 }
 
 // normalizeMemoryEntry 要求 content 是一条完整的顶层 Markdown 列表项，避免
@@ -161,6 +213,6 @@ func removeMemoryEntry(content string, entry contextfiles.MemoryEntry) string {
 func (t *Tools) buildMemoryTool() (tool.Tool, error) {
 	return NewManagedFunc(functiontool.Config{
 		Name:        ToolMemory,
-		Description: "维护长期记忆和用户档案。每个条目是一个顶层 Markdown 列表项（含缩进子项），例如以“- ”开头。action：add 追加一条；replace 用 old_text 的全文唯一匹配定位一条，再把整条替换为 content；remove 用同样方式定位并删除整条。add 和 replace 的 content 都必须是一条完整的顶层 Markdown 列表项，不能是普通段落或多条。old_text 不必是完整条目，只需全文唯一且落在这一条内。target 默认 memory（MEMORY.md），也可为 user（USER.md）。文件有严格字符上限，超限会报错，不会自动截断或摘要；满了先用 replace/remove 整合。只有用户明确要求“记住 / 修改 / 忘记”时才修改，不要主动写入。",
+		Description: "维护长期记忆和用户档案。每个条目是一个顶层 Markdown 列表项（含缩进子项），例如以“- ”开头。action：add 追加一条；replace 用 old_text 的全文唯一匹配定位一条，再把整条替换为 content；remove 用同样方式定位并删除整条。add 和 replace 的 content 都必须是一条完整的顶层 Markdown 列表项，不能是普通段落或多条。old_text 不必是完整条目，只需全文唯一且落在这一条内。target 默认 memory（MEMORY.md），也可为 user（USER.md）。文件有严格字符上限，超限会报错，不会自动截断或摘要；满了先用 replace/remove 整合。只有用户明确要求“记住 / 修改 / 忘记”时才修改，不要主动写入。每次写入前会展示修改前后 diff 并请求用户批准，批准前不会写入。",
 	}, writeMeta(), t.Memory)
 }

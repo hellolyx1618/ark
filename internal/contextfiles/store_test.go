@@ -193,6 +193,26 @@ func TestContextBlockEscapesTagLikeContent(t *testing.T) {
 	}
 }
 
+func TestContextBlockStripsInvisibleCharacters(t *testing.T) {
+	s := newTestStore(t)
+	raw := "# 身份\n- Name: Ar\u200Bk\u202E\n- 方向\u2066混淆\u2069\n"
+	if err := s.Write(Identity, raw); err != nil {
+		t.Fatal(err)
+	}
+	block := s.ContextBlock()
+	for _, invisible := range []string{"\u200B", "\u202E", "\u2066", "\u2069"} {
+		if strings.Contains(block, invisible) {
+			t.Errorf("ContextBlock 不应包含不可见字符 %U：%q", []rune(invisible)[0], block)
+		}
+	}
+	if !strings.Contains(block, "Ark") || !strings.Contains(block, "方向混淆") {
+		t.Errorf("清洗后应保留普通正文：%q", block)
+	}
+	if got, err := s.Read(Identity); err != nil || got != raw {
+		t.Errorf("清洗只发生在注入时，原文应保持不变：%q / %v", got, err)
+	}
+}
+
 func TestPathsBlockListsEditablePersonaFiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

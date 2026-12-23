@@ -238,3 +238,14 @@ func TestLoadArtifactsListVersions(t *testing.T) {
 		t.Fatalf("版本列表不正确：%s", body)
 	}
 }
+
+func TestCleanArtifactContentStripsInvisibleCharacters(t *testing.T) {
+	content := &genai.Content{Parts: []*genai.Part{
+		genai.NewPartFromText("artifact\u200B body"),
+		{Text: "bidi\u202E override"},
+	}}
+	cleanArtifactContent(content)
+	if content.Parts[0].Text != "artifact body" || content.Parts[1].Text != "bidi override" {
+		t.Fatalf("load_artifacts 追加的文本应清洗不可见字符：%q / %q", content.Parts[0].Text, content.Parts[1].Text)
+	}
+}

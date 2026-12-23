@@ -46,6 +46,8 @@ func toolDisplayName(name string) string {
 		return "生成物列表"
 	case agenttools.ToolLoadArtifacts:
 		return "加载生成物"
+	case agenttools.ToolMemory:
+		return "记忆"
 	}
 	return name
 }

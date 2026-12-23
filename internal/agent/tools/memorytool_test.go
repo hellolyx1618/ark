@@ -5,13 +5,21 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/adk/v2/tool/toolconfirmation"
+
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 )
+
+func newApprovedMemoryContext(sessionID string) *testToolContext {
+	ctx := newTestToolContext(sessionID)
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	return ctx
+}
 
 func TestMemoryToolAddReplaceRemove(t *testing.T) {
 	ps := newTestPersonal(t)
 	tools := NewTools(ToolDeps{ContextFiles: ps})
-	ctx := newTestToolContext("s1")
+	ctx := newApprovedMemoryContext("s1")
 
 	if _, err := tools.Memory(ctx, MemoryArgs{Action: "add", Content: "- 用户喜欢爬山"}); err != nil {
 		t.Fatal(err)
@@ -51,7 +59,7 @@ func TestMemoryToolRequiresUniqueOldText(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := NewTools(ToolDeps{ContextFiles: ps})
-	ctx := newTestToolContext("s1")
+	ctx := newApprovedMemoryContext("s1")
 	for _, args := range []MemoryArgs{
 		{Action: "replace", OldText: "Go", Content: "- Rust"},
 		{Action: "remove", OldText: "缺失"},
@@ -69,13 +77,57 @@ func TestMemoryToolRequiresUniqueOldText(t *testing.T) {
 	}
 }
 
+func TestMemoryApprovalShowsDiffAndBlocksWrite(t *testing.T) {
+	ps := newTestPersonal(t)
+	before := "- 用户喜欢爬山\n"
+	if err := ps.Write(contextfiles.Memory, before); err != nil {
+		t.Fatal(err)
+	}
+	tools := NewTools(ToolDeps{ContextFiles: ps})
+	args := MemoryArgs{Action: "add", Content: "- 用户不吃香菜"}
+
+	ctx := newTestToolContext("s1")
+	ctx.callID = "call-memory"
+	if _, err := tools.Memory(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if len(ctx.hints) != 1 {
+		t.Fatalf("memory 写入应先请求用户批准：%v", ctx.hints)
+	}
+	if !strings.Contains(ctx.hints[0], "新增一条长期记忆") || !strings.Contains(ctx.hints[0], "+ - 用户不吃香菜") {
+		t.Fatalf("审批文案应说明操作并带 diff：%q", ctx.hints[0])
+	}
+	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != ApprovalKindFileDiff {
+		t.Fatalf("memory 审批 payload 应带结构化 diff：%#v", ctx.payloads)
+	}
+	if diff, ok := ctx.payloads[0]["diff"].(*FileDiff); !ok || diff == nil || diff.Added != 2 || diff.Deleted != 0 {
+		t.Fatalf("memory 审批 payload 的 diff 不正确：%#v", ctx.payloads[0]["diff"])
+	}
+	if got, _ := ps.Read(contextfiles.Memory); got != before {
+		t.Fatalf("批准前不应写入长期记忆：%q", got)
+	}
+
+	approved := newApprovedMemoryContext("s1")
+	approved.callID = "call-memory"
+	if _, err := tools.Memory(approved, args); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ps.Read(contextfiles.Memory); !strings.Contains(got, "不吃香菜") {
+		t.Fatalf("批准后应写入长期记忆：%q", got)
+	}
+	if diff, ok := approved.actions.StateDelta[FileDiffStateKey].(*FileDiff); !ok ||
+		diff == nil || diff.CallID != "call-memory" || diff.Added != 2 {
+		t.Fatalf("批准后的 memory 写入应送出 diff：%#v", approved.actions.StateDelta)
+	}
+}
+
 func TestMemoryToolBudgetAndUserTarget(t *testing.T) {
 	ps := newTestPersonal(t)
 	if err := ps.Write(contextfiles.Memory, strings.Repeat("字", contextfiles.MemoryLimit)); err != nil {
 		t.Fatal(err)
 	}
 	tools := NewTools(ToolDeps{ContextFiles: ps})
-	ctx := newTestToolContext("s1")
+	ctx := newApprovedMemoryContext("s1")
 	_, err := tools.Memory(ctx, MemoryArgs{Action: "add", Content: "- 再多一条"})
 	if !errors.Is(err, contextfiles.ErrTooLong) {
 		t.Fatalf("写满后 add 应返回 ErrTooLong，实际 %v", err)
@@ -106,7 +158,7 @@ func TestGenericFileToolsRejectMemoryFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := NewTools(ToolDeps{ContextFiles: ps})
-	ctx := newTestToolContext("s1")
+	ctx := newApprovedMemoryContext("s1")
 	path := ps.Path(contextfiles.Memory)
 	if _, err := tools.WriteFile(ctx, WriteFileArgs{Path: path, Content: "- 新记忆", Overwrite: true}); err == nil || !strings.Contains(err.Error(), "memory 工具") {
 		t.Errorf("write_file 不应直接覆盖 MEMORY.md：%v", err)
@@ -126,7 +178,7 @@ func TestMemoryToolReplacesWholeTopLevelEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := NewTools(ToolDeps{ContextFiles: ps})
-	ctx := newTestToolContext("s1")
+	ctx := newApprovedMemoryContext("s1")
 	if _, err := tools.Memory(ctx, MemoryArgs{
 		Action: "replace", OldText: "喜欢爬山", Content: "- 用户喜欢周末去爬山\n  - 天气好时去",
 	}); err != nil {
@@ -153,7 +205,7 @@ func TestMemoryToolRequiresListEntryForContentAndOldText(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := NewTools(ToolDeps{ContextFiles: ps})
-	ctx := newTestToolContext("s1")
+	ctx := newApprovedMemoryContext("s1")
 	for _, args := range []MemoryArgs{
 		// old_text 唯一，但其中一次出现在标题/段落里，不在列表条目内。
 		{Action: "replace", OldText: "爬山", Content: "- 用户喜欢徒步"},

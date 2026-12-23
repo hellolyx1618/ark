@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // readFileDetailResult 从 read_file 的工具结果 JSON 中解出文本内容。错误结果、
@@ -33,7 +34,7 @@ func readFileDetailResult(act *ActivityState) (agenttools.ReadFileResult, bool) 
 // readFileDetailView 直接展示 read_file 返回的文件正文，而不是让用户看带
 // 转义换行的 JSON 和宿主来源标注。
 func readFileDetailView(result agenttools.ReadFileResult) {
-	content := result.Content
+	content := utils.CleanInvisibleText(result.Content)
 	if strings.TrimSpace(content) == "" {
 		content = "（空文件）"
 	}
