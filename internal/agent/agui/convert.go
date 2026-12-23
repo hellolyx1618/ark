@@ -11,12 +11,19 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
+
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
 // InvocationIDMetadataKey 是 RUN_STARTED 元数据里携带 ADK invocation ID 的键。
 // AG-UI 的 runId 标识一次 run，ADK 的 invocation ID 则可能跨审批暂停/恢复复用，
 // 两者不是同一个东西：界面用这个值归并逻辑轮次，用 runId 标识当前这一轮流。
 const InvocationIDMetadataKey = "invocationId"
+
+// FileDiffMetadataKey 是 ToolCallResultEvent.Metadata 里携带结构化文件 diff
+// 的键。它来自 write_file/edit_file 成功后的 StateDelta 旁路，不进入工具结果
+// JSON，也不进入模型上下文。
+const FileDiffMetadataKey = "fileDiff"
 
 // AG-UI 的 Interrupt.Reason 是协议定义的分类路由，核心值见官方 Interrupts 文档。
 // 它不是状态机本身：Turn 是否进入等待由 RUN_FINISHED 的 outcome 决定，reason
@@ -128,6 +135,8 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 			}
 		}
 	}
+	out = c.handleFileDiff(ev.Actions.StateDelta, out)
+
 	// Handle state changes
 	if len(ev.Actions.StateDelta) > 0 {
 		out = append(out, c.handleStateDelta(ev.Actions.StateDelta)...)
@@ -140,6 +149,44 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 	if ev.TurnComplete {
 		// TurnComplete 只表示一次模型响应完成，封口后继续，**不产终态**。
 		out = append(out, c.closeOpenMessages()...)
+	}
+	return out
+}
+
+// decodeFileDiff 从 StateDelta 的值解出结构化 diff。真实运行时值是
+// *agenttools.FileDiff，历史回放里可能是 JSON 往返后的 map，两种都接受。
+func decodeFileDiff(value any) *agenttools.FileDiff {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	var diff agenttools.FileDiff
+	if err := json.Unmarshal(raw, &diff); err != nil || diff.CallID == "" {
+		return nil
+	}
+	return &diff
+}
+
+// handleFileDiff 把 StateDelta 旁路里的文件 diff 挂到同一事件已产出的
+// ToolCallResultEvent 上。它不改普通状态增量：handleStateDelta 会跳过这个内部键。
+func (c *Converter) handleFileDiff(delta map[string]any, out []events.Event) []events.Event {
+	value, ok := delta[agenttools.FileDiffStateKey]
+	if !ok {
+		return out
+	}
+	fileDiff := decodeFileDiff(value)
+	if fileDiff == nil {
+		return out
+	}
+	for _, event := range out {
+		result, ok := event.(*events.ToolCallResultEvent)
+		if !ok || result.ToolCallID != fileDiff.CallID {
+			continue
+		}
+		if result.Metadata == nil {
+			result.Metadata = types.Metadata{}
+		}
+		result.Metadata[FileDiffMetadataKey] = fileDiff
 	}
 	return out
 }
@@ -490,7 +537,13 @@ func (c *Converter) removePending(id string) {
 func (c *Converter) handleStateDelta(delta map[string]any) []events.Event {
 	keys := make([]string, 0, len(delta))
 	for key := range delta {
+		if key == agenttools.FileDiffStateKey {
+			continue // 内部 UI 旁路键由 handleFileDiff 处理，不作为普通状态下发
+		}
 		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return nil
 	}
 	sort.Strings(keys)
 	ops := make([]events.JSONPatchOperation, 0, len(keys))

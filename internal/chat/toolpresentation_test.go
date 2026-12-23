@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -96,5 +97,16 @@ func TestLegacyPhotoToolResultSummary(t *testing.T) {
 	}
 	if got := summarizeToolResult("search_photos", `{"result":[{"id":"不是数字"}]}`); got != "已完成照片检索" {
 		t.Fatalf("无法解析的照片结果应使用固定短文案，实际 %q", got)
+	}
+}
+
+func TestProvenanceDoesNotPolluteResultSummary(t *testing.T) {
+	raw := `{"artifacts":[{"name":"a.md","versions":[1]}],"_provenance":{"source":"tool","tool":"list_artifacts","trust":"untrusted"}}`
+	got := summarizeToolResult("list_artifacts", raw)
+	if got == "" {
+		t.Fatal("来源标注不应让结果摘要变空")
+	}
+	if strings.Contains(got, "_provenance") || strings.Contains(got, "untrusted") {
+		t.Errorf("宿主来源标注不应出现在工具行摘要：%q", got)
 	}
 }

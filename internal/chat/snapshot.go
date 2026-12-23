@@ -12,14 +12,16 @@ import (
 
 // ActivitySnapshot 是 ActivityState 的纯值快照，不含界面信号。
 type ActivitySnapshot struct {
-	ID       string                `json:"id"`
-	Action   string                `json:"action"`
-	Name     string                `json:"name,omitempty"`
-	Detail   string                `json:"detail"`
-	Status   string                `json:"status"`
-	Decision string                `json:"decision"`
-	FileIDs  []string              `json:"fileIds"`
-	Photos   []agenttools.PhotoHit `json:"photos,omitempty"`
+	ID         string                `json:"id"`
+	Action     string                `json:"action"`
+	Name       string                `json:"name,omitempty"`
+	Detail     string                `json:"detail"`
+	Status     string                `json:"status"`
+	Decision   string                `json:"decision"`
+	FileIDs    []string              `json:"fileIds"`
+	Photos     []agenttools.PhotoHit `json:"photos,omitempty"`
+	FileDiff   *agenttools.FileDiff  `json:"fileDiff,omitempty"`
+	ToolCallID string                `json:"toolCallId,omitempty"`
 }
 
 // StepSnapshot 是 StepState 的纯值快照。
@@ -76,15 +78,26 @@ func (a *ActivityState) ToSnapshot() ActivitySnapshot {
 		return ActivitySnapshot{}
 	}
 	return ActivitySnapshot{
-		ID:       a.ID,
-		Action:   a.Action,
-		Name:     a.Name,
-		Detail:   snapshotSignalValue(a.Detail),
-		Status:   activityStatusName(snapshotSignalValue(a.Status)),
-		Decision: approvalDecisionName(snapshotSignalValue(a.Decision)),
-		FileIDs:  copyStrings(snapshotSignalValue(a.FileIDs)),
-		Photos:   clonePhotoHits(snapshotSignalValue(a.Photos)),
+		ID:         a.ID,
+		Action:     a.Action,
+		Name:       a.Name,
+		Detail:     snapshotSignalValue(a.Detail),
+		Status:     activityStatusName(snapshotSignalValue(a.Status)),
+		Decision:   approvalDecisionName(snapshotSignalValue(a.Decision)),
+		FileIDs:    copyStrings(snapshotSignalValue(a.FileIDs)),
+		Photos:     clonePhotoHits(snapshotSignalValue(a.Photos)),
+		FileDiff:   cloneFileDiff(snapshotSignalValue(a.FileDiff)),
+		ToolCallID: a.ToolCallID,
 	}
+}
+
+func cloneFileDiff(diff *agenttools.FileDiff) *agenttools.FileDiff {
+	if diff == nil {
+		return nil
+	}
+	out := *diff
+	out.Lines = append([]agenttools.FileDiffLine(nil), diff.Lines...)
+	return &out
 }
 
 // ToSnapshot 导出步骤当前的值。

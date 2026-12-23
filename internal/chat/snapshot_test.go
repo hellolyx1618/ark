@@ -16,6 +16,10 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	act.Name = "照片检索"
 	act.Detail.Set("找到 3 张照片")
 	act.Photos.Set([]agenttools.PhotoHit{{ID: 7, Caption: "海边日落", People: []string{"人物甲"}}})
+	act.FileDiff.Set(&agenttools.FileDiff{
+		Path: "/tmp/note.md", Added: 1, Deleted: 1,
+		Lines: []agenttools.FileDiffLine{{Op: agenttools.DiffOpAdded, Text: "新内容", NewLine: 1}},
+	})
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})
@@ -51,6 +55,10 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 		len(got.Photos[0].People) != 1 || got.Photos[0].People[0] != "人物甲" {
 		t.Fatalf("活动照片快照不正确：%+v", got.Photos)
 	}
+	if got.FileDiff == nil || got.FileDiff.Path != "/tmp/note.md" || len(got.FileDiff.Lines) != 1 ||
+		got.FileDiff.Lines[0].Text != "新内容" {
+		t.Fatalf("活动文件 diff 快照不正确：%+v", got.FileDiff)
+	}
 	if len(snap.Usage) != 1 || snap.Usage[0].TotalTokens == nil || *snap.Usage[0].TotalTokens != 12 {
 		t.Fatalf("用量快照不正确：%+v", snap.Usage)
 	}
@@ -58,9 +66,11 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	// 快照应是值拷贝，后续模型变化不影响它。
 	act.Detail.Set("变了")
 	act.Photos.Peek()[0].People[0] = "变的人"
+	act.FileDiff.Peek().Lines[0].Text = "变了"
 	turn.Status.Set(TurnFailed)
 	if snap.Steps[0].Activities[0].Detail != "找到 3 张照片" ||
-		snap.Steps[0].Activities[0].Photos[0].People[0] != "人物甲" || snap.Status != "completed" {
+		snap.Steps[0].Activities[0].Photos[0].People[0] != "人物甲" ||
+		snap.Steps[0].Activities[0].FileDiff.Lines[0].Text != "新内容" || snap.Status != "completed" {
 		t.Fatal("快照不应引用模型的后续变化")
 	}
 

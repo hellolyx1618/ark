@@ -163,3 +163,24 @@ func fileArgName(path string) string {
 	}
 	return filepath.Base(path)
 }
+
+// toolFileArgPath 返回 read_file / edit_file / write_file 入参里的完整路径；
+// 其它工具或参数解析失败时返回空串。活动行用它在文件名上打开右侧栏预览。
+func toolFileArgPath(name, raw string) string {
+	switch name {
+	case agenttools.ToolReadFile, agenttools.ToolEditFile, agenttools.ToolWriteFile:
+	default:
+		return ""
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var args map[string]any
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&args); err != nil {
+		return ""
+	}
+	return argText(args, "path")
+}

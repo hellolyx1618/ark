@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/agent/agui"
@@ -130,6 +132,7 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		usage = agui.AddUsage(usage, ev)
 		if ev.Author == "user" {
 			// 审批恢复消息里的 FunctionResponse 会结束等待中的 interrupt。
+			restoreResolvedApprovals(turn, rt, conv, ev)
 			conv.AcknowledgeResume(ev)
 			continue
 		}
@@ -163,4 +166,65 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		turn.Usage.Set(usage)
 	}
 	return turn
+}
+
+// restoreResolvedApprovals 在回放历史时把用户已经作出的审批决定补回界面状态。
+// 历史里只保存了确认响应的 FunctionResponse（confirmed 布尔值）；原来实时轮的
+// 审批活动只存在于内存。如果不回放这些决定，重开会话后审批卡片会消失、被拒绝
+// 的工具行也会重新显示成“出错了”。
+func restoreResolvedApprovals(turn *Turn, rt *turnRuntime, conv *agui.Converter, ev *session.Event) {
+	decisions := approvalResumeDecisions(ev)
+	if len(decisions) == 0 {
+		return
+	}
+	matched := make([]aguitypes.Interrupt, 0, len(decisions))
+	for _, intr := range conv.PendingInterrupts() {
+		if _, ok := decisions[intr.ID]; ok {
+			matched = append(matched, intr)
+		}
+	}
+	if len(matched) == 0 {
+		return
+	}
+	applyApprovalInterrupts(turn, rt, matched)
+	for _, intr := range matched {
+		act := rt.actByID[intr.ID]
+		if act == nil || act.Decision == nil {
+			continue
+		}
+		if decisions[intr.ID] {
+			act.Decision.Set(ApprovalApproved)
+		} else {
+			act.Decision.Set(ApprovalRejected)
+		}
+		act.Status.Set(ActivityCompleted)
+	}
+	// 这些 interrupt 已经由恢复消息回答；后面 conv.Finish 只应结束本轮，
+	// 不能再把已决定的审批当等待中。未回答的其它 interrupt 会在 Finish 时由
+	// applyApprovalInterrupts 重新登记。
+	turn.PendingInterrupts.Set(nil)
+}
+
+// approvalResumeDecisions 从用户恢复消息的 adk_request_confirmation 响应里
+// 取出 interrupt ID → confirmed。
+func approvalResumeDecisions(ev *session.Event) map[string]bool {
+	decisions := map[string]bool{}
+	if ev == nil || ev.Content == nil {
+		return decisions
+	}
+	for _, part := range ev.Content.Parts {
+		if part == nil || part.FunctionResponse == nil {
+			continue
+		}
+		resp := part.FunctionResponse
+		if resp.Name != toolconfirmation.FunctionCallName {
+			continue
+		}
+		confirmed, ok := resp.Response["confirmed"].(bool)
+		if !ok {
+			continue
+		}
+		decisions[resp.ID] = confirmed
+	}
+	return decisions
 }

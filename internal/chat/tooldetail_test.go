@@ -246,3 +246,186 @@ func TestToolRowTextDoesNotMoveWhenToggling(t *testing.T) {
 		t.Fatalf("移开指针后文字位置从 %+v 变为 %+v", rect, restRect)
 	}
 }
+
+func TestActivityFileNameOpensInSidebar(t *testing.T) {
+	raw := `{"content":"文件内容","path":"/tmp/note.md","size":12,"total_size":12}`
+	turn := readFileToolTurn(raw)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	sess := m.Current()
+	sess.Turns.Set([]*Turn{turn})
+	sess.Files.Set([]*GeneratedFile{
+		NewGeneratedFile("file-1", "/tmp/note.md", "note.md", "text/markdown", 12, false),
+	})
+	m.sidebarOpen.Set(false)
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("处理过程"); err != nil {
+		t.Fatalf("展开处理过程：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("note.md"); err != nil {
+		t.Fatalf("点击工具行动作里的文件名：%v", err)
+	}
+	tt.Frame()
+	if !m.sidebarOpen.Peek() || m.fileSelectedID.Peek() != "file-1" || m.sidebarTab.Peek() != sidebarTabFiles {
+		t.Fatalf("点击文件名应在右侧栏打开对应文件：open=%v file=%q tab=%v",
+			m.sidebarOpen.Peek(), m.fileSelectedID.Peek(), m.sidebarTab.Peek())
+	}
+	if tt.HasText("工具调用详情") {
+		t.Fatal("点击文件名不应顺带展开工具详情")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestActivityFileNameNotInGeneratedFilesIsSilent(t *testing.T) {
+	raw := `{"content":"人设内容","path":"/tmp/note.md","size":12,"total_size":12}`
+	turn := readFileToolTurn(raw)
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	sess := m.Current()
+	sess.Turns.Set([]*Turn{turn})
+	m.sidebarOpen.Set(false)
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("处理过程"); err != nil {
+		t.Fatalf("展开处理过程：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("note.md"); err != nil {
+		t.Fatalf("点击人设文件名：%v", err)
+	}
+	tt.Frame()
+	if tt.HasText("不在当前会话的生成物中") || tt.HasText("无法在右侧栏打开") {
+		t.Fatalf("不在生成物索引里的文件点击后不应弹出提示：%v", tt.Texts())
+	}
+	if m.sidebarOpen.Peek() {
+		t.Fatal("不在生成物索引里的文件不应打开右侧栏")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestToolFileArgPath(t *testing.T) {
+	for _, name := range []string{agenttools.ToolReadFile, agenttools.ToolEditFile, agenttools.ToolWriteFile} {
+		if got := toolFileArgPath(name, `{"path":"/tmp/note.md"}`); got != "/tmp/note.md" {
+			t.Errorf("%s 的路径解析 = %q", name, got)
+		}
+	}
+	if got := toolFileArgPath(agenttools.ToolQueryPhotosByTime, `{"path":"/tmp/note.md"}`); got != "" {
+		t.Errorf("非文件工具不应返回文件路径：%q", got)
+	}
+}
+
+func TestRejectedApprovalShowsRejectedInsteadOfErrorBadge(t *testing.T) {
+	for _, action := range []string{
+		agenttools.ToolWriteFile,
+		agenttools.ToolEditFile,
+		agenttools.ToolGenerateImage,
+	} {
+		t.Run(action, func(t *testing.T) {
+			turn := NewTurn("t1", "做个操作")
+			turn.Final.Set("已拒绝")
+			tool := NewActivity("call-1", action)
+			tool.Name = toolDisplayName(action)
+			tool.Status.Set(ActivityFailed)
+			toolsStep := NewStep("tools-1", StepTools, "执行过程")
+			toolsStep.Activities.Set([]*ActivityState{tool})
+
+			approval := NewActivity("conf-1", action)
+			approval.Name = toolDisplayName(action)
+			approval.Detail.Set("审批说明文字")
+			approval.Decision.Set(ApprovalRejected)
+			approval.ToolCallID = "call-1"
+			approval.Status.Set(ActivityCompleted)
+			approvalStep := NewStep("approvals-1", StepApproval, "需要审批")
+			approvalStep.Activities.Set([]*ActivityState{approval})
+
+			turn.Steps.Set([]*StepState{toolsStep, approvalStep})
+			turn.Status.Set(TurnCompleted)
+
+			tt, closeTester := showToolDetails(t, turn)
+			defer closeTester()
+			if tt.HasExactText("出错了") {
+				t.Fatalf("审批被拒后，工具行不应再显示“出错了”：%v", tt.Texts())
+			}
+			if !tt.HasExactText("已拒绝") {
+				t.Fatalf("工具行应显示“已拒绝”：%v", tt.Texts())
+			}
+			if tt.HasText("审批说明文字") || tt.HasExactText("审批动作") {
+				t.Fatalf("已拒绝的审批卡片应折叠进工具，不再单独显示：%v", tt.Texts())
+			}
+			uitest.CheckClean(t, tt)
+		})
+	}
+}
+
+func TestRejectedApprovalFoldsDiffIntoExpandableToolRow(t *testing.T) {
+	turn := NewTurn("t1", "改一下")
+	tool := NewActivity("call-1", agenttools.ToolEditFile)
+	tool.Name = "被拒编辑行"
+	tool.Args.Set(`{"path":"/tmp/note.md"}`)
+	tool.Status.Set(ActivityFailed)
+	toolsStep := NewStep("tools-1", StepTools, "执行过程")
+	toolsStep.Activities.Set([]*ActivityState{tool})
+
+	approval := NewActivity("conf-1", agenttools.ToolEditFile)
+	approval.Name = "审批卡片"
+	approval.Decision.Set(ApprovalRejected)
+	approval.ToolCallID = "call-1"
+	approval.Status.Set(ActivityCompleted)
+	approval.Detail.Set("审批说明文字")
+	approval.FileDiff.Set(&agenttools.FileDiff{
+		Path: "/tmp/note.md", Added: 1, Deleted: 1,
+		Lines: []agenttools.FileDiffLine{
+			{Op: agenttools.DiffOpDeleted, Text: "旧内容", OldLine: 1},
+			{Op: agenttools.DiffOpAdded, Text: "新内容", NewLine: 1},
+		},
+	})
+	approvalStep := NewStep("approvals-1", StepApproval, "需要审批")
+	approvalStep.Activities.Set([]*ActivityState{approval})
+
+	turn.Steps.Set([]*StepState{toolsStep, approvalStep})
+	turn.Final.Set("已拒绝")
+	turn.Status.Set(TurnCompleted)
+
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if tt.HasText("审批说明文字") {
+		t.Fatal("拒绝后审批内容不应再以单独卡片的形式直接铺开")
+	}
+	if err := tt.Click("被拒编辑行"); err != nil {
+		t.Fatalf("点击被拒绝的工具行：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("工具调用详情") || !tt.HasText("审批说明文字") || !tt.HasText("新内容") {
+		t.Fatalf("被拒工具行应可展开并折入审批说明和 diff：%v", tt.Texts())
+	}
+	if tt.HasText(`"path"`) {
+		t.Fatalf("展开后不应再回退到原始 JSON：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestApprovedApprovalCardIsNoLongerShown(t *testing.T) {
+	turn := NewTurn("t1", "改一下")
+	turn.Final.Set("改好了")
+	approval := NewActivity("conf-1", agenttools.ToolEditFile)
+	approval.Name = "审批卡片"
+	approval.Detail.Set("审批说明文字")
+	approval.Decision.Set(ApprovalApproved)
+	approval.ToolCallID = "call-1"
+	approval.Status.Set(ActivityCompleted)
+	step := NewStep("approvals-1", StepApproval, "需要审批")
+	step.Activities.Set([]*ActivityState{approval})
+	turn.Steps.Set([]*StepState{step})
+	turn.Status.Set(TurnCompleted)
+
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if tt.HasText("审批说明文字") || tt.HasExactText("审批动作") {
+		t.Fatalf("已批准的审批卡片不应再单独显示：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}

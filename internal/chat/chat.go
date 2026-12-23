@@ -97,16 +97,18 @@ const (
 // ---------- Activity 模型：Detail / Done 各自成信号 ----------
 
 type ActivityState struct {
-	ID       string
-	Action   string             // 原始动作/方法名，如 "query_photos_by_content"、"Think"
-	Name     string             // 展示给用户的名称，如 "照片检索"；非工具活动可留空
-	Args     *ui.Signal[string] // 工具调用参数原文；展开详情时格式化成 JSON
-	Result   *ui.Signal[string] // 工具返回原文；展开详情时格式化成 JSON
-	Detail   *ui.Signal[string]
-	Status   *ui.Signal[ActivityStatus]        // 替代 Done
-	Decision *ui.Signal[ApprovalDecision]      // 仅审批 Activity 使用
-	FileIDs  *ui.Signal[[]string]              // 该活动产生的生成物文件 ID
-	Photos   *ui.Signal[[]agenttools.PhotoHit] // 照片检索命中的证据；只由结果事件写入
+	ID         string
+	Action     string             // 原始动作/方法名，如 "query_photos_by_content"、"Think"
+	Name       string             // 展示给用户的名称，如 "照片检索"；非工具活动可留空
+	Args       *ui.Signal[string] // 工具调用参数原文；展开详情时格式化成 JSON
+	Result     *ui.Signal[string] // 工具返回原文；展开详情时格式化成 JSON
+	Detail     *ui.Signal[string]
+	Status     *ui.Signal[ActivityStatus]        // 替代 Done
+	Decision   *ui.Signal[ApprovalDecision]      // 仅审批 Activity 使用
+	FileIDs    *ui.Signal[[]string]              // 该活动产生的生成物文件 ID
+	Photos     *ui.Signal[[]agenttools.PhotoHit] // 照片检索命中的证据；只由结果事件写入
+	FileDiff   *ui.Signal[*agenttools.FileDiff]  // write/edit 的结构化文件差异；审批与工具详情共用
+	ToolCallID string                            // 审批 Activity 对应的原始工具调用 ID
 }
 
 func NewActivity(id, action string) *ActivityState {
@@ -120,6 +122,7 @@ func NewActivity(id, action string) *ActivityState {
 		Decision: ui.NewSignal(ApprovalPending),
 		FileIDs:  ui.NewSignalFunc([]string{}, nil),
 		Photos:   ui.NewSignalFunc([]agenttools.PhotoHit{}, nil),
+		FileDiff: ui.NewSignal[*agenttools.FileDiff](nil),
 	}
 }
 

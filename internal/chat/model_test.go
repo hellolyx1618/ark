@@ -502,6 +502,112 @@ func TestBuildHistoryTurnRestoresPendingApproval(t *testing.T) {
 	if pending := turn.PendingInterrupts.Peek(); len(pending) != 0 {
 		t.Fatalf("已恢复的历史轮次不应还有待审批：%v", pending)
 	}
+	var resolved *ActivityState
+	for _, step := range turn.Steps.Peek() {
+		if step.Kind != StepApproval {
+			continue
+		}
+		for _, act := range step.Activities.Peek() {
+			if act.ID == "conf-1" {
+				resolved = act
+			}
+		}
+	}
+	if resolved == nil || resolved.Decision.Peek() != ApprovalApproved || resolved.ToolCallID != "call-1" {
+		t.Fatalf("已恢复的历史轮次应保留已批准的审批卡片：%+v", resolved)
+	}
+}
+
+func TestBuildHistoryTurnRestoresRejectedApproval(t *testing.T) {
+	s := NewSession("s1", "测试")
+	original := &genai.FunctionCall{ID: "call-1", Name: "write_file", Args: map[string]any{"path": "/tmp/x"}}
+	wrapper := &genai.FunctionCall{
+		ID:   "conf-1",
+		Name: toolconfirmation.FunctionCallName,
+		Args: map[string]any{
+			"originalFunctionCall": original,
+			"toolConfirmation": toolconfirmation.ToolConfirmation{
+				Hint: "写入会话目录外的文件：/tmp/x",
+			},
+		},
+	}
+	evs := []*session.Event{
+		{
+			ID: "u1", InvocationID: "inv-1", Author: "user", Timestamp: time.Unix(1700000000, 0),
+			Content: genai.NewContentFromText("写文件", genai.RoleUser),
+		},
+		{
+			ID: "a1", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000001, 0),
+			Content: &genai.Content{
+				Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: original}},
+			},
+		},
+		{
+			ID: "a2", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000002, 0),
+			Content: &genai.Content{
+				Role: genai.RoleUser,
+				Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
+					ID: "call-1", Name: "write_file", Response: map[string]any{"path": "/tmp/x"},
+				}}},
+			},
+			Actions: session.EventActions{
+				RequestedToolConfirmations: map[string]toolconfirmation.ToolConfirmation{
+					"call-1": {Hint: "写入会话目录外的文件：/tmp/x"},
+				},
+			},
+		},
+		{
+			ID: "a3", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000003, 0),
+			Content: &genai.Content{
+				Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: wrapper}},
+			},
+		},
+		{
+			ID: "u2", InvocationID: "inv-1", Author: "user", Timestamp: time.Unix(1700000004, 0),
+			Content: &genai.Content{Role: genai.RoleUser, Parts: []*genai.Part{{
+				FunctionResponse: &genai.FunctionResponse{
+					ID: "conf-1", Name: toolconfirmation.FunctionCallName,
+					Response: map[string]any{"confirmed": false},
+				},
+			}}},
+		},
+		{
+			ID: "a4", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000005, 0),
+			Content: &genai.Content{
+				Role: genai.RoleUser,
+				Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
+					ID: "call-1", Name: "write_file",
+					Response: map[string]any{"error": map[string]any{"code": "permission_denied", "message": "用户拒绝了操作"}},
+				}}},
+			},
+		},
+		{
+			ID: "a5", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Unix(1700000006, 0),
+			Content: genai.NewContentFromText("已取消写入", genai.RoleModel),
+		},
+	}
+
+	turn := buildHistoryTurn(s, invocationGroup{InvocationID: "inv-1", Events: evs})
+	if turn == nil || turn.Status.Peek() != TurnCompleted {
+		t.Fatalf("历史中的已拒绝审批应恢复为完成轮次：%+v", turn)
+	}
+	var approval, tool *ActivityState
+	for _, step := range turn.Steps.Peek() {
+		for _, act := range step.Activities.Peek() {
+			switch {
+			case act.ID == "conf-1":
+				approval = act
+			case act.ID == "call-1":
+				tool = act
+			}
+		}
+	}
+	if approval == nil || approval.Decision.Peek() != ApprovalRejected || approval.ToolCallID != "call-1" {
+		t.Fatalf("历史恢复应保留已拒绝的审批卡片：%+v", approval)
+	}
+	if tool == nil || tool.Status.Peek() != ActivityFailed || !activityApprovalRejected(turn, tool) {
+		t.Fatalf("历史恢复后被拒绝的工具行应仍标记为已拒绝：%+v", tool)
+	}
 }
 
 func TestTurnFoldRunError(t *testing.T) {

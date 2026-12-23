@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	agentguard "github.com/hellolyx1618/ark/internal/agent/guard"
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
@@ -313,6 +314,9 @@ func summarizeMap(m map[string]any) string {
 	if len(parts) == 0 {
 		keys := make([]string, 0, len(m))
 		for key := range m {
+			if key == agentguard.ToolOutputProvenanceKey {
+				continue // 宿主来源标注不参与工具行的结果摘要
+			}
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)

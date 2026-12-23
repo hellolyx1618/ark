@@ -466,7 +466,7 @@ func processStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
 		ui.Show(func() bool { return len(step.Activities.Get()) > 0 }, func() {
 			ui.Column().Style(s.Gap(4)).Children(func() {
 				ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
-					activityRow(turn, act)
+					activityRow(m, turn, act)
 				})
 			})
 		})
@@ -478,18 +478,34 @@ func processStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
 }
 
 func approvalStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
-	ui.Show(func() bool { return len(step.Activities.Get()) > 0 }, func() {
+	ui.Show(func() bool { return approvalStepHasVisibleCard(step) }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
-				approvalCard(m, sess, turn, act)
+				ui.Show(func() bool {
+					return act.Decision == nil || act.Decision.Get() == ApprovalPending
+				}, func() {
+					approvalCard(m, sess, turn, act)
+				})
 			})
 		})
 	})
 }
 
+func approvalStepHasVisibleCard(step *StepState) bool {
+	if step == nil {
+		return false
+	}
+	for _, act := range step.Activities.Get() {
+		if act != nil && (act.Decision == nil || act.Decision.Get() == ApprovalPending) {
+			return true
+		}
+	}
+	return false
+}
+
 func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(s.Pad(10, 12)), s.Radius(10),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+		s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
 				if act.Name != "" {
@@ -520,6 +536,9 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 		ui.Show(func() bool { return strings.TrimSpace(act.Detail.Get()) != "" }, func() {
 			ui.Text(func() string { return act.Detail.Get() }).Style(s.FontSize(13), s.LineHeight(1.5)).
 				Label("审批说明").Selectable()
+		})
+		ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
+			ui.Dynamic(func() { fileDiffView(act.FileDiff.Get()) })
 		})
 		ui.Show(func() bool {
 			return act.Decision.Get() == ApprovalPending && turn.Status.Get() == TurnWaitingApproval
@@ -716,7 +735,7 @@ func formatElapsed(d time.Duration) string {
 	return strconv.FormatInt(hours, 10) + " 小时 " + strconv.FormatInt(minutes, 10) + " 分"
 }
 
-func activityRow(turn *Turn, act *ActivityState) {
+func activityRow(m *Model, turn *Turn, act *ActivityState) {
 	open := ui.NewSignal(false)
 	hovered := ui.NewSignal(false)
 	co := ui.CollapsibleBase(open)
@@ -728,6 +747,11 @@ func activityRow(turn *Turn, act *ActivityState) {
 		return toolPrimaryArg(act.Action, act.Args.Get())
 	}
 	outcome := func() string {
+		if act.FileDiff != nil {
+			if diff := act.FileDiff.Get(); diff != nil {
+				return fileDiffStatsText(diff)
+			}
+		}
 		if act.Detail == nil {
 			return ""
 		}
@@ -741,6 +765,12 @@ func activityRow(turn *Turn, act *ActivityState) {
 			}
 		}
 		return text
+	}
+	filePath := func() string {
+		if act.Args == nil {
+			return ""
+		}
+		return toolFileArgPath(act.Action, act.Args.Get())
 	}
 	line := func() string {
 		main, rest := mainArg(), outcome()
@@ -783,17 +813,44 @@ func activityRow(turn *Turn, act *ActivityState) {
 		ui.Show(func() bool { return act.Status.Get() == ActivityFailed }, func() {
 			ui.Show(func() bool { return mainArg() != "" }, func() {
 				ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-				ui.Text(mainArg).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MinWidth(0), s.SingleLine(true)).
-					Label("主要参数").TooltipTruncated()
+				ui.Dynamic(func() {
+					if path := filePath(); path != "" {
+						ui.Text(mainArg).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MinWidth(0),
+							s.SingleLine(true), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(s.Palette.Accent))).
+							Label("主要参数").TooltipTruncated().OnClick(func() { m.openFileFromActivity(path) })
+					} else {
+						ui.Text(mainArg).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MinWidth(0), s.SingleLine(true)).
+							Label("主要参数").TooltipTruncated()
+					}
+				})
 			})
 			ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-			ui.Text("出错了").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Danger),
+			ui.Text(func() string {
+				if activityApprovalRejected(turn, act) {
+					return "已拒绝"
+				}
+				return "出错了"
+			}).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Danger),
 				s.Background(s.Palette.Danger.Alpha(0.12)), s.Padding(s.Pad(1, 6)), s.Radius(999), s.NoShrink(true)).Label("出错状态")
 		})
 		ui.Show(func() bool { return act.Status.Get() != ActivityFailed && line() != "" }, func() {
 			ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-			ui.Text(line).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-				s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
+			ui.Dynamic(func() {
+				if path := filePath(); path != "" && mainArg() != "" {
+					ui.Text(mainArg()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+						s.MinWidth(0), s.SingleLine(true), s.Cursor(s.CursorPointer),
+						s.Hover(s.TextColor(s.Palette.Accent))).Label("活动详情").TooltipTruncated().
+						OnClick(func() { m.openFileFromActivity(path) })
+					if rest := outcome(); rest != "" {
+						ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+						ui.Text(rest).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+							s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
+					}
+				} else {
+					ui.Text(line()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+						s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
+				}
+			})
 		})
 	})
 
@@ -810,6 +867,33 @@ func activityRow(turn *Turn, act *ActivityState) {
 		panel.Style(s.Width(s.Fill), s.Padding(s.Pad(2, 0, 2, 20)), s.Margin(s.Pad(2, 0, 0, 0)))
 		toolDetailPanel(turn, act)
 	})
+}
+
+// activityApprovalRejected 报告工具活动对应的审批是否被用户拒绝。被拒后工具调用
+// 也会收到一个 permission_denied 错误结果，但行内应显示“已拒绝”而不是“出错了”。
+func activityApprovalRejected(turn *Turn, act *ActivityState) bool {
+	return rejectedApprovalForActivity(turn, act) != nil
+}
+
+// rejectedApprovalForActivity 返回与工具活动对应的已拒绝审批活动；没有时返回 nil。
+func rejectedApprovalForActivity(turn *Turn, act *ActivityState) *ActivityState {
+	if turn == nil || act == nil {
+		return nil
+	}
+	for _, step := range turn.Steps.Get() {
+		if step == nil || step.Kind != StepApproval {
+			continue
+		}
+		for _, approval := range step.Activities.Get() {
+			if approval == nil || approval.Decision == nil || approval.Decision.Get() != ApprovalRejected {
+				continue
+			}
+			if approval.ToolCallID != "" && toolKey(approval.ToolCallID) == act.ID {
+				return approval
+			}
+		}
+	}
+	return nil
 }
 
 // toolDetailPanel 是工具调用展开后的面板：输入和输出都显示成缩进 JSON，
@@ -845,12 +929,45 @@ func toolDetailPanel(turn *Turn, act *ActivityState) {
 		s.BorderColor(s.Palette.Border), s.Radius(10)).Children(func() {
 		ui.ScrollView().Label("工具调用详情").Style(s.Width(s.Fill), s.MaxHeight(320), s.Padding(s.Pad(8, 12))).
 			Selectable().Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-				section("输入", input, "工具输入")
-				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
-				section("输出", output, "工具输出")
+			ui.Dynamic(func() {
+				if approval := rejectedApprovalForActivity(turn, act); approval != nil {
+					rejectedApprovalDetailView(approval)
+					return
+				}
+				ui.Show(func() bool {
+					_, ok := readFileDetailResult(act)
+					return ok
+				}, func() {
+					result, _ := readFileDetailResult(act)
+					readFileDetailView(result)
+				}, func() {
+					ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
+						fileDiffView(act.FileDiff.Get())
+					}, func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+							section("输入", input, "工具输入")
+							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+							section("输出", output, "工具输出")
+						})
+					})
+				})
 			})
 		})
+	})
+}
+
+// rejectedApprovalDetailView 是在已拒绝工具行里展开后看到的内容：沿用审批
+// 卡片里的说明和 diff，但不再单独显示一张审批卡片。
+func rejectedApprovalDetailView(approval *ActivityState) {
+	if approval == nil {
+		return
+	}
+	ui.Show(func() bool { return strings.TrimSpace(approval.Detail.Get()) != "" }, func() {
+		ui.Text(func() string { return approval.Detail.Get() }).Style(s.FontSize(13), s.LineHeight(1.5)).
+			Label("审批说明").Selectable()
+	})
+	ui.Show(func() bool { return approval.FileDiff != nil && approval.FileDiff.Get() != nil }, func() {
+		ui.Dynamic(func() { fileDiffView(approval.FileDiff.Get()) })
 	})
 }
 

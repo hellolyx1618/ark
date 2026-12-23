@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
 	"github.com/hellolyx1618/ark/internal/config"
@@ -89,6 +90,7 @@ type testToolContext struct {
 	callID       string
 	artifacts    agent.Artifacts
 	confirmation *toolconfirmation.ToolConfirmation
+	actions      *session.EventActions
 	hints        []string
 	payloads     []map[string]any
 }
@@ -107,6 +109,13 @@ func (c *testToolContext) SessionID() string { return c.sessionID }
 func (c *testToolContext) FunctionCallID() string { return c.callID }
 
 func (c *testToolContext) Artifacts() agent.Artifacts { return c.artifacts }
+
+func (c *testToolContext) Actions() *session.EventActions {
+	if c.actions == nil {
+		c.actions = &session.EventActions{}
+	}
+	return c.actions
+}
 
 func (c *testToolContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
 	return c.confirmation

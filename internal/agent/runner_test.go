@@ -56,6 +56,7 @@ type testToolContext struct {
 	sessionID    string
 	callID       string
 	confirmation *toolconfirmation.ToolConfirmation
+	actions      *session.EventActions
 	hints        []string
 	payloads     []map[string]any
 }
@@ -72,6 +73,13 @@ func (c *testToolContext) Value(key any) any           { return c.base.Value(key
 func (c *testToolContext) SessionID() string { return c.sessionID }
 
 func (c *testToolContext) FunctionCallID() string { return c.callID }
+
+func (c *testToolContext) Actions() *session.EventActions {
+	if c.actions == nil {
+		c.actions = &session.EventActions{}
+	}
+	return c.actions
+}
 
 func (c *testToolContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
 	return c.confirmation
@@ -937,6 +945,7 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	ps := newTestPersonalAt(t, root)
 	tools := agenttools.NewTools(agenttools.ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps})
 	ctx := newTestToolContext("s1")
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true} // 本测试关注通用文件工具，审批由 tools 包测试覆盖
 	path := ps.Path(contextfiles.Soul)
 	content := "- 回答先给结论\n"
 
@@ -982,6 +991,7 @@ func TestEditFileExactReplacementRules(t *testing.T) {
 	ps := newTestPersonal(t)
 	tools := agenttools.NewTools(agenttools.ToolDeps{ContextFiles: ps})
 	ctx := newTestToolContext("")
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true} // 本测试关注替换规则，审批由 tools 包测试覆盖
 	path := ps.Path(contextfiles.Soul)
 	if err := ps.Write(contextfiles.Soul, "- Go\n- Go\n"); err != nil {
 		t.Fatal(err)

@@ -216,10 +216,11 @@ func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
 	for _, want := range []string{
 		"读文件图标",
 		"读文件",
-		"2026-12-21-notes.md · 已读取 3 字符",
+		"2026-12-21-notes.md",
+		"已读取 3 字符",
 		"编辑文件图标",
 		"编辑文件",
-		"2026-12-21-notes.md · 已编辑 1 处",
+		"已编辑 1 处",
 	} {
 		if !tt.HasExactText(want) {
 			t.Fatalf("工具行应显示 %q，当前文本：%v", want, tt.Texts())

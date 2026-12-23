@@ -23,12 +23,44 @@ type ToolOutputGuard func(
 // 修改后的结果。有状态的护栏按本轮 invocation 创建，并自行保证并发安全。
 type ToolOutputGuards []ToolOutputGuard
 
-// NewToolOutputGuards 返回本轮跨工具输出护栏；maxBytes 为 0 时不启用。
-func NewToolOutputGuards(maxBytes int) ToolOutputGuards {
-	if maxBytes <= 0 {
-		return nil
+// ToolOutputProvenanceKey 是宿主给每条工具结果添加的来源标注字段。它位于
+// 结果对象顶层，和工具原本的字段并列，不改变 result/output 等载荷的形状。
+const ToolOutputProvenanceKey = "_provenance"
+
+// ToolOutputProvenance 是统一标注来源的跨工具输出护栏：每条工具结果
+// 的顶层加上 _provenance，声明它来自哪个工具、内容是不可信数据。
+// 它没有每轮状态，按 invocation 构造一个实例即可。
+type ToolOutputProvenance struct{}
+
+func NewToolOutputProvenance() *ToolOutputProvenance {
+	return &ToolOutputProvenance{}
+}
+
+// Guard 返回一个浅拷贝的新 map，原始结果的其他字段保持不变；即使工具结果
+// 自带同名键也会被宿主标注覆盖，不能由工具内容伪造来源。
+func (*ToolOutputProvenance) Guard(_ adkagent.Context, t adktool.Tool, _, result map[string]any) (map[string]any, bool) {
+	if result == nil || t == nil {
+		return nil, false
 	}
-	return ToolOutputGuards{NewToolOutputBudget(maxBytes).Guard}
+	out := make(map[string]any, len(result)+1)
+	for k, v := range result {
+		out[k] = v
+	}
+	out[ToolOutputProvenanceKey] = map[string]any{
+		"source": "tool",
+		"tool":   t.Name(),
+		"trust":  "untrusted",
+	}
+	return out, true
+}
+
+// NewToolOutputGuards 返回本轮跨工具输出护栏：先总量预算，再统一给结果
+// 标注来源。maxBytes <= 0 时预算护栏自己在 Guard 里放行。
+func NewToolOutputGuards(maxBytes int) ToolOutputGuards {
+	return ToolOutputGuards{
+		NewToolOutputBudget(maxBytes).Guard,
+		NewToolOutputProvenance().Guard,
+	}
 }
 
 func (gs ToolOutputGuards) AfterTool(

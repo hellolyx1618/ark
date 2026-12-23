@@ -12,6 +12,8 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
+
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
 var testStart = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
@@ -513,6 +515,86 @@ func TestStateDeltaEscapesJSONPointerAndRemovesNil(t *testing.T) {
 	}
 	if op, ok := got["/remove"]; !ok || op.Op != "remove" || op.Value != nil {
 		t.Fatalf("nil 状态值应产出 remove 操作：%+v", op)
+	}
+}
+
+func TestToolResultCarriesFileDiffFromStateDelta(t *testing.T) {
+	diff := &agenttools.FileDiff{
+		Path:    "/tmp/note.md",
+		CallID:  "call-1",
+		Added:   1,
+		Deleted: 1,
+		Lines: []agenttools.FileDiffLine{
+			{Op: agenttools.DiffOpAdded, Text: "new", NewLine: 1},
+			{Op: agenttools.DiffOpDeleted, Text: "old", OldLine: 1},
+		},
+	}
+	ev := &session.Event{
+		ID:           "ev-file-diff",
+		InvocationID: "inv-1",
+		Author:       "ark_agent",
+		Timestamp:    testStart,
+		LLMResponse: model.LLMResponse{Content: &genai.Content{
+			Role: genai.RoleUser,
+			Parts: []*genai.Part{{
+				FunctionResponse: &genai.FunctionResponse{
+					ID:       "call-1",
+					Name:     "edit_file",
+					Response: map[string]any{"path": "/tmp/note.md", "replacements": 1},
+				},
+			}},
+		}},
+	}
+	ev.Actions.StateDelta = map[string]any{
+		agenttools.FileDiffStateKey: diff,
+		"keep":                      1,
+	}
+
+	c, _ := run(t, ev)
+	result, ok := c.find(events.EventTypeToolCallResult).(*events.ToolCallResultEvent)
+	if !ok || result == nil {
+		t.Fatal("应产出 TOOL_CALL_RESULT 事件")
+	}
+	got, ok := result.Metadata[FileDiffMetadataKey].(*agenttools.FileDiff)
+	if !ok || got.Path != "/tmp/note.md" || got.Added != 1 || got.Deleted != 1 {
+		t.Fatalf("工具结果应带结构化 diff 元数据：%#v", result.Metadata[FileDiffMetadataKey])
+	}
+	if got.CallID != "call-1" {
+		t.Fatalf("diff 的 CallID = %q", got.CallID)
+	}
+
+	// 内部 file diff 键不应再作为普通 STATE_DELTA 下发，其它状态照常保留。
+	delta, _ := c.find(events.EventTypeStateDelta).(*events.StateDeltaEvent)
+	if delta == nil || len(delta.Delta) != 1 || delta.Delta[0].Path != "/keep" {
+		t.Fatalf("StateDelta 应只保留普通状态键：%+v", delta)
+	}
+}
+
+func TestFileDiffOnlyStateDeltaEmitsNoStateDeltaEvent(t *testing.T) {
+	ev := &session.Event{
+		ID:           "ev-file-diff-only",
+		InvocationID: "inv-1",
+		Author:       "ark_agent",
+		Timestamp:    testStart,
+		LLMResponse: model.LLMResponse{Content: &genai.Content{
+			Role: genai.RoleUser,
+			Parts: []*genai.Part{{
+				FunctionResponse: &genai.FunctionResponse{
+					ID: "call-1", Name: "write_file", Response: map[string]any{"path": "/tmp/a.md"},
+				},
+			}},
+		}},
+	}
+	ev.Actions.StateDelta = map[string]any{
+		agenttools.FileDiffStateKey: &agenttools.FileDiff{Path: "/tmp/a.md", CallID: "call-1", Added: 1},
+	}
+	c, _ := run(t, ev)
+	result, _ := c.find(events.EventTypeToolCallResult).(*events.ToolCallResultEvent)
+	if result == nil || result.Metadata[FileDiffMetadataKey] == nil {
+		t.Fatal("file diff 应仍挂到对应的工具结果上")
+	}
+	if got := c.count(events.EventTypeStateDelta); got != 0 {
+		t.Fatalf("只剩内部 file diff 键时不应发空 STATE_DELTA 事件，实际 %d 个", got)
 	}
 }
 

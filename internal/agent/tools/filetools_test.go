@@ -8,6 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"google.golang.org/adk/v2/tool/toolconfirmation"
+
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -192,5 +194,193 @@ func TestReadFileClampKeepsUTF8(t *testing.T) {
 	}
 	if len(got.Content) == 0 || !strings.HasPrefix(strings.Repeat("界", service.DefaultReadBytes), got.Content) {
 		t.Fatal("截断结果破坏 UTF-8 或不是原内容前缀")
+	}
+}
+
+func newPersonaFileTools(t *testing.T) (*Tools, *contextfiles.Store) {
+	t.Helper()
+	svc, _, ps := newReadPolicyTestEnv(t)
+	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	return tools, ps
+}
+
+func TestWriteIdentityShowsDiffAndRequiresApproval(t *testing.T) {
+	tools, ps := newPersonaFileTools(t)
+	before := "# 助手身份\n\n- **Name:** Ark\n"
+	if err := ps.Write(contextfiles.Identity, before); err != nil {
+		t.Fatal(err)
+	}
+	path := ps.Path(contextfiles.Identity)
+	after := "# 助手身份\n\n- **Name:** Nova\n"
+	args := WriteFileArgs{Path: path, Content: after, Overwrite: true}
+
+	ctx := newTestToolContext("s1")
+	res, err := tools.WriteFile(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Path != path {
+		t.Fatalf("待审批结果应只带路径：%+v", res)
+	}
+	if len(ctx.hints) != 1 {
+		t.Fatalf("写入 IDENTITY.md 应先请求用户批准：%v", ctx.hints)
+	}
+	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != ApprovalKindFileDiff {
+		t.Fatalf("审批 payload 应携带结构化 diff：%#v", ctx.payloads)
+	}
+	if payloadDiff, ok := ctx.payloads[0]["diff"].(*FileDiff); !ok || payloadDiff == nil || payloadDiff.Path != path {
+		t.Fatalf("审批 payload 的 diff 不正确：%#v", ctx.payloads[0]["diff"])
+	}
+	hint := ctx.hints[0]
+	for _, want := range []string{"IDENTITY.md", "--- 修改前", "+++ 修改后", "- - **Name:** Ark", "+ - **Name:** Nova"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("审批文案应包含 %q：%q", want, hint)
+		}
+	}
+	if got, err := ps.Read(contextfiles.Identity); err != nil || got != before {
+		t.Fatalf("用户批准前不应修改 IDENTITY.md：%q / %v", got, err)
+	}
+
+	approved := newTestToolContext("s1")
+	approved.callID = "call-write-1"
+	approved.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	if _, err := tools.WriteFile(approved, args); err != nil {
+		t.Fatal(err)
+	}
+	if len(approved.hints) != 0 {
+		t.Errorf("已批准的重放不应再次请求批准：%v", approved.hints)
+	}
+	if got, err := ps.Read(contextfiles.Identity); err != nil || got != after {
+		t.Fatalf("批准后应写入新内容：%q / %v", got, err)
+	}
+	if got, ok := approved.actions.StateDelta[FileDiffStateKey].(*FileDiff); !ok || got.CallID != "call-write-1" || got.Added != 1 {
+		t.Fatalf("成功写入后应通过 StateDelta 送出文件 diff：%#v", approved.actions.StateDelta)
+	}
+
+	same := newTestToolContext("s1")
+	if _, err := tools.WriteFile(same, WriteFileArgs{Path: path, Content: after, Overwrite: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(same.hints) != 0 {
+		t.Errorf("内容没有变化时不应请求批准：%v", same.hints)
+	}
+}
+
+func TestEditSoulShowsDiffAndRequiresApproval(t *testing.T) {
+	tools, ps := newPersonaFileTools(t)
+	before := "# 表达风格\n\n- 回答先给结论。\n- 不用 emoji。\n"
+	if err := ps.Write(contextfiles.Soul, before); err != nil {
+		t.Fatal(err)
+	}
+	path := ps.Path(contextfiles.Soul)
+	args := EditFileArgs{Path: path, Edits: []FileEdit{{Old: "不用 emoji。", New: "偶尔用 emoji。"}}}
+
+	ctx := newTestToolContext("s1")
+	res, err := tools.EditFile(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Path != path || len(ctx.hints) != 1 {
+		t.Fatalf("编辑 SOUL.md 应先请求用户批准：%+v / %v", res, ctx.hints)
+	}
+	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != ApprovalKindFileDiff {
+		t.Fatalf("审批 payload 应携带结构化 diff：%#v", ctx.payloads)
+	}
+	hint := ctx.hints[0]
+	for _, want := range []string{"SOUL.md", "--- 修改前", "+++ 修改后", "- - 不用 emoji。", "+ - 偶尔用 emoji。"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("审批文案应包含 %q：%q", want, hint)
+		}
+	}
+	if got, err := ps.Read(contextfiles.Soul); err != nil || got != before {
+		t.Fatalf("用户批准前不应修改 SOUL.md：%q / %v", got, err)
+	}
+
+	approved := newTestToolContext("s1")
+	approved.callID = "call-edit-1"
+	approved.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	res, err = tools.EditFile(approved, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Replacements != 1 || len(approved.hints) != 0 {
+		t.Fatalf("批准后应应用修改且不再请求批准：%+v / %v", res, approved.hints)
+	}
+	want := "# 表达风格\n\n- 回答先给结论。\n- 偶尔用 emoji。\n"
+	if got, err := ps.Read(contextfiles.Soul); err != nil || got != want {
+		t.Fatalf("批准后的 SOUL.md 不正确：%q / %v", got, err)
+	}
+	if got, ok := approved.actions.StateDelta[FileDiffStateKey].(*FileDiff); !ok || got.CallID != "call-edit-1" || got.Deleted != 1 || got.Added != 1 {
+		t.Fatalf("成功编辑后应通过 StateDelta 送出文件 diff：%#v", approved.actions.StateDelta)
+	}
+}
+
+func TestFileToolsRejectUserAndMemoryWrites(t *testing.T) {
+	tools, ps := newPersonaFileTools(t)
+	for _, file := range []contextfiles.File{contextfiles.User, contextfiles.Memory} {
+		before := "- 旧内容\n"
+		if err := ps.Write(file, before); err != nil {
+			t.Fatal(err)
+		}
+		path := ps.Path(file)
+		ctx := newTestToolContext("s1")
+		if _, err := tools.WriteFile(ctx, WriteFileArgs{Path: path, Content: "- 新内容\n", Overwrite: true}); err == nil || !strings.Contains(err.Error(), "memory 工具") {
+			t.Errorf("%s 的 write_file 应被拒绝并提示 memory 工具，实际 %v", file, err)
+		}
+		if _, err := tools.EditFile(ctx, EditFileArgs{Path: path, Edits: []FileEdit{{Old: "旧内容", New: "新内容"}}}); err == nil || !strings.Contains(err.Error(), "memory 工具") {
+			t.Errorf("%s 的 edit_file 应被拒绝并提示 memory 工具，实际 %v", file, err)
+		}
+		if len(ctx.hints) != 0 {
+			t.Errorf("%s 的 write/edit 不应请求批准，而是直接拒绝：%v", file, ctx.hints)
+		}
+		if got, err := ps.Read(file); err != nil || got != before {
+			t.Errorf("%s 被拒绝后内容不应改变：%q / %v", file, got, err)
+		}
+	}
+}
+
+func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
+	svc, _, ps := newReadPolicyTestEnv(t)
+	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	dir, err := svc.WorkspaceFileService.SessionDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "note.md")
+
+	writeCtx := newTestToolContext("s1")
+	writeCtx.callID = "call-write"
+	if _, err := tools.WriteFile(writeCtx, WriteFileArgs{Path: path, Content: "one\ntwo\n"}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := writeCtx.actions.StateDelta[FileDiffStateKey].(*FileDiff)
+	if !ok || got == nil {
+		t.Fatalf("新建文件后应通过 StateDelta 送出 diff：%#v", writeCtx.actions.StateDelta)
+	}
+	if got.CallID != "call-write" || got.Added != 2 || got.Deleted != 0 {
+		t.Fatalf("新建文件的 diff 统计不正确：%#v", got)
+	}
+
+	editCtx := newTestToolContext("s1")
+	editCtx.callID = "call-edit"
+	if _, err := tools.EditFile(editCtx, EditFileArgs{Path: path, Edits: []FileEdit{{Old: "two", New: "TWO"}}}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok = editCtx.actions.StateDelta[FileDiffStateKey].(*FileDiff)
+	if !ok || got == nil {
+		t.Fatalf("编辑文件后应通过 StateDelta 送出 diff：%#v", editCtx.actions.StateDelta)
+	}
+	if got.CallID != "call-edit" || got.Added != 1 || got.Deleted != 1 {
+		t.Fatalf("编辑文件的 diff 统计不正确：%#v", got)
+	}
+
+	rewriteCtx := newTestToolContext("s1")
+	rewriteCtx.callID = "call-rewrite"
+	if _, err := tools.WriteFile(rewriteCtx, WriteFileArgs{Path: path, Content: "one\nthree\n", Overwrite: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok = rewriteCtx.actions.StateDelta[FileDiffStateKey].(*FileDiff)
+	if !ok || got == nil || got.Added != 1 || got.Deleted != 1 {
+		t.Fatalf("覆盖已有文件也应展示前后差异：%#v", rewriteCtx.actions.StateDelta)
 	}
 }

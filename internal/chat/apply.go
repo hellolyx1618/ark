@@ -206,6 +206,13 @@ func applyApprovalInterrupts(t *Turn, rt *turnRuntime, interrupts []types.Interr
 			continue
 		}
 		if act := rt.actByID[intr.ID]; act != nil {
+			act.ToolCallID = intr.ToolCallID
+			if diff, note := approvalFileDiff(intr.Metadata); diff != nil {
+				act.FileDiff.Set(diff)
+				if strings.TrimSpace(note) != "" {
+					act.Detail.Set(strings.TrimSpace(note))
+				}
+			}
 			if act.Decision != nil && act.Decision.Peek() == ApprovalPending {
 				ids = append(ids, intr.ID)
 			}
@@ -213,12 +220,19 @@ func applyApprovalInterrupts(t *Turn, rt *turnRuntime, interrupts []types.Interr
 		}
 		toolName, _ := intr.Metadata["toolName"].(string)
 		act := NewActivity(intr.ID, toolName)
+		act.ToolCallID = intr.ToolCallID
 		if toolName != "" {
 			act.Name = toolDisplayName(toolName)
 		} else {
 			act.Name = "人工审批"
 		}
 		act.Detail.Set(intr.Message)
+		if diff, note := approvalFileDiff(intr.Metadata); diff != nil {
+			act.FileDiff.Set(diff)
+			if strings.TrimSpace(note) != "" {
+				act.Detail.Set(strings.TrimSpace(note))
+			}
+		}
 		// 所有确认都由同一轮的最后一次 interrupt outcome 带来时，合并进同一个
 		// “需要审批”步骤。
 		step := groupStep(t, rt, StepApproval, "approval-"+intr.ID, "需要审批")
@@ -291,6 +305,9 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		}
 		act.Result.Set(e.Content)
 		act.Detail.Set(summarizeToolResult(name, e.Content))
+		if diff := toolResultFileDiff(e.Metadata); diff != nil {
+			act.FileDiff.Set(diff)
+		}
 		if isPhotoToolName(name) {
 			act.Photos.Set(agenttools.PhotoHitsFromResult([]byte(e.Content)))
 		}

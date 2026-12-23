@@ -172,7 +172,9 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 //
 //  1. 个人上下文文件（IDENTITY/SOUL/USER/MEMORY）：属于宿主状态而非交付物，
 //     仅通过 contextfiles.Store 写真实文件（含白名单校验与原子替换），不留生成物快照。
-//     默认不覆盖已有文件（返回错误），args.Overwrite 为 true 时才整份替换。
+//     IDENTITY/SOUL 会先展示修改前后 diff 并经用户批准，批准前不写盘；USER/MEMORY
+//     只能走 memory 工具。默认不覆盖已有文件（返回错误），args.Overwrite 为 true
+//     时才整份替换。
 //
 //  2. 普通文件：路径必须是绝对路径，且位于当前会话目录或用户主目录内（相对路径
 //     与主目录之外的路径拒绝）。位于会话目录之外时，工具通过 ADK 的
@@ -180,7 +182,7 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 //     参数重新调用工具才写盘。写盘成功后登记 agent_session_files 索引，返回真实
 //     路径、索引 ID 与字节数。
 //
-// 审批流程（仅会话目录之外的普通文件）：
+// 审批流程（Agent 设定文件和会话目录之外的普通文件）：
 //  1. 首次调用 requestApproval 调 RequestConfirmation 后立刻返回，不写盘；
 //  2. ADK 发出 adk_request_confirmation 并暂停本轮，适配层把它作为 interrupt 交给界面；
 //  3. 用户批准或拒绝，界面用 interrupt ID + {"confirmed": bool} 构造 Resume，在同一
@@ -201,16 +203,41 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 		if file == contextfiles.User || file == contextfiles.Memory {
 			return WriteFileResult{}, memoryFileToolOnly(file)
 		}
-		if !args.Overwrite {
-			if _, err := os.Lstat(path); err == nil {
-				return WriteFileResult{}, fmt.Errorf("ark/tools: 文件已存在，未覆盖：%s", rawPath)
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return WriteFileResult{}, err
-			}
+		before, exists, err := readPersonaFileSnapshot(file, path)
+		if err != nil {
+			return WriteFileResult{}, err
+		}
+		if !args.Overwrite && exists {
+			return WriteFileResult{}, fmt.Errorf("ark/tools: 文件已存在，未覆盖：%s", rawPath)
+		}
+		if err := checkPersonaFileLength(file, args.Content); err != nil {
+			return WriteFileResult{}, err
+		}
+		if exists && before == args.Content {
+			// 内容完全相同，不必打扰用户。
+			return WriteFileResult{Path: path, Size: int64(len(args.Content))}, nil
+		}
+		diff := buildFileDiff(path, before, args.Content)
+		approved, pending, err := requestApproval(ctx, personaApprovalHint("写入", file, path, before, args.Content), map[string]any{
+			"kind": ApprovalKindFileDiff,
+			"path": path,
+			"file": string(file),
+			"note": personaApprovalNote("写入", file, path),
+			"diff": diff,
+		})
+		if err != nil {
+			return WriteFileResult{}, err
+		}
+		if pending {
+			return WriteFileResult{Path: path}, nil
+		}
+		if !approved {
+			return WriteFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了写入：%s", path)
 		}
 		if err := ps.Write(file, args.Content); err != nil {
 			return WriteFileResult{}, err
 		}
+		recordFileDiff(ctx, diff)
 		return WriteFileResult{Path: path, Size: int64(len(args.Content))}, nil
 	}
 
@@ -243,10 +270,12 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 			return WriteFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了写入：%s", resolved.Path)
 		}
 	}
+	before := readFileContentForDiff(resolved.Path)
 	userFile, err := workspaceFiles.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(args.Content), args.Overwrite)
 	if err != nil {
 		return WriteFileResult{}, err
 	}
+	recordFileDiff(ctx, buildFileDiff(userFile.Path, before, args.Content))
 
 	return WriteFileResult{
 		Path:   userFile.Path,
@@ -273,6 +302,85 @@ func previewEditText(s string) string {
 		return string(runes[:40]) + "..."
 	}
 	return s
+}
+
+// personaFileLimit 返回 Agent 设定文件的字符上限。
+func personaFileLimit(file contextfiles.File) int {
+	switch file {
+	case contextfiles.Identity:
+		return contextfiles.IdentityLimit
+	case contextfiles.Soul:
+		return contextfiles.SoulLimit
+	default:
+		return 0
+	}
+}
+
+func checkPersonaFileLength(file contextfiles.File, content string) error {
+	if limit := personaFileLimit(file); limit > 0 && utf8.RuneCountInString(content) > limit {
+		return fmt.Errorf("%w：%s 最多 %d 字符，实际 %d", contextfiles.ErrTooLong, file, limit, utf8.RuneCountInString(content))
+	}
+	return nil
+}
+
+// readPersonaFileSnapshot 读取 Agent 设定文件的当前内容，只用于生成审批 diff，
+// 不会像 Store.Read 那样在文件缺失时落盘默认内容。调用方已用 personalFileForPath
+// 确认过 path 来自 contextfiles.Store 的白名单。
+func readPersonaFileSnapshot(file contextfiles.File, path string) (string, bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("ark/tools: 检查 %s：%w", file, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", false, fmt.Errorf("ark/contextfiles: %s 是符号链接，拒绝写入", file)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false, fmt.Errorf("ark/tools: 读取 %s：%w", file, err)
+	}
+	return string(data), true, nil
+}
+
+// personaApprovalNote 是 Agent 设定文件审批的说明部分：明确目标文件和影响范围。
+func personaApprovalNote(verb string, file contextfiles.File, path string) string {
+	return fmt.Sprintf("将%s Agent 设定文件 %s（%s）。\n这会改变 Agent 之后会话中的行为。", verb, file, path)
+}
+
+// personaApprovalHint 是 Agent 设定文件写入/编辑的纯文本审批文案。结构化
+// payload 里也有同一份 note 与 diff，界面优先渲染结构化 diff，这份文本留作
+// 兼容回退和日志。
+func personaApprovalHint(verb string, file contextfiles.File, path, before, after string) string {
+	return personaApprovalNote(verb, file, path) + "\n\n" + approvalDiffText(before, after)
+}
+
+// readFileContentForDiff 在 write_file 覆盖前读取旧内容，只用于生成工具详情的
+// diff。读不到时按空文件处理：diff 只是展示信息，不应阻止随后的写入本身。
+func readFileContentForDiff(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// recordFileDiff 把成功写入/编辑后的 diff 放进本事件的 StateDelta，供 AG-UI
+// 转换层附到工具结果事件上。它不会进入工具结果 JSON，也不影响模型上下文。
+func recordFileDiff(ctx agent.Context, diff *FileDiff) {
+	if diff == nil || ctx == nil {
+		return
+	}
+	diff.CallID = ctx.FunctionCallID()
+	actions := ctx.Actions()
+	if actions == nil {
+		return
+	}
+	if actions.StateDelta == nil {
+		actions.StateDelta = map[string]any{}
+	}
+	actions.StateDelta[FileDiffStateKey] = diff
 }
 
 func applyFileEdits(content string, edits []FileEdit) (string, int, error) {
@@ -315,7 +423,8 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 	}
 	// 编辑是先读后写：非个人文件在读取前就要求是会话目录或主目录内的绝对路径，
 	// 与写回时的 WriteUserFilePath 约束一致；会话目录之外的目标首次不读不写，
-	// 先由用户确认。个人文件由 contextfiles.Store 的路径白名单管理，不需要确认。
+	// 先由用户确认。个人文件的路径由 contextfiles.Store 的白名单管理；其中
+	// IDENTITY/SOUL 在写盘前再展示 diff 请求用户批准，USER/MEMORY 已在更早处拒绝。
 	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal {
 		if workspaceFiles == nil {
 			return EditFileResult{}, service.ErrNotImplemented
@@ -363,9 +472,31 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 		if file == contextfiles.User || file == contextfiles.Memory {
 			return EditFileResult{}, memoryFileToolOnly(file)
 		}
+		if err := checkPersonaFileLength(file, next); err != nil {
+			return EditFileResult{}, err
+		}
+		diff := buildFileDiff(path, current.Content, next)
+		approved, pending, err := requestApproval(ctx, personaApprovalHint("编辑", file, path, current.Content, next), map[string]any{
+			"kind":  ApprovalKindFileDiff,
+			"path":  path,
+			"file":  string(file),
+			"edits": len(args.Edits),
+			"note":  personaApprovalNote("编辑", file, path),
+			"diff":  diff,
+		})
+		if err != nil {
+			return EditFileResult{}, err
+		}
+		if pending {
+			return EditFileResult{Path: path}, nil
+		}
+		if !approved {
+			return EditFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了编辑：%s", path)
+		}
 		if err := ps.Write(file, next); err != nil {
 			return EditFileResult{}, err
 		}
+		recordFileDiff(ctx, diff)
 		return EditFileResult{Path: path, Replacements: replacements, Size: int64(len(next))}, nil
 	}
 	if workspaceFiles == nil {
@@ -376,6 +507,7 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 	if err != nil {
 		return EditFileResult{}, err
 	}
+	recordFileDiff(ctx, buildFileDiff(userFile.Path, current.Content, next))
 	return EditFileResult{
 		Path:         userFile.Path,
 		Replacements: replacements,
@@ -398,14 +530,14 @@ func (t *Tools) buildFileTools() ([]tool.Tool, error) {
 	}
 	editFile, err := NewManagedFunc(functiontool.Config{
 		Name:        ToolEditFile,
-		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定文件按系统提示中的 <paths> 更新，只改真实文件、不产生生成物；其他文件只登记生成物索引。当前会话目录之外的文件（Agent 设定文件除外）会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。长期记忆与用户档案不能通过本工具修改，请使用 memory 工具。",
+		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，凭据、密钥等敏感路径不可编辑。调用前必须先 read_file 获取当前原文；每个 old 必须与文件内容完全匹配，默认只替换唯一命中处，设置 replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按系统提示中的 <paths> 更新，只改真实文件、不产生生成物，并会先展示修改前后 diff 请求用户批准，批准前不会修改文件；其他文件只登记生成物索引。当前会话目录之外的其他文件也会先请求用户批准，批准前不会修改文件；批准后本次调用会自动继续执行。长期记忆与用户档案不能通过本工具修改，请使用 memory 工具。",
 	}, writeMeta(), t.EditFile)
 	if err != nil {
 		return nil, err
 	}
 	writeFile, err := NewManagedFunc(functiontool.Config{
 		Name:        ToolWriteFile,
-		Description: "写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需显式设 overwrite=true。当前会话目录之外的文件（Agent 设定文件除外）会先请求用户批准，批准前不会写入；批准后本次调用会自动继续执行。交付文件登记生成物索引；Agent 设定文件只改真实文件、不产生生成物，内容受字符上限约束。长期记忆与用户档案不能通过本工具写入，请使用 memory 工具。",
+		Description: "写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需显式设 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，并会先展示修改前后 diff 请求用户批准，批准前不会写入；当前会话目录之外的其他文件也会先请求用户批准；批准后本次调用会自动继续执行。交付文件登记生成物索引。长期记忆与用户档案不能通过本工具写入，请使用 memory 工具。",
 	}, writeMeta(), t.WriteFile)
 	if err != nil {
 		return nil, err

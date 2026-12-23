@@ -291,6 +291,15 @@ func (m *Model) openGeneratedFileByPath(path string) bool {
 	return false
 }
 
+// openFileFromActivity 在右侧栏打开工具行里的文件。侧栏页签来自当前会话的
+// 生成物索引；人设、记忆等不在索引里的文件点击时不作操作，也不提示。
+func (m *Model) openFileFromActivity(path string) {
+	if path == "" {
+		return
+	}
+	m.openGeneratedFileByPath(path)
+}
+
 func (m *Model) generatedFileByID(id string) *GeneratedFile {
 	if m == nil || m.activeFiles == nil || id == "" {
 		return nil
