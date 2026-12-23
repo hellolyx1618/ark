@@ -129,7 +129,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, err
 	}
-	builtTools, err := r.tools.Build()
+	builtTools, err := r.tools.Tools()
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
@@ -151,7 +151,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel},
 		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{toolGuard.BeforeTool},
 		AfterToolCallbacks:   []llmagent.AfterToolCallback{toolGuard.AfterTool, outputGuards.AfterTool},
-		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.OnToolError},
+		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.NewToolErrorCallback(r.tools.Registry()).OnToolError},
 		GenerateContentConfig: &genai.GenerateContentConfig{
 			ThinkingConfig: thinkingConfig(in.Thinking),
 		},

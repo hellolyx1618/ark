@@ -136,8 +136,8 @@ func (*loadArtifactsTool) Declaration() *genai.FunctionDeclaration {
 	}
 */
 func (t *loadArtifactsTool) Run(ctx agent.Context, args any) (map[string]any, error) {
-	return ExecWithRetry(ctx, t.Meta().Retry, func(context.Context) (map[string]any, error) {
-		return t.run(ctx, args)
+	return Exec(ctx, t.Meta(), func(callCtx agent.Context) (map[string]any, error) {
+		return t.run(callCtx, args)
 	})
 }
 
@@ -603,15 +603,12 @@ func parseStringSliceArg(m map[string]any, key string) ([]string, error) {
 	return out, nil
 }
 
-func (t *Tools) buildArtifactTools() ([]tool.Tool, error) {
-	listTool, err := NewManagedFunc(functiontool.Config{
+func (t *Tools) registerArtifactTools() {
+	RegisterFunc(t.registry, functiontool.Config{
 		Name: ToolListArtifacts,
 		Description: "列出当前会话可用的生成物及各自保留的版本。生成物通常是大块中间结果或超长工具输出的快照；" +
 			"查看内容时用 load_artifacts 按名称加载。只在需要了解有哪些生成物时调用，不要每轮都调用。",
-	}, readOnlyMeta(), t.ListArtifacts)
-	if err != nil {
-		return nil, err
-	}
-	loadTool := newLoadArtifactsTool(t.artifacts)
-	return []tool.Tool{listTool, loadTool}, nil
+	}, t.ListArtifacts, readOnlyOption())
+	// 手写工具：Register 会读取它的 MetaProvider 实现。
+	t.registry.Register(newLoadArtifactsTool(t.artifacts))
 }

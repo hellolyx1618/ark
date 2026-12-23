@@ -133,13 +133,27 @@ func ToolErrorResult(err error, readOnly bool) map[string]any {
 	}}
 }
 
-// OnToolError 是 ADK 的 OnToolErrorCallback：把 Go error 转成结构化
-// FunctionResponse，而不是只给模型一段错误字符串。返回 nil error 表示
-// 这已经是一个正常返回给模型的工具结果。
-func OnToolError(_ adkagent.Context, t adktool.Tool, _ map[string]any, err error) (map[string]any, error) {
+// ToolErrorCallback 把 Go error 转成结构化 FunctionResponse，而不是只给模型
+// 一段错误字符串。它依赖工具注册表，按工具名读取只读标记；未登记的工具按写
+// 工具处理。
+type ToolErrorCallback struct {
+	registry *Registry
+}
+
+// NewToolErrorCallback 创建绑定到 reg 的工具错误回调。
+func NewToolErrorCallback(reg *Registry) *ToolErrorCallback {
+	return &ToolErrorCallback{registry: reg}
+}
+
+// OnToolError 是 ADK 的 OnToolErrorCallback。返回 nil error 表示这已经是一个
+// 正常返回给模型的工具结果。
+func (c *ToolErrorCallback) OnToolError(_ adkagent.Context, t adktool.Tool, _ map[string]any, err error) (map[string]any, error) {
 	if err == nil {
 		return nil, nil
 	}
-	readOnly := toolMetaOf(t).ReadOnly
+	readOnly := false
+	if c != nil && c.registry != nil && t != nil {
+		readOnly = c.registry.IsReadOnly(t.Name())
+	}
 	return ToolErrorResult(err, readOnly), nil
 }

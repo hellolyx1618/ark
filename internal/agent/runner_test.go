@@ -644,7 +644,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		ContextFiles:   new(contextfiles.Store),
 		Settings:       new(service.SettingsService),
 	})
-	tools, err := catalog.Build()
+	tools, err := catalog.Tools()
 	if err != nil {
 		t.Fatal(err)
 	}

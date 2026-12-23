@@ -104,6 +104,13 @@ func (c *testToolContext) Done() <-chan struct{}       { return c.base.Done() }
 func (c *testToolContext) Err() error                  { return c.base.Err() }
 func (c *testToolContext) Value(key any) any           { return c.base.Value(key) }
 
+func (c *testToolContext) WithAgentTimeout(timeout time.Duration) (agent.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(c.base, timeout)
+	clone := *c
+	clone.base = ctx
+	return &clone, cancel
+}
+
 func (c *testToolContext) SessionID() string { return c.sessionID }
 
 func (c *testToolContext) FunctionCallID() string { return c.callID }

@@ -104,15 +104,20 @@ func TestToolErrorResultAppliesReadOnlyPolicy(t *testing.T) {
 	}
 }
 
-func TestOnToolErrorReadsReadOnlyFromMeta(t *testing.T) {
-	readTool := staticMetaTool{meta: readOnlyMeta()}
-	writeTool := staticMetaTool{meta: writeMeta()}
+func TestToolErrorCallbackReadsReadOnlyFromRegistry(t *testing.T) {
+	readTool := staticMetaTool{name: "read", meta: readOnlyMeta()}
+	writeTool := staticMetaTool{name: "write", meta: writeMeta()}
 
-	readPayload, _ := OnToolError(nil, readTool, nil, service.ErrSidecarUnavailable)
+	reg := NewRegistry()
+	reg.Register(readTool)
+	reg.Register(writeTool)
+	cb := NewToolErrorCallback(reg).OnToolError
+
+	readPayload, _ := cb(nil, readTool, nil, service.ErrSidecarUnavailable)
 	if got := readPayload["error"].(map[string]any)["retryable"]; got != true {
 		t.Fatalf("只读工具的 OnToolError 结果应可重试：%#v", readPayload)
 	}
-	writePayload, _ := OnToolError(nil, writeTool, nil, service.ErrSidecarUnavailable)
+	writePayload, _ := cb(nil, writeTool, nil, service.ErrSidecarUnavailable)
 	if got := writePayload["error"].(map[string]any)["retryable"]; got != false {
 		t.Fatalf("写工具的 OnToolError 结果不应可重试：%#v", writePayload)
 	}
@@ -132,16 +137,22 @@ type runnableTool interface {
 
 func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 	calls := 0
-	tool, err := NewManagedFunc(functiontool.Config{Name: ToolReadFile, Description: "test"}, readOnlyMeta(), func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
+	reg := NewRegistry()
+	RegisterFunc(reg, functiontool.Config{Name: ToolReadFile, Description: "test"}, func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
 		calls++
 		if calls == 1 {
 			return retryTestResult{}, service.ErrSidecarUnavailable
 		}
 		return retryTestResult{OK: true}, nil
-	})
+	}, readOnlyOption())
+	built, err := reg.Tools()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(built) != 1 {
+		t.Fatalf("应注册 1 个工具，实际 %d 个", len(built))
+	}
+	tool := built[0]
 	run := tool.(runnableTool)
 	if _, err := run.Run(newTestToolContext("s"), map[string]any{}); err != nil {
 		t.Fatalf("只读工具的可重试错误应自动重试成功：%v", err)
@@ -153,13 +164,19 @@ func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 
 func TestManagedFuncDoesNotRetryWriteTool(t *testing.T) {
 	calls := 0
-	tool, err := NewManagedFunc(functiontool.Config{Name: ToolWriteFile, Description: "test"}, writeMeta(), func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
+	reg := NewRegistry()
+	RegisterFunc(reg, functiontool.Config{Name: ToolWriteFile, Description: "test"}, func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
 		calls++
 		return retryTestResult{}, service.ErrSidecarUnavailable
-	})
+	}, writeOption())
+	built, err := reg.Tools()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(built) != 1 {
+		t.Fatalf("应注册 1 个工具，实际 %d 个", len(built))
+	}
+	tool := built[0]
 	run := tool.(runnableTool)
 	if _, err := run.Run(newTestToolContext("s"), map[string]any{}); !errors.Is(err, service.ErrSidecarUnavailable) {
 		t.Fatalf("写工具应直接返回原错误：%v", err)
@@ -217,17 +234,22 @@ func TestExecWithRetry(t *testing.T) {
 
 type staticMetaTool struct {
 	adktool.Tool
+	name string
 	meta ToolMeta
 }
 
+func (t staticMetaTool) Name() string { return t.name }
+
 func (t staticMetaTool) Meta() ToolMeta { return t.meta }
 
-func TestToolMetaOfReadsMetaProvider(t *testing.T) {
+func TestRegistryReadsMetaProvider(t *testing.T) {
 	meta := ToolMeta{ReadOnly: true, Retry: RetryPolicy{MaxRetries: 2, Backoff: time.Millisecond}}
-	got := toolMetaOf(staticMetaTool{meta: meta})
-	if got.ReadOnly != meta.ReadOnly || got.Retry.MaxRetries != meta.Retry.MaxRetries ||
+	reg := NewRegistry()
+	reg.Register(staticMetaTool{name: "meta-provider", meta: meta})
+	got, ok := reg.MetaByName("meta-provider")
+	if !ok || got.ReadOnly != meta.ReadOnly || got.Retry.MaxRetries != meta.Retry.MaxRetries ||
 		got.Retry.Backoff != meta.Retry.Backoff {
-		t.Fatalf("toolMetaOf = %+v，期望 %+v", got, meta)
+		t.Fatalf("MetaByName = %+v，期望 %+v", got, meta)
 	}
 }
 
@@ -244,7 +266,7 @@ func TestDefaultClassifier(t *testing.T) {
 }
 
 func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
-	empty, err := NewTools(ToolDeps{}).Build()
+	empty, err := NewTools(ToolDeps{}).Tools()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +274,8 @@ func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
 		t.Fatalf("没有依赖时不应暴露工具：%v", empty)
 	}
 
-	onlyPhotos, err := NewTools(ToolDeps{Photos: new(service.PhotoService)}).Build()
+	photoTools := NewTools(ToolDeps{Photos: new(service.PhotoService)})
+	onlyPhotos, err := photoTools.Tools()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,5 +289,29 @@ func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
 	}
 	if !slices.Equal(names, want) {
 		t.Fatalf("只有照片服务时应只暴露照片工具：got %v, want %v", names, want)
+	}
+
+	// 经 RegisterFunc 构建的只读工具必须把 ReadOnly 元数据带进注册表，
+	// 否则 OnToolError 会把它误当写工具。
+	meta, ok := photoTools.Registry().MetaByName(ToolQueryPhotosByContent)
+	if !ok || !meta.ReadOnly || meta.Retry.MaxRetries != 1 || meta.Retry.Classifier == nil {
+		t.Fatalf("只读工具元数据没有正确登记：ok=%v meta=%+v", ok, meta)
+	}
+}
+
+func TestNewToolsConstructsRegistry(t *testing.T) {
+	ts := NewTools(ToolDeps{Photos: new(service.PhotoService)})
+	if ts.Registry() == nil {
+		t.Fatal("NewTools 应创建注册表")
+	}
+	if !ts.Registry().IsReadOnly(ToolQueryPhotosByContent) {
+		t.Fatal("NewTools 应已完成工具注册与元数据登记")
+	}
+	built, err := ts.Tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(built) != 4 {
+		t.Fatalf("Tools 应从注册表取到 4 个照片工具，实际 %d 个", len(built))
 	}
 }

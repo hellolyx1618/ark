@@ -6,7 +6,6 @@ import (
 
 	adkagent "google.golang.org/adk/v2/agent"
 	adktool "google.golang.org/adk/v2/tool"
-	"google.golang.org/adk/v2/tool/functiontool"
 )
 
 const defaultRetryBackoff = 100 * time.Millisecond
@@ -25,12 +24,22 @@ type RetryPolicy struct {
 type ToolMeta struct {
 	ReadOnly bool
 	Retry    RetryPolicy
+	// Timeout 是单次工具调用的总时限（含内部重试与退避）；0 表示不限时。
+	Timeout time.Duration
 }
 
 // MetaProvider 是手写工具可选的元数据能力接口，用于自描述 ToolMeta。
+// 这份元数据既是 registry 的登记值，也是工具自己执行时的策略来源；手写工具
+// 必须用 Exec(ctx, t.Meta(), ...) 执行，超时/重试才会真正生效。
 type MetaProvider interface {
 	adktool.Tool
 	Meta() ToolMeta
+}
+
+// DefaultClassifier 直接基于现有 ClassifyError 的可重试判断。
+func DefaultClassifier(err error) bool {
+	classified := ClassifyError(err)
+	return classified != nil && classified.Retryable
 }
 
 // readOnlyMeta 返回普通只读工具的默认元数据：可重试一次，退避 100ms。
@@ -50,19 +59,9 @@ func writeMeta() ToolMeta {
 	return ToolMeta{}
 }
 
-// DefaultClassifier 直接基于现有 ClassifyError 的可重试判断。
-func DefaultClassifier(err error) bool {
-	classified := ClassifyError(err)
-	return classified != nil && classified.Retryable
-}
-
-// toolMetaOf 读取工具元数据；没有实现 MetaProvider 的工具返回零值。
-func toolMetaOf(t adktool.Tool) ToolMeta {
-	if provider, ok := t.(MetaProvider); ok {
-		return provider.Meta()
-	}
-	return ToolMeta{}
-}
+// readOnlyOption / writeOption 是注册只读/写工具时使用的元数据选项。
+func readOnlyOption() Option { return WithMeta(readOnlyMeta()) }
+func writeOption() Option    { return WithMeta(writeMeta()) }
 
 // ExecWithRetry 统一执行工具 handler，按 policy.Classifier 判断错误是否可重试
 // 并做退避重试。Classifier 为空时使用 DefaultClassifier。
@@ -113,17 +112,24 @@ func ExecWithRetry[T any](
 	return zero, lastErr
 }
 
-// NewManagedFunc 替代 functiontool.New，保留所有原生 Config 能力，
-// 并把 meta.Retry 交给统一执行器，注入错误分类与退避重试。
-func NewManagedFunc[In, Out any](
-	cfg functiontool.Config,
+// Exec 按 ToolMeta 统一执行工具 handler：Timeout 是一次调用的总时限（含内部
+// 重试和退避），Retry 决定重试策略。
+//
+// ctx 必须是 ADK 工具上下文：超时通过 ctx.WithAgentTimeout 派生，保留
+// SessionID / Actions / ToolConfirmation 等 ADK 方法；普通的 context.WithTimeout
+// 会得到一个只有 context.Context 方法的值，不能再交给工具 handler 使用。
+func Exec[T any](
+	ctx adkagent.Context,
 	meta ToolMeta,
-	handler func(adkagent.Context, In) (Out, error),
-) (adktool.Tool, error) {
-	wrappedHandler := func(ctx adkagent.Context, in In) (Out, error) {
-		return ExecWithRetry(ctx, meta.Retry, func(context.Context) (Out, error) {
-			return handler(ctx, in)
-		})
+	fn func(adkagent.Context) (T, error),
+) (T, error) {
+	callCtx := ctx
+	if meta.Timeout > 0 {
+		var cancel context.CancelFunc
+		callCtx, cancel = ctx.WithAgentTimeout(meta.Timeout)
+		defer cancel()
 	}
-	return functiontool.New(cfg, wrappedHandler)
+	return ExecWithRetry(callCtx, meta.Retry, func(context.Context) (T, error) {
+		return fn(callCtx)
+	})
 }

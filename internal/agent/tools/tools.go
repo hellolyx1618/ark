@@ -72,11 +72,14 @@ type Tools struct {
 	settings       *service.SettingsService      // generate_image 读取生成配置，可为 nil
 	artifacts      *service.ArtifactService      // 跨工具的大内容快照，可为 nil
 	paths          config.Paths
+
+	registry *Registry
 }
 
-// NewTools 创建工具集。依赖为 nil 时对应能力在注册阶段就不暴露。
+// NewTools 创建工具集，并在此时把各领域工具注册进 registry。
+// 依赖为 nil 时对应能力不暴露；注册错误留给 Tools 方法返回。
 func NewTools(deps ToolDeps) *Tools {
-	return &Tools{
+	t := &Tools{
 		photos:         deps.Photos,
 		imports:        deps.Imports,
 		workspaceFiles: deps.WorkspaceFiles,
@@ -84,56 +87,46 @@ func NewTools(deps ToolDeps) *Tools {
 		settings:       deps.Settings,
 		artifacts:      deps.Artifacts,
 		paths:          deps.Paths,
+		registry:       NewRegistry(),
+	}
+	t.registerTools()
+	return t
+}
+
+// registerTools 把有依赖的领域工具注册进 registry。
+func (t *Tools) registerTools() {
+	if t.photos != nil {
+		t.registerPhotoTools()
+	}
+	if t.workspaceFiles != nil || t.contextFiles != nil {
+		t.registerFileTools()
+	}
+	if t.contextFiles != nil {
+		t.registerMemoryTool()
+	}
+	if t.workspaceFiles != nil {
+		t.registerImageTools()
+	}
+	if t.imports != nil {
+		t.registerImportTaskTools()
+	}
+	if t.artifacts != nil {
+		t.registerArtifactTools()
 	}
 }
 
-// Build 汇总各领域的工具。依赖缺失的领域直接不暴露对应工具。
-func (t *Tools) Build() ([]tool.Tool, error) {
+// Tools 只从 registry 获取工具副本；注册在 NewTools 时已经完成。
+func (t *Tools) Tools() ([]tool.Tool, error) {
 	if t == nil {
 		return nil, nil
 	}
-	var all []tool.Tool
-	if t.photos != nil {
-		tools, err := t.buildPhotoTools()
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, tools...)
+	return t.registry.Tools()
+}
+
+// Registry 返回工具集配套的元数据注册表。
+func (t *Tools) Registry() *Registry {
+	if t == nil {
+		return nil
 	}
-	if t.workspaceFiles != nil || t.contextFiles != nil {
-		tools, err := t.buildFileTools()
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, tools...)
-	}
-	if t.contextFiles != nil {
-		memoryTool, err := t.buildMemoryTool()
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, memoryTool)
-	}
-	if t.workspaceFiles != nil {
-		tools, err := t.buildImageTools()
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, tools...)
-	}
-	if t.imports != nil {
-		tools, err := t.buildImportTaskTools()
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, tools...)
-	}
-	if t.artifacts != nil {
-		tools, err := t.buildArtifactTools()
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, tools...)
-	}
-	return all, nil
+	return t.registry
 }

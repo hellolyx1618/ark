@@ -87,7 +87,7 @@ func TestListArtifactsTool(t *testing.T) {
 		t.Fatalf("ListArtifacts = %+v", got)
 	}
 
-	built, err := all.Build()
+	built, err := all.Tools()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestListArtifactsTool(t *testing.T) {
 		names[tl.Name()] = true
 	}
 	if !names[ToolListArtifacts] || !names[ToolLoadArtifacts] {
-		t.Fatalf("Build 应包含生成物工具，实际 %v", names)
+		t.Fatalf("Tools 应包含生成物工具，实际 %v", names)
 	}
 }
 
