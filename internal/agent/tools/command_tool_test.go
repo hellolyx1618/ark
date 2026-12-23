@@ -66,31 +66,64 @@ func TestRunCommandRegisteredAsWriteToolWithTimeout(t *testing.T) {
 	if meta.Timeout < MaxCommandTimeout+commandWaitDelay {
 		t.Errorf("run_command 的超时应覆盖命令时限和回收等待：%v", meta.Timeout)
 	}
-	for _, want := range []string{"shell", "用户批准", "cwd", "timeout_seconds", "最大 600", "exit_code", "stdout", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
+	for _, want := range []string{"shell", "不需要审批", "先请求用户批准", "cwd", "timeout_seconds", "最大 600", "exit_code", "stdout", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
 		if !strings.Contains(description, want) {
 			t.Errorf("run_command 描述缺少 %q：%q", want, description)
 		}
 	}
 }
 
-func TestRunCommandNeedsApprovalAndRunsInSessionDir(t *testing.T) {
+func TestRunCommandRunsInSessionDirWithoutApproval(t *testing.T) {
 	tools, _, dir := commandTestTools(t)
 	proof := filepath.Join(dir, "approval-proof.txt")
 	args := RunCommandArgs{Command: "printf 'approved\\n' > approval-proof.txt"}
 
 	ctx := newTestToolContext("s1")
+	result, err := tools.RunCommand(ctx, args)
+	if err != nil {
+		t.Fatalf("会话目录内应直接执行命令：%v", err)
+	}
+	if result.Cwd != dir || result.ExitCode != 0 || result.TimedOut {
+		t.Fatalf("会话目录内的命令执行结果不正确：%+v", result)
+	}
+	if len(ctx.hints) != 0 || len(ctx.payloads) != 0 {
+		t.Fatalf("在会话目录内执行不应请求用户批准：%v / %#v", ctx.hints, ctx.payloads)
+	}
+	if data, err := os.ReadFile(proof); err != nil || string(data) != "approved\n" {
+		t.Fatalf("命令应在当前会话目录下运行并写入文件：%q / %v", data, err)
+	}
+}
+
+func TestRunCommandOutsideSessionNeedsApproval(t *testing.T) {
+	tools, svc, _ := commandTestTools(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(home, "outside-command-cwd")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := svc.WorkspaceFileService.ResolveUserFilePath("s1", outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := RunCommandArgs{Command: "printf 'outside\\n' > approval-proof.txt", Cwd: outside}
+	proof := filepath.Join(outside, "approval-proof.txt")
+
+	ctx := newTestToolContext("s1")
 	pending, err := tools.RunCommand(ctx, args)
 	if err != nil {
-		t.Fatalf("首次调用应登记审批而不是报错：%v", err)
+		t.Fatalf("会话目录外首次调用应登记审批而不是报错：%v", err)
 	}
-	if pending.Cwd != dir || pending.ExitCode != 0 || pending.DurationMS != 0 {
-		t.Fatalf("待审批结果不应假装命令已经执行：%+v", pending)
+	if pending.Cwd != resolved.Path || pending.DurationMS != 0 {
+		t.Fatalf("待审批结果不应执行命令：%+v", pending)
 	}
 	if len(ctx.hints) != 1 {
-		t.Fatalf("run_command 每次执行前都应请求用户批准：%v", ctx.hints)
+		t.Fatalf("会话目录外执行前应请求用户批准：%v", ctx.hints)
 	}
 	hint := ctx.hints[0]
-	for _, want := range []string{args.Command, dir, "超时：120 秒", "本机执行"} {
+	for _, want := range []string{args.Command, resolved.Path, "超时：120 秒", "本机执行"} {
 		if !strings.Contains(hint, want) {
 			t.Errorf("审批文案应包含 %q：%q", want, hint)
 		}
@@ -100,7 +133,7 @@ func TestRunCommandNeedsApprovalAndRunsInSessionDir(t *testing.T) {
 	}
 	payload := ctx.payloads[0]
 	if payload["kind"] != ApprovalKindCommand || payload["command"] != args.Command ||
-		payload["cwd"] != dir || payload["timeout_seconds"] != 120 {
+		payload["cwd"] != resolved.Path || payload["timeout_seconds"] != 120 {
 		t.Fatalf("审批 payload 不正确：%#v", payload)
 	}
 	if _, err := os.Stat(proof); !errors.Is(err, fs.ErrNotExist) {
@@ -118,8 +151,8 @@ func TestRunCommandNeedsApprovalAndRunsInSessionDir(t *testing.T) {
 	if len(approved.hints) != 0 {
 		t.Errorf("已批准的重放不应再次请求批准：%v", approved.hints)
 	}
-	if data, err := os.ReadFile(proof); err != nil || string(data) != "approved\n" {
-		t.Fatalf("命令应在当前会话目录下运行并写入文件：%q / %v", data, err)
+	if data, err := os.ReadFile(proof); err != nil || string(data) != "outside\n" {
+		t.Fatalf("批准后命令应在指定目录运行并写入文件：%q / %v", data, err)
 	}
 }
 
@@ -156,9 +189,13 @@ func TestRunCommandCwdResolvesAndRejectsInvalidDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := tools.RunCommand(approvedCommandContext("s1"), RunCommandArgs{Command: "pwd -P", Cwd: "sub"})
+	ctx := newTestToolContext("s1")
+	result, err := tools.RunCommand(ctx, RunCommandArgs{Command: "pwd -P", Cwd: "sub"})
 	if err != nil {
 		t.Fatalf("相对 cwd 应可用：%v", err)
+	}
+	if len(ctx.hints) != 0 {
+		t.Fatalf("会话目录内的相对 cwd 不应请求批准：%v", ctx.hints)
 	}
 	wantSub, err := filepath.EvalSymlinks(sub)
 	if err != nil {

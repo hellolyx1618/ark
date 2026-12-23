@@ -65,9 +65,10 @@ type RunCommandResult struct {
 
 // RunCommand 是 run_command 工具的执行逻辑。
 //
-// 每次真正执行前都通过 ADK 的 RequestConfirmation 请求用户批准：第一次调用
-// 只登记审批并立刻返回，ADK 暂停本轮；用户批准后 ADK 用同样的参数再次调用
-// 本函数，此时 ToolConfirmation 为真才启动进程。命令在独立进程组中运行，
+// 工作目录在当前会话目录内时直接执行，不请求批准；cwd 在会话目录外（仍在
+// 用户主目录内）时才通过 ADK 的 RequestConfirmation 请求用户批准：第一次
+// 调用只登记审批并立刻返回，ADK 暂停本轮；用户批准后 ADK 用同样的参数再次
+// 调用本函数，此时 ToolConfirmation 为真才启动进程。命令在独立进程组中运行，
 // 超时或上下文取消会终止整组进程；stdin 为空，stdout/stderr 各自有界截断。
 func (t *Tools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCommandResult, error) {
 	if t == nil || t.workspaceFiles == nil {
@@ -91,30 +92,32 @@ func (t *Tools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCommandRe
 	if sessionID == "" {
 		return RunCommandResult{}, fmt.Errorf("%w：缺少会话 ID", ErrInvalidArgs)
 	}
-	cwd, err := t.commandCwd(sessionID, args.Cwd)
+	cwd, inSession, err := t.commandCwd(sessionID, args.Cwd)
 	if err != nil {
 		return RunCommandResult{}, err
 	}
 
 	shell, shellArgs := commandShell()
-	hint := fmt.Sprintf(
-		"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n\n工作目录：%s\n超时：%d 秒",
-		command, cwd, int(timeout/time.Second),
-	)
-	approved, pending, err := requestApproval(ctx, hint, map[string]any{
-		"kind":            ApprovalKindCommand,
-		"command":         command,
-		"cwd":             cwd,
-		"timeout_seconds": int(timeout / time.Second),
-	})
-	if err != nil {
-		return RunCommandResult{}, err
-	}
-	if pending {
-		return RunCommandResult{Cwd: cwd}, nil
-	}
-	if !approved {
-		return RunCommandResult{}, fmt.Errorf("ark/tools: 用户拒绝了命令执行：%s", command)
+	if !inSession {
+		hint := fmt.Sprintf(
+			"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n\n工作目录：%s\n超时：%d 秒",
+			command, cwd, int(timeout/time.Second),
+		)
+		approved, pending, err := requestApproval(ctx, hint, map[string]any{
+			"kind":            ApprovalKindCommand,
+			"command":         command,
+			"cwd":             cwd,
+			"timeout_seconds": int(timeout / time.Second),
+		})
+		if err != nil {
+			return RunCommandResult{}, err
+		}
+		if pending {
+			return RunCommandResult{Cwd: cwd}, nil
+		}
+		if !approved {
+			return RunCommandResult{}, fmt.Errorf("ark/tools: 用户拒绝了命令执行：%s", command)
+		}
 	}
 
 	result, err := runLocalCommand(ctx, shell, shellArgs, command, cwd, timeout)
@@ -140,19 +143,20 @@ func commandTimeout(seconds int) (time.Duration, error) {
 
 // commandCwd 解析命令的工作目录：省略时用当前会话目录；相对路径按当前会话
 // 目录解析；其余路径遵循文件工具的相同边界（当前会话目录或用户主目录内）。
-// 目标必须是已经存在的目录，不替用户创建目录。
-func (t *Tools) commandCwd(sessionID, raw string) (string, error) {
+// 目标必须是已经存在的目录，不替用户创建目录。返回值还报告目录是否位于
+// 当前会话目录内：在会话目录内执行不需要审批，之外才需要用户批准。
+func (t *Tools) commandCwd(sessionID, raw string) (string, bool, error) {
 	dir, err := t.workspaceFiles.SessionDir(sessionID)
 	if err != nil {
-		return "", fmt.Errorf("%w：获取当前会话目录失败：%w", ErrInvalidArgs, err)
+		return "", false, fmt.Errorf("%w：获取当前会话目录失败：%w", ErrInvalidArgs, err)
 	}
 	dir = filepath.Clean(dir)
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return dir, nil
+		return dir, true, nil
 	}
 	if strings.ContainsRune(raw, '\x00') {
-		return "", fmt.Errorf("%w：cwd 不能包含 NUL", ErrInvalidArgs)
+		return "", false, fmt.Errorf("%w：cwd 不能包含 NUL", ErrInvalidArgs)
 	}
 	target := raw
 	if !filepath.IsAbs(target) {
@@ -160,23 +164,23 @@ func (t *Tools) commandCwd(sessionID, raw string) (string, error) {
 	}
 	target = filepath.Clean(target)
 	if target == dir {
-		return dir, nil
+		return dir, true, nil
 	}
 	resolved, err := t.workspaceFiles.ResolveUserFilePath(sessionID, target)
 	if err != nil {
-		return "", fmt.Errorf("%w：cwd 无效：%w", ErrInvalidArgs, err)
+		return "", false, fmt.Errorf("%w：cwd 无效：%w", ErrInvalidArgs, err)
 	}
 	info, err := os.Stat(resolved.Path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("%w：cwd 不存在：%s", ErrInvalidArgs, resolved.Path)
+			return "", false, fmt.Errorf("%w：cwd 不存在：%s", ErrInvalidArgs, resolved.Path)
 		}
-		return "", fmt.Errorf("ark/tools: 检查 cwd 失败：%w", err)
+		return "", false, fmt.Errorf("ark/tools: 检查 cwd 失败：%w", err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("%w：cwd 不是目录：%s", ErrInvalidArgs, resolved.Path)
+		return "", false, fmt.Errorf("%w：cwd 不是目录：%s", ErrInvalidArgs, resolved.Path)
 	}
-	return resolved.Path, nil
+	return resolved.Path, resolved.InSession, nil
 }
 
 // commandShell 返回执行命令的用户 shell 与参数。macOS 的图形应用环境往往
@@ -402,9 +406,9 @@ func (t *Tools) registerCommandTool() {
 	RegisterFunc(t.registry, functiontool.Config{
 		Name: ToolRunCommand,
 		Description: "在本机执行一条 shell 命令并返回退出码、stdout 和 stderr。" +
-			"每次执行前都会先请求用户批准，批准前不会运行；不要在获得批准前声称命令已经执行。" +
 			"command 是单个字符串，按用户本机 shell 语法解释（支持管道、重定向等）。" +
 			"cwd 可选，默认为当前会话目录；相对路径按当前会话目录解析，目标必须是当前会话目录或用户主目录内已存在的目录。" +
+			"cwd 在当前会话目录内时直接执行，不需要审批；cwd 在会话目录外时会先请求用户批准，批准前不会运行，不要在获得批准前声称命令已经执行。" +
 			"没有标准输入、不能交互，请使用非交互参数，否则可能一直等到超时。" +
 			"timeout_seconds 默认 120，最大 600。" +
 			"即使退出码非 0 也会正常返回结果而不是工具错误，必须检查 exit_code、stdout、stderr 并如实告知；" +

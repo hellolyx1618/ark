@@ -533,8 +533,18 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 				return s.Palette.TextMuted
 			})).Label("审批状态")
 		})
-		ui.Show(func() bool { return strings.TrimSpace(act.Detail.Get()) != "" }, func() {
-			ui.Text(func() string { return act.Detail.Get() }).Style(s.FontSize(13), s.LineHeight(1.5)).
+		ui.Dynamic(func() {
+			detail := strings.TrimSpace(act.Detail.Get())
+			if detail == "" {
+				return
+			}
+			if act.Action == agenttools.ToolRunCommand {
+				if info, ok := parseCommandApprovalDetail(detail); ok {
+					commandApprovalDetailView(info, act.Decision.Get() == ApprovalRejected)
+					return
+				}
+			}
+			ui.Text(detail).Style(s.FontSize(13), s.LineHeight(1.5)).
 				Label("审批说明").Selectable()
 		})
 		ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
@@ -981,8 +991,18 @@ func rejectedApprovalDetailView(approval *ActivityState) {
 	if approval == nil {
 		return
 	}
-	ui.Show(func() bool { return strings.TrimSpace(approval.Detail.Get()) != "" }, func() {
-		ui.Text(func() string { return approval.Detail.Get() }).Style(s.FontSize(13), s.LineHeight(1.5)).
+	ui.Dynamic(func() {
+		detail := strings.TrimSpace(approval.Detail.Get())
+		if detail == "" {
+			return
+		}
+		if approval.Action == agenttools.ToolRunCommand {
+			if info, ok := parseCommandApprovalDetail(detail); ok {
+				commandApprovalDetailView(info, true)
+				return
+			}
+		}
+		ui.Text(detail).Style(s.FontSize(13), s.LineHeight(1.5)).
 			Label("审批说明").Selectable()
 	})
 	ui.Show(func() bool { return approval.FileDiff != nil && approval.FileDiff.Get() != nil }, func() {

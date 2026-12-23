@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,81 @@ func runCommandDetailResult(act *ActivityState) (agenttools.RunCommandResult, bo
 		return agenttools.RunCommandResult{}, false
 	}
 	return result, true
+}
+
+// commandApprovalInfo 是命令审批说明里的结构化字段。审批说明的文字是给人
+// 看的，但展示时仍按字段分层，不把命令、目录、时限和说明挤成同一种样式。
+type commandApprovalInfo struct {
+	Command        string
+	Cwd            string
+	TimeoutSeconds int
+}
+
+// parseCommandApprovalDetail 解析 run_command 的审批说明（由工具层生成）：
+//
+//	运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：
+//
+//	<command>
+//
+//	工作目录：<cwd>
+//	超时：<N> 秒
+//
+// 格式对不上时返回 false，调用方继续按原始文本展示。
+func parseCommandApprovalDetail(detail string) (commandApprovalInfo, bool) {
+	const head = "运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n"
+	const cwdMarker = "\n\n工作目录："
+	const timeoutMarker = "\n超时："
+
+	rest, ok := strings.CutPrefix(strings.TrimRight(detail, "\n"), head)
+	if !ok {
+		return commandApprovalInfo{}, false
+	}
+	cut := strings.LastIndex(rest, cwdMarker)
+	if cut < 0 {
+		return commandApprovalInfo{}, false
+	}
+	command := rest[:cut]
+	tail := rest[cut+len(cwdMarker):]
+	cut = strings.LastIndex(tail, timeoutMarker)
+	if cut < 0 || command == "" {
+		return commandApprovalInfo{}, false
+	}
+	cwd := tail[:cut]
+	timeoutText, ok := strings.CutSuffix(tail[cut+len(timeoutMarker):], " 秒")
+	if !ok || cwd == "" {
+		return commandApprovalInfo{}, false
+	}
+	seconds, err := strconv.Atoi(timeoutText)
+	if err != nil || seconds <= 0 {
+		return commandApprovalInfo{}, false
+	}
+	return commandApprovalInfo{Command: command, Cwd: cwd, TimeoutSeconds: seconds}, true
+}
+
+// commandApprovalDetailView 把命令审批说明拆成两行：第一行是工作目录、超时
+// 和拒绝状态，第二行是独立展示的完整命令。待审批和已拒绝的工具详情共用。
+func commandApprovalDetailView(info commandApprovalInfo, rejected bool) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text("工作目录").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+				s.NoShrink(true)).Label("命令审批字段")
+			ui.Text(info.Cwd).Style(s.MinWidth(0), s.Font("monospace"), s.FontSize(12),
+				s.SingleLine(true), s.TextColor(s.Palette.Text)).Label("命令工作目录").Selectable().TooltipTruncated()
+			ui.Text("超时").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+				s.NoShrink(true)).Label("命令审批字段")
+			ui.Text(fmt.Sprintf("%d 秒", info.TimeoutSeconds)).Style(s.FontSize(12),
+				s.TextColor(s.Palette.Text), s.NoShrink(true)).Label("命令超时设置")
+			ui.Spacer().Style(s.Grow(1))
+			if rejected {
+				ui.Text("已拒绝").Style(s.FontSize(11), s.FontWeight(s.Medium),
+					s.TextColor(s.Palette.Danger), s.Background(s.Palette.Danger.Alpha(0.12)),
+					s.Padding(s.Pad(1, 6)), s.Radius(999), s.NoShrink(true)).Label("命令拒绝状态")
+			}
+		})
+		ui.Text(info.Command).Style(s.Width(s.Fill), s.Font("monospace"), s.FontSize(14),
+			s.LineHeight(1.65), s.BreakAll(true), s.TextColor(s.Palette.Text)).
+			Label("运行命令输入").Selectable()
+	})
 }
 
 // commandToolDetailPanel 是 run_command 展开后的终端式卡片：头部依次是状态点、

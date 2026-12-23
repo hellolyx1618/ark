@@ -595,6 +595,7 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"用户没给路径时，在当前会话目录下起简洁安全的文件名，用绝对路径写入，不要反问",
 		"文件已改名或删除时，明确告诉用户“文件已丢失”",
 		"只有用户要求执行本机命令、脚本或构建/测试时才用 run_command",
+		"默认在当前会话目录内执行，不需要审批",
 		"未获批准不要声称命令已经运行",
 		"不要用命令绕过路径限制或审批",
 		"检查 exit_code 和 stderr",
@@ -704,7 +705,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		t.Error("edit_memory 不应注册为专用工具")
 	}
 	commandDesc := descriptions["run_command"]
-	for _, want := range []string{"shell", "用户批准", "cwd", "timeout_seconds", "最大 600", "exit_code", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
+	for _, want := range []string{"shell", "不需要审批", "先请求用户批准", "cwd", "timeout_seconds", "最大 600", "exit_code", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
 		if !strings.Contains(commandDesc, want) {
 			t.Errorf("run_command 描述应包含 %q：%q", want, commandDesc)
 		}
@@ -1271,7 +1272,10 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 }
 
 // runCommandToolCallModel 第一轮返回 run_command 函数调用，第二轮返回最终文本。
-type runCommandToolCallModel struct{ command string }
+type runCommandToolCallModel struct {
+	command string
+	cwd     string
+}
 
 func (*runCommandToolCallModel) Name() string { return "fake-run-command-tool" }
 
@@ -1290,12 +1294,16 @@ func (m *runCommandToolCallModel) GenerateContent(_ context.Context, req *adkmod
 				}
 			}
 		}
+		args := map[string]any{"command": m.command}
+		if m.cwd != "" {
+			args["cwd"] = m.cwd
+		}
 		yield(&adkmodel.LLMResponse{
 			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
 				FunctionCall: &genai.FunctionCall{
 					ID:   "call_command_1",
 					Name: "run_command",
-					Args: map[string]any{"command": m.command},
+					Args: args,
 				},
 			}}},
 			TurnComplete: true,
@@ -1314,17 +1322,22 @@ func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 
-	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
+	svc := newTestService(t, st, nil)
+	r := NewRunner(svc.runnerDeps(nil, nil))
 	convID, err := r.createSession(ctx, "本地命令审批")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := st.Workspaces.WorkspaceDir(convID)
+	outside := filepath.Join(root, "outside-command-cwd")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideResolved, err := svc.WorkspaceFileService.ResolveUserFilePath(convID, outside)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := filepath.Join(dir, "command-proof.txt")
-	r.model = &runCommandToolCallModel{command: "printf 'command-ok'; printf 'ran\\n' > command-proof.txt"}
+	proof := filepath.Join(outside, "command-proof.txt")
+	r.model = &runCommandToolCallModel{command: "printf 'command-ok'; printf 'ran\\n' > command-proof.txt", cwd: outside}
 
 	evs := runStream(t, r, ctx, convID, "运行命令并写入文件")
 	if msg := streamError(evs); msg != "" {
@@ -1338,7 +1351,7 @@ func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
 	if intr.Reason != "tool_call" || intr.ToolCallID != "call_command_1" || intr.Metadata["toolName"] != "run_command" {
 		t.Fatalf("interrupt 没指向原始 run_command 调用：%+v", intr)
 	}
-	if !strings.Contains(intr.Message, "printf 'command-ok'") || !strings.Contains(intr.Message, dir) ||
+	if !strings.Contains(intr.Message, "printf 'command-ok'") || !strings.Contains(intr.Message, outsideResolved.Path) ||
 		!strings.Contains(intr.Message, "超时：120 秒") || !strings.Contains(intr.Message, "本机执行") {
 		t.Fatalf("审批提示应展示命令、工作目录和时限：%q", intr.Message)
 	}
@@ -1372,7 +1385,7 @@ func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
 		t.Fatalf("批准后应把命令结果返回给模型：%q", commandResult)
 	}
 	if data, err := os.ReadFile(proof); err != nil || string(data) != "ran\n" {
-		t.Fatalf("批准后命令应在当前会话目录执行：%q / %v", data, err)
+		t.Fatalf("批准后命令应在指定目录执行：%q / %v", data, err)
 	}
 
 	// 拒绝审批时同样要回到模型，且命令绝不能执行。
@@ -1380,12 +1393,12 @@ func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rejectDir, err := st.Workspaces.WorkspaceDir(rejectConv)
-	if err != nil {
+	rejectCwd := filepath.Join(root, "rejected-command-cwd")
+	if err := os.MkdirAll(rejectCwd, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rejectProof := filepath.Join(rejectDir, "rejected-proof.txt")
-	r.model = &runCommandToolCallModel{command: "printf nope > rejected-proof.txt"}
+	rejectProof := filepath.Join(rejectCwd, "rejected-proof.txt")
+	r.model = &runCommandToolCallModel{command: "printf nope > rejected-proof.txt", cwd: rejectCwd}
 	first := runStream(t, r, ctx, rejectConv, "运行这条命令")
 	rejectIntr := interruptOutcomeOf(t, first)[0]
 	rejected, err := runResume(t, r, ctx, rejectConv, []aguitypes.ResumeEntry{{
@@ -1411,6 +1424,56 @@ func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
 	}
 	if !rejectedResult {
 		t.Fatal("拒绝后应向模型返回权限拒绝的错误结果")
+	}
+}
+
+func TestStreamRunCommandInSessionSkipsApproval(t *testing.T) {
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
+	convID, err := r.createSession(ctx, "本地命令免审批")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := st.Workspaces.WorkspaceDir(convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := filepath.Join(dir, "command-proof.txt")
+	r.model = &runCommandToolCallModel{command: "printf 'command-ok'; printf 'ran\\n' > command-proof.txt"}
+
+	evs := runStream(t, r, ctx, convID, "在当前会话目录运行命令")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("会话目录内执行命令不应报错：%s", msg)
+	}
+	for _, ev := range evs {
+		if finished, ok := ev.(*events.RunFinishedEvent); ok && finished.Outcome != nil &&
+			finished.Outcome.Type == events.RunFinishedOutcomeTypeInterrupt {
+			t.Fatalf("会话目录内执行命令不应进入审批中断：%+v", finished.Outcome)
+		}
+	}
+	commandResult := ""
+	for _, ev := range evs {
+		if result, ok := ev.(*events.ToolCallResultEvent); ok && result.ToolCallID == "call_command_1" {
+			commandResult = result.Content
+		}
+	}
+	if !strings.Contains(commandResult, "command-ok") || !strings.Contains(commandResult, `"exit_code":0`) {
+		t.Fatalf("会话目录内应直接执行并返回命令结果：%q", commandResult)
+	}
+	if data, err := os.ReadFile(proof); err != nil || string(data) != "ran\n" {
+		t.Fatalf("免审批命令应在当前会话目录执行：%q / %v", data, err)
+	}
+	if got := streamText(evs); !strings.Contains(got, "命令已处理") {
+		t.Fatalf("命令结果应交给模型继续回答：%q", got)
 	}
 }
 

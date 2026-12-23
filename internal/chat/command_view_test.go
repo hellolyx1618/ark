@@ -1,12 +1,20 @@
 package chat
 
 import (
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
+
+func commandApprovalText(command, cwd string, seconds int) string {
+	return fmt.Sprintf("运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n\n工作目录：%s\n超时：%d 秒",
+		command, cwd, seconds)
+}
 
 func runCommandToolTurn(raw string) *Turn {
 	turn := NewTurn("t1", "跑一下命令")
@@ -124,6 +132,86 @@ func TestRunCommandDetailShowsCombinedStderr(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Errorf("stdout 与 stderr 都应直接显示：缺 %q，当前文本：%v", want, tt.Texts())
 		}
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestRejectedCommandApprovalShowsStructuredDetail(t *testing.T) {
+	cwd := "/Users/example/MyArk/2026-12-23-15-30-06"
+	turn := NewTurn("t1", "跑一下命令")
+	turn.Final.Set("已取消")
+
+	tool := NewActivity("call-1", agenttools.ToolRunCommand)
+	tool.Name = toolDisplayName(agenttools.ToolRunCommand)
+	tool.Args.Set(`{"command":"sleep 5","timeout_seconds":1}`)
+	tool.Status.Set(ActivityFailed)
+	toolsStep := NewStep("tools-1", StepTools, "执行过程")
+	toolsStep.Activities.Set([]*ActivityState{tool})
+
+	approval := NewActivity("conf-1", agenttools.ToolRunCommand)
+	approval.Name = toolDisplayName(agenttools.ToolRunCommand)
+	approval.Detail.Set(commandApprovalText("sleep 5", cwd, 1))
+	approval.Decision.Set(ApprovalRejected)
+	approval.ToolCallID = "call-1"
+	approval.Status.Set(ActivityCompleted)
+	approvalStep := NewStep("approvals-1", StepApproval, "需要审批")
+	approvalStep.Activities.Set([]*ActivityState{approval})
+
+	turn.Steps.Set([]*StepState{toolsStep, approvalStep})
+	turn.Started = time.Unix(1_700_000_000, 0)
+	turn.Ended = turn.Started.Add(time.Second)
+	turn.Status.Set(TurnCompleted)
+
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if err := tt.Click("运行命令"); err != nil {
+		t.Fatalf("展开被拒绝的运行命令：%v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"已拒绝", "sleep 5", "工作目录", cwd, "超时", "1 秒"} {
+		if !tt.HasText(want) {
+			t.Errorf("拒绝详情应分级显示 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("已拒绝，命令未执行") {
+		t.Fatalf("拒绝详情应只保留简短状态，不应再显示旧的长状态文案：%v", tt.Texts())
+	}
+	if tt.HasText("运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：") {
+		t.Fatalf("结构化详情不应继续展示整段原始审批文案：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestPendingCommandApprovalShowsStructuredDetail(t *testing.T) {
+	approval := NewActivity("conf-1", agenttools.ToolRunCommand)
+	approval.Name = toolDisplayName(agenttools.ToolRunCommand)
+	approval.Detail.Set(commandApprovalText("sleep 5", "/Users/example/MyArk/session", 1))
+	approval.Decision.Set(ApprovalPending)
+	approval.ToolCallID = "call-1"
+
+	step := NewStep("approvals-1", StepApproval, "需要审批")
+	step.Activities.Set([]*ActivityState{approval})
+	turn := NewTurn("t1", "跑一下命令")
+	turn.Steps.Set([]*StepState{step})
+	turn.Status.Set(TurnWaitingApproval)
+
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m.Current().Turns.Set([]*Turn{turn})
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	tt.Advance(time.Second)
+
+	for _, want := range []string{"待处理", "sleep 5", "工作目录", "/Users/example/MyArk/session", "超时", "1 秒", "批准", "拒绝"} {
+		if !tt.HasText(want) {
+			t.Errorf("待审批的命令卡片应显示 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：") {
+		t.Fatalf("待审批卡片不应展示整段原始审批文案：%v", tt.Texts())
+	}
+	if tt.HasText("批准后才会以当前用户身份在本机执行，不受沙箱限制") {
+		t.Fatalf("待审批卡片的说明应保持简洁，不再额外占一行：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
 }
