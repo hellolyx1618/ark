@@ -66,6 +66,13 @@ func (c *Cache) Load(path string) {
 					}
 				}
 			}
+			// sidecar 不可用或没有生成缩略图时，退回系统图片解码器；
+			// macOS 的 ImageIO 能直接读 HEIC 等 Go 标准库不支持的格式。
+			if err != nil {
+				if converted, platformErr := decodePlatformImage(data, 512); platformErr == nil {
+					bitmap, err = ui.DecodeBitmap(converted)
+				}
+			}
 		}
 		<-c.sem
 		ctx.Post(func() {
