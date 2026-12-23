@@ -107,6 +107,18 @@ Agent 也可以通过 `run_command` 在本机执行 shell 命令：命令默认�
 最终回答里出现的 Agent 工作区文件路径会显示为可点击的文件名，点击后在右侧栏预览；
 `run_command` 创建、尚未进入生成物索引的文件也能这样打开。
 
+## Agent 评测
+
+`cmd/ark-eval` 用真实模型跑完整的 Agent 链路，使用临时数据库和 fixture，不会改真实记忆库。
+例如：
+
+```bash
+ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-flash
+```
+
+用例与 fixture 在 [`evals/`](evals/)，说明见 [`evals/README.md`](evals/README.md)。报告写到 `eval-results/<时间>/`，
+包含通过率、工具统计、失败检查和每个用例的完整 trace。
+
 ## Python 服务
 
 Python 服务在 `sidecar/` 下用 uv 管理，需要 Python 3.11+。包来源固定为清华镜像。

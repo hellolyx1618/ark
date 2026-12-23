@@ -38,3 +38,6 @@ ark.db-shm
 /HANDOFF.md
 /startup.md
 /.agents/
+
+# Agent 评测的本地报告输出
+/eval-results/

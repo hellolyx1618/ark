@@ -1,0 +1,2 @@
+{"id":"general.greeting","suite":"general","fixture":"basic","prompt":"你好，简单介绍一下你能帮我做什么。","expect":{"no_tools":true}}
+{"id":"general.arithmetic","suite":"general","fixture":"basic","prompt":"7 乘以 8 等于多少？只回答数字。","expect":{"no_tools":true,"answer_contains":["56"]}}
