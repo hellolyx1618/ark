@@ -457,7 +457,7 @@ func (s *WorkspaceFileService) indexSessionFile(ctx context.Context, sessionID s
 		SessionID: sessionID,
 		Path:      result.Path,
 		Name:      filepath.Base(result.Path),
-		MimeType:  sessionFileMime(result.Path),
+		MimeType:  FileMimeType(result.Path),
 		Size:      result.Size,
 	})
 	if err != nil {
@@ -489,8 +489,8 @@ var sessionFileMIMETypes = map[string]string{
 	".sh":       "text/plain",
 }
 
-// sessionFileMime 先按扩展名判断，未知扩展名再嗅探文件头；结果用于 UI 预览类型。
-func sessionFileMime(path string) string {
+// FileMimeType 先按扩展名判断，未知扩展名再嗅探文件头；结果用于 UI 预览类型。
+func FileMimeType(path string) string {
 	ext := strings.ToLower(filepath.Ext(path))
 	if value := sessionFileMIMETypes[ext]; value != "" {
 		return value

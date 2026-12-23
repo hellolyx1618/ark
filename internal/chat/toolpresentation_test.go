@@ -110,3 +110,39 @@ func TestProvenanceDoesNotPolluteResultSummary(t *testing.T) {
 		t.Errorf("宿主来源标注不应出现在工具行摘要：%q", got)
 	}
 }
+
+func TestRunCommandPresentation(t *testing.T) {
+	if got := toolDisplayName("run_command"); got != "运行命令" {
+		t.Fatalf("run_command 展示名 = %q，想要 %q", got, "运行命令")
+	}
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{
+			name: "success",
+			raw:  `{"cwd":"/tmp/work","exit_code":0,"stdout":"ok","stdout_bytes":2,"stderr_bytes":0,"duration_ms":4}`,
+			want: "退出码 0",
+		},
+		{
+			name: "nonzero exit",
+			raw:  `{"cwd":"/tmp/work","exit_code":2,"stderr":"bad","stdout_bytes":0,"stderr_bytes":3,"duration_ms":4}`,
+			want: "退出码 2",
+		},
+		{
+			name: "timeout",
+			raw:  `{"cwd":"/tmp/work","exit_code":-1,"stdout_bytes":0,"stderr_bytes":0,"timed_out":true,"duration_ms":120004}`,
+			want: "运行超时",
+		},
+		{
+			name: "truncated",
+			raw:  `{"cwd":"/tmp/work","exit_code":0,"stdout":"…省略…","stdout_bytes":40000,"stderr_bytes":0,"stdout_truncated":true,"duration_ms":4}`,
+			want: "退出码 0 · 输出已截断",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := summarizeToolResult("run_command", tc.raw); got != tc.want {
+				t.Fatalf("run_command 结果摘要 = %q，想要 %q", got, tc.want)
+			}
+		})
+	}
+}

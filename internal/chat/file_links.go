@@ -6,15 +6,22 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 const generatedFileLinkPrefix = "ark-file:"
+
+// linkedFileIDPrefix 标出从正文文件路径按需打开的 GeneratedFile：它是
+// 工作区里已有的真实文件，但没有 agent_session_files 索引行。
+const linkedFileIDPrefix = "linked-file:"
 
 type generatedFileLink struct {
 	text string
@@ -26,22 +33,15 @@ type sourceEdit struct {
 	replacement string
 }
 
-// linkGeneratedFilePaths 把正文里出现的当前会话生成物路径换成 Markdown 链接。
-// 只处理普通正文：代码块、行内代码和已有的链接保持原样；链接目标用文件 ID，
-// 这样点击时不需要把路径拼进 URL。
-func linkGeneratedFilePaths(text string, files []*GeneratedFile) string {
+// linkGeneratedFilePaths 把正文里的文件路径换成 Markdown 链接。两类路径会
+// 被处理：当前会话的生成物（链接到文件 ID，文件还会在生成物索引里），以及
+// 当前 Agent 工作区内已经存在的普通文件（例如 run_command 创建的文件）。
+// 链接文字只显示文件名；悬浮时由 linkPreview 显示完整路径。
+//
+// 只处理普通正文与行内代码：围栏代码块和已有的链接保持原样。
+func linkGeneratedFilePaths(text string, files []*GeneratedFile, workspaceDir string) string {
 	refs := generatedFileLinks(files)
-	if len(refs) == 0 || text == "" {
-		return text
-	}
-	present := false
-	for _, ref := range refs {
-		if strings.Contains(text, ref.text) {
-			present = true
-			break
-		}
-	}
-	if !present {
+	if text == "" || (len(refs) == 0 && strings.TrimSpace(workspaceDir) == "") {
 		return text
 	}
 
@@ -57,11 +57,20 @@ func linkGeneratedFilePaths(text string, files []*GeneratedFile) string {
 		inlines := doc.Inlines(i)
 		walkLinkableText(inlines, 0, len(inlines), func(inl parser.Inline) {
 			if inl.Kind == parser.Code {
-				if ref, ok := generatedFileLinkForCode(strings.TrimSpace(inl.Text), refs); ok {
+				code := strings.TrimSpace(inl.Text)
+				if ref, ok := generatedFileLinkForCode(code, refs); ok {
 					edits = append(edits, sourceEdit{
 						start:       inl.Start,
 						end:         inl.End,
-						replacement: "[" + source[inl.Start:inl.End] + "](" + generatedFileLinkPrefix + ref.id + ")",
+						replacement: markdownCodeFileLink(displayFileName(ref.text), generatedFileLinkPrefix+ref.id),
+					})
+					return
+				}
+				if path, ok := existingWorkspaceFile(code, workspaceDir); ok {
+					edits = append(edits, sourceEdit{
+						start:       inl.Start,
+						end:         inl.End,
+						replacement: markdownCodeFileLink(displayFileName(path), filePathHref(path)),
 					})
 				}
 				return
@@ -79,18 +88,25 @@ func linkGeneratedFilePaths(text string, files []*GeneratedFile) string {
 						edits = append(edits, sourceEdit{
 							start:       start,
 							end:         end,
-							replacement: markdownFileLink(ref.text, ref.id),
+							replacement: markdownFileLink(displayFileName(ref.text), generatedFileLinkPrefix+ref.id),
 						})
 					}
 					from += at + len(ref.text)
 				}
+			}
+			for _, candidate := range workspacePathCandidates(segment, workspaceDir) {
+				edits = append(edits, sourceEdit{
+					start:       inl.Start + candidate.start,
+					end:         inl.Start + candidate.end,
+					replacement: markdownFileLink(candidate.name, filePathHref(candidate.path)),
+				})
 			}
 		})
 	}
 	if len(edits) == 0 {
 		return text
 	}
-	sort.Slice(edits, func(i, j int) bool {
+	sort.SliceStable(edits, func(i, j int) bool {
 		if edits[i].start != edits[j].start {
 			return edits[i].start < edits[j].start
 		}
@@ -110,6 +126,148 @@ func linkGeneratedFilePaths(text string, files []*GeneratedFile) string {
 	}
 	out.WriteString(text[last:])
 	return out.String()
+}
+
+// displayFileName 是正文链接的显示文字：只显示文件名，不把整段工作目录
+// 铺在回答里。完整路径仍可从悬浮提示和复制到路径的结果中拿到。
+func displayFileName(path string) string {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	name := filepath.Base(clean)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		return path
+	}
+	return name
+}
+
+// markdownCodeFileLink 保留原文行内代码的样式，把代码里的整段路径缩成
+// 文件名；文件名本身含反引号等会破坏代码跨度的字符时退回普通链接。
+func markdownCodeFileLink(name, dest string) string {
+	if strings.ContainsAny(name, "`|\r\n") {
+		return markdownFileLink(name, dest)
+	}
+	return "[`" + name + "`](" + dest + ")"
+}
+
+// filePathHref 把本地路径转成 Markdown 可安全承载的地址，空格、中文、
+// 括号和百分号都会被转义；followLink 再用 linkFilePath 解回来。
+func filePathHref(path string) string {
+	return (&url.URL{Path: filepath.ToSlash(path)}).String()
+}
+
+type workspacePathCandidate struct {
+	start, end int
+	path       string
+	name       string
+}
+
+// workspacePathCandidates 在普通正文的一段里寻找绝对路径或 ~/ 路径。
+// 不把纯文件名当路径（它可能是普通文字）；候选路径必须以 / 或 ~/ 开头，
+// 并且经 existingWorkspaceFile 确认是工作区内的真实普通文件才会留下。
+func workspacePathCandidates(segment, workspaceDir string) []workspacePathCandidate {
+	if strings.TrimSpace(workspaceDir) == "" {
+		return nil
+	}
+	var out []workspacePathCandidate
+	for i := 0; i < len(segment); {
+		start := i
+		home := segment[i] == '~' && i+1 < len(segment) && segment[i+1] == '/'
+		if segment[i] != '/' && !home {
+			i++
+			continue
+		}
+		if i > 0 && isPathByte(segment[i-1]) {
+			i++
+			continue
+		}
+		// https:// 这类 URL 的前缀不在正文里变成文件链接；它也不应是
+		// 本机路径。后续斜杠会被上一字节的路径边界检查跳过。
+		if segment[i] == '/' && i > 0 && segment[i-1] == ':' && i+1 < len(segment) && segment[i+1] == '/' {
+			i++
+			continue
+		}
+		end := i + 1
+		if home {
+			end = i + 2
+		}
+		for end < len(segment) {
+			r, size := utf8.DecodeRuneInString(segment[end:])
+			if unicode.IsSpace(r) || unicode.IsControl(r) || pathCandidateStop(r) {
+				break
+			}
+			end += size
+		}
+		candidate := segment[start:end]
+		matched := false
+		for candidate != "" {
+			if path, ok := existingWorkspaceFile(candidate, workspaceDir); ok {
+				out = append(out, workspacePathCandidate{
+					start: start,
+					end:   start + len(candidate),
+					path:  path,
+					name:  displayFileName(path),
+				})
+				matched = true
+				break
+			}
+			r, size := utf8.DecodeLastRuneInString(candidate)
+			if !strings.ContainsRune(".,;:!?)]}…。，；：！？、）】》”’", r) {
+				break
+			}
+			candidate = candidate[:len(candidate)-size]
+		}
+		if matched {
+			i = end
+		} else {
+			i++
+		}
+	}
+	return out
+}
+
+func pathCandidateStop(r rune) bool {
+	switch r {
+	case '`', '"', '\'', '<', '>', '|':
+		return true
+	}
+	return false
+}
+
+// existingWorkspaceFile 确认 raw 是当前 Agent 工作区内已经存在的普通文件。
+// 解析软链接后在真实路径上做边界检查，避免工作区里的软链接把点击引到外部。
+func existingWorkspaceFile(raw, workspaceDir string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || (!strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "~/")) {
+		return "", false
+	}
+	root := strings.TrimSpace(workspaceDir)
+	if root == "" {
+		return "", false
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", false
+	}
+	realRoot, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return "", false
+	}
+	path := generatedFilePath(raw)
+	if path == "" {
+		return "", false
+	}
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(realPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	rel, err := filepath.Rel(realRoot, realPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return path, true
 }
 
 // walkLinkableText 只访问段落里未被链接、图片、HTML、数学等包住的文本和
@@ -167,8 +325,8 @@ func generatedFileLinkForCode(code string, refs []generatedFileLink) (generatedF
 	return generatedFileLink{}, false
 }
 
-func markdownFileLink(label, id string) string {
-	return "[" + escapeMarkdownLinkText(label) + "](" + generatedFileLinkPrefix + id + ")"
+func markdownFileLink(label, dest string) string {
+	return "[" + escapeMarkdownLinkText(label) + "](" + dest + ")"
 }
 
 func escapeMarkdownLinkText(s string) string {
@@ -216,7 +374,9 @@ func (m *Model) followLink(dest string) {
 		return
 	}
 	if path, ok := linkFilePath(dest); ok {
-		m.openGeneratedFileByPath(path)
+		if !m.openGeneratedFileByPath(path) {
+			m.openLinkedFilePath(path)
+		}
 		return
 	}
 	if strings.HasPrefix(dest, "www.") {
@@ -239,6 +399,8 @@ func (m *Model) linkPreview(dest string) func(tip ui.Element) {
 	} else if p, ok := linkFilePath(dest); ok {
 		if f := m.generatedFileByPath(p); f != nil {
 			path = f.Path
+		} else if resolved, ok := existingWorkspaceFile(p, m.paths.WorkspaceDir); ok {
+			path = resolved
 		} else {
 			return nil
 		}
@@ -289,6 +451,55 @@ func (m *Model) openGeneratedFileByPath(path string) bool {
 		return true
 	}
 	return false
+}
+
+// openLinkedFilePath 打开正文里指向工作区已有文件的链接。与生成物索引里的
+// 文件不同，这里的文件可能由 run_command 等命令创建、没有 agent_session_files
+// 行；点击时按需构造一个临时 GeneratedFile 放进当前会话的页签，不扫描目录、
+// 也不把用户文件写进索引。
+func (m *Model) openLinkedFilePath(path string) bool {
+	if m == nil {
+		return false
+	}
+	resolved, ok := existingWorkspaceFile(path, m.paths.WorkspaceDir)
+	if !ok {
+		return false
+	}
+	if f := m.generatedFileByPath(resolved); f != nil {
+		m.selectGeneratedFile(f)
+		return true
+	}
+	s := m.Current()
+	if s == nil {
+		return false
+	}
+	f := newLinkedFile(resolved)
+	if f == nil {
+		return false
+	}
+	s.Files.Set(append(append([]*GeneratedFile{}, s.Files.Peek()...), f))
+	m.selectGeneratedFile(f)
+	return true
+}
+
+// newLinkedFile 按磁盘上的真实文件构造侧栏页签数据。文本文件在 1MB 预览
+// 上限内直接读入内容；更大的文件或图片仍按文件类型走原有的预览路径。
+func newLinkedFile(path string) *GeneratedFile {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	mimeType := service.FileMimeType(path)
+	f := NewGeneratedFile(linkedFileIDPrefix+path, path, filepath.Base(path), mimeType, info.Size(), false)
+	if isTextFileMime(mimeType) && info.Size() <= maxFilePreviewBytes {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			f.Status.Set(FileFailed)
+			return f
+		}
+		f.Content.Set(string(data))
+	}
+	return f
 }
 
 // openFileFromActivity 在右侧栏打开工具行里的文件。侧栏页签来自当前会话的

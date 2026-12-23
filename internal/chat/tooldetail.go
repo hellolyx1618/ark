@@ -37,6 +37,8 @@ func toolPrimaryArg(name, raw string) string {
 		return briefText(argText(args, "place"), 24)
 	case agenttools.ToolReadFile, agenttools.ToolEditFile, agenttools.ToolWriteFile:
 		return fileArgName(argText(args, "path"))
+	case agenttools.ToolRunCommand:
+		return briefText(argText(args, "command"), 40)
 	case agenttools.ToolGenerateImage:
 		if prompt := argText(args, "prompt"); prompt != "" {
 			return "“" + briefText(prompt, 40) + "”"

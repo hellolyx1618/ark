@@ -1,0 +1,347 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"google.golang.org/adk/v2/tool/toolconfirmation"
+)
+
+func commandTestTools(t *testing.T) (*Tools, *testServices, string) {
+	t.Helper()
+	svc, _, ps := newReadPolicyTestEnv(t)
+	tools := NewTools(ToolDeps{
+		WorkspaceFiles: svc.WorkspaceFileService,
+		ContextFiles:   ps,
+		Paths:          testPaths(t),
+	})
+	dir, err := svc.WorkspaceFileService.SessionDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tools, svc, dir
+}
+
+func approvedCommandContext(sessionID string) *testToolContext {
+	ctx := newTestToolContext(sessionID)
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	return ctx
+}
+
+func TestRunCommandRegisteredAsWriteToolWithTimeout(t *testing.T) {
+	_, svc, _ := commandTestTools(t)
+	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService})
+	built, err := tools.Tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	description := ""
+	for _, tool := range built {
+		if tool.Name() == ToolRunCommand {
+			found = true
+			description = tool.Description()
+		}
+	}
+	if !found {
+		t.Fatal("有工作区文件服务时应注册 run_command")
+	}
+	meta, ok := tools.Registry().MetaByName(ToolRunCommand)
+	if !ok {
+		t.Fatal("run_command 缺少元数据")
+	}
+	if meta.ReadOnly {
+		t.Error("run_command 会修改本机状态，不能登记为只读工具")
+	}
+	if meta.Retry.MaxRetries != 0 {
+		t.Error("run_command 不能自动重试，避免重复执行有副作用的命令")
+	}
+	if meta.Timeout < MaxCommandTimeout+commandWaitDelay {
+		t.Errorf("run_command 的超时应覆盖命令时限和回收等待：%v", meta.Timeout)
+	}
+	for _, want := range []string{"shell", "用户批准", "cwd", "timeout_seconds", "最大 600", "exit_code", "stdout", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
+		if !strings.Contains(description, want) {
+			t.Errorf("run_command 描述缺少 %q：%q", want, description)
+		}
+	}
+}
+
+func TestRunCommandNeedsApprovalAndRunsInSessionDir(t *testing.T) {
+	tools, _, dir := commandTestTools(t)
+	proof := filepath.Join(dir, "approval-proof.txt")
+	args := RunCommandArgs{Command: "printf 'approved\\n' > approval-proof.txt"}
+
+	ctx := newTestToolContext("s1")
+	pending, err := tools.RunCommand(ctx, args)
+	if err != nil {
+		t.Fatalf("首次调用应登记审批而不是报错：%v", err)
+	}
+	if pending.Cwd != dir || pending.ExitCode != 0 || pending.DurationMS != 0 {
+		t.Fatalf("待审批结果不应假装命令已经执行：%+v", pending)
+	}
+	if len(ctx.hints) != 1 {
+		t.Fatalf("run_command 每次执行前都应请求用户批准：%v", ctx.hints)
+	}
+	hint := ctx.hints[0]
+	for _, want := range []string{args.Command, dir, "超时：120 秒", "本机执行"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("审批文案应包含 %q：%q", want, hint)
+		}
+	}
+	if len(ctx.payloads) != 1 {
+		t.Fatalf("应登记一条结构化审批 payload：%#v", ctx.payloads)
+	}
+	payload := ctx.payloads[0]
+	if payload["kind"] != ApprovalKindCommand || payload["command"] != args.Command ||
+		payload["cwd"] != dir || payload["timeout_seconds"] != 120 {
+		t.Fatalf("审批 payload 不正确：%#v", payload)
+	}
+	if _, err := os.Stat(proof); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("用户批准前不应执行命令：%v", err)
+	}
+
+	approved := approvedCommandContext("s1")
+	result, err := tools.RunCommand(approved, args)
+	if err != nil {
+		t.Fatalf("批准后应执行命令：%v", err)
+	}
+	if result.ExitCode != 0 || result.TimedOut {
+		t.Fatalf("命令执行结果不正确：%+v", result)
+	}
+	if len(approved.hints) != 0 {
+		t.Errorf("已批准的重放不应再次请求批准：%v", approved.hints)
+	}
+	if data, err := os.ReadFile(proof); err != nil || string(data) != "approved\n" {
+		t.Fatalf("命令应在当前会话目录下运行并写入文件：%q / %v", data, err)
+	}
+}
+
+func TestRunCommandCapturesStdoutStderrAndExitCode(t *testing.T) {
+	tools, _, _ := commandTestTools(t)
+	ctx := approvedCommandContext("s1")
+	result, err := tools.RunCommand(ctx, RunCommandArgs{
+		Command: "printf 'out'; printf 'err' >&2; exit 7",
+	})
+	if err != nil {
+		t.Fatalf("非零退出码应作为结果返回，而不是工具错误：%v", err)
+	}
+	if result.ExitCode != 7 {
+		t.Fatalf("exit_code = %d，期望 7", result.ExitCode)
+	}
+	if result.Stdout != "out" || result.Stderr != "err" {
+		t.Fatalf("stdout/stderr 捕获不正确：%+v", result)
+	}
+	if result.StdoutBytes != 3 || result.StderrBytes != 3 {
+		t.Fatalf("输出字节数不正确：%+v", result)
+	}
+	if result.TimedOut || result.StdoutTruncated || result.StderrTruncated {
+		t.Fatalf("正常退出不应带截断或超时标记：%+v", result)
+	}
+	if result.DurationMS < 0 {
+		t.Fatalf("duration_ms 不能为负：%d", result.DurationMS)
+	}
+}
+
+func TestRunCommandCwdResolvesAndRejectsInvalidDirectories(t *testing.T) {
+	tools, _, dir := commandTestTools(t)
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := tools.RunCommand(approvedCommandContext("s1"), RunCommandArgs{Command: "pwd -P", Cwd: "sub"})
+	if err != nil {
+		t.Fatalf("相对 cwd 应可用：%v", err)
+	}
+	wantSub, err := filepath.EvalSymlinks(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(result.Stdout); got != wantSub {
+		t.Fatalf("命令应在 cwd 指定的目录运行：got %q, want %q", got, wantSub)
+	}
+
+	file := filepath.Join(dir, "not-a-dir.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	for _, cwd := range []string{"missing", file, outside} {
+		ctx := newTestToolContext("s1")
+		_, err := tools.RunCommand(ctx, RunCommandArgs{Command: "pwd", Cwd: cwd})
+		if !errors.Is(err, ErrInvalidArgs) {
+			t.Errorf("无效 cwd %q 应返回 ErrInvalidArgs，实际 %v", cwd, err)
+		}
+		if len(ctx.hints) != 0 {
+			t.Errorf("无效 cwd %q 不应先请求用户批准：%v", cwd, ctx.hints)
+		}
+	}
+}
+
+func TestRunCommandRejectsInvalidArgsBeforeApproval(t *testing.T) {
+	tools, _, _ := commandTestTools(t)
+	cases := []struct {
+		name string
+		args RunCommandArgs
+	}{
+		{"empty", RunCommandArgs{Command: "  \n "}},
+		{"nul", RunCommandArgs{Command: "echo a\x00b"}},
+		{"too long", RunCommandArgs{Command: strings.Repeat("x", maxCommandLength+1)}},
+		{"negative timeout", RunCommandArgs{Command: "true", TimeoutSeconds: -1}},
+		{"timeout over max", RunCommandArgs{Command: "true", TimeoutSeconds: int(MaxCommandTimeout/time.Second) + 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := newTestToolContext("s1")
+			if _, err := tools.RunCommand(ctx, tc.args); !errors.Is(err, ErrInvalidArgs) {
+				t.Fatalf("应返回 ErrInvalidArgs，实际 %v", err)
+			}
+			if len(ctx.hints) != 0 {
+				t.Fatalf("参数非法时不应请求用户批准：%v", ctx.hints)
+			}
+		})
+	}
+}
+
+func TestRunCommandTimeoutKillsProcessGroup(t *testing.T) {
+	tools, _, dir := commandTestTools(t)
+	args := RunCommandArgs{
+		Command:        "( sleep 2; touch late.txt ) & wait",
+		TimeoutSeconds: 1,
+	}
+	started := time.Now()
+	result, err := tools.RunCommand(approvedCommandContext("s1"), args)
+	if err != nil {
+		t.Fatalf("超时应以结果返回：%v", err)
+	}
+	if !result.TimedOut || result.ExitCode != -1 {
+		t.Fatalf("超时结果标记不正确：%+v", result)
+	}
+	if time.Since(started) > 4*time.Second {
+		t.Fatalf("命令超时后应立即终止并返回，实际用了 %s", time.Since(started))
+	}
+
+	// 若只杀了 shell，后台子 shell 会在 2 秒后写入 late.txt。
+	time.Sleep(2500 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(dir, "late.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("超时应终止整个进程组，后台子进程仍继续运行：%v", err)
+	}
+}
+
+func TestRunCommandParentCancelStopsCommand(t *testing.T) {
+	tools, _, _ := commandTestTools(t)
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := newTestToolContext("s1")
+	ctx.base = base
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		cancel()
+	}()
+
+	started := time.Now()
+	_, err := tools.RunCommand(ctx, RunCommandArgs{Command: "sleep 30", TimeoutSeconds: 60})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("用户停止应返回 context.Canceled，实际 %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("取消后应尽快终止命令，实际用了 %s", elapsed)
+	}
+}
+
+func TestRunCommandTruncatesLargeOutput(t *testing.T) {
+	tools, _, _ := commandTestTools(t)
+	ctx := approvedCommandContext("s1")
+	result, err := tools.RunCommand(ctx, RunCommandArgs{
+		Command: `awk 'BEGIN { for (i=0; i<20000; i++) printf "0123456789"; printf "TAIL" }'`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ExitCode != 0 || result.TimedOut {
+		t.Fatalf("命令执行结果不正确：%+v", result)
+	}
+	if result.StdoutBytes != 200004 {
+		t.Fatalf("stdout_bytes = %d，期望 200004", result.StdoutBytes)
+	}
+	if !result.StdoutTruncated {
+		t.Fatal("超过上限的输出应标记 stdout_truncated")
+	}
+	if len(result.Stdout) >= result.StdoutBytes {
+		t.Fatalf("截断后的 stdout 不应再和原始输出一样长：%d", len(result.Stdout))
+	}
+	if !strings.HasPrefix(result.Stdout, "0123456789") || !strings.HasSuffix(result.Stdout, "TAIL") {
+		t.Fatalf("截断后应保留开头和结尾：%q ... %q", result.Stdout[:20], result.Stdout[len(result.Stdout)-20:])
+	}
+	if !strings.Contains(result.Stdout, "省略") || !utf8.ValidString(result.Stdout) {
+		t.Fatal("截断结果应带省略标记且仍是有效 UTF-8")
+	}
+}
+
+func TestCommandOutputBufferHeadTailAndUTF8Boundary(t *testing.T) {
+	buf := newCommandOutputBuffer(64)
+	content := strings.Repeat("界", 100) // 300 字节的合法 UTF-8
+	n, err := buf.Write([]byte(content))
+	if err != nil || n != len(content) {
+		t.Fatalf("Write = %d, %v，期望接受全部 %d 字节", n, err, len(content))
+	}
+	got, truncated, total := buf.result()
+	if !truncated || total != len(content) {
+		t.Fatalf("truncated/total 不正确：%v / %d", truncated, total)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatal("在 UTF-8 字符边界截断后仍应有效")
+	}
+	if !strings.HasPrefix(got, strings.Repeat("界", 3)) || !strings.HasSuffix(got, strings.Repeat("界", 3)) {
+		t.Fatalf("应保留开头和结尾：%q", got)
+	}
+	if !strings.Contains(got, "省略") {
+		t.Fatalf("应有省略标记：%q", got)
+	}
+
+	small := newCommandOutputBuffer(64)
+	if n, err := small.Write([]byte("hello 世界")); err != nil || n != len("hello 世界") {
+		t.Fatalf("小输出 Write 失败：%d / %v", n, err)
+	}
+	got, truncated, total = small.result()
+	if truncated || total != len("hello 世界") || got != "hello 世界" {
+		t.Fatalf("未超限的输出应原样返回：%q / %v / %d", got, truncated, total)
+	}
+
+	// 分多次写入并超出容量时，环形尾部缓冲必须保持最后内容的顺序。
+	chunks := newCommandOutputBuffer(10) // 头 5 字节，尾 5 字节
+	for _, part := range []string{"012", "345", "678", "9ab", "cdef"} {
+		if _, err := chunks.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, truncated, total = chunks.result()
+	if !truncated || total != 16 || !strings.HasPrefix(got, "01234") || !strings.HasSuffix(got, "bcdef") {
+		t.Fatalf("多次写入的截断结果不正确：%q / %v / %d", got, truncated, total)
+	}
+	if !strings.Contains(got, "省略 6 字节") {
+		t.Fatalf("省略字节数不正确：%q", got)
+	}
+}
+
+func TestCommandToolNotRegisteredWithoutWorkspaceFiles(t *testing.T) {
+	ps := newTestPersonal(t)
+	tools := NewTools(ToolDeps{ContextFiles: ps})
+	built, err := tools.Tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range built {
+		if tool.Name() == ToolRunCommand {
+			t.Fatal("没有工作区文件服务时不应暴露 run_command")
+		}
+	}
+}

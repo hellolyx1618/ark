@@ -896,9 +896,24 @@ func rejectedApprovalForActivity(turn *Turn, act *ActivityState) *ActivityState 
 	return nil
 }
 
-// toolDetailPanel 是工具调用展开后的面板：输入和输出都显示成缩进 JSON，
-// 高度由滚动区域封顶，不会把整段长结果铺满对话。
+// toolDetailPanel 是工具调用展开后的面板。run_command 使用像终端一样的
+// 命令卡；其它工具沿用输入 / 输出 JSON 的通用详情。
 func toolDetailPanel(turn *Turn, act *ActivityState) {
+	if act != nil && act.Action == agenttools.ToolRunCommand {
+		ui.Show(func() bool { return rejectedApprovalForActivity(turn, act) == nil }, func() {
+			commandToolDetailPanel(turn, act)
+		}, func() {
+			genericToolDetailPanel(turn, act)
+		})
+		return
+	}
+	genericToolDetailPanel(turn, act)
+}
+
+// genericToolDetailPanel 是通用工具详情：输入和输出都显示成缩进 JSON，
+// 高度由滚动区域封顶，不会把整段长结果铺满对话。被拒绝的审批会折叠这里，
+// 显示当时的审批说明而不是错误 JSON。
+func genericToolDetailPanel(turn *Turn, act *ActivityState) {
 	input := func() string {
 		if act.Args == nil {
 			return "{}"
@@ -942,7 +957,11 @@ func toolDetailPanel(turn *Turn, act *ActivityState) {
 					readFileDetailView(result)
 				}, func() {
 					ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
-						fileDiffView(act.FileDiff.Get())
+						ui.Dynamic(func() {
+							if diff := act.FileDiff.Get(); diff != nil {
+								fileDiffView(diff)
+							}
+						})
 					}, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 							section("输入", input, "工具输入")
@@ -1002,7 +1021,7 @@ func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
 		return icons.CircleX(), "取消导入任务图标"
 	case agenttools.ToolRetryImportTask:
 		return icons.RotateCcw(), "重试导入任务图标"
-	case "run_command", "bash", "shell":
+	case agenttools.ToolRunCommand, "bash", "shell":
 		return icons.Terminal(), "命令图标"
 	default:
 		return icons.Wrench(), "工具图标"
@@ -1050,7 +1069,7 @@ func finalView(m *Model, turn *Turn) {
 			if turn.Status.Get() == TurnRunning || m.activeFiles == nil {
 				return text
 			}
-			return linkGeneratedFilePaths(text, m.activeFiles.Get())
+			return linkGeneratedFilePaths(text, m.activeFiles.Get(), m.paths.WorkspaceDir)
 		}, func() bool { return turn.Status.Get() != TurnRunning }, &m.md).Style(s.FontSize(16))
 	})
 }

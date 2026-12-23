@@ -25,6 +25,7 @@ func TestToolPrimaryArg(t *testing.T) {
 		{"people", agenttools.ToolQueryPhotosByPeople, `{"name":"妈妈"}`, "妈妈"},
 		{"place", agenttools.ToolQueryPhotosByPlace, `{"place":"西安","limit":20}`, "西安"},
 		{"read", agenttools.ToolReadFile, `{"path":"/x/notes.md","offset":20}`, "notes.md"},
+		{"command", agenttools.ToolRunCommand, `{"command":"git status --short","cwd":"/x"}`, "git status --short"},
 		{"image", agenttools.ToolGenerateImage, `{"prompt":"一只橘猫"}`, "“一只橘猫”"},
 		{"empty", agenttools.ToolQueryPhotosByTime, ``, ``},
 		{"invalid", agenttools.ToolQueryPhotosByTime, `{oops`, ``},

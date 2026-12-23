@@ -30,6 +30,7 @@ const (
 	ToolReadFile             = "read_file"
 	ToolWriteFile            = "write_file"
 	ToolEditFile             = "edit_file"
+	ToolRunCommand           = "run_command"
 	ToolMemory               = "memory"
 	ToolGenerateImage        = "generate_image"
 	ToolCreateImportTask     = "create_import_task"
@@ -100,6 +101,9 @@ func (t *Tools) registerTools() {
 	}
 	if t.workspaceFiles != nil || t.contextFiles != nil {
 		t.registerFileTools()
+	}
+	if t.workspaceFiles != nil {
+		t.registerCommandTool()
 	}
 	if t.contextFiles != nil {
 		t.registerMemoryTool()

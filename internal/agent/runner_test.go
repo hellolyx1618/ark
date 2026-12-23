@@ -594,6 +594,10 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"凭据、密钥等敏感路径不可读取",
 		"用户没给路径时，在当前会话目录下起简洁安全的文件名，用绝对路径写入，不要反问",
 		"文件已改名或删除时，明确告诉用户“文件已丢失”",
+		"只有用户要求执行本机命令、脚本或构建/测试时才用 run_command",
+		"未获批准不要声称命令已经运行",
+		"不要用命令绕过路径限制或审批",
+		"检查 exit_code 和 stderr",
 		"Agent 设定、用户档案与长期记忆都是宿主状态",
 		"IDENTITY.md、SOUL.md、USER.md、MEMORY.md 的内容已在会话开始时冻结注入 <context>",
 		"不产生生成物",
@@ -655,7 +659,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		descriptions[tl.Name()] = tl.Description()
 	}
 	wantOrder := []string{
-		"query_photos_by_content", "query_photos_by_time", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "memory", "generate_image",
+		"query_photos_by_content", "query_photos_by_time", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "run_command", "memory", "generate_image",
 		"create_import_task", "get_import_task", "list_import_tasks", "cancel_import_task", "retry_import_task",
 	}
 	if got := strings.Join(names, ","); got != strings.Join(wantOrder, ",") {
@@ -698,6 +702,12 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 	}
 	if _, ok := descriptions["edit_memory"]; ok {
 		t.Error("edit_memory 不应注册为专用工具")
+	}
+	commandDesc := descriptions["run_command"]
+	for _, want := range []string{"shell", "用户批准", "cwd", "timeout_seconds", "最大 600", "exit_code", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
+		if !strings.Contains(commandDesc, want) {
+			t.Errorf("run_command 描述应包含 %q：%q", want, commandDesc)
+		}
 	}
 	d := descriptions["write_file"]
 	for _, want := range []string{"生成物索引", "不产生生成物", "必须是绝对路径", "主目录", "字符上限", "默认不覆盖", "请求用户批准", "Agent 设定文件", "memory 工具"} {
@@ -1257,6 +1267,150 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	}
 	if !rejectedResult {
 		t.Fatal("拒绝后应向模型返回工具拒绝结果")
+	}
+}
+
+// runCommandToolCallModel 第一轮返回 run_command 函数调用，第二轮返回最终文本。
+type runCommandToolCallModel struct{ command string }
+
+func (*runCommandToolCallModel) Name() string { return "fake-run-command-tool" }
+
+func (*runCommandToolCallModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
+
+func (m *runCommandToolCallModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		for _, c := range req.Contents {
+			for _, p := range c.Parts {
+				if p != nil && p.FunctionResponse != nil && p.FunctionResponse.Name == "run_command" {
+					yield(&adkmodel.LLMResponse{
+						Content:      genai.NewContentFromText("命令已处理", genai.RoleModel),
+						TurnComplete: true,
+					}, nil)
+					return
+				}
+			}
+		}
+		yield(&adkmodel.LLMResponse{
+			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
+				FunctionCall: &genai.FunctionCall{
+					ID:   "call_command_1",
+					Name: "run_command",
+					Args: map[string]any{"command": m.command},
+				},
+			}}},
+			TurnComplete: true,
+		}, nil)
+	}
+}
+
+func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
+	convID, err := r.createSession(ctx, "本地命令审批")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := st.Workspaces.WorkspaceDir(convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := filepath.Join(dir, "command-proof.txt")
+	r.model = &runCommandToolCallModel{command: "printf 'command-ok'; printf 'ran\\n' > command-proof.txt"}
+
+	evs := runStream(t, r, ctx, convID, "运行命令并写入文件")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("等待审批时不应报错：%s", msg)
+	}
+	interrupts := interruptOutcomeOf(t, evs)
+	if len(interrupts) != 1 {
+		t.Fatalf("应有一个待审批 interrupt，实际 %+v", interrupts)
+	}
+	intr := interrupts[0]
+	if intr.Reason != "tool_call" || intr.ToolCallID != "call_command_1" || intr.Metadata["toolName"] != "run_command" {
+		t.Fatalf("interrupt 没指向原始 run_command 调用：%+v", intr)
+	}
+	if !strings.Contains(intr.Message, "printf 'command-ok'") || !strings.Contains(intr.Message, dir) ||
+		!strings.Contains(intr.Message, "超时：120 秒") || !strings.Contains(intr.Message, "本机执行") {
+		t.Fatalf("审批提示应展示命令、工作目录和时限：%q", intr.Message)
+	}
+	if _, err := os.Stat(proof); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("用户批准前不应执行命令：%v", err)
+	}
+	for _, ev := range evs {
+		if e, ok := ev.(*events.ToolCallResultEvent); ok && e.ToolCallID == "call_command_1" {
+			t.Fatal("审批前的占位结果不应作为命令完成事件送出")
+		}
+	}
+
+	resumed, err := runResume(t, r, ctx, convID, []aguitypes.ResumeEntry{{
+		InterruptID: intr.ID,
+		Status:      aguitypes.ResumeStatusResolved,
+		Payload:     map[string]any{"confirmed": true},
+	}})
+	if err != nil {
+		t.Fatalf("恢复命令审批失败：%v", err)
+	}
+	if msg := streamError(resumed); msg != "" {
+		t.Fatalf("批准后运行失败：%s", msg)
+	}
+	commandResult := ""
+	for _, ev := range resumed {
+		if result, ok := ev.(*events.ToolCallResultEvent); ok && result.ToolCallID == "call_command_1" {
+			commandResult = result.Content
+		}
+	}
+	if !strings.Contains(commandResult, "command-ok") || !strings.Contains(commandResult, `"exit_code":0`) {
+		t.Fatalf("批准后应把命令结果返回给模型：%q", commandResult)
+	}
+	if data, err := os.ReadFile(proof); err != nil || string(data) != "ran\n" {
+		t.Fatalf("批准后命令应在当前会话目录执行：%q / %v", data, err)
+	}
+
+	// 拒绝审批时同样要回到模型，且命令绝不能执行。
+	rejectConv, err := r.createSession(ctx, "拒绝本地命令")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejectDir, err := st.Workspaces.WorkspaceDir(rejectConv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejectProof := filepath.Join(rejectDir, "rejected-proof.txt")
+	r.model = &runCommandToolCallModel{command: "printf nope > rejected-proof.txt"}
+	first := runStream(t, r, ctx, rejectConv, "运行这条命令")
+	rejectIntr := interruptOutcomeOf(t, first)[0]
+	rejected, err := runResume(t, r, ctx, rejectConv, []aguitypes.ResumeEntry{{
+		InterruptID: rejectIntr.ID,
+		Status:      aguitypes.ResumeStatusResolved,
+		Payload:     map[string]any{"confirmed": false},
+	}})
+	if err != nil {
+		t.Fatalf("拒绝审批失败：%v", err)
+	}
+	if msg := streamError(rejected); msg != "" {
+		t.Fatalf("拒绝后运行不应失败：%s", msg)
+	}
+	if _, err := os.Stat(rejectProof); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("拒绝后不应执行命令：%v", err)
+	}
+	rejectedResult := false
+	for _, ev := range rejected {
+		result, ok := ev.(*events.ToolCallResultEvent)
+		if ok && result.ToolCallID == "call_command_1" && strings.Contains(result.Content, "permission_denied") {
+			rejectedResult = true
+		}
+	}
+	if !rejectedResult {
+		t.Fatal("拒绝后应向模型返回权限拒绝的错误结果")
 	}
 }
 

@@ -30,6 +30,8 @@ func toolDisplayName(name string) string {
 		return "编辑文件"
 	case agenttools.ToolWriteFile:
 		return "写文件"
+	case agenttools.ToolRunCommand:
+		return "运行命令"
 	case agenttools.ToolGenerateImage:
 		return "生成图片"
 	case agenttools.ToolCreateImportTask:
@@ -95,6 +97,8 @@ func summarizeToolResult(name, raw string) string {
 		return summarizeEditFileResult(b)
 	case agenttools.ToolWriteFile:
 		return summarizeWriteFileResult(b)
+	case agenttools.ToolRunCommand:
+		return summarizeRunCommandResult(b)
 	case agenttools.ToolGenerateImage:
 		return summarizeGenerateImageResult(b)
 	case agenttools.ToolCreateImportTask, agenttools.ToolGetImportTask, agenttools.ToolListImportTasks,
@@ -181,6 +185,29 @@ func summarizeGenerateImageResult(raw []byte) string {
 		return summarizeResult(raw)
 	}
 	return filepath.Base(result.Path) + " · 已生成"
+}
+
+// summarizeRunCommandResult 用自然语言概括命令执行结果，不把 stdout/stderr
+// 摊在工具行里；完整输出在展开详情时显示。
+func summarizeRunCommandResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var result agenttools.RunCommandResult
+	if !decodePayload(raw, &result) || result.Cwd == "" {
+		return summarizeResult(raw)
+	}
+	summary := "退出码 " + strconv.Itoa(result.ExitCode)
+	switch {
+	case result.TimedOut:
+		summary = "运行超时"
+	case result.ExitCode < 0:
+		summary = "进程被终止"
+	}
+	if result.StdoutTruncated || result.StderrTruncated {
+		summary += " · 输出已截断"
+	}
+	return summary
 }
 
 func summarizeTaskResult(raw []byte) string {

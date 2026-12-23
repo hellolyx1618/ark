@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -64,6 +65,21 @@ func (m *Model) applySessionFiles(s *Session, files []model.SessionFile) {
 			}
 		}
 		next = append(next, file)
+	}
+	// 从正文文件链接按需打开的临时文件没有 agent_session_files 行；重新
+	// 载入生成物索引时保留它们，避免点击后立刻被一次异步载入冲掉。
+	indexedPaths := make(map[string]bool, len(next))
+	for _, file := range next {
+		if file != nil {
+			indexedPaths[file.Path] = true
+		}
+	}
+	for _, file := range s.Files.Peek() {
+		if file == nil || !strings.HasPrefix(file.ID, linkedFileIDPrefix) || indexedPaths[file.Path] {
+			continue
+		}
+		next = append(next, file)
+		indexedPaths[file.Path] = true
 	}
 	s.Files.Set(next)
 	m.loadPendingFileContent(s)
