@@ -8,21 +8,24 @@
 
 ### 对话
 
-- 与 Agent 多轮对话，回答流式输出；一轮对话中的思考、工具调用和审批过程可展开查看，也可复制过程文字。
+对话页是 Ark 的主要入口：左栏管理会话，中间是带执行过程的问答流，右侧栏按需展开交付文件和照片结果。
+
+- 与 Agent 多轮对话，回答流式输出并支持 Markdown 渲染；可以随时停止生成，失败时显示错误信息和错误码。
+- 一轮对话中的思考、工具调用、中间说明和审批收进可折叠的“处理过程”，结束后收起为思考次数、工具步数和用时的摘要；工具行展示动作、主要参数与结果，点开可查看原始输入 / 输出，命令工具直接展示 stdout / stderr，文件写入与编辑展示差异。
 - 对话可以调用本机照片、文件、记忆、导入任务和命令工具，过程与结果都保留在会话里。
-- 需要人工确认的操作会暂停并显示审批卡片，支持批准或拒绝；可以随时停止生成。
-- 会话自动保存，自动生成标题，可改名、删除；删除会话会同时清理它的会话目录和生成物。
-- 右侧栏可以查看当前会话的生成物文件和照片检索结果；回答中的本机文件路径会变成可点击的文件入口，支持图片和文本预览。
-- 每轮回答展示 token 用量明细；回答支持复制和本地的赞 / 踩标记。
+- 需要人工确认的操作会暂停本轮并显示审批卡片；命令会列出完整命令、工作目录和超时，文件修改会展示差异。批准后继续执行，拒绝的决定会交回 Agent。
+- 会话自动保存并自动生成标题，支持改名、删除；删除会话会同时清理它的会话目录和生成物。
+- 本轮的交付文件会在回答末尾列出，正文中的会话文件路径会变成可点击的链接，点击后从右侧栏预览文本、Markdown 和图片。
+- 照片检索结果会在回答中给出缩略图，并可在右侧栏查看整轮结果；照片详情包含画面描述、时间、地点和人物。
+- 回答支持复制和本地的赞 / 踩标记；每轮展示 token 用量及提供方 / 模型、缓存命中和输入输出明细。
 
 ### 照片与媒体库
 
 - 从“导入”页添加照片或文件夹，支持 `jpg` / `jpeg` / `png` / `heic` / `heif` / `webp` / `gif` / `bmp` / `tif` / `tiff`。
 - 每张照片在本地由视觉理解模型生成画面描述，解析 EXIF 拍摄时间与 GPS 坐标，再由文本嵌入模型生成 1024 维向量，写入 SQLite + sqlite-vec。
-- 导入是任务化的：可以查看进度和每张照片的状态，暂停、继续、取消、重试失败项、忽略失败项或隐藏任务；同一路径已经入库的照片会跳过。
 - 导入任务可以关联来源会话和本批成功导入的照片；Agent 也可以在对话里创建、查询、取消和重试导入任务。
 - 媒体库提供时间轴和地图两种视图；地图可以拖动平移、使用滚轮或触控板捏合缩放（macOS 上触控板双指滑动平移、⌘ + 滚动缩放），并一键重置视角。支持按年份、人物、地点筛选，人物筛选可选“任一人”或“同框”，也可以直接搜索画面内容（本地嵌入服务不可用时会退回文字匹配）。
-- 收藏照片；移入“最近删除”和恢复。删除只修改媒体库标记，不删除原始文件。
+- 移入“最近删除”和恢复。删除只修改媒体库标记，不删除原始文件。
 - 地图视图按经纬度把照片聚成地点簇，并用离线行政区划边界识别省 / 市 / 区县名（边界数据首次使用时下载到本机）；不加载在线底图，不请求逆地理编码服务。
 
 ### 人物
@@ -72,14 +75,10 @@
 | `insightface / buffalo_l` | 人脸检测与聚类 | 约 275 MB；按需加载，可以不安装 |
 | `Qwen3-ASR-0.6B-8bit` | 视频音轨转写 | 可以下载，但转写端点尚未接通，当前不能运行 |
 
-### 图像生成（当前关闭）
-
-图像生成的实现与设置字段保留在代码中（`internal/imagegen`），但当前不注册 `generate_image` 工具，设置页也不显示“图像生成”入口。需要恢复时，将 `internal/imagegen` 的 `Enabled` 常量改为 `true`。
-
 ## 现状与限制
 
 - 目前只支持照片导入。视频、视频抽帧与音轨转写、OCR 文字识别、日记等其它资料类型尚未接入；`source_videos` 表和人脸之外的部分模型接口只是预留，`/process/video` 当前返回 501，照片结果里的 `ocr_text` 目前为空。
-- 对话模型支持 DeepSeek（默认 `deepseek-flash`）、GLM、OpenAI 和 Ollama（本地 OpenAI 兼容接口）；Claude 仅在代码里预留，尚未接入。图像生成实现保留但入口当前关闭。
+- 对话模型支持 DeepSeek（默认 `deepseek-flash`）、GLM、OpenAI 和 Ollama（本地 OpenAI 兼容接口）；Claude 仅在代码里预留，尚未接入。
 - 本地模型服务不会随应用自动启动，崩溃后也不会自动重启，需要在设置里手动启动或重启。
 - 数据库目前不做跨版本迁移，结构变化可能需要重建本地库；升级前请先备份 `~/.myark`。
 - 地图只基于离线行政区划和经纬度聚簇，不提供在线底图、精准地址或轨迹信息。区划边界覆盖全国区县，数据不在仓库内，首次使用时从阿里云 DataV GeoAtlas 自动下载（下载约 20–30 MB，保存后约 24 MB）；下载失败或离线时地图仍显示地点簇，只是没有区划边界与地名，可在地图页重试或导入同格式文件。上游没有台湾省级子级边界。
@@ -162,18 +161,29 @@ uv run ark-sidecar   # 监听 127.0.0.1:8970
 ├── sessions/
 │   ├── <sessionID>.jsonl      # 每轮完成后的界面快照
 │   └── <sessionID>/artifacts/ # 生成物版本快照
-├── policy.json                # Agent 单轮预算配置（首次启动时生成默认值）
-└── langfuse.json              # 可选的 Langfuse 追踪配置
+└── policy.json                # Agent 单轮预算配置（首次启动时生成默认值）
 ~/MyArk/
 └── <会话目录>/                 # 每个会话独立的 Agent 工作目录与交付文件
 ```
 
 - 原始照片的读取、描述生成、向量化、EXIF 解析和人脸向量计算都在本机完成；照片文件不会上传给对话模型。
 - 使用 DeepSeek、GLM、OpenAI 等云端模型时，对话内容以及工具返回的结果会发送到所选供应商。照片工具的结果包含画面描述、地点、人物、文件名和原始路径，使用云端模型前请了解这一点。
-- Ark 项目本身不收集使用数据；只有你配置的模型 / 图像接口、主动触发的模型下载，以及首次使用时自动触发的阿里云 DataV GeoAtlas 离线行政区划数据下载会访问网络。配置 Langfuse 后，会话追踪会发送到该配置指定的服务。
+- Ark 项目本身不收集使用数据；只有你配置的模型接口、主动触发的模型下载，以及首次使用时自动触发的阿里云 DataV GeoAtlas 离线行政区划数据下载会访问网络。
 - 不使用对话模型时可以选 Ollama 走本机接口；这样除模型下载外不依赖云端服务。
 
 ## 工作原理
+
+Ark 的技术栈：
+
+| 层 | 技术 | 位置 |
+| --- | --- | --- |
+| 桌面端 | Go + [MyGo](https://github.com/egoist/mygo) 原生 UI | `main.go`、`internal/app` |
+| Agent | [ADK-Go](https://github.com/google/adk-go) Runner、工具与会话 | `internal/agent` |
+| 事件协议 | [AG-UI](https://github.com/ag-ui-protocol/ag-ui) | `internal/agent/agui` |
+| 本地推理 | Python + FastAPI + MLX / insightface + Qwen3-VL + Qwen3-Embedding | `sidecar/` |
+| 存储 | SQLite + sqlite-vec | `internal/store` |
+
+对话时，MyGo 界面把请求交给 Go 侧的 ADK-Go Runner；Runner 负责模型调用、工具执行与审批中断，产出的事件经 `internal/agent/agui` 转成 AG-UI 事件，再由对话模块消费并更新界面。需要人工确认的工具会暂停当前 run，审批决定通过 AG-UI 的 resume 传回，继续同一轮对话。
 
 ```text
 Go 桌面应用（MyGo 原生 UI）
@@ -181,7 +191,7 @@ Go 桌面应用（MyGo 原生 UI）
 ├── internal/media       时间轴、搜索、筛选、地图
 ├── internal/people      人物卡片与聚类结果
 ├── internal/importer    导入任务界面
-├── internal/settings    设置：模型、人设、记忆（图像生成入口当前关闭）
+├── internal/settings    设置：模型、人设、记忆
 ├── internal/agent       ADK-Go Runner、系统提示词、工具与审批
 ├── internal/store       SQLite + sqlite-vec
 └── internal/sidecar     本地 Python 服务的进程管理与 HTTP 客户端
@@ -192,7 +202,7 @@ Go 桌面应用（MyGo 原生 UI）
                      MLX / insightface
 ```
 
-照片导入的主链路是：sidecar 生成描述并解析 EXIF / 人脸 → Go 侧写入照片记录 → sidecar 生成描述向量 → 写入 sqlite-vec。对话时，Agent 根据问题调用检索工具，工具结果再交给对话模型组织回答。对话和检索事件通过 AG-UI 协议进入界面。
+照片导入的主链路是：sidecar 生成描述并解析 EXIF / 人脸 → Go 侧写入照片记录 → sidecar 生成描述向量 → 写入 sqlite-vec。对话时，Agent 根据问题调用检索工具，工具结果再交给对话模型组织回答。
 
 ## 开发
 
@@ -244,20 +254,6 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-f
 
 报告输出到 `eval-results/<时间>/`，包含通过率、工具统计、失败检查和每个用例的 trace。可选参数包括 `-provider`、`-model`、`-base-url`、`-judge-model`、`-baseline`、`-repeat`、`-thinking` 和 `-fail-on-failure`；`grounded` / `abstain` 检查需要配置 Judge 模型。
 
-### 可选的 Langfuse 追踪
-
-在 `~/.myark/langfuse.json` 提供凭据即可开启 Agent 追踪；文件不存在或密钥为空时不启用：
-
-```json
-{
-  "publicKey": "...",
-  "secretKey": "...",
-  "baseUrl": "https://cloud.langfuse.com",
-  "environment": "development",
-  "serviceName": "ark"
-}
-```
-
 ### Agent 单轮策略
 
 首次启动会生成 `~/.myark/policy.json`，可调整单轮时长、模型调用次数、工具调用次数、重复调用次数、连续失败次数和工具输出总量。默认值示例：
@@ -286,13 +282,13 @@ ark/
 ├── internal/
 │   ├── app/                 窗口外壳、侧栏、路由与模块接线
 │   ├── chat/                对话界面、会话、历史、生成物侧栏和审批界面
-│   ├── media/               媒体库：时间轴、地图、筛选、搜索、收藏与最近删除
+│   ├── media/               媒体库：时间轴、地图、筛选、搜索与最近删除
 │   ├── people/              人物页：筛选、改名、合并、本人与重新聚类
 │   ├── importer/            导入页与导入任务
-│   ├── settings/            设置页：对话模型、本地模型、人设、记忆（图像生成入口当前关闭）
+│   ├── settings/            设置页：对话模型、本地模型、人设、记忆
 │   ├── memory/              长期记忆与用户档案的 Markdown 编辑器
-│   ├── agent/               ADK-Go Runner、系统提示词、策略与 Langfuse
-│   │   ├── tools/           照片、文件、命令、导入、记忆与生成物工具（图像生成工具暂未注册）
+│   ├── agent/               ADK-Go Runner、系统提示词与策略
+│   │   ├── tools/           照片、文件、命令、导入、记忆与生成物工具
 │   │   ├── guard/           工具调用预算与输出护栏
 │   │   └── agui/            ADK 事件 → AG-UI 事件
 │   ├── store/               SQLite schema、向量表、会话、生成物与导入任务存储
@@ -300,7 +296,6 @@ ark/
 │   ├── pipeline/            照片加工与入库流程
 │   ├── sidecar/             Python 服务进程守护与 HTTP 客户端
 │   ├── llm/                 对话模型供应商注册表
-│   ├── imagegen/            图像生成客户端
 │   ├── localmodels/         本地模型清单与展示信息
 │   ├── contextfiles/        人设、用户档案与长期记忆文件存储
 │   ├── config/              数据目录与工作区配置
