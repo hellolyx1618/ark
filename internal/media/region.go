@@ -2,20 +2,21 @@ package media
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
-
-	"github.com/hellolyx1618/ark/thirdparty/datavageoatlas"
 )
 
-// thirdparty/datavageoatlas/region_boundaries.json 是离线行政区划边界的裁剪结果：
+// 离线行政区划数据来自 DataV GeoAtlas 的 areas_v3/bound/*_full.json，由应用在
+// 首次使用时下载并预处理到数据根目录的 regions/region_boundaries.json；仓库里
+// 不再内嵌这份数据。下载生成的结果包含全国省 / 地级市 / 区县：
 //
-//   - 北京、天津、上海、重庆、香港、澳门到区县级；
-//   - 其他省 / 自治区到地级市（省直辖县级行政区划也按数据中的层级保留）。
+//   - 省和地级市的边界用于按省 / 市查询，也用于地图底图；
+//   - 区县边界用于更细的地名识别和地名查询，省直辖县级行政区划按上游层级保留。
 //
-// 数据由 DataV GeoAtlas 的 areas_v3/bound/*_full.json 预处理而来，仅做本机
-// 查询，不发送坐标。台湾暂无对应的同源边界数据，不在这里。使用限制见该目录
-// 的 README.md：仅供学习交流。
+// 查询只读本机文件，不发送坐标。数据来源与许可提示见 region_download.go。
 
 // RegionInfo 是一个离线行政区划命中的结果。
 type RegionInfo struct {
@@ -46,26 +47,169 @@ type regionFeature struct {
 	Center   [2]float64       `json:"center"` // lng, lat：地图区划标签的位置
 }
 
-type regionIndex struct {
-	once     sync.Once
-	features []regionFeature
-	ok       bool
+// regionDataset 是 region_boundaries.json 的结构；Source 只用于展示数据来源。
+type regionDataset struct {
+	Source   string          `json:"source,omitempty"`
+	Features []regionFeature `json:"features"`
 }
 
-var regions regionIndex
+// regionStorage 持有当前行政区划数据文件及其内存中的解析结果。
+// 文件不在仓库里，路径由 main 在启动时注入；数据缺失时所有查询正常降级为空。
+type regionStorage struct {
+	mu       sync.RWMutex
+	path     string
+	loaded   bool
+	features []regionFeature
+}
+
+var regionStore regionStorage
+
+// SetRegionDataFile 指定离线行政区划数据文件，并清空已加载的内存索引。
+func SetRegionDataFile(path string) {
+	regionStore.mu.Lock()
+	defer regionStore.mu.Unlock()
+	regionStore.path = strings.TrimSpace(path)
+	regionStore.loaded = false
+	regionStore.features = nil
+}
+
+// RegionDataPath 返回当前配置的离线行政区划数据文件路径。
+func RegionDataPath() string {
+	regionStore.mu.RLock()
+	defer regionStore.mu.RUnlock()
+	return regionStore.path
+}
+
+// RegionDataFileExists 报告配置的数据文件是否存在且非空。它只看文件元信息，
+// 不解析内容；用于界面在启动时决定是否显示下载入口。
+func RegionDataFileExists() bool {
+	path := RegionDataPath()
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+// ReloadRegionData 重新读取并解析数据文件；失败时清空内存索引并返回错误。
+func ReloadRegionData() error {
+	regionStore.mu.Lock()
+	defer regionStore.mu.Unlock()
+	regionStore.loaded = true
+	regionStore.features = nil
+	path := regionStore.path
+	if path == "" {
+		return errors.New("未配置离线行政区划数据文件")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("读取离线行政区划数据：%w", err)
+	}
+	features, err := parseRegionFeatures(data)
+	if err != nil {
+		return err
+	}
+	regionStore.features = features
+	return nil
+}
+
+func (s *regionStorage) loadLocked() {
+	s.loaded = true
+	s.features = nil
+	if s.path == "" {
+		return
+	}
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return
+	}
+	features, err := parseRegionFeatures(data)
+	if err != nil {
+		return
+	}
+	s.features = features
+}
 
 func loadRegions() []regionFeature {
-	regions.once.Do(func() {
-		var raw struct {
-			Features []regionFeature `json:"features"`
+	regionStore.mu.RLock()
+	if regionStore.loaded {
+		features := regionStore.features
+		regionStore.mu.RUnlock()
+		return features
+	}
+	regionStore.mu.RUnlock()
+	regionStore.mu.Lock()
+	defer regionStore.mu.Unlock()
+	if !regionStore.loaded {
+		regionStore.loadLocked()
+	}
+	return regionStore.features
+}
+
+// parseRegionFeatures 校验并解析数据文件。手工导入的文件也走同一套校验，
+// 避免把结构不完整的 JSON 保存下来替换掉可用数据。
+func parseRegionFeatures(data []byte) ([]regionFeature, error) {
+	var raw regionDataset
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("离线行政区划数据不是有效的 JSON：%w", err)
+	}
+	if len(raw.Features) == 0 {
+		return nil, errors.New("离线行政区划数据里没有地区要素")
+	}
+	for i := range raw.Features {
+		f := &raw.Features[i]
+		if strings.TrimSpace(f.Name) == "" {
+			return nil, fmt.Errorf("离线行政区划数据第 %d 个要素缺少名称", i+1)
 		}
-		if err := json.Unmarshal(datavageoatlas.RegionBoundariesJSON, &raw); err != nil {
-			return
+		if !hasRegionPolygon(f.Polygons) {
+			return nil, fmt.Errorf("离线行政区划数据「%s」缺少边界", f.Name)
 		}
-		regions.features = raw.Features
-		regions.ok = len(raw.Features) > 0
-	})
-	return regions.features
+		if f.BBox[0] >= f.BBox[2] || f.BBox[1] >= f.BBox[3] {
+			f.BBox = regionPolygonsBBox(f.Polygons)
+		}
+		if f.Center[0] == 0 && f.Center[1] == 0 {
+			f.Center = [2]float64{(f.BBox[0] + f.BBox[2]) / 2, (f.BBox[1] + f.BBox[3]) / 2}
+		}
+	}
+	return raw.Features, nil
+}
+
+func hasRegionPolygon(polygons [][][][2]float64) bool {
+	for _, polygon := range polygons {
+		if len(polygon) > 0 && len(polygon[0]) >= 3 {
+			return true
+		}
+	}
+	return false
+}
+
+func regionPolygonsBBox(polygons [][][][2]float64) [4]float64 {
+	var box [4]float64
+	first := true
+	for _, polygon := range polygons {
+		for _, ring := range polygon {
+			for _, point := range ring {
+				if first {
+					box = [4]float64{point[0], point[1], point[0], point[1]}
+					first = false
+					continue
+				}
+				if point[0] < box[0] {
+					box[0] = point[0]
+				}
+				if point[1] < box[1] {
+					box[1] = point[1]
+				}
+				if point[0] > box[2] {
+					box[2] = point[0]
+				}
+				if point[1] > box[3] {
+					box[3] = point[1]
+				}
+			}
+		}
+	}
+	return box
 }
 
 // LookupRegion 按经纬度查找离线行政区划；命中不到时返回 false。

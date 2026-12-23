@@ -122,6 +122,8 @@ func View(a *App) {
 	c := ui.Current()
 	c.SetThemes(uikit.Theme(false), uikit.Theme(true))
 	root(a)
+	// 离线行政区划数据不随仓库分发：首次打开窗口时若本机还没有数据，后台下载一次。
+	ui.Effect(func() { a.Media.EnsureRegionData(ui.Current()) })
 	a.Importer.CheckSidecar()
 }
 

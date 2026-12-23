@@ -85,3 +85,12 @@ func (p Paths) LangfuseConfigFile() string { return filepath.Join(p.RootDir, "la
 
 // PolicyFile 返回 Agent 运行策略文件：RootDir/policy.json。
 func (p Paths) PolicyFile() string { return filepath.Join(p.RootDir, "policy.json") }
+
+// RegionsDir 返回离线行政区划数据目录：RootDir/regions。
+func (p Paths) RegionsDir() string { return filepath.Join(p.RootDir, "regions") }
+
+// RegionDataFile 返回离线行政区划边界文件：RootDir/regions/region_boundaries.json。
+// 数据不在仓库内，首次使用时从 DataV GeoAtlas 下载。
+func (p Paths) RegionDataFile() string {
+	return filepath.Join(p.RegionsDir(), "region_boundaries.json")
+}

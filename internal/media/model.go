@@ -41,6 +41,16 @@ type Model struct {
 	MapPlaces   *ui.Signal[[]MapPlace]
 	MapSelected *ui.Signal[string]
 
+	// 离线行政区划数据：仓库不再内嵌，首次使用时下载到本机；缺失时地图仍可
+	// 展示地点簇，只是没有区县边界和地名。PickRegionFile 允许测试替换文件选择框。
+	RegionData     *ui.Signal[RegionDataState]
+	PickRegionFile func() (string, error)
+
+	regionCancel      context.CancelFunc
+	regionDownloading bool
+	regionPicking     bool
+	regionAutoStarted bool
+
 	// 批量写入（第 4 批）：删除确认、最近删除列表。
 	DeleteConfirmOpen *ui.Signal[bool]
 	DeleteIDs         *ui.Signal[[]int64]
@@ -56,6 +66,10 @@ type Model struct {
 
 // NewModel 创建媒体库模块。photos 可以为 nil：此时没有可读的媒体库，页面显示空态。
 func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
+	regionState := RegionDataState{Status: regionStatusMissing}
+	if RegionDataFileExists() {
+		regionState.Status = regionStatusReady
+	}
 	return &Model{
 		photos:            photos,
 		thumbs:            cache,
@@ -72,6 +86,8 @@ func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 		DetailID:          ui.NewSignal(int64(0)),
 		MapPlaces:         ui.NewSignalFunc([]MapPlace(nil), sameMapPlaces),
 		MapSelected:       ui.NewSignal(""),
+		RegionData:        ui.NewSignal(regionState),
+		PickRegionFile:    pickRegionFile,
 		DeleteConfirmOpen: ui.NewSignal(false),
 		DeleteIDs:         ui.NewSignalFunc([]int64(nil), sameIDs),
 		TrashOpen:         ui.NewSignal(false),
@@ -92,7 +108,7 @@ func (m *Model) Refresh() {
 			return
 		}
 		enriched := append([]Item(nil), items...)
-		// 先把照片列表交回主线程：地图的区划数据（约 4MB 离线 JSON）
+		// 先把照片列表交回主线程：地图的区划数据（约 24MB 离线 JSON）
 		// 只影响地图，不该拖慢时间轴和缩略图加载。
 		c.Post(func() {
 			m.Items.Set(items)

@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/media"
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -182,4 +184,35 @@ func TestMediaMapDarkSnapshot(t *testing.T) {
 	tt.Frame()
 	uitest.CheckClean(t, tt)
 	uitest.Save(t, tt.Image(), "media-map-dark")
+}
+
+func TestMediaMapRegionDataMissingShowsDownloadEntry(t *testing.T) {
+	oldPath := media.RegionDataPath()
+	t.Cleanup(func() { media.SetRegionDataFile(oldPath) })
+	media.SetRegionDataFile(filepath.Join(t.TempDir(), "regions", "region_boundaries.json"))
+
+	st := seedMediaMapStore(t)
+	t.Cleanup(func() { st.Close() })
+	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1440, 1000, ui.TesterOptions{})
+	defer tt.Close()
+	openMediaPage(t, a, tt)
+	uitest.WaitUntil(t, tt, func() bool { return len(a.Media.MapPlaces.Peek()) == 3 })
+	if err := tt.Click("地图"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.Media.RegionData.Peek().Status != "missing" {
+		t.Fatalf("没有区划数据时应处于 missing，实际 %+v", a.Media.RegionData.Peek())
+	}
+	if !tt.HasText("下载离线行政区划数据") || !tt.HasText("导入本地行政区划数据") {
+		t.Fatal("缺少区划数据时地图页应显示下载与导入入口")
+	}
+	// 数据缺失也不影响地点簇本身的展示。
+	for _, title := range []string{"未命名地点 1", "未命名地点 2", "未命名地点 3"} {
+		if !tt.HasText(title) && !tt.HasText("地点 1") {
+			t.Fatalf("没有区划数据时仍应显示地点簇，缺少 %q", title)
+		}
+	}
+	uitest.CheckClean(t, tt)
 }

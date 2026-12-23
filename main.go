@@ -78,6 +78,8 @@ func initRuntime() (*runtime, error) {
 	if err := paths.Ensure(); err != nil {
 		return nil, fmt.Errorf("创建数据目录 %s：%w", paths.RootDir, err)
 	}
+	// 离线行政区划数据不在仓库里，首次使用时下载到 ~/.myark/regions/。
+	media.SetRegionDataFile(paths.RegionDataFile())
 	contextFiles, err := contextfiles.NewAt(paths.RootDir)
 	if err != nil {
 		return nil, fmt.Errorf("初始化个人记忆：%w", err)

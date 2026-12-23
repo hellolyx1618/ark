@@ -231,6 +231,15 @@ func (t *Tools) QueryPhotosByPlace(ctx agent.Context, args QueryPhotosByPlaceArg
 	}
 	areas, err := media.ResolvePlaceAreas(place)
 	if err != nil {
+		if errors.Is(err, media.ErrRegionDataMissing) {
+			return nil, newToolError(
+				CodeUnavailable,
+				true,
+				err.Error(),
+				"离线行政区划数据正在首次下载，请稍后重试；可在媒体库地图页查看下载进度。",
+				err,
+			)
+		}
 		if errors.Is(err, media.ErrPlaceAmbiguous) {
 			return nil, newToolError(
 				CodeAmbiguous,

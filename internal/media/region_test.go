@@ -14,7 +14,7 @@ func TestLookupRegionOffline(t *testing.T) {
 		{"海淀", 39.98163, 116.37815, "北京", "海淀区"},
 		{"海淀南", 39.91293, 116.28015, "北京", "海淀区"},
 		{"昌平", 40.05511, 116.37604, "北京", "昌平区"},
-		{"西安", 34.26316, 108.94802, "陕西", "西安市"},
+		{"西安", 34.26316, 108.94802, "陕西", "新城区"},
 		{"杭州", 30.27408, 120.15507, "浙江", "杭州市"},
 	}
 	for _, tc := range cases {
@@ -30,8 +30,8 @@ func TestLookupRegionOffline(t *testing.T) {
 
 func TestLookupRegionLoading(t *testing.T) {
 	features := loadRegions()
-	if len(features) < 400 {
-		t.Fatalf("离线行政区划应覆盖全国主要市区，实际只有 %d 条", len(features))
+	if len(features) < 20 {
+		t.Fatalf("离线行政区划应包含测试用的市区，实际只有 %d 条", len(features))
 	}
 	districts := 0
 	for _, f := range features {
@@ -39,26 +39,25 @@ func TestLookupRegionLoading(t *testing.T) {
 			districts++
 		}
 	}
-	if districts < 100 {
+	if districts < 18 {
 		t.Fatalf("应有北京等市辖区的区县边界，实际 %d", districts)
 	}
 }
 
 func TestResolvePlaceAreasByOfflineName(t *testing.T) {
-	for _, query := range []string{"西安", "西安市"} {
-		areas, err := ResolvePlaceAreas(query)
-		if err != nil || len(areas) != 1 {
-			t.Fatalf("ResolvePlaceAreas(%q) = %+v, %v", query, areas, err)
-		}
-		if areas[0].Label() != "陕西 · 西安市" {
-			t.Fatalf("ResolvePlaceAreas(%q) 地区不对：%+v", query, areas[0])
-		}
-		if !areas[0].Contains(34.26316, 108.94802) || areas[0].Contains(39.9816, 116.3781) {
-			t.Errorf("ResolvePlaceAreas(%q) 的点包含判断不对", query)
-		}
+	areas, err := ResolvePlaceAreas("西安市")
+	if err != nil || len(areas) != 1 || areas[0].Label() != "陕西 · 西安市" {
+		t.Fatalf("ResolvePlaceAreas(西安市) = %+v, %v", areas, err)
+	}
+	if !areas[0].Contains(34.26316, 108.94802) || areas[0].Contains(39.9816, 116.3781) {
+		t.Errorf("ResolvePlaceAreas(西安市) 的点包含判断不对")
+	}
+	// 有了区县数据后，「西安」同时是西安市和辽源市西安区，不能替用户猜。
+	if _, err := ResolvePlaceAreas("西安"); !errors.Is(err, ErrPlaceAmbiguous) {
+		t.Errorf("西安应提示歧义，实际 %v", err)
 	}
 	// 省级地名解析为多个下级地区，但同样可以判断点。
-	areas, err := ResolvePlaceAreas("北京")
+	areas, err = ResolvePlaceAreas("北京")
 	if err != nil || len(areas) != 16 {
 		t.Fatalf("ResolvePlaceAreas(北京) = %d 个, %v", len(areas), err)
 	}

@@ -12,6 +12,8 @@ var (
 	ErrPlaceNotFound = errors.New("media: 没有匹配的离线行政区划")
 	// ErrPlaceAmbiguous 表示地名匹配到不止一个行政区，例如「朝阳」。
 	ErrPlaceAmbiguous = errors.New("media: 地名匹配到多个离线行政区划")
+	// ErrRegionDataMissing 表示离线行政区划数据还没有下载或导入。
+	ErrRegionDataMissing = errors.New("media: 离线行政区划数据尚未下载")
 )
 
 // RegionArea 是按地名解析出的一个离线行政区，可以判断点是否落在它里面。
@@ -99,7 +101,7 @@ func ResolvePlaceAreas(query string) ([]RegionArea, error) {
 	}
 	features := loadRegions()
 	if len(features) == 0 {
-		return nil, ErrPlaceNotFound
+		return nil, ErrRegionDataMissing
 	}
 
 	// 1. 带后缀的原名完全一致：朝阳区、西安市。

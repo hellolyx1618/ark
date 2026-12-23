@@ -204,6 +204,8 @@ func mapView(m *Model) {
 		}
 	}
 
+	regionDataBanner(m)
+
 	visible := m.visibleItems()
 	groups := mapGroupsFrom(m.MapPlaces.Get(), visible)
 	if len(groups) == 0 {
@@ -438,35 +440,61 @@ var (
 
 func paintMapBackground(cp *ui.Painter, vp mapViewport, selectedRegion string) {
 	cp.Fill(ui.Rect{W: mapCanvasW, H: mapCanvasH}, mapPaper, 0)
-	for i := range loadRegions() {
-		f := &loadRegions()[i]
+	features := loadRegions()
+	// 数据同时包含地级市和区县边界：画填充与边框时只画最细一级，避免同一块
+	// 地面被画两遍；地级市只保留地名，区县地名太小时省略。
+	withDistricts := make(map[int]bool, len(features))
+	for i := range features {
+		f := &features[i]
+		if f.Level == "district" {
+			withDistricts[f.Adcode/100] = true
+		}
+	}
+	lngSpan, latSpan := vp.maxLng-vp.minLng, vp.maxLat-vp.minLat
+	for i := range features {
+		f := &features[i]
 		if f.BBox[2] < vp.minLng || f.BBox[0] > vp.maxLng || f.BBox[3] < vp.minLat || f.BBox[1] > vp.maxLat {
 			continue
 		}
-		var path ui.Path
-		path.FillRule(ui.EvenOdd)
-		for _, polygon := range f.Polygons {
-			for _, ring := range polygon {
-				if len(ring) < 3 {
-					continue
-				}
-				for j, pt := range ring {
-					x, y := mapProject(vp, pt[1], pt[0])
-					if j == 0 {
-						path.MoveTo(x, y)
-					} else {
-						path.LineTo(x, y)
+		cityWithDistricts := f.Level == "city" && f.Adcode%100 == 0 && withDistricts[f.Adcode/100]
+		if !cityWithDistricts {
+			var path ui.Path
+			path.FillRule(ui.EvenOdd)
+			for _, polygon := range f.Polygons {
+				for _, ring := range polygon {
+					if len(ring) < 3 {
+						continue
 					}
+					for j, pt := range ring {
+						x, y := mapProject(vp, pt[1], pt[0])
+						if j == 0 {
+							path.MoveTo(x, y)
+						} else {
+							path.LineTo(x, y)
+						}
+					}
+					path.Close()
 				}
-				path.Close()
 			}
+			fill, stroke := mapLand, mapBorder
+			if f.Province+" · "+f.Name == selectedRegion {
+				fill, stroke = mapLandSelected, mapBorderActive
+			}
+			cp.FillPath(&path, fill)
+			cp.StrokePath(&path, 1, stroke)
 		}
-		fill, stroke := mapLand, mapBorder
-		if f.Province+" · "+f.Name == selectedRegion {
-			fill, stroke = mapLandSelected, mapBorderActive
+		if lngSpan <= 0 || latSpan <= 0 {
+			continue
 		}
-		cp.FillPath(&path, fill)
-		cp.StrokePath(&path, 1, stroke)
+		labelFits := true
+		if f.Level == "district" {
+			width := (f.BBox[2] - f.BBox[0]) / lngSpan * mapCanvasW
+			height := (f.BBox[3] - f.BBox[1]) / latSpan * mapCanvasH
+			labelFits = width >= 32 || height >= 32
+		}
+		if !labelFits {
+			continue
+		}
 		if f.Center[0] != 0 || f.Center[1] != 0 {
 			lx, ly := mapProject(vp, f.Center[1], f.Center[0])
 			if lx > 24 && lx < mapCanvasW-24 && ly > 24 && ly < mapCanvasH-24 {

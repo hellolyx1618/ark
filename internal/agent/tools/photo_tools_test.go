@@ -254,7 +254,7 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 	add("没有坐标但旧地点叫西安", at(2025, 2, 1), nil, nil, "西安", "妈妈")
 
 	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, nil)})
-	got, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安"})
+	got, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安市"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,9 +274,15 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 		t.Errorf("已有更具体的地点名不应被覆盖：%q", got[1].PlaceName)
 	}
 
-	// 带行政后缀和去掉后缀都行。
+	// 带行政后缀的城市名和去掉后缀的区县名都能查询；「西安」和吉林的西安区重名，应报歧义。
 	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安市"}); err != nil {
 		t.Errorf("西安市应能查询，实际 %v", err)
+	}
+	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "新城区"}); err != nil {
+		t.Errorf("去掉后缀的区县名应能查询，实际 %v", err)
+	}
+	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安"}); !errors.Is(err, media.ErrPlaceAmbiguous) {
+		t.Errorf("西安应提示歧义，实际 %v", err)
 	}
 	beijing, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "北京"})
 	if err != nil || len(beijing) != 2 || beijing[0].Caption != "北京 海淀" {
@@ -290,35 +296,35 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 	}
 
 	// 两种范围：limit 和可选的 RFC3339 时间。
-	if one, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安", Limit: 1}); err != nil || len(one) != 1 || one[0].Caption != "西安 2024" {
+	if one, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安市", Limit: 1}); err != nil || len(one) != 1 || one[0].Caption != "西安 2024" {
 		t.Fatalf("limit=1 应只返回最新的西安照片：%+v %v", one, err)
 	}
 	between, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{
-		Place: "西安", Start: "2020-01-01T00:00:00Z", End: "2024-12-31T23:59:59Z",
+		Place: "西安市", Start: "2020-01-01T00:00:00Z", End: "2024-12-31T23:59:59Z",
 	})
 	if err != nil || len(between) != 2 || between[0].Caption != "西安 2024" || between[1].Caption != "西安 2020" {
 		t.Fatalf("时间范围 + 地名结果不对：%+v %v", between, err)
 	}
 
 	// people 可以和地点、时间一起用：先过滤所有条件，再 limit。
-	mumOnly, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安", People: []string{"妈妈"}})
+	mumOnly, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安市", People: []string{"妈妈"}})
 	if err != nil || len(mumOnly) != 2 || mumOnly[0].Caption != "西安 2024" || mumOnly[1].Caption != "西安 2020" {
 		t.Fatalf("西安 + 妈妈应返回 2024、2020：%+v %v", mumOnly, err)
 	}
 	anyParent, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{
-		Place: "西安", People: []string{"妈妈", "爸爸"}, PeopleMatch: "any",
+		Place: "西安市", People: []string{"妈妈", "爸爸"}, PeopleMatch: "any",
 	})
 	if err != nil || len(anyParent) != 3 {
 		t.Fatalf("any（出现任一人）应返回 3 张：%+v %v", anyParent, err)
 	}
 	together, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{
-		Place: "西安", People: []string{"妈妈", "爸爸"}, PeopleMatch: "all",
+		Place: "西安市", People: []string{"妈妈", "爸爸"}, PeopleMatch: "all",
 	})
 	if err != nil || len(together) != 1 || together[0].Caption != "西安 2024" {
 		t.Fatalf("all（同框）应只返回 2024 那张：%+v %v", together, err)
 	}
 	octoberWithMum, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{
-		Place: "西安", Start: "2020-01-01T00:00:00Z", End: "2024-12-31T23:59:59Z",
+		Place: "西安市", Start: "2020-01-01T00:00:00Z", End: "2024-12-31T23:59:59Z",
 		People: []string{"妈妈"}, Limit: 1,
 	})
 	if err != nil || len(octoberWithMum) != 1 || octoberWithMum[0].Caption != "西安 2024" {
@@ -371,12 +377,12 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 		t.Errorf("未知地名应保留离线区划的未找到错误：%v", err)
 	}
 	for _, args := range []QueryPhotosByPlaceArgs{
-		{Place: "西安", Limit: -1},
-		{Place: "西安", Limit: maxPhotosByPlaceLimit + 1},
-		{Place: "西安", Start: "wrong"},
-		{Place: "西安", Start: "2024-01-01T00:00:00Z", End: "2023-01-01T00:00:00Z"},
-		{Place: "西安", PeopleMatch: "some"},
-		{Place: "西安", People: []string{""}},
+		{Place: "西安市", Limit: -1},
+		{Place: "西安市", Limit: maxPhotosByPlaceLimit + 1},
+		{Place: "西安市", Start: "wrong"},
+		{Place: "西安市", Start: "2024-01-01T00:00:00Z", End: "2023-01-01T00:00:00Z"},
+		{Place: "西安市", PeopleMatch: "some"},
+		{Place: "西安市", People: []string{""}},
 	} {
 		if _, err := tools.QueryPhotosByPlace(ctx, args); !errors.Is(err, ErrInvalidArgs) {
 			t.Errorf("入参 %+v 应报 ErrInvalidArgs，实际 %v", args, err)
@@ -385,7 +391,7 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 }
 
 func TestQueryPhotosByPlaceMissingService(t *testing.T) {
-	if _, err := (*Tools)(nil).QueryPhotosByPlace(newTestToolContext(""), QueryPhotosByPlaceArgs{Place: "西安"}); err == nil {
+	if _, err := (*Tools)(nil).QueryPhotosByPlace(newTestToolContext(""), QueryPhotosByPlaceArgs{Place: "西安市"}); err == nil {
 		t.Fatal("没有照片服务时应返回错误")
 	}
 }

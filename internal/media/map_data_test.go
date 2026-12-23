@@ -56,7 +56,7 @@ func TestAnnotateRegionLabels(t *testing.T) {
 		{ID: 5},
 	}
 	AnnotateRegionLabels(items)
-	if items[0].PlaceName != "北京 · 海淀区" || items[1].PlaceName != "陕西 · 西安市" {
+	if items[0].PlaceName != "北京 · 海淀区" || items[1].PlaceName != "陕西 · 新城区" {
 		t.Fatalf("离线粗地名不对：%q, %q", items[0].PlaceName, items[1].PlaceName)
 	}
 	if items[2].PlaceName != "" || items[3].PlaceName != "青岛" || items[4].PlaceName != "" {

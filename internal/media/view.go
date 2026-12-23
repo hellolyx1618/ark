@@ -492,6 +492,47 @@ func searchEmptyState(m *Model) {
 	})
 }
 
+// regionDataBanner 在离线行政区划数据缺失、下载中或失败时，在地图页顶部显示
+// 下载进度与重试 / 导入入口。数据就绪后横幅不占位置。
+func regionDataBanner(m *Model) {
+	ui.Show(func() bool { return m.RegionData.Get().Status != regionStatusReady }, func() {
+		ui.Dynamic(func() { regionDataBannerBody(m) })
+	})
+}
+
+func regionDataBannerBody(m *Model) {
+	state := m.RegionData.Get()
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(s.Pad(8, 11)), s.Radius(9),
+		s.Background(mediaAccentSoft), s.BorderWidth(1), s.BorderColor(mediaAccentLine), s.MarginBottom(2)).Children(func() {
+		ui.Icon(icons.Map()).Style(s.Width(14), s.Height(14), s.TextColor(mediaAccentInk), s.NoShrink(true))
+		switch state.Status {
+		case regionStatusDownloading:
+			text := "正在下载离线行政区划数据（全国区县）"
+			if state.Total > 0 {
+				text = fmt.Sprintf("正在下载离线行政区划数据（全国区县）：%d / %d", state.Done, state.Total)
+			}
+			ui.Text(text).Style(s.FontSize(12), s.TextColor(mediaAccentInk))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Button("取消").Label("取消下载离线行政区划数据").Style(mediaLinkStyle).OnClick(func() { m.CancelRegionDownload() })
+		case regionStatusFailed:
+			text := "离线行政区划数据下载失败"
+			if state.Error != "" {
+				text += "：" + state.Error
+			}
+			ui.Text(text).Style(s.FontSize(12), s.TextColor(mediaAccentInk), s.MaxLines(2))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Button("重试").Label("重试下载离线行政区划数据").Style(mediaLinkStyle).OnClick(func() { m.DownloadRegions(ui.Current()) })
+			ui.Button("导入本地文件").Label("导入本地行政区划数据").Style(mediaLinkStyle).OnClick(func() { m.ImportRegionFile(ui.Current()) })
+		default:
+			ui.Text("地图边界与地名需要离线行政区划数据（全国区县，约 20–30 MB，来自阿里云 DataV GeoAtlas，仅供学习交流）").
+				Style(s.FontSize(12), s.TextColor(mediaAccentInk))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Button("下载").Label("下载离线行政区划数据").Style(mediaLinkStyle).OnClick(func() { m.DownloadRegions(ui.Current()) })
+			ui.Button("导入本地文件").Label("导入本地行政区划数据").Style(mediaLinkStyle).OnClick(func() { m.ImportRegionFile(ui.Current()) })
+		}
+	})
+}
+
 func searchFallbackBanner(m *Model) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(s.Pad(8, 11)), s.Radius(9),
 		s.Background(mediaAccentSoft), s.BorderWidth(1), s.BorderColor(mediaAccentLine), s.MarginBottom(2)).Children(func() {
