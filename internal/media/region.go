@@ -60,6 +60,7 @@ type regionStorage struct {
 	path     string
 	loaded   bool
 	features []regionFeature
+	version  uint64 // 数据变化时递增，供地图路径缓存失效
 }
 
 var regionStore regionStorage
@@ -71,6 +72,7 @@ func SetRegionDataFile(path string) {
 	regionStore.path = strings.TrimSpace(path)
 	regionStore.loaded = false
 	regionStore.features = nil
+	regionStore.version++
 }
 
 // RegionDataPath 返回当前配置的离线行政区划数据文件路径。
@@ -97,6 +99,7 @@ func ReloadRegionData() error {
 	defer regionStore.mu.Unlock()
 	regionStore.loaded = true
 	regionStore.features = nil
+	regionStore.version++
 	path := regionStore.path
 	if path == "" {
 		return errors.New("未配置离线行政区划数据文件")
@@ -111,6 +114,13 @@ func ReloadRegionData() error {
 	}
 	regionStore.features = features
 	return nil
+}
+
+// regionDataVersion 返回当前行政区划数据的版本号。
+func regionDataVersion() uint64 {
+	regionStore.mu.RLock()
+	defer regionStore.mu.RUnlock()
+	return regionStore.version
 }
 
 func (s *regionStorage) loadLocked() {
@@ -128,6 +138,7 @@ func (s *regionStorage) loadLocked() {
 		return
 	}
 	s.features = features
+	s.version++
 }
 
 func loadRegions() []regionFeature {

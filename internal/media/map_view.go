@@ -480,10 +480,11 @@ func mapCard(m *Model, groups []mapGroup, selected string, vp mapViewport) {
 			return true
 		}).Draw(func(p *ui.Painter, r ui.Rect) {
 			// Draw 不订阅信号：平移、缩放后由事件处理器和按钮显式 Repaint。
-			painted := mapViewportFor(vp, m.MapPan.Peek(), m.MapZoom.Peek())
+			pan, zoom := m.MapPan.Peek(), m.MapZoom.Peek()
+			painted := mapViewportFor(vp, pan, zoom)
 			p.Clip(r, 0, func() {
 				p.Transform(ui.Translation(r.X, r.Y).Then(ui.Scaling(r.W/mapCanvasW, r.H/mapCanvasH)), func() {
-					paintMapBackground(p, painted, selectedRegion)
+					paintMapBackground(p, vp, painted, pan, zoom, selectedRegion)
 				})
 			})
 		}).Children(func() {
@@ -584,9 +585,13 @@ func mapMarker(m *Model, g mapGroup, vp mapViewport, selected bool, mapBox *ui.E
 	}
 	ui.Column().Style(
 		s.Position(s.Absolute),
-		s.Dynamic(func() s.Attr {
-			x, y := mapPercent(mapViewportFor(vp, m.MapPan.Get(), m.MapZoom.Get()), lat, lng)
-			return s.Of(s.Left(s.Percent(x)), s.Top(s.Percent(y)))
+		s.Left(func() s.Length {
+			x, _ := mapPercent(mapViewportFor(vp, m.MapPan.Get(), m.MapZoom.Get()), lat, lng)
+			return s.Percent(x)
+		}),
+		s.Top(func() s.Length {
+			_, y := mapPercent(mapViewportFor(vp, m.MapPan.Get(), m.MapZoom.Get()), lat, lng)
+			return s.Percent(y)
 		}),
 		s.TranslatePercent(-50, -50), s.Align(s.Center), s.Gap(4), s.NoShrink(true),
 		s.Cursor(func() s.CursorShape {
@@ -721,52 +726,42 @@ var (
 	mapBorderActive = s.Hex("#bf8f5c")
 )
 
-func paintMapBackground(cp *ui.Painter, vp mapViewport, selectedRegion string) {
+func paintMapBackground(cp *ui.Painter, base, vp mapViewport, pan ui.Point, zoom float32, selectedRegion string) {
 	cp.Fill(ui.Rect{W: mapCanvasW, H: mapCanvasH}, mapPaper, 0)
-	features := loadRegions()
-	// 数据同时包含地级市和区县边界：画填充与边框时只画最细一级，避免同一块
-	// 地面被画两遍；地级市只保留地名，区县地名太小时省略。
-	withDistricts := make(map[int]bool, len(features))
-	for i := range features {
-		f := &features[i]
-		if f.Level == "district" {
-			withDistricts[f.Adcode/100] = true
-		}
-	}
-	lngSpan, latSpan := vp.maxLng-vp.minLng, vp.maxLat-vp.minLat
-	for i := range features {
-		f := &features[i]
-		if f.BBox[2] < vp.minLng || f.BBox[0] > vp.maxLng || f.BBox[3] < vp.minLat || f.BBox[1] > vp.maxLat {
-			continue
-		}
-		cityWithDistricts := f.Level == "city" && f.Adcode%100 == 0 && withDistricts[f.Adcode/100]
-		if !cityWithDistricts {
-			var path ui.Path
-			path.FillRule(ui.EvenOdd)
-			for _, polygon := range f.Polygons {
-				for _, ring := range polygon {
-					if len(ring) < 3 {
-						continue
-					}
-					for j, pt := range ring {
-						x, y := mapProject(vp, pt[1], pt[0])
-						if j == 0 {
-							path.MoveTo(x, y)
-						} else {
-							path.LineTo(x, y)
-						}
-					}
-					path.Close()
-				}
+	// 路径按基础视野缓存，平移/缩放只做一次整体变换；否则每次重画都要为全国
+	// 三千多个区县重建上百个顶点，拖动时每帧会分配几十 MB。
+	drawData := mapRegionDrawData(base)
+	zoom = clampMapZoom(zoom)
+	cx, cy := float32(mapCanvasW)/2, float32(mapCanvasH)/2
+	view := ui.Translation(-cx, -cy).Then(ui.Scaling(zoom, zoom)).Then(ui.Translation(cx+pan.X, cy+pan.Y))
+	cp.Transform(view, func() {
+		for i := range drawData.features {
+			entry := &drawData.features[i]
+			f := entry.feature
+			if f.BBox[2] < vp.minLng || f.BBox[0] > vp.maxLng || f.BBox[3] < vp.minLat || f.BBox[1] > vp.maxLat {
+				continue
+			}
+			// 数据同时包含地级市和区县边界：只画最细一级，避免同一块地面被画两遍。
+			if f.Level == "city" && f.Adcode%100 == 0 && drawData.withDistricts[f.Adcode/100] {
+				continue
 			}
 			fill, stroke := mapLand, mapBorder
 			if f.Province+" · "+f.Name == selectedRegion {
 				fill, stroke = mapLandSelected, mapBorderActive
 			}
-			cp.FillPath(&path, fill)
-			cp.StrokePath(&path, 1, stroke)
+			cp.FillPath(&entry.path, fill)
+			cp.StrokePath(&entry.path, 1/zoom, stroke)
 		}
-		if lngSpan <= 0 || latSpan <= 0 {
+	})
+
+	lngSpan, latSpan := vp.maxLng-vp.minLng, vp.maxLat-vp.minLat
+	if lngSpan <= 0 || latSpan <= 0 {
+		return
+	}
+	for i := range drawData.features {
+		entry := &drawData.features[i]
+		f := entry.feature
+		if f.BBox[2] < vp.minLng || f.BBox[0] > vp.maxLng || f.BBox[3] < vp.minLat || f.BBox[1] > vp.maxLat {
 			continue
 		}
 		labelFits := true
