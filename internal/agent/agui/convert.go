@@ -291,7 +291,7 @@ func (c *Converter) FinishRunStopped() []events.Event {
 			ID:      c.runID,
 			Reason:  InterruptReasonUserStop,
 			Message: "用户停止了这一轮",
-		}})))
+		}}), events.WithUsage(c.usage)))
 	return result
 }
 

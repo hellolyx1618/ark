@@ -259,6 +259,9 @@ func TestFinishRunStoppedProducesUserStopInterrupt(t *testing.T) {
 	conv.SetRunID("run-1")
 	e.Emit(conv.StartRun("inv-1"))
 	e.Emit(conv.Convert(textEvent("ev-1", "inv-1", "ark_agent", "半截正文", false))...)
+	conv.AddUsage(usageEvent("ev-2", "inv-1", "半截正文", &genai.GenerateContentResponseUsageMetadata{
+		PromptTokenCount: 12, CandidatesTokenCount: 3, TotalTokenCount: 15,
+	}))
 	e.Emit(conv.FinishRunStopped()...)
 
 	fin, ok := c.find(events.EventTypeRunFinished).(*events.RunFinishedEvent)
@@ -270,6 +273,9 @@ func TestFinishRunStoppedProducesUserStopInterrupt(t *testing.T) {
 	}
 	if got := fin.Outcome.Interrupts[0].ID; got != "run-1" {
 		t.Fatalf("停止 interrupt 的 ID 应直接使用 runID，实际 %q", got)
+	}
+	if len(fin.Usage) != 1 || fin.Usage[0].TotalTokens == nil || *fin.Usage[0].TotalTokens != 15 {
+		t.Fatalf("用户停止的终态应带上已消耗的用量：%+v", fin.Usage)
 	}
 	if err := events.ValidateSequence(c.events); err != nil {
 		t.Fatalf("官方序列非法：%v", err)

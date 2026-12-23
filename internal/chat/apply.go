@@ -247,6 +247,20 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 	if t == nil || rt == nil || ev == nil {
 		return
 	}
+	// 用量必须在终态判断之前收：用户停止时 Stop() 已先把 Turn 标成
+	// TurnCancelled，随后迟到的 RUN_FINISHED 仍带着停止前已经消耗的 token。
+	// 审批恢复复用同一个 Turn，新 run 的用量只覆盖恢复后的部分，所以这里
+	// 是累加而不是覆盖（历史重建按 invocation 汇总所有 run，口径与之一致）。
+	switch e := ev.(type) {
+	case *events.RunFinishedEvent:
+		if e.Usage != nil {
+			t.Usage.Set(agentagui.MergeUsage(t.Usage.Peek(), e.Usage))
+		}
+	case *events.RunErrorEvent:
+		if e.Usage != nil {
+			t.Usage.Set(agentagui.MergeUsage(t.Usage.Peek(), e.Usage))
+		}
+	}
 	if terminalStatus(t.Status.Peek()) {
 		return
 	}
@@ -322,9 +336,6 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			act.Status.Set(ActivityCompleted)
 		}
 	case *events.RunFinishedEvent:
-		if e.Usage != nil {
-			t.Usage.Set(e.Usage)
-		}
 		closeThinkActivities(t)
 		if e.Outcome == nil || e.Outcome.Type == events.RunFinishedOutcomeTypeSuccess {
 			t.finish(TurnCompleted)
@@ -340,9 +351,6 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		}
 		t.finish(TurnCompleted)
 	case *events.RunErrorEvent:
-		if e.Usage != nil {
-			t.Usage.Set(e.Usage)
-		}
 		code := ""
 		if e.Code != nil {
 			code = *e.Code

@@ -180,13 +180,21 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 		ToolCallID: "call-1",
 		Metadata:   types.Metadata{"toolName": "write_file"},
 	}
+	// 审批前后是同一个 Turn 里的两次 run，用量要按 invocation 合计。
+	firstUsage := []events.TokenUsage{
+		{InputTokens: events.TokenCount(10), OutputTokens: events.TokenCount(5), TotalTokens: events.TokenCount(15)},
+	}
+	secondUsage := []events.TokenUsage{
+		{InputTokens: events.TokenCount(18), OutputTokens: events.TokenCount(7), TotalTokens: events.TokenCount(25)},
+	}
 	first := []events.Event{
 		meta,
 		runStartedWithInvocation("session-1", "run-1", "inv-1"),
 		events.NewToolCallStartEvent("call-1", "write_file"),
 		events.NewToolCallArgsEvent("call-1", `{"path":"/tmp/report.md"}`),
 		events.NewToolCallEndEvent("call-1"),
-		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithInterruptOutcome([]types.Interrupt{interrupt})),
+		events.NewRunFinishedEventWithOptions("session-1", "run-1",
+			events.WithInterruptOutcome([]types.Interrupt{interrupt}), events.WithUsage(firstUsage)),
 	}
 	second := []events.Event{
 		runStartedWithInvocation("session-1", "run-2", "inv-1"),
@@ -194,7 +202,7 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 		events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
 		events.NewTextMessageContentEvent("msg-1", "已写入"),
 		events.NewTextMessageEndEvent("msg-1"),
-		events.NewRunFinishedEventWithOptions("session-1", "run-2", events.WithSuccessOutcome()),
+		events.NewRunFinishedEventWithOptions("session-1", "run-2", events.WithSuccessOutcome(), events.WithUsage(secondUsage)),
 	}
 	runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
 	m := NewModel(nil, nil, runner, nil, testPaths(t))
@@ -262,6 +270,9 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 	turn = s.Turns.Peek()[0]
 	if turn.ID != "inv-1" || turn.Prompt != "写报告" || turn.Final.Peek() != "已写入" {
 		t.Fatalf("恢复后应仍为同一轮次：%+v / %q", turn, turn.Final.Peek())
+	}
+	if got := usageTotal(turn.Usage.Peek()); got != 40 {
+		t.Fatalf("审批恢复后用量应累加两段 run，实际 %d，期望 40：%v", got, turn.Usage.Peek())
 	}
 
 	in, ok := runner.inputAt(1)

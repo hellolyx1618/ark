@@ -37,6 +37,18 @@ func AddUsage(dst []events.TokenUsage, ev *session.Event) []events.TokenUsage {
 	return addTokenUsage(dst, entry)
 }
 
+// MergeUsage 把 src 里已经汇总好的用量按 (Provider, Model) 分组加到 dst 上，
+// 返回新切片。审批恢复会复用同一个 Turn，但恢复后的 run 只带新消耗的部分，
+// 调用方用本函数把多段 run 的用量累加，而不是让后一段覆盖前一段。
+// dst 不会被原地修改。
+func MergeUsage(dst, src []events.TokenUsage) []events.TokenUsage {
+	out := append([]events.TokenUsage(nil), dst...)
+	for _, entry := range src {
+		out = addTokenUsage(out, entry)
+	}
+	return out
+}
+
 // addTokenUsage 把一条用量并进 dst：同一个 (Provider, Model) 分组内逐字段求和。
 func addTokenUsage(dst []events.TokenUsage, entry events.TokenUsage) []events.TokenUsage {
 	for i := range dst {

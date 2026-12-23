@@ -46,11 +46,10 @@ func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunIn
 				if ev == nil {
 					continue
 				}
-				select {
-				case stream <- ev:
-				case <-ctx.Done():
-					return
-				}
+				// 用户停止会先取消 ctx；Runner 在取消后还会发带已消耗用量的
+				// RUN_FINISHED/RUN_ERROR。外层读循环一直读到 stream 关闭，
+				// 这里阻塞也要把取消后的终态送出去，不能直接丢掉。
+				stream <- ev
 			}
 		}()
 
