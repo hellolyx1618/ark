@@ -138,7 +138,9 @@ func (m *Model) loadSessions() {
 		conversations, err := m.conversations.ListConversations(context.Background())
 		if err == nil {
 			for _, c := range conversations {
-				sessions = append(sessions, NewSession(c.ID, c.Title))
+				session := NewSession(c.ID, c.Title)
+				session.UpdatedAt.Set(c.UpdatedAt)
+				sessions = append(sessions, session)
 			}
 		}
 	}
@@ -222,6 +224,28 @@ func (m *Model) openSession(id string) {
 	}
 }
 
+// touchSession 标记会话刚有活动，并把它移到侧栏“最近”列表顶部。
+// 数据库的 update_time 已按事件推进，这里同步内存中的顺序，避免重启前后排序不一致。
+func (m *Model) touchSession(s *Session) {
+	if s == nil {
+		return
+	}
+	s.UpdatedAt.Set(time.Now())
+	sessions := m.Sessions.Peek()
+	if len(sessions) < 2 || sessions[0] == s {
+		return
+	}
+	idx := slices.Index(sessions, s)
+	if idx <= 0 {
+		return
+	}
+	reordered := make([]*Session, 0, len(sessions))
+	reordered = append(reordered, s)
+	reordered = append(reordered, sessions[:idx]...)
+	reordered = append(reordered, sessions[idx+1:]...)
+	m.Sessions.Set(reordered)
+}
+
 // startNewChat 创建一个还没有落库的草稿会话；首问发送时才由 agent 创建真实 session。
 func (m *Model) startNewChat() {
 	if s := m.sessionsByID[draftSessionID]; s != nil {
@@ -242,6 +266,7 @@ func (m *Model) resetSession(s *Session) {
 	s.Files.Set(nil)
 	s.Title.Set("新对话")
 	s.Running.Set(false)
+	s.UpdatedAt.Set(time.Time{})
 	m.closedFileTabs.Set(nil)
 	m.closedPhotoTurn.Set("")
 	m.resetPhotoSidebarForSessionChange()
@@ -412,6 +437,7 @@ func (m *Model) Send(feed *chatFeed) {
 		ui.Current().Toast("请先处理等待中的人工审批")
 		return
 	}
+	m.touchSession(s)
 	m.Draft.Set("")
 
 	realAgent := m.runner != nil

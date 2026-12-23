@@ -42,7 +42,7 @@ func (s *SessionStore) SetConversationTitle(ctx context.Context, id, title strin
 // ListConversations 按最近活动顺序返回会话。
 func (s *SessionStore) ListConversations(ctx context.Context) ([]model.Conversation, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, title, create_time FROM agent_sessions
+		`SELECT id, title, create_time, update_time FROM agent_sessions
 		 WHERE app_name=? AND user_id=? ORDER BY update_time DESC, id DESC`,
 		model.AgentAppName, model.AgentUserID)
 	if err != nil {
@@ -52,11 +52,12 @@ func (s *SessionStore) ListConversations(ctx context.Context) ([]model.Conversat
 	var out []model.Conversation
 	for rows.Next() {
 		var c model.Conversation
-		var createdAt int64
-		if err := rows.Scan(&c.ID, &c.Title, &createdAt); err != nil {
+		var createdAt, updatedAt int64
+		if err := rows.Scan(&c.ID, &c.Title, &createdAt, &updatedAt); err != nil {
 			return nil, err
 		}
 		c.CreatedAt = utils.FromMillis(createdAt)
+		c.UpdatedAt = utils.FromMillis(updatedAt)
 		out = append(out, c)
 	}
 	return out, rows.Err()

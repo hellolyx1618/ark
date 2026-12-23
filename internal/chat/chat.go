@@ -245,6 +245,8 @@ type Session struct {
 	Title   *ui.Signal[string]
 	Turns   *ui.Signal[[]*Turn]
 	Running *ui.Signal[bool]
+	// UpdatedAt 是最近一次活动时间，侧栏“最近”列表按它显示相对时间；零值表示还没有时间可显示。
+	UpdatedAt *ui.Signal[time.Time]
 	// Files 是 agent_session_files 索引的当前生成物，每个文件一行，无版本。
 	Files  *ui.Signal[[]*GeneratedFile]
 	cancel context.CancelFunc
@@ -252,11 +254,12 @@ type Session struct {
 
 func NewSession(id, title string) *Session {
 	return &Session{
-		ID:      id,
-		Title:   ui.NewSignal(title),
-		Turns:   ui.NewSignalFunc([]*Turn{}, nil),
-		Running: ui.NewSignal(false),
-		Files:   ui.NewSignalFunc([]*GeneratedFile{}, nil),
+		ID:        id,
+		Title:     ui.NewSignal(title),
+		Turns:     ui.NewSignalFunc([]*Turn{}, nil),
+		Running:   ui.NewSignal(false),
+		UpdatedAt: ui.NewSignal(time.Time{}),
+		Files:     ui.NewSignalFunc([]*GeneratedFile{}, nil),
 	}
 }
 

@@ -35,6 +35,9 @@ const (
 	turnInnerGap float32 = 8
 )
 
+// sessionTimeSlotWidth 是侧栏会话行右侧固定槽位宽度，时间右对齐和悬浮三个点共用。
+const sessionTimeSlotWidth float32 = 60
+
 // View 画对话页：标题栏、轮次流、可收起的右侧内容栏与输入框。
 // 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
@@ -118,10 +121,11 @@ func SidebarNewChat(m *Model) {
 
 // SidebarThreads 画侧栏里的会话列表与折叠开关。
 func SidebarThreads(m *Model) {
+	now := sidebarClock()
 	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 		ui.Text("最近").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
 		list := ui.List(m.visible, func(sess *Session) string { return sess.ID }, func(sess *Session, _ ui.ListRow) {
-			ui.Row().Key("session-row-"+sess.ID).Label(func() string { return "会话行：" + sess.Title.Get() }).
+			ui.Row().Group().Key("session-row-"+sess.ID).Label(func() string { return "会话行：" + sess.Title.Get() }).
 				Style(sessionItem, s.Background(func() s.Color {
 					if m.onChatPage() && m.ActiveID.Get() == sess.ID {
 						return uikit.NavOn
@@ -170,27 +174,37 @@ func SidebarThreads(m *Model) {
 					})
 				})
 				menuOpen := ui.NewSignal(false)
-				menu := ui.MenuBase(menuOpen)
-				menu.Trigger.Label(func() string { return "会话操作：" + sess.Title.Get() }).Key("session-menu-"+sess.ID).
-					Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Padding(0),
-						s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted),
-						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
-					Children(func() {
-						ui.Icon(icons.Ellipsis()).Style(s.Width(16), s.Height(16))
+				// 时间和三个点共用右侧固定槽位：平时时间贴右对齐，悬停或聚焦时由三个点覆盖。
+				ui.Column().Style(s.Width(sessionTimeSlotWidth), s.Height(24), s.NoShrink(true), s.AlignSelf(s.Center),
+					s.Justify(s.Center), s.Align(s.End), s.Position(s.Relative), s.Margin(s.Pad(0, 0, 0, 4))).Children(func() {
+					ui.Show(func() bool {
+						return m.renamingID.Get() != sess.ID && !sess.UpdatedAt.Get().IsZero()
+					}, func() {
+						ui.Text(func() string { return formatRelativeTime(sess.UpdatedAt.Get(), now.Get()) }).
+							Label("会话时间").
+							Tooltip(func() string { return formatMessageDateTime(sess.UpdatedAt.Get()) }).
+							Style(sessionTimeStyle, s.When(menuOpen, s.Opacity(0)))
 					})
-				menu.Popup(func(panel ui.Element) {
-					panel.Style(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-						s.Radius(10), s.Padding(s.Pad(4)), s.Width(160), s.Gap(2))
-					if sess.ID != draftSessionID {
-						menu.Item().Label("重命名").OnClick(func() {
-							m.beginSessionRename(sess.ID, sess.Title.Peek())
-						}).Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
-							Children(func() { ui.Text("重命名") })
-						menu.Separator().Style(s.Height(1), s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0)))
-					}
-					menu.Item().Label("删除").OnClick(func() { m.deleteSession(sess.ID) }).
-						Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
-						Children(func() { ui.Text("删除").Style(s.TextColor(s.Palette.Danger)) })
+					menu := ui.MenuBase(menuOpen)
+					menu.Trigger.Label(func() string { return "会话操作：" + sess.Title.Get() }).Key("session-menu-"+sess.ID).
+						Style(sessionMenuStyle, s.Position(s.Absolute), s.Right(0), s.Top(0), s.When(menuOpen, s.Opacity(1))).
+						Children(func() {
+							ui.Icon(icons.Ellipsis()).Style(s.Width(16), s.Height(16))
+						})
+					menu.Popup(func(panel ui.Element) {
+						panel.Style(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+							s.Radius(10), s.Padding(s.Pad(4)), s.Width(160), s.Gap(2))
+						if sess.ID != draftSessionID {
+							menu.Item().Label("重命名").OnClick(func() {
+								m.beginSessionRename(sess.ID, sess.Title.Peek())
+							}).Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
+								Children(func() { ui.Text("重命名") })
+							menu.Separator().Style(s.Height(1), s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0)))
+						}
+						menu.Item().Label("删除").OnClick(func() { m.deleteSession(sess.ID) }).
+							Style(s.Padding(s.Pad(8, 10)), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover))).
+							Children(func() { ui.Text("删除").Style(s.TextColor(s.Palette.Danger)) })
+					})
 				})
 			})
 		})
@@ -239,6 +253,18 @@ var (
 		s.Padding(s.Pad(5, 10, 5, 7)), s.Radius(8), s.BorderWidth(0, 0, 0, 3),
 		s.Cursor(s.CursorPointer), s.Hover(s.Background(uikit.NavHover)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	)
+	// 三个点覆盖在时间槽位上，只在悬停或聚焦到会话行时出现，平时靠时间文字识别。
+	sessionMenuStyle = s.Of(
+		s.Width(24), s.Height(24), s.NoShrink(true), s.Padding(0),
+		s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.Opacity(0),
+		s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)),
+		s.Hover(s.Background(s.Transparent), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Transparent)),
+	)
+	sessionTimeStyle = s.Of(
+		s.Width(s.Fill), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.TextAlign(s.End),
+		s.Opacity(1), s.GroupHover(s.Opacity(0)), s.GroupFocusWithin(s.Opacity(0)),
 	)
 )
 
@@ -376,8 +402,10 @@ func copyButton(copied *ui.Signal[bool], key, label, iconLabel, text string) ui.
 func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text("A").Style(s.Width(24), s.Height(24), s.TextAlign(s.Center), s.LineHeight(24.0/12.0), s.FontSize(12), s.FontWeight(s.Bold),
-				s.Radius(7), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).Label("Ark 头像")
+			// Ark 用中性徽标承托琥珀色字母：保留品牌色，又不和用户气泡的整块橙色抢层级。
+			ui.Text("A").Style(s.Width(24), s.Height(24), s.TextAlign(s.Center), s.LineHeight(24.0/12.0), s.FontSize(12), s.FontWeight(s.Medium),
+				s.Radius(7), s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Accent),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Label("Ark 头像")
 			ui.Text("Ark").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).Label("回复作者 Ark")
 		})
 		ui.Show(func() bool { return len(turn.Steps.Get()) > 0 }, func() {

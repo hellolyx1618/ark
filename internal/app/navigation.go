@@ -124,7 +124,8 @@ func sidebar(a *App) {
 				case a.Sidecar.Get():
 					return s.Palette.Success
 				}
-				return s.Palette.Danger
+				// 本地模型服务是可选项；未启用按常规状态显示，不用红色警告。
+				return s.Palette.TextMuted
 			}))
 			ui.Text(a.Importer.StatusText).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
 		})

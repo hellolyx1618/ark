@@ -13,10 +13,17 @@ var turnSnapshotLogMu sync.Mutex
 // logTurnIfDone 在一轮进入终态时把 TurnSnapshot 追加到
 // ~/.myark/sessions/<sessionID>.jsonl。草稿会话没有 sessionID，不写。
 func (m *Model) logTurnIfDone(s *Session, turn *Turn) {
-	if s == nil || turn == nil || s.ID == draftSessionID {
+	if s == nil || turn == nil {
 		return
 	}
 	if turn.Status.Peek() == TurnRunning {
+		return
+	}
+	// 一轮结束时把会话最近活动推进到结束时刻；运行中仍以发送时刻为准。
+	if end := turnReplyTime(turn); end.After(s.UpdatedAt.Peek()) {
+		s.UpdatedAt.Set(end)
+	}
+	if s.ID == draftSessionID {
 		return
 	}
 	rt := m.runtimeFor(s)

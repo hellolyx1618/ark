@@ -233,8 +233,8 @@ func TestSettingsLocalModelsTab(t *testing.T) {
 	if !a.Sidecar.Peek() {
 		t.Error("守护器报告已就绪时，侧栏状态也应同步为已就绪")
 	}
-	if tt.HasText("本地服务未启动") {
-		t.Error("守护器已就绪时，侧栏不应显示“本地服务未启动”")
+	if tt.HasText("本地模型未启用") {
+		t.Error("守护器已就绪时，侧栏不应显示“本地模型未启用”")
 	}
 
 	if err := tt.Click("设置"); err != nil {
@@ -366,7 +366,7 @@ func TestSettingsLocalModelsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	uitest.WaitUntil(t, tt, func() bool { return a.Settings.ServiceState.Peek() == sidecar.StateReady })
-	if !a.Sidecar.Peek() || tt.HasText("本地服务未启动") {
+	if !a.Sidecar.Peek() || tt.HasText("本地模型未启用") {
 		t.Error("设置页启动本地服务后，侧栏状态应立即更新为已就绪")
 	}
 	uitest.CheckClean(t, tt)

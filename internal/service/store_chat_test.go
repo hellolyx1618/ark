@@ -86,4 +86,9 @@ func TestListConversations(t *testing.T) {
 	if len(convs) != 2 || convs[0].ID != secondID || convs[1].ID != firstID {
 		t.Fatalf("会话列表应按最近活动排序：%+v", convs)
 	}
+	for _, c := range convs {
+		if c.UpdatedAt.IsZero() {
+			t.Fatalf("会话应带回最近活动时间：%+v", c)
+		}
+	}
 }

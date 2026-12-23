@@ -106,8 +106,8 @@ func TestImportTaskPage(t *testing.T) {
 		Caption: "海边日落", Started: started, Release: release, Checked: checked,
 	})
 	tt.Frame()
-	if !tt.HasText("本地服务未启动") {
-		t.Fatal("还没有探测本地服务时，侧栏底部应显示“本地服务未启动”")
+	if !tt.HasText("本地模型未启用") {
+		t.Fatal("还没有探测本地服务时，侧栏底部应显示常规状态“本地模型未启用”")
 	}
 	openImportPage(t, a, tt, checked, true)
 	if !tt.HasText("新建导入任务") || !tt.HasText("进行中") || !tt.HasText("已完成") {
@@ -456,8 +456,8 @@ func TestImportTaskPageNeedsRunningSidecar(t *testing.T) {
 	a, tt, _ := importShell(t, &sidecartest.Fake{Checked: checked, HealthStatus: 503})
 	tt.Frame()
 	openImportPage(t, a, tt, checked, false)
-	if a.Sidecar.Peek() || !tt.HasText("本地服务未启动") {
-		t.Error("本地服务没有运行时，侧栏应提示出来")
+	if a.Sidecar.Peek() || !tt.HasText("本地模型未启用") {
+		t.Error("本地模型服务没有运行时，侧栏应显示常规的未启用状态")
 	}
 	if err := tt.Click("创建任务"); err != nil {
 		t.Fatal(err)

@@ -424,7 +424,8 @@ func (m *Model) HasQueued() bool {
 	return false
 }
 
-// StatusText 是侧栏底部的一行状态文字：有任务时说任务，没有任务时说本地服务。
+// StatusText 是侧栏底部的一行状态文字：有任务时说任务，没有任务时说本地模型服务。
+// 本地服务是可选的，未启动只作为一种普通状态，不再用警告语气。
 func (m *Model) StatusText() string {
 	if t := m.RunningTask(); t != nil {
 		return "处理中 " + strconv.Itoa(int(t.Percent()*100)) + "%"
@@ -441,7 +442,7 @@ func (m *Model) StatusText() string {
 	case m.Sidecar.Get():
 		return "已就绪"
 	default:
-		return "本地服务未启动"
+		return "本地模型未启用"
 	}
 }
 

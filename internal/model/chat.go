@@ -13,4 +13,5 @@ type Conversation struct {
 	ID        string
 	Title     string
 	CreatedAt time.Time
+	UpdatedAt time.Time // 最近一次活动时间，会话列表按它倒序
 }
