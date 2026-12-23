@@ -492,8 +492,8 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
-				if act.ActionName != "" {
-					return act.ActionName
+				if act.Name != "" {
+					return act.Name
 				}
 				if act.Action != "" {
 					return act.Action
@@ -717,45 +717,145 @@ func formatElapsed(d time.Duration) string {
 }
 
 func activityRow(turn *Turn, act *ActivityState) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0))).Children(func() {
+	open := ui.NewSignal(false)
+	hovered := ui.NewSignal(false)
+	co := ui.CollapsibleBase(open)
+
+	mainArg := func() string {
+		if act.Args == nil {
+			return ""
+		}
+		return toolPrimaryArg(act.Action, act.Args.Get())
+	}
+	outcome := func() string {
+		if act.Detail == nil {
+			return ""
+		}
+		text := strings.TrimSpace(act.Detail.Get())
+		if main := mainArg(); main != "" {
+			// 文件路径、任务 ID 已经在 Detail 里当过前缀，行内只保留一次。
+			for _, prefix := range []string{main + " · ", "任务 " + main + " · "} {
+				if rest, ok := strings.CutPrefix(text, prefix); ok {
+					return rest
+				}
+			}
+		}
+		return text
+	}
+	line := func() string {
+		main, rest := mainArg(), outcome()
+		switch {
+		case main == "":
+			return rest
+		case rest == "":
+			return main
+		default:
+			return main + " · " + rest
+		}
+	}
+
+	co.Trigger.OnHover(hovered.Set).
+		Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
+			s.Padding(s.Pad(2, 0)), s.Radius(7), s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
 		ui.Dynamic(func() {
 			st := act.Status.Get()
-			color := s.Palette.TextMuted
-			if st == ActivityRunning {
-				if !terminalStatus(turn.Status.Get()) {
-					ui.Spinner().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("步骤进行中")
-					return
-				}
-				ui.Icon(icons.Square()).Label("步骤中断图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
-				return
+			switch {
+			case open.Get():
+				ui.Icon(icons.ChevronDown()).Label("收起工具详情图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			case hovered.Get():
+				ui.Icon(icons.ChevronRight()).Label("展开工具详情图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			case st == ActivityRunning && !terminalStatus(turn.Status.Get()):
+				ui.Spinner().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent)).Label("步骤进行中")
+			case st == ActivityRunning || st == ActivityTimeout:
+				ui.Icon(icons.Square()).Label("步骤中断图标").Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			default:
+				icon, label := activityIcon(st, act.Action)
+				ui.Icon(icon).Label(label).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 			}
-			icon, label := activityIcon(st, act.Action)
-			if st == ActivityFailed {
-				color = s.Palette.Danger
-			}
-			ui.Icon(icon).Label(label).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(color))
 		})
 		ui.Text(func() string {
-			if act.ActionName != "" {
-				return act.ActionName
+			if act.Name != "" {
+				return act.Name
 			}
 			return act.Action
 		}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true)).Label("动作")
-		if act.Detail != nil {
-			ui.Show(func() bool { return strings.TrimSpace(act.Detail.Get()) != "" }, func() {
+		ui.Show(func() bool { return act.Status.Get() == ActivityFailed }, func() {
+			ui.Show(func() bool { return mainArg() != "" }, func() {
 				ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-				ui.Text(func() string { return strings.TrimSpace(act.Detail.Get()) }).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-					s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
+				ui.Text(mainArg).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MinWidth(0), s.SingleLine(true)).
+					Label("主要参数").TooltipTruncated()
 			})
+			ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			ui.Text("出错了").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Danger),
+				s.Background(s.Palette.Danger.Alpha(0.12)), s.Padding(s.Pad(1, 6)), s.Radius(999), s.NoShrink(true)).Label("出错状态")
+		})
+		ui.Show(func() bool { return act.Status.Get() != ActivityFailed && line() != "" }, func() {
+			ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			ui.Text(line).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+				s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
+		})
+	})
+
+	toggle := func() { open.Set(!open.Peek()) }
+	co.Trigger.Selectable()
+	co.Trigger.OnClick(func() {
+		if len(co.Trigger.SelectedTexts()) > 0 {
+			return // 拖选行内文字后松手仍会触发点击；有选区时不切换。
 		}
+		toggle()
+	})
+	co.Trigger.OnKey(textToggleKey(toggle))
+	co.Panel(func(panel ui.Element) {
+		panel.Style(s.Width(s.Fill), s.Padding(s.Pad(2, 0, 2, 20)), s.Margin(s.Pad(2, 0, 0, 0)))
+		toolDetailPanel(turn, act)
+	})
+}
+
+// toolDetailPanel 是工具调用展开后的面板：输入和输出都显示成缩进 JSON，
+// 高度由滚动区域封顶，不会把整段长结果铺满对话。
+func toolDetailPanel(turn *Turn, act *ActivityState) {
+	input := func() string {
+		if act.Args == nil {
+			return "{}"
+		}
+		return formatToolJSON(act.Args.Get())
+	}
+	output := func() string {
+		raw := ""
+		if act.Result != nil {
+			raw = strings.TrimSpace(act.Result.Get())
+		}
+		if raw == "" {
+			if act.Status.Get() == ActivityRunning && !terminalStatus(turn.Status.Get()) {
+				return "等待结果…"
+			}
+			return "{}"
+		}
+		return formatToolJSON(raw)
+	}
+	section := func(label string, text func() string, name string) {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {
+			ui.Text(label).Style(s.FontSize(12), s.LineHeight(1.55), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			ui.Text(text).Style(s.Grow(1), s.MinWidth(0), s.Font("monospace"), s.FontSize(12),
+				s.LineHeight(1.55), s.BreakAll(true)).Label(name)
+		})
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.SurfaceHover), s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border), s.Radius(10)).Children(func() {
+		ui.ScrollView().Label("工具调用详情").Style(s.Width(s.Fill), s.MaxHeight(320), s.Padding(s.Pad(8, 12))).
+			Selectable().Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				section("输入", input, "工具输入")
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+				section("输出", output, "工具输出")
+			})
+		})
 	})
 }
 
 func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
-	switch st {
-	case ActivityFailed:
-		return icons.X(), "步骤失败图标"
-	case ActivityTimeout:
+	if st == ActivityTimeout {
 		return icons.Square(), "步骤中断图标"
 	}
 	switch action {

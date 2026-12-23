@@ -85,7 +85,7 @@ func thinkActivity(t *Turn, rt *turnRuntime, msgID string) *ActivityState {
 	}
 	step := groupStep(t, rt, StepThink, "think-"+msgID, "思考")
 	act := NewActivity(id, "Think")
-	act.ActionName = "深度思考"
+	act.Name = "深度思考"
 	appendActivity(rt, step, act)
 	return act
 }
@@ -98,7 +98,7 @@ func toolActivity(t *Turn, rt *turnRuntime, callID, name string) *ActivityState 
 	if act := rt.actByID[key]; act != nil {
 		if name != "" {
 			act.Action = name
-			act.ActionName = toolDisplayName(name)
+			act.Name = toolDisplayName(name)
 		}
 		return act
 	}
@@ -107,7 +107,7 @@ func toolActivity(t *Turn, rt *turnRuntime, callID, name string) *ActivityState 
 	}
 	step := groupStep(t, rt, StepTools, "tools-"+key, "执行过程")
 	act := NewActivity(key, name)
-	act.ActionName = toolDisplayName(name)
+	act.Name = toolDisplayName(name)
 	act.Status.Set(ActivityRunning)
 	appendActivity(rt, step, act)
 	return act
@@ -214,9 +214,9 @@ func applyApprovalInterrupts(t *Turn, rt *turnRuntime, interrupts []types.Interr
 		toolName, _ := intr.Metadata["toolName"].(string)
 		act := NewActivity(intr.ID, toolName)
 		if toolName != "" {
-			act.ActionName = toolDisplayName(toolName)
+			act.Name = toolDisplayName(toolName)
 		} else {
-			act.ActionName = "人工审批"
+			act.Name = "人工审批"
 		}
 		act.Detail.Set(intr.Message)
 		// 所有确认都由同一轮的最后一次 interrupt outcome 带来时，合并进同一个
@@ -273,6 +273,11 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 	case *events.ToolCallStartEvent:
 		flushText(t, rt)
 		toolActivity(t, rt, e.ToolCallID, e.ToolCallName)
+	case *events.ToolCallArgsEvent:
+		// 参数按 DELTA 发来，先原样拼起来；展开详情时再格式化。
+		if act := rt.actByID[toolKey(e.ToolCallID)]; act != nil {
+			act.Args.Update(func(v string) string { return v + e.Delta })
+		}
 	case *events.ToolCallResultEvent:
 		// 结果缺少对应的调用时，也先把活动建出来，避免结果丢掉。
 		key := toolKey(e.ToolCallID)
@@ -284,6 +289,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		if name == "" {
 			name = key
 		}
+		act.Result.Set(e.Content)
 		act.Detail.Set(summarizeToolResult(name, e.Content))
 		if isPhotoToolName(name) {
 			act.Photos.Set(agenttools.PhotoHitsFromResult([]byte(e.Content)))

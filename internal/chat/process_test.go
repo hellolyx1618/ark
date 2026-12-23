@@ -26,7 +26,7 @@ func newProcessTestTurn() *Turn {
 
 	toolsStep := NewStep("tools-1", StepTools, "执行过程")
 	tool := NewActivity("call-1", "query_photos_by_content")
-	tool.ActionName = "照片检索"
+	tool.Name = "照片检索"
 	tool.Detail.Set("找到 1 张照片")
 	tool.Status.Set(ActivityCompleted)
 	toolsStep.Activities.Set([]*ActivityState{tool})
@@ -187,11 +187,13 @@ func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	turn := NewTurn("t1", "帮我改一下笔记")
 	read := NewActivity("read-1", "read_file")
-	read.ActionName = "读文件"
+	read.Name = "读文件"
+	read.Args.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`)
 	read.Detail.Set(summarizeReadFileResult([]byte(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`)))
 	read.Status.Set(ActivityCompleted)
 	edit := NewActivity("edit-1", "edit_file")
-	edit.ActionName = "编辑文件"
+	edit.Name = "编辑文件"
+	edit.Args.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`)
 	edit.Detail.Set(summarizeEditFileResult([]byte(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`)))
 	edit.Status.Set(ActivityCompleted)
 	toolsStep := NewStep("tools-1", StepTools, "执行过程")
@@ -262,8 +264,8 @@ func TestActivityIconsAreDistinctByTool(t *testing.T) {
 	if icon, _ := activityIcon(ActivityCompleted, "search_photos"); icon != icons.Images() {
 		t.Error("旧 search_photos 应沿用照片检索图标")
 	}
-	if icon, _ := activityIcon(ActivityFailed, "read_file"); icon != icons.X() {
-		t.Error("失败状态应显示失败图标，而不是抵消工具类型图标")
+	if icon, _ := activityIcon(ActivityFailed, "read_file"); icon != icons.FileText() {
+		t.Error("失败状态仍应显示工具图标，由行内的“出错了”标志说明失败")
 	}
 }
 

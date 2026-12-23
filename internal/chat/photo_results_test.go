@@ -16,7 +16,7 @@ func addPhotoResultActivity(t *testing.T, turn *Turn, id string, hits []agenttoo
 	rt := newTurnRuntime(turn)
 	step := groupStep(turn, rt, StepTools, "tools-"+id, "执行过程")
 	act := NewActivity(id, agenttools.ToolQueryPhotosByContent)
-	act.ActionName = toolDisplayName(agenttools.ToolQueryPhotosByContent)
+	act.Name = toolDisplayName(agenttools.ToolQueryPhotosByContent)
 	act.Detail.Set("找到 " + strconv.Itoa(len(hits)) + " 张照片")
 	act.Photos.Set(hits)
 	act.Status.Set(ActivityCompleted)

@@ -190,7 +190,7 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string,
 			rt := m.turnRuntimeFor(s, turn)
 			step := NewStep("local-tools-"+turn.ID, StepTools, "执行过程")
 			act := NewActivity("local-search", agenttools.ToolQueryPhotosByContent)
-			act.ActionName = toolDisplayName(agenttools.ToolQueryPhotosByContent)
+			act.Name = toolDisplayName(agenttools.ToolQueryPhotosByContent)
 			if err != nil {
 				act.Status.Set(ActivityFailed)
 				act.Detail.Set("检索失败：" + streamErrorText(err))
@@ -217,7 +217,7 @@ func (m *Model) sampleAnswer(s *Session, turn *Turn, query string, feed *chatFee
 	rt := m.turnRuntimeFor(s, turn)
 	step := NewStep("sample-tools-"+turn.ID, StepTools, "执行过程")
 	act := NewActivity("sample-search", agenttools.ToolQueryPhotosByContent)
-	act.ActionName = toolDisplayName(agenttools.ToolQueryPhotosByContent)
+	act.Name = toolDisplayName(agenttools.ToolQueryPhotosByContent)
 	act.Status.Set(ActivityCompleted)
 	act.Detail.Set("已找到相关记忆")
 	appendStep(turn, rt, step)

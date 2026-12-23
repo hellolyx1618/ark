@@ -162,7 +162,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 	if len(snap.Steps[1].Activities) != 1 {
 		t.Fatalf("快照工具活动不正确：%+v", snap.Steps[1])
 	}
-	if got := snap.Steps[1].Activities[0]; got.Action != "query_photos_by_content" || got.ActionName != "照片语义检索" {
+	if got := snap.Steps[1].Activities[0]; got.Action != "query_photos_by_content" || got.Name != "照片语义检索" {
 		t.Fatalf("快照工具动作不正确：%+v", got)
 	}
 	uitest.CheckClean(t, tt)
@@ -318,8 +318,8 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	if len(acts) != 1 {
 		t.Fatalf("工具活动数 = %d", len(acts))
 	}
-	if acts[0].ID != "call-1" || acts[0].Action != "query_photos_by_content" || acts[0].ActionName != "照片语义检索" || acts[0].Status.Peek() != ActivityCompleted {
-		t.Fatalf("工具活动不正确：id=%q action=%q actionName=%q status=%v", acts[0].ID, acts[0].Action, acts[0].ActionName, acts[0].Status.Peek())
+	if acts[0].ID != "call-1" || acts[0].Action != "query_photos_by_content" || acts[0].Name != "照片语义检索" || acts[0].Status.Peek() != ActivityCompleted {
+		t.Fatalf("工具活动不正确：id=%q action=%q name=%q status=%v", acts[0].ID, acts[0].Action, acts[0].Name, acts[0].Status.Peek())
 	}
 	if acts[0].Detail.Peek() != "找到 1 张照片" {
 		t.Fatalf("工具详情应是工具结果摘要：%q", acts[0].Detail.Peek())
@@ -466,7 +466,7 @@ func TestBuildHistoryTurnRestoresPendingApproval(t *testing.T) {
 			approval = act
 		}
 	}
-	if approval == nil || approval.ID != "conf-1" || approval.ActionName != "写文件" ||
+	if approval == nil || approval.ID != "conf-1" || approval.Name != "写文件" ||
 		approval.Detail.Peek() != "写入会话目录外的文件：/tmp/x" || approval.Decision.Peek() != ApprovalPending {
 		t.Fatalf("历史审批卡片不正确：%+v", approval)
 	}
@@ -575,7 +575,7 @@ func TestInterruptRoutingUsesReason(t *testing.T) {
 			approval = act
 		}
 	}
-	if approval == nil || approval.ID != "approval-1" || approval.ActionName != "人工审批" || approval.Detail.Peek() != "写入文件" {
+	if approval == nil || approval.ID != "approval-1" || approval.Name != "人工审批" || approval.Detail.Peek() != "写入文件" {
 		t.Fatalf("tool_call 审批卡片不正确：%+v", approval)
 	}
 }

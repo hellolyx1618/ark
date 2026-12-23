@@ -12,14 +12,14 @@ import (
 
 // ActivitySnapshot 是 ActivityState 的纯值快照，不含界面信号。
 type ActivitySnapshot struct {
-	ID         string                `json:"id"`
-	Action     string                `json:"action"`
-	ActionName string                `json:"actionName,omitempty"`
-	Detail     string                `json:"detail"`
-	Status     string                `json:"status"`
-	Decision   string                `json:"decision"`
-	FileIDs    []string              `json:"fileIds"`
-	Photos     []agenttools.PhotoHit `json:"photos,omitempty"`
+	ID       string                `json:"id"`
+	Action   string                `json:"action"`
+	Name     string                `json:"name,omitempty"`
+	Detail   string                `json:"detail"`
+	Status   string                `json:"status"`
+	Decision string                `json:"decision"`
+	FileIDs  []string              `json:"fileIds"`
+	Photos   []agenttools.PhotoHit `json:"photos,omitempty"`
 }
 
 // StepSnapshot 是 StepState 的纯值快照。
@@ -76,14 +76,14 @@ func (a *ActivityState) ToSnapshot() ActivitySnapshot {
 		return ActivitySnapshot{}
 	}
 	return ActivitySnapshot{
-		ID:         a.ID,
-		Action:     a.Action,
-		ActionName: a.ActionName,
-		Detail:     snapshotSignalValue(a.Detail),
-		Status:     activityStatusName(snapshotSignalValue(a.Status)),
-		Decision:   approvalDecisionName(snapshotSignalValue(a.Decision)),
-		FileIDs:    copyStrings(snapshotSignalValue(a.FileIDs)),
-		Photos:     clonePhotoHits(snapshotSignalValue(a.Photos)),
+		ID:       a.ID,
+		Action:   a.Action,
+		Name:     a.Name,
+		Detail:   snapshotSignalValue(a.Detail),
+		Status:   activityStatusName(snapshotSignalValue(a.Status)),
+		Decision: approvalDecisionName(snapshotSignalValue(a.Decision)),
+		FileIDs:  copyStrings(snapshotSignalValue(a.FileIDs)),
+		Photos:   clonePhotoHits(snapshotSignalValue(a.Photos)),
 	}
 }
 
