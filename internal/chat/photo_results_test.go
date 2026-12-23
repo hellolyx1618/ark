@@ -28,6 +28,15 @@ func photoSidebarIsOpen(m *Model) bool {
 	return m.sidebarOpen.Peek() && m.sidebarActiveTab() == sidebarTabPhotos
 }
 
+func TestPhotoResultsSectionWidthFitsShownCards(t *testing.T) {
+	if got, want := photoResultsSectionMaxWidth(3), float32(446); got != want {
+		t.Fatalf("三张卡片时照片区域宽度 = %v，期望 %v", got, want)
+	}
+	if got, want := photoResultsSectionMaxWidth(1), float32(156); got != want {
+		t.Fatalf("一张卡片时照片区域宽度 = %v，期望 %v", got, want)
+	}
+}
+
 func TestToolResultStoresPhotoHits(t *testing.T) {
 	turn := NewTurn("t1", "找海边照片")
 	rt := newTurnRuntime(turn)
@@ -183,6 +192,13 @@ func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
 	tt := ui.NewTesterWith(mountChat(m), 1100, 800, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
+	card, ok := tt.Find("主对话照片：照片描述 1")
+	if !ok {
+		t.Fatal("主对话应显示第一张照片")
+	}
+	if card.W > 140 {
+		t.Fatalf("主对话照片卡片宽 %v，应保持紧凑（最多 140）", card.W)
+	}
 
 	if _, ok := tt.Find("主对话照片：照片描述 4"); ok {
 		t.Fatal("主对话最多显示前三张照片")

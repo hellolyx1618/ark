@@ -14,12 +14,12 @@ import (
 
 var (
 	photoResultsSectionStyle = s.Of(
-		s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Gap(6), s.Radius(12),
+		s.Width(s.Fill), s.Padding(s.Pad(6, 8)), s.Gap(4), s.Radius(10),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 	)
 	photoResultCardStyle = s.Of(
 		s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.Start),
-		s.Gap(5), s.Padding(s.Pad(6)), s.Radius(10), s.BorderWidth(0),
+		s.Gap(3), s.Padding(s.Pad(4)), s.Radius(8), s.BorderWidth(0),
 		s.Background(s.Transparent), s.Cursor(s.CursorPointer), s.TextColor(s.Palette.Text),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed)),
@@ -31,6 +31,23 @@ var (
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
 	)
 )
+
+const (
+	photoResultCardMaxWidth  float32 = 140
+	photoResultCardGap       float32 = 5
+	photoResultsSectionInset float32 = 8
+)
+
+// photoResultsSectionMaxWidth 让照片区域只占展示卡片所需的宽度，
+// 避免卡片缩小后在整行白色底板右侧留下大片空白。
+func photoResultsSectionMaxWidth(cards int) float32 {
+	if cards <= 0 {
+		return 0
+	}
+	return 2*photoResultsSectionInset +
+		float32(cards)*photoResultCardMaxWidth +
+		float32(cards-1)*photoResultCardGap
+}
 
 func clonePhotoHits(in []agenttools.PhotoHit) []agenttools.PhotoHit {
 	if len(in) == 0 {
@@ -261,7 +278,7 @@ func photoResultCard(m *Model, hit agenttools.PhotoHit, label string, compactMet
 				Label(fmt.Sprintf("照片 %d 暂无描述", hit.ID))
 		} else {
 			ui.Text(caption).Style(
-				s.Width(s.Fill), s.FontSize(12), s.LineHeight(1.45), s.MaxLines(2),
+				s.Width(s.Fill), s.FontSize(11), s.LineHeight(1.4), s.MaxLines(2),
 			).Label(fmt.Sprintf("照片 %d 的描述", hit.ID))
 		}
 		meta := photoHitMeta(hit)
@@ -294,7 +311,8 @@ func turnPhotoResultsView(m *Model, turn *Turn) {
 			for _, hit := range shown {
 				m.loadPhotoThumb(hit)
 			}
-			ui.Column().Style(photoResultsSectionStyle).Label("找到的照片").Children(func() {
+			ui.Column().Style(photoResultsSectionStyle, s.MaxWidth(photoResultsSectionMaxWidth(len(shown)))).
+				Label("找到的照片").Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Icon(icons.Images()).Label("找到的照片图标").
 						Style(s.Width(15), s.Height(15), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
@@ -315,10 +333,10 @@ func turnPhotoResultsView(m *Model, turn *Turn) {
 							Style(s.Width(13), s.Height(13), s.NoShrink(true))
 					})
 				})
-				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(photoResultCardGap), s.Align(s.Start)).Children(func() {
 					for _, hit := range shown {
 						hit := hit
-						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MaxWidth(230)).Children(func() {
+						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MaxWidth(photoResultCardMaxWidth)).Children(func() {
 							photoResultCard(m, hit, "主对话照片："+photoHitCardTitle(hit), false, func() {
 								m.openPhotoDetail(turn.ID, hit.ID)
 							})
