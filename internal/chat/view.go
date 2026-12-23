@@ -142,7 +142,7 @@ func SidebarThreads(m *Model) {
 						m.OpenThread(sess.ID)
 						m.navigate()
 					}).Children(func() {
-						ui.Text(sess.Title).Style(s.SingleLine(true), s.MinWidth(0), s.TextAlign(s.Start))
+						ui.Text(sess.Title).TooltipTruncated().Style(s.SingleLine(true), s.MinWidth(0), s.TextAlign(s.Start))
 					})
 				})
 				ui.Show(func() bool { return sess.ID != draftSessionID && m.renamingID.Get() == sess.ID }, func() {
@@ -318,11 +318,30 @@ func promptView(turn *Turn) {
 		ui.Show(func() bool { return !turn.Started.IsZero() }, func() {
 			copied := ui.NewSignal(false)
 			ui.Row().Label("提问操作栏").Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-				ui.Text(turn.Started.Format("15:04")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				ui.Text(formatMessageTime(turn.Started)).Label("提问时间").
+					Tooltip(func() string { return formatMessageDateTime(turn.Started) }).
+					Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 				copyButton(copied, "copy-prompt-"+turn.ID, "复制提问", "复制提问图标", turn.Prompt)
 			})
 		})
 	})
+}
+
+// formatMessageTime 把轮次时间换算到本地时区，只显示时分。
+// 库里的事件时间是 UTC，直接 Format 会比实际时间少 8 小时。
+func formatMessageTime(t time.Time) string {
+	if t.IsZero() {
+		return "--:--"
+	}
+	return t.Local().Format("15:04")
+}
+
+// formatMessageDateTime 是时间文字的悬停提示，补上日期，避免认不出是哪天。
+func formatMessageDateTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Local().Format("2006-01-02 15:04")
 }
 
 // copyButton 是提问和回答共用的复制按钮：相同的点击热区、图标和成功反馈。
@@ -1154,6 +1173,14 @@ func fileCard(m *Model, f *GeneratedFile) {
 	})
 }
 
+// turnReplyTime 是回答的完成时刻；旧数据没有 Ended 时退回开始时刻。
+func turnReplyTime(turn *Turn) time.Time {
+	if !turn.Ended.IsZero() {
+		return turn.Ended
+	}
+	return turn.Started
+}
+
 func replyFooter(m *Model, turn *Turn) {
 	ui.Show(func() bool {
 		st := turn.Status.Get()
@@ -1210,12 +1237,10 @@ func replyFooter(m *Model, turn *Turn) {
 			ui.Show(func() bool { return usageTotal(turn.Usage.Get()) > 0 }, func() {
 				usageTriggerView(m, turn)
 			})
-			ui.Text(func() string {
-				if t := turn.Started; !t.IsZero() {
-					return t.Format("15:04")
-				}
-				return "--:--"
-			}).Label("回答时间").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Margin(s.Pad(0, 0, 0, 12)))
+			ui.Text(func() string { return formatMessageTime(turnReplyTime(turn)) }).
+				Label("回答时间").
+				Tooltip(func() string { return formatMessageDateTime(turnReplyTime(turn)) }).
+				Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Margin(s.Pad(0, 0, 0, 12)))
 		})
 	})
 }
@@ -1376,8 +1401,9 @@ func composer(m *Model, feed *chatFeed) {
 				ui.Icon(icons.Square()).Style(s.Width(14), s.Height(14))
 			})
 		}, func() {
-			ui.PrimaryButton("").Key("send").Label("发送").Style(composerBtn).
-				OnClick(func() { m.Send(feed) }).Children(func() {
+			ui.PrimaryButton("").Key("send").Label("发送").
+				Disabled(func() bool { return strings.TrimSpace(m.Draft.Get()) == "" }).
+				Style(composerBtn).OnClick(func() { m.Send(feed) }).Children(func() {
 				ui.Icon(icons.ArrowUp()).Label("发送图标").Style(s.Width(18), s.Height(18), s.NoShrink(true))
 			})
 		})

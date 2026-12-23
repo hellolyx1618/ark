@@ -147,3 +147,29 @@ func TestChatTurnSpacingSeparatesTurns(t *testing.T) {
 	}
 	uitest.CheckClean(t, tt)
 }
+
+// 空草稿时发送按钮禁用，点击不会产生空消息；输入内容后按钮恢复可用。
+func TestSendDisabledWhileDraftEmpty(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	_ = tt.Click("发送")
+	if turns := m.Current().Turns.Peek(); len(turns) != 0 {
+		t.Fatalf("空草稿时点击发送不应新增轮次：%v", turns)
+	}
+
+	if err := tt.Focus("问点什么"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("你好")
+	tt.Frame()
+	if err := tt.Click("发送"); err != nil {
+		t.Fatalf("输入内容后应能发送：%v", err)
+	}
+	if turns := m.Current().Turns.Peek(); len(turns) != 1 {
+		t.Fatalf("发送后应新增一轮对话，实际 %d 轮", len(turns))
+	}
+	uitest.CheckClean(t, tt)
+}

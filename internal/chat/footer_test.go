@@ -262,3 +262,47 @@ func TestReplyFooterUsageDetailCardClickToggles(t *testing.T) {
 	}
 	uitest.CheckClean(t, tt)
 }
+
+// 事件时间以 UTC 落库；消息时间和回答时间都必须按本地时区显示，
+// 回答时间还应使用本轮结束时刻，而不是提问时刻。
+func TestMessageTimesUseLocalZoneAndReplyFinish(t *testing.T) {
+	oldLocal := time.Local
+	time.Local = time.FixedZone("CST", 8*3600)
+	defer func() { time.Local = oldLocal }()
+
+	started := time.Date(2026, 12, 23, 1, 30, 0, 0, time.UTC)
+	ended := started.Add(time.Minute)
+	if got := formatMessageTime(started); got != "09:30" {
+		t.Fatalf("UTC 时间应按本地时区显示为 09:30，实际 %q", got)
+	}
+
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turn := replyFooterTestTurn()
+	turn.Started = started
+	turn.Ended = ended
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if !tt.HasExactText("09:30") {
+		t.Fatalf("提问时间应显示为本地 09:30，当前文本：%v", tt.Texts())
+	}
+	if !tt.HasExactText("09:31") {
+		t.Fatalf("回答时间应为本轮结束的本地 09:31，当前文本：%v", tt.Texts())
+	}
+	for _, wrong := range []string{"01:30", "01:31"} {
+		if tt.HasExactText(wrong) {
+			t.Fatalf("不应显示未经时区换算的 UTC 时间 %q：%v", wrong, tt.Texts())
+		}
+	}
+	if err := tt.Hover("回答时间"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(650 * time.Millisecond)
+	if !tt.HasExactText("2026-12-23 09:31") {
+		t.Fatalf("悬停时间应显示本地完整日期，当前文本：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
