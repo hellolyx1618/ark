@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"path/filepath"
 	"testing"
 
 	"google.golang.org/adk/v2/model"
@@ -44,6 +45,9 @@ func (s *testServices) runnerDeps(registry *llm.Registry, ps *contextfiles.Store
 
 func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, photos *service.PhotoService) *testServices {
 	t.Helper()
+	if photos != nil {
+		photos.SetOriginalsDir(filepath.Join(t.TempDir(), "originals"))
+	}
 	paths, err := config.Load()
 	if err != nil {
 		t.Fatal(err)

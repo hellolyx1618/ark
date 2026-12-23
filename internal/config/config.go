@@ -20,8 +20,8 @@ const (
 	envWorkspaceDir = "ARK_WORKSPACE_DIR"
 )
 
-// Paths 是 Ark 使用的一组目录。除 WorkspaceDir 外，其余子目录由方法从
-// RootDir 派生，避免各模块各自拼 ~/.myark/... 的路径。
+// Paths 是 Ark 使用的一组目录。数据子目录从 RootDir 派生，用户可见的
+// 照片原件副本从 WorkspaceDir 派生，避免各模块自己拼路径。
 type Paths struct {
 	RootDir      string // 默认 ~/.myark
 	WorkspaceDir string // 默认 ~/MyArk，用户可见的 Agent 交付目录
@@ -75,6 +75,10 @@ func (p Paths) MemoriesDir() string { return filepath.Join(p.RootDir, "memories"
 
 // SessionsDir 返回对话快照目录：RootDir/sessions。
 func (p Paths) SessionsDir() string { return filepath.Join(p.RootDir, "sessions") }
+
+// OriginalsDir 返回导入照片的托管原件副本目录：WorkspaceDir/originals。
+// 它放在用户可见的工作区下，便于找回；临时来源的照片会复制到这里再入库。
+func (p Paths) OriginalsDir() string { return filepath.Join(p.WorkspaceDir, "originals") }
 
 // LangfuseConfigFile 返回 Langfuse 凭据文件：RootDir/langfuse.json。
 func (p Paths) LangfuseConfigFile() string { return filepath.Join(p.RootDir, "langfuse.json") }

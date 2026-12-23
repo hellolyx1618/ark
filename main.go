@@ -97,6 +97,7 @@ func initRuntime() (*runtime, error) {
 	})
 	client := manager.Client()
 	photos := service.NewPhotoService(st.Photos, client, nil)
+	photos.SetOriginalsDir(paths.OriginalsDir())
 	sessions := service.NewSessionService(st)
 	conversations := service.NewConversationService(st)
 	workspaceFiles := service.NewWorkspaceFileService(st)

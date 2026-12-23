@@ -209,9 +209,9 @@ func (s *ImportTaskStore) SaveImportTask(ctx context.Context, task model.ImportT
 
 // SaveImportTaskItem 保存一个文件的处理结果。
 func (s *ImportTaskStore) SaveImportTaskItem(ctx context.Context, item model.ImportTaskItem) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE import_task_items SET state=?, stage=?, error=?,
+	_, err := s.db.ExecContext(ctx, `UPDATE import_task_items SET path=?, state=?, stage=?, error=?,
 		retry_count=?, photo_id=?, updated_at=? WHERE id=?`,
-		item.State, nullable(item.Stage), nullable(item.Error), item.RetryCount,
+		item.Path, item.State, nullable(item.Stage), nullable(item.Error), item.RetryCount,
 		nullableID(item.PhotoID), utils.NowMillis(), item.ID)
 	return err
 }

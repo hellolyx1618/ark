@@ -438,15 +438,22 @@ func (m *ImportService) ImportPaths(ctx context.Context, paths []string, onProgr
 			return ctx.Err()
 		}
 		progress := ImportProgressPayload{Path: path, State: ImportFailed}
-		seen, err := m.photos.HasPhotoOriginPath(ctx, path)
+		source, prepareErr := m.prepareOrigin(path)
+		var seen bool
+		var err error
+		if prepareErr == nil {
+			seen, err = m.photos.HasPhotoOriginPath(ctx, source)
+		}
 		switch {
+		case prepareErr != nil:
+			progress.Error = prepareErr.Error()
 		case err != nil:
 			progress.Error = err.Error()
 		case seen:
 			progress.State = ImportSkipped
 		default:
 			var item model.Photo
-			item, err = pipeline.ProcessPhoto(ctx, m.store.Photos, m.client, pipeline.Photo{Path: path})
+			item, err = pipeline.ProcessPhoto(ctx, m.store.Photos, m.client, pipeline.Photo{Path: source})
 			switch {
 			case err == nil:
 				progress.State, progress.ItemID, progress.Caption = ImportDone, item.ID, item.Caption
@@ -670,9 +677,28 @@ func (m *ImportService) run(taskID string) {
 	m.publish(ImportTaskEvent{Type: "terminal", TaskID: taskID, Task: taskSnapshot(final)})
 }
 
+// prepareOrigin 在加工前把临时来源复制到持久原件目录。
+func (m *ImportService) prepareOrigin(path string) (string, error) {
+	if m.photos == nil {
+		return path, nil
+	}
+	return m.photos.PrepareOrigin(path)
+}
+
 func (m *ImportService) processImportItem(ctx context.Context, taskID string, item ImportTaskItem) ImportTaskItem {
-	seen, err := m.photos.HasPhotoOriginPath(ctx, item.Path)
+	source, prepareErr := m.prepareOrigin(item.Path)
+	if prepareErr == nil && source != item.Path {
+		// 后续失败重试和任务明细展示都使用复制后的稳定原件路径。
+		item.Path = source
+	}
+	var seen bool
+	var err error
+	if prepareErr == nil {
+		seen, err = m.photos.HasPhotoOriginPath(ctx, source)
+	}
 	switch {
+	case prepareErr != nil:
+		item.State, item.Error = model.ImportItemFailed, prepareErr.Error()
 	case err != nil:
 		item.State, item.Error = model.ImportItemFailed, err.Error()
 	case seen:
@@ -681,7 +707,7 @@ func (m *ImportService) processImportItem(ctx context.Context, taskID string, it
 		item.State, item.Stage = model.ImportItemCanceled, ""
 	default:
 		result, err := pipeline.ProcessPhoto(ctx, m.store.Photos, m.client, pipeline.Photo{
-			Path: item.Path, TaskID: taskID, ImportItemID: item.ID,
+			Path: source, TaskID: taskID, ImportItemID: item.ID,
 		})
 		switch {
 		case err == nil:

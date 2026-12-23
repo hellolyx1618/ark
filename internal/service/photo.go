@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/originals"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -41,12 +42,17 @@ const (
 // ErrInvalidSearchArgs 表示照片检索的问句或条数不合法。
 var ErrInvalidSearchArgs = errors.New("ark/service: 照片检索参数不合法")
 
+// ErrOriginalsDirMissing 表示照片来自临时来源，但尚未配置持久原件目录。
+var ErrOriginalsDirMissing = errors.New("ark/service: 未配置照片原件目录")
+
 // PhotoService 是照片、人物与人脸的用例层：负责检索时的向量化、条数策略与相关性过滤，
 // 以及缩略图和人脸聚类等需要本地模型服务的照片能力。数据访问由 store.PhotoStore 承担。
 type PhotoService struct {
 	photos *store.PhotoStore
 	client *sidecar.Client
 	emb    Embedder
+
+	originalsDir string
 }
 
 // NewPhotoService 创建照片服务。client 为空时缩略图与人脸聚类不可用；emb 为空且提供了
@@ -56,6 +62,33 @@ func NewPhotoService(photos *store.PhotoStore, client *sidecar.Client, emb Embed
 		emb = QueryEmbedder{Client: client}
 	}
 	return &PhotoService{photos: photos, client: client, emb: emb}
+}
+
+// SetOriginalsDir 配置临时来源照片的持久副本目录。为空时，稳定来源照常入库，
+// 临时来源会报错而不是把随时可能消失的路径写进媒体库。
+func (s *PhotoService) SetOriginalsDir(dir string) {
+	if s == nil {
+		return
+	}
+	s.originalsDir = strings.TrimSpace(dir)
+}
+
+// PrepareOrigin 把临时来源复制到持久原件目录；稳定来源原样返回。
+func (s *PhotoService) PrepareOrigin(path string) (string, error) {
+	if s == nil || strings.TrimSpace(path) == "" || !originals.IsEphemeral(path) {
+		return path, nil
+	}
+	if s.originalsDir == "" {
+		return "", fmt.Errorf("%w：%s", ErrOriginalsDirMissing, path)
+	}
+	if originals.Within(path, s.originalsDir) {
+		return path, nil
+	}
+	copied, err := originals.Stash(path, s.originalsDir)
+	if err != nil {
+		return "", fmt.Errorf("ark/service: 复制临时照片原件：%w", err)
+	}
+	return copied, nil
 }
 
 // PhotoThumb 让 sidecar 把本地照片解成 JPEG 缩略图，用于显示 HEIC 等格式。

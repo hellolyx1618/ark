@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -30,6 +31,9 @@ func (s *testServices) Close() { s.ImportService.Close() }
 
 func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, photos *service.PhotoService) *testServices {
 	t.Helper()
+	if photos != nil {
+		photos.SetOriginalsDir(filepath.Join(t.TempDir(), "originals"))
+	}
 	paths, err := config.Load()
 	if err != nil {
 		t.Fatal(err)

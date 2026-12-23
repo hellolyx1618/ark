@@ -168,6 +168,7 @@ func NewEnv(ctx context.Context, caseID string, fixture Fixture, opts ModelOptio
 		return nil, err
 	}
 	env.Photos = service.NewPhotoService(env.Store.Photos, nil, env.embedder)
+	env.Photos.SetOriginalsDir(env.Paths.OriginalsDir())
 	env.Conversations = service.NewConversationService(env.Store)
 	env.WorkspaceFiles = service.NewWorkspaceFileService(env.Store)
 	artifacts := service.NewArtifactService(env.Store)

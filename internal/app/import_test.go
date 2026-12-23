@@ -332,7 +332,7 @@ func TestImportTaskCardsSameWidthAcrossTabs(t *testing.T) {
 
 func TestImportTaskPagePicksPhotosAndFolders(t *testing.T) {
 	checked := make(chan struct{}, 8)
-	a, tt, paths := importShell(t, &sidecartest.Fake{Checked: checked})
+	a, tt, paths := importShell(t, &sidecartest.Fake{Caption: "测试图片", Checked: checked})
 	tt.Frame()
 	openImportPage(t, a, tt, checked, true)
 
@@ -376,6 +376,8 @@ func TestImportTaskPagePicksPhotosAndFolders(t *testing.T) {
 	if task.Total != 3 {
 		t.Fatalf("两张照片加一个文件夹应创建 3 个文件任务，实际 %d", task.Total)
 	}
+	// 等后台任务结束，避免测试临时目录在其他 goroutine 还复制原件时被清理。
+	waitTaskStatus(t, a, tt, service.StoreTaskSucceeded)
 	uitest.CheckClean(t, tt)
 }
 

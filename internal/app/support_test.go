@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -37,6 +38,7 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, mana
 		t.Fatal(err)
 	}
 	photos := service.NewPhotoService(st.Photos, client, nil)
+	photos.SetOriginalsDir(filepath.Join(t.TempDir(), "originals"))
 	settings, err := service.NewSettingsService(st, manager)
 	if err != nil {
 		t.Fatal(err)

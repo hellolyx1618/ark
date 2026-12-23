@@ -29,6 +29,7 @@ func TestLoadDefaultsAndDerivedPaths(t *testing.T) {
 		paths.PersonaDir():         filepath.Join(paths.RootDir, "persona"),
 		paths.MemoriesDir():        filepath.Join(paths.RootDir, "memories"),
 		paths.SessionsDir():        filepath.Join(paths.RootDir, "sessions"),
+		paths.OriginalsDir():       filepath.Join(paths.WorkspaceDir, "originals"),
 		paths.LangfuseConfigFile(): filepath.Join(paths.RootDir, "langfuse.json"),
 		paths.PolicyFile():         filepath.Join(paths.RootDir, "policy.json"),
 	} {
