@@ -636,6 +636,7 @@ func stepMessageView(m *Model, step *StepState) {
 
 func thinkStepView(m *Model, turn *Turn, step *StepState) {
 	ui.Show(func() bool { return len(step.Activities.Get()) > 0 }, func() {
+		// 思考行默认折叠；用户点开后，正在流式输出的内容会随信号更新。
 		open := ui.NewSignal(false)
 		hovered := ui.NewSignal(false)
 		co := ui.CollapsibleBase(open)

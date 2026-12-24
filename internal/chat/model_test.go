@@ -14,6 +14,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
@@ -74,6 +75,23 @@ func mountChat(m *Model) func() {
 		c := ui.Current()
 		c.SetThemes(uikit.Theme(false), uikit.Theme(true))
 		View(m)
+	}
+}
+
+func TestChatStreamsWithSmoothReveal(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	r := m.md.Reveal
+	if r == nil {
+		t.Fatal("最终回答应显式配置流式 Reveal，而不是依赖默认的较快节奏")
+	}
+	if r.Unit != markdown.ByWord {
+		t.Fatalf("Reveal.Unit = %v，期望按词显示（中文按字）", r.Unit)
+	}
+	if r.CatchUp != chatStreamRevealCatchUp {
+		t.Fatalf("Reveal.CatchUp = %v，期望 %v", r.CatchUp, chatStreamRevealCatchUp)
+	}
+	if r.Fade != chatStreamRevealFade {
+		t.Fatalf("Reveal.Fade = %v，期望 %v", r.Fade, chatStreamRevealFade)
 	}
 }
 

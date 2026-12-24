@@ -183,6 +183,40 @@ func TestThinkingRowRevealsChevronOnHover(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestThinkingRowOpensWhileRunning(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turn := newProcessTestTurn()
+	turn.Started = time.Unix(1_700_000_000, 0)
+	turn.Status.Set(TurnRunning)
+	think := turn.Steps.Peek()[0].Activities.Peek()[0]
+	think.Status.Set(ActivityRunning)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if tt.HasText("先想一想") {
+		t.Fatalf("思考行应默认折叠，不应自动展开，当前文本：%v", tt.Texts())
+	}
+	if err := tt.Click("思考"); err != nil {
+		t.Fatalf("展开思考：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("先想一想") {
+		t.Fatal("思考进行中应允许展开查看内容")
+	}
+	if !tt.HasExactText("收起思考图标") {
+		t.Fatalf("正在输出的思考应显示已展开状态，当前文本：%v", tt.Texts())
+	}
+	think.Detail.Set("先想一想，然后更新")
+	tt.Frame()
+	if !tt.HasText("先想一想，然后更新") {
+		t.Fatal("思考展开后应继续显示后续流式输出")
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestThinkingDetailShowsMarkdownAsPlainText(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	turn := newProcessTestTurn()

@@ -24,6 +24,13 @@ const draftSessionID = ""
 // collapsedSessionLimit 是“最近”列表折叠时显示的会话数量。
 const collapsedSessionLimit = 6
 
+// 最终回答的流式显示节奏。比 MyGo 默认的 250ms / 300ms 更慢一点，
+// 让网络分块到达时文字仍以连续、柔和的节奏出现。
+const (
+	chatStreamRevealCatchUp = 600 * time.Millisecond
+	chatStreamRevealFade    = 450 * time.Millisecond
+)
+
 // sidebarTab 是右侧内容侧栏当前激活的页签。文件和照片共用这一层。
 type sidebarTab int
 
@@ -82,17 +89,24 @@ type Model struct {
 // NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
 func NewModel(photos *service.PhotoService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache, paths config.Paths) *Model {
 	m := &Model{
-		State:                NewState(),
-		photos:               photos,
-		conversations:        conversations,
-		runner:               runner,
-		thumbs:               cache,
-		paths:                paths,
-		Draft:                ui.NewSignal(""),
-		showAll:              ui.NewSignal(false),
-		renamingID:           ui.NewSignal(""),
-		renameDraft:          ui.NewSignal(""),
-		md:                   markdown.Options{Theme: markdown.DefaultTheme(uikit.Theme(false))},
+		State:         NewState(),
+		photos:        photos,
+		conversations: conversations,
+		runner:        runner,
+		thumbs:        cache,
+		paths:         paths,
+		Draft:         ui.NewSignal(""),
+		showAll:       ui.NewSignal(false),
+		renamingID:    ui.NewSignal(""),
+		renameDraft:   ui.NewSignal(""),
+		md: markdown.Options{
+			Theme: markdown.DefaultTheme(uikit.Theme(false)),
+			Reveal: &markdown.Reveal{
+				Unit:    markdown.ByWord,
+				CatchUp: chatStreamRevealCatchUp,
+				Fade:    chatStreamRevealFade,
+			},
+		},
 		loaded:               make(map[string]bool),
 		sidebarOpen:          ui.NewSignal(false),
 		sidebarTab:           ui.NewSignal(sidebarTabFiles),
