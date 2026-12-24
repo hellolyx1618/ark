@@ -70,3 +70,50 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-f
   }
 }
 ```
+
+## 目录结构
+
+```text
+ark/
+├── main.go                  应用入口（MyGo 主进程）
+├── mygo.json                MyGo 配置（应用名、标识符、版本）
+├── internal/
+│   ├── app/                 窗口外壳、侧栏、路由与模块接线
+│   ├── chat/                对话界面、会话、历史、生成物侧栏和审批界面
+│   ├── media/               媒体库：时间轴、地图、筛选、搜索与最近删除
+│   ├── people/              人物页：筛选、改名、合并、本人与重新聚类
+│   ├── importer/            导入页与导入任务
+│   ├── settings/            设置页：对话模型、本地模型、人设、记忆
+│   ├── memory/              长期记忆与用户档案的 Markdown 编辑器
+│   ├── agent/               ADK-Go Runner、系统提示词与策略
+│   │   ├── tools/           照片、文件、命令、导入、记忆与生成物工具
+│   │   ├── guard/           工具调用预算与输出护栏
+│   │   └── agui/            ADK 事件 → AG-UI 事件
+│   ├── store/               SQLite schema、向量表、会话、生成物与导入任务存储
+│   ├── service/             照片、会话、导入、设置、本地模型、生成物等服务
+│   ├── pipeline/            照片加工与入库流程
+│   ├── sidecar/             Python 服务进程守护与 HTTP 客户端
+│   ├── llm/                 对话模型供应商注册表
+│   ├── localmodels/         本地模型清单与展示信息
+│   ├── model/               领域模型：会话、照片、导入任务等
+│   ├── imagegen/            图像生成后端（当前关闭）
+│   ├── modelcheck/          模型连接检查
+│   ├── originals/           原始照片来源与持久化
+│   ├── contextfiles/        人设、用户档案与长期记忆文件存储
+│   ├── config/              数据目录与工作区配置
+│   ├── eval/                Agent 评测用例、检查、Judge 与报告
+│   ├── utils/               通用工具：文本清洗、时间、UUID
+│   ├── icons/               Lucide 图标生成结果与生成器
+│   ├── uikit/               主题与通用样式
+│   ├── thumbs/              缩略图缓存
+│   └── uitest/              界面测试辅助
+├── cmd/ark-eval/            Agent 评测命令行
+├── sidecar/                 Python 本地模型服务（FastAPI，127.0.0.1:8970）
+│   └── ark_sidecar/
+│       ├── api/             HTTP 路由
+│       ├── core/            EXIF、图像编解码、模型管理与下载
+│       └── workers/         MLX / insightface 推理工位
+├── evals/                   评测用例、fixture 与说明
+├── docs/                    开发文档：构建、测试、图标、评测与单轮策略
+└── resources/icon.png       应用图标
+```
