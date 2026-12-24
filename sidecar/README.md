@@ -68,7 +68,7 @@ cd sidecar
 uv run pytest
 ```
 
-需要真实模型的端到端测试从仓库根目录执行，说明见根 README 的“开发”小节。
+需要真实模型的端到端测试从仓库根目录执行，说明见[开发文档](../docs/development.md)。
 
 ## 许可
 

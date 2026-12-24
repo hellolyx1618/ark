@@ -76,10 +76,10 @@ https://github.com/user-attachments/assets/bf6d62b4-b244-4856-a4e1-5bdd8fd5b6fc
 
 ## 现状与限制
 
-- 目前只支持照片导入。视频、视频抽帧与音轨转写、OCR 文字识别等其它资料类型尚未接入；`source_videos` 表和人脸之外的部分模型接口只是预留，`/process/video` 当前返回 501，照片结果里的 `ocr_text` 目前为空。
+- 目前只支持照片导入。视频、抽帧、音轨转写和 OCR 等其它资料类型尚未接入，相关接口和字段只是预留。
 - 对话模型支持 DeepSeek（默认 `deepseek-flash`）、OpenAI 和 Ollama（本地 OpenAI 兼容接口）。
 - 本地模型服务不会随应用自动启动，崩溃后也不会自动重启，需要在设置里手动启动或重启。
-- 地图只基于离线行政区划和经纬度聚簇，不提供在线底图、精准地址或轨迹信息。区划边界数据不随仓库分发，首次使用时从阿里云 DataV GeoAtlas 下载；下载失败或离线时仍显示地点簇，但没有区划边界与地名。
+- 地图只基于离线行政区划和经纬度聚簇，不提供在线底图、精准地址或轨迹信息；区划数据下载失败或离线时仍显示地点簇，但没有区划边界与地名。
 - MLX 运行时和本地模型面向 Apple Silicon；其它平台尚未验证。
 - API Key 保存在本机 SQLite 设置表里（数据库文件权限 0600），不是系统钥匙串。
 
@@ -101,25 +101,7 @@ cd ..
 go tool mygo dev
 ```
 
-Python 依赖默认从官方 PyPI 安装，`uv.lock` 记录的也是官方地址，避免境外 CI 访问镜像失败。国内本机访问官方 PyPI 较慢时，可以在用户级 `~/.config/uv/uv.toml` 里配置 uv 的 proxy index，让解析和下载走镜像、`uv.lock` 仍保持官方地址（不要写进仓库配置）：
-
-```toml
-preview-features = ["proxy-index"]
-
-[[index]]
-name = "pypi"
-url = "https://pypi.org/simple/"
-
-[[proxy-index]]
-name = "tuna"
-url = "https://pypi.tuna.tsinghua.edu.cn/simple/"
-artifact-base-url = "https://pypi.tuna.tsinghua.edu.cn/packages/"
-proxy-for = "pypi"
-```
-
-配置后照常执行 `uv sync`；`uv lock --check` 应通过，`uv.lock` 不应被改写。proxy-index 目前是 uv 的 preview 功能，不同版本的行为可能变化；不再需要加速时删掉这段配置即可。
-
-如果只是临时换源，也可以用 `UV_DEFAULT_INDEX` 环境变量，但这会让 uv 重新解析并把 `uv.lock` 改成镜像地址，提交前需要还原 lock。
+Python 依赖默认从官方 PyPI 安装，`uv.lock` 记录的也是官方地址。国内访问较慢时可在用户级 `~/.config/uv/uv.toml` 配置 uv 的 proxy index 走镜像（不要写进仓库配置），`uv.lock` 保持官方地址；配置示例和临时换源的注意事项见 [`sidecar/README.md`](sidecar/README.md#安装)。
 
 然后在应用里完成首次配置：
 
@@ -136,7 +118,7 @@ cd sidecar
 uv run ark-sidecar   # 监听 127.0.0.1:8970
 ```
 
-应用启动时不会自动拉起它；如果服务已经在运行，设置页里的启动操作会直接接管现有进程。若应用找不到 `ark-sidecar` 可执行文件，可以用 `ARK_SIDECAR_BINARY` 指定路径，或把它放到 `PATH` 中。
+如果服务已经在运行，设置页里的启动操作会直接接管现有进程。若应用找不到 `ark-sidecar` 可执行文件，可以用 `ARK_SIDECAR_BINARY` 指定路径，或把它放到 `PATH` 中。
 
 默认数据目录是 `~/.myark`，模型放在 `~/.myark/models`；开发或测试时可用 `ARK_ROOT_DIR` 把整个数据根目录指到别处。
 
@@ -166,8 +148,8 @@ uv run ark-sidecar   # 监听 127.0.0.1:8970
 
 - 原始照片的读取、描述生成、向量化、EXIF 解析和人脸向量计算都在本机完成；照片文件不会上传给对话模型。
 - 使用 DeepSeek、OpenAI 等云端模型时，对话内容以及工具返回的结果会发送到所选供应商。照片工具的结果包含画面描述、地点、人物、文件名和原始路径，使用云端模型前请了解这一点。
-- Ark 项目本身不收集使用数据；只有你配置的模型接口、主动触发的模型下载，以及首次使用时自动触发的阿里云 DataV GeoAtlas 离线行政区划数据下载会访问网络。
-- 不使用对话模型时可以选 Ollama 走本机接口；这样除模型下载外不依赖云端服务。
+- Ark 项目本身不收集使用数据；只有你配置的模型接口、主动触发的模型下载，以及首次启动时的离线行政区划数据下载会访问网络。
+- 不想使用云端对话模型时可以选 Ollama（本机接口），这样除模型下载外不依赖云端服务。
 
 ## 工作原理
 
@@ -183,26 +165,11 @@ Ark 的技术栈：
 
 对话时，MyGo 界面把请求交给 Go 侧的 ADK-Go Runner；Runner 负责模型调用、工具执行与审批中断，产出的事件经 `internal/agent/agui` 转成 AG-UI 事件，再由对话模块消费并更新界面。需要人工确认的工具会暂停当前 run，审批决定通过 AG-UI 的 resume 传回，继续同一轮对话。
 
-```text
-Go 桌面应用（MyGo 原生 UI）
-├── internal/chat        对话界面与会话
-├── internal/media       时间轴、搜索、筛选、地图
-├── internal/people      人物卡片与聚类结果
-├── internal/importer    导入任务界面
-├── internal/settings    设置：模型、人设、记忆
-├── internal/agent       ADK-Go Runner、系统提示词、工具与审批
-├── internal/store       SQLite + sqlite-vec
-└── internal/sidecar     本地 Python 服务的进程管理与 HTTP 客户端
-                              │
-                              ▼
-                     sidecar/ark_sidecar（127.0.0.1:8970）
-                     FastAPI：嵌入、照片描述、EXIF、人脸检测、模型下载
-                     MLX / insightface
-```
-
 照片导入的主链路是：sidecar 生成描述并解析 EXIF / 人脸 → Go 侧写入照片记录 → sidecar 生成描述向量 → 写入 sqlite-vec。对话时，Agent 根据问题调用检索工具，工具结果再交给对话模型组织回答。
 
 ## 开发
+
+构建、测试、图标生成、Agent 评测和单轮策略的完整说明见[开发文档](docs/development.md)。常用命令：
 
 ```bash
 go build ./...            # 编译 Go 侧
@@ -210,65 +177,6 @@ go test ./...             # Go 测试
 go tool mygo vet          # Go vet + 原生 UI 检查
 go tool mygo dev          # 开发版，改 Go 代码后自动重新构建并重启
 go tool mygo build        # 打包；macOS 上生成 build/ 下的 .app 和 .dmg
-```
-
-Python sidecar：
-
-```bash
-cd sidecar
-uv run pytest
-```
-
-测试默认使用替身服务、临时数据库和 `internal/media/regionstest` 里的合成行政区划数据，不会访问真实的 `~/.myark`、照片库或网络。需要真实本地服务的链路测试要先启动 sidecar 并下载对应模型：
-
-```bash
-ARK_E2E_SIDECAR=1 go test ./internal/agent/tools -run TestSearchPhotosWithRealSidecar
-ARK_E2E_SIDECAR=1 go test ./internal/pipeline -run TestImportPhotoWithRealSidecar
-```
-
-导入链路测试默认生成一张测试图片；要换成自己的照片，同时设置 `ARK_E2E_PHOTO` 和用来检索的问句 `ARK_E2E_QUERY`。真实对话模型的 smoke test 需要已经在本机配置好设置，然后运行：
-
-```bash
-ARK_LLM_SMOKE=1 go test ./internal/agent -run TestRealLLMStream -v
-```
-
-### 图标
-
-界面图标统一来自 [Lucide](https://lucide.dev)，全部生成在 [`internal/icons/icons_gen.go`](internal/icons/icons_gen.go)。每个图标是独立函数，首次使用时解析并缓存；没有全量注册表，未用到的图标不会进入二进制。
-
-```bash
-go generate ./internal/icons
-```
-
-生成器默认下载固定版本 `1.94.0` 的 lucide-static；离线时可以用 `-src` 指向本地图标目录。图标许可证见 [`internal/icons/LICENSE`](internal/icons/LICENSE)。
-
-### Agent 评测
-
-[`cmd/ark-eval`](cmd/ark-eval) 用真实模型跑完整的 Agent 链路，数据库、会话目录和 fixture 都是隔离的。用例默认跑在演示库快照上（`evals/fixtures/demo.json`：演示库的照片、人物、本人绑定、用户档案和长期记忆）。用例、fixture 与报告字段说明见 [`evals/README.md`](evals/README.md)。
-
-```bash
-ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-flash
-```
-
-报告输出到 `eval-results/<时间>/`，包含通过率、工具统计、失败检查和每个用例的 trace。可选参数包括 `-provider`、`-model`、`-base-url`、`-judge-model`、`-baseline`、`-repeat`、`-thinking` 和 `-fail-on-failure`；`grounded` / `abstain` 检查需要配置 Judge 模型。
-
-### Agent 单轮策略
-
-首次启动会生成 `~/.myark/policy.json`，可调整单轮时长、模型调用次数、工具调用次数、重复调用次数、连续失败次数和工具输出总量。默认值示例：
-
-```json
-{
-  "run": {
-    "wall_clock": "1h0m0s",
-    "max_llm_calls": 30
-  },
-  "tool": {
-    "max_calls": 40,
-    "max_same_call": 3,
-    "max_error_streak": 3,
-    "max_output_bytes": 131072
-  }
-}
 ```
 
 ## 目录结构
@@ -295,9 +203,14 @@ ark/
 │   ├── sidecar/             Python 服务进程守护与 HTTP 客户端
 │   ├── llm/                 对话模型供应商注册表
 │   ├── localmodels/         本地模型清单与展示信息
+│   ├── model/               领域模型：会话、照片、导入任务等
+│   ├── imagegen/            图像生成后端（当前关闭）
+│   ├── modelcheck/          模型连接检查
+│   ├── originals/           原始照片来源与持久化
 │   ├── contextfiles/        人设、用户档案与长期记忆文件存储
 │   ├── config/              数据目录与工作区配置
 │   ├── eval/                Agent 评测用例、检查、Judge 与报告
+│   ├── utils/               通用工具：文本清洗、时间、UUID
 │   ├── icons/               Lucide 图标生成结果与生成器
 │   ├── uikit/               主题与通用样式
 │   ├── thumbs/              缩略图缓存
@@ -309,6 +222,7 @@ ark/
 │       ├── core/            EXIF、图像编解码、模型管理与下载
 │       └── workers/         MLX / insightface 推理工位
 ├── evals/                   评测用例、fixture 与说明
+├── docs/                    开发文档：构建、测试、图标、评测与单轮策略
 └── resources/icon.png       应用图标
 ```
 
@@ -322,7 +236,7 @@ ark/
 | `ARK_MODELS_DIR` | 手动启动 Python sidecar 时的模型目录 | `~/.myark/models` |
 | `HF_ENDPOINT` | 手动启动 sidecar 时的 Hugging Face 下载端点 | 直连 Hugging Face |
 
-由应用拉起的 sidecar 会使用数据根目录下的 `models/`，并接收设置页保存的下载镜像配置，因此通常不需要手动设置 `ARK_MODELS_DIR` 或 `HF_ENDPOINT`。与测试和评测相关的环境变量见上面的“开发”和“Agent 评测”小节。
+由应用拉起的 sidecar 会使用数据根目录下的 `models/`，并接收设置页保存的下载镜像配置，因此通常不需要手动设置 `ARK_MODELS_DIR` 或 `HF_ENDPOINT`。与测试和评测相关的环境变量见[开发文档](docs/development.md)。
 
 ## 许可
 
