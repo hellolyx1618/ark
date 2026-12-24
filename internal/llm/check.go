@@ -13,15 +13,11 @@ const defaultOpenAIBaseURL = "https://api.openai.com/v1"
 // TestConnection 验证一组对话模型配置：网络可达、API Key 被接受、模型对该密钥可用。
 //
 // 它走 OpenAI 兼容的 GET /models 接口，不会发起对话，也不消耗对话额度。供应商、
-// 模型与接口地址的默认值解析和 Build 保持一致；只有 Claude 这种还没接入的供应商
-// 会直接给出说明，不会发出请求。
+// 模型与接口地址的默认值解析和 Build 保持一致。
 func (r *Registry) TestConnection(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string) error {
 	p, ok := r.providers[id]
 	if !ok {
 		return modelcheck.Errorf(modelcheck.StageInput, "未知的供应商 %q，请重新选择供应商", id)
-	}
-	if p.Anthropic {
-		return modelcheck.Errorf(modelcheck.StageInput, "%s 尚未接入，请选择其他供应商", p.Label)
 	}
 	apiKey = strings.TrimSpace(apiKey)
 	baseURL = strings.TrimSpace(baseURL)

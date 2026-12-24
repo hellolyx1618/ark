@@ -21,6 +21,25 @@ func TestDefaultProviderIsDeepSeek(t *testing.T) {
 	}
 }
 
+func TestGLMIsHiddenFromProviderListButStillBuildable(t *testing.T) {
+	r := NewRegistry()
+	var listed bool
+	for _, p := range r.List() {
+		if p.ID == GLM {
+			listed = true
+			if !p.Hidden {
+				t.Error("GLM 入口应标记为隐藏")
+			}
+		}
+	}
+	if !listed {
+		t.Fatal("GLM 仍应保留在供应商注册表中")
+	}
+	if m, err := r.Build(context.Background(), GLM, "test-key", "https://example.invalid", "glm-4.6"); err != nil || m == nil {
+		t.Fatalf("GLM 代码应保留并可构建模型：%v", err)
+	}
+}
+
 func TestBuildRejectsMissingThirdPartyKey(t *testing.T) {
 	r := NewRegistry()
 	_, err := r.Build(context.Background(), DeepSeek, "", "", "")

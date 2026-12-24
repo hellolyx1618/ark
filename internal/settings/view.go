@@ -210,13 +210,13 @@ func View(m *Model) {
 	providerLabels := make(map[string]string, len(providers))
 	providerPresets := make(map[string]llm.Provider, len(providers))
 	for _, p := range providers {
-		if p.Anthropic {
-			continue
-		}
 		id := string(p.ID)
-		providerIDs = append(providerIDs, id)
 		providerLabels[id] = p.Label
 		providerPresets[id] = p
+		if p.Hidden {
+			continue
+		}
+		providerIDs = append(providerIDs, id)
 	}
 	providerName := func(id string) string {
 		if label, ok := providerLabels[id]; ok {

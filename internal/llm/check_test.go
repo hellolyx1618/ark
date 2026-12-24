@@ -88,7 +88,6 @@ func TestTestConnectionInputErrors(t *testing.T) {
 		contains string
 	}{
 		{"unknown provider", ProviderID("nope"), "key", "https://example.invalid", "m", "未知的供应商"},
-		{"claude not implemented", Claude, "key", "https://api.anthropic.com", "claude-x", "尚未接入"},
 		{"missing key", DeepSeek, "", "", "", "请先填写 API Key"},
 		{"missing model", GLM, "key", "https://example.invalid", "", "请先填写模型名称"},
 		{"missing base URL", GLM, "key", "", "glm-4.6", "需要填写接口地址"},

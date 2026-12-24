@@ -1,8 +1,8 @@
 // Package llm 是对话模型的薄供应商注册表。
 //
-// 除尚未接入的 Claude 外，协议实现统一用 adk-utils-go 的
-// genai/openai/completions；它只走 Chat Completions，并允许按供应商
-// 选择方言（目前 DeepSeek 使用 completions.DeepSeek 处理推理内容回放）。
+// 协议实现统一用 adk-utils-go 的 genai/openai/completions；它只走 Chat
+// Completions，并允许按供应商选择方言（目前 DeepSeek 使用
+// completions.DeepSeek 处理推理内容回放）。
 package llm
 
 import (
@@ -15,9 +15,6 @@ import (
 	"google.golang.org/adk/v2/model"
 )
 
-// ErrNotImplemented 表示该能力在当前骨架阶段尚未实现。
-var ErrNotImplemented = errors.New("ark/llm: 尚未实现（当前为框架骨架）")
-
 // ErrAPIKeyRequired 表示 BaseURL 指向第三方供应商但未提供 API Key。
 var ErrAPIKeyRequired = errors.New("ark/llm: 该供应商必须提供 API Key")
 
@@ -25,9 +22,8 @@ var ErrAPIKeyRequired = errors.New("ark/llm: 该供应商必须提供 API Key")
 type ProviderID string
 
 const (
-	GLM      ProviderID = "glm" // 默认推荐
+	GLM      ProviderID = "glm"
 	DeepSeek ProviderID = "deepseek"
-	Claude   ProviderID = "claude"
 	OpenAI   ProviderID = "openai"
 	Ollama   ProviderID = "ollama" // 完全离线档
 )
@@ -49,11 +45,11 @@ type Provider struct {
 	Label          string     `json:"label"`
 	DefaultModel   string     `json:"defaultModel"`
 	DefaultBaseURL string     `json:"defaultBaseUrl"`
-	// ChatCompletionsOnly 保留供设置页/API 描述供应商能力。当前非 Claude
-	// 供应商全部走 completions（Chat Completions），该字段不参与构造。
+	// ChatCompletionsOnly 保留供设置页/API 描述供应商能力。当前供应商
+	// 全部走 completions（Chat Completions），该字段不参与构造。
 	ChatCompletionsOnly bool `json:"chatCompletionsOnly"`
-	// Anthropic 为 true 时走 anthropicmodel，其余走 completions。
-	Anthropic bool `json:"anthropic"`
+	// Hidden 表示供应商仍可使用，但不在设置页的供应商列表中展示。
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // Registry 保存各供应商的默认描述。
@@ -65,7 +61,7 @@ type Registry struct {
 // Ollama，具体模型由用户在本机运行后再填，不在代码里预置未经本机验证的模型名。
 func NewRegistry() *Registry {
 	return &Registry{providers: map[ProviderID]Provider{
-		GLM: {ID: GLM, Label: "GLM（智谱）", ChatCompletionsOnly: true},
+		GLM: {ID: GLM, Label: "GLM（智谱）", ChatCompletionsOnly: true, Hidden: true},
 		DeepSeek: {
 			ID:                  DeepSeek,
 			Label:               "DeepSeek",
@@ -73,7 +69,6 @@ func NewRegistry() *Registry {
 			DefaultBaseURL:      "https://api.deepseek.com",
 			ChatCompletionsOnly: true,
 		},
-		Claude: {ID: Claude, Label: "Claude", Anthropic: true},
 		OpenAI: {ID: OpenAI, Label: "OpenAI"},
 		Ollama: {
 			ID:                  Ollama,
@@ -87,9 +82,9 @@ func NewRegistry() *Registry {
 // Default 返回默认供应商的静态描述。
 func (r *Registry) Default() Provider { return r.providers[DefaultProvider] }
 
-// List 按固定顺序返回全部供应商的静态描述，供设置页展示。
+// List 按固定顺序返回全部供应商的静态描述（含隐藏项），供设置页筛选展示。
 func (r *Registry) List() []Provider {
-	order := []ProviderID{DeepSeek, GLM, Claude, OpenAI, Ollama}
+	order := []ProviderID{DeepSeek, GLM, OpenAI, Ollama}
 	out := make([]Provider, 0, len(order))
 	for _, id := range order {
 		if p, ok := r.providers[id]; ok {
@@ -102,11 +97,10 @@ func (r *Registry) List() []Provider {
 // Build 按供应商与密钥构造一个 adk-go 模型实例。
 //
 // 实现时遵守以下约束：
-//  1. 非 Claude 供应商使用 completions，它只发送 Chat Completions 请求；
+//  1. 所有供应商使用 completions，它只发送 Chat Completions 请求；
 //     DeepSeek 显式带 completions.DeepSeek 方言，推理内容按供应商要求回放；
 //  2. BaseURL 指向第三方时 apiKey 必须非空，避免 SDK 回退读取
-//     OPENAI_API_KEY 并把它发给第三方；
-//  3. Claude 走 anthropicmodel，当前阶段尚未接入。
+//     OPENAI_API_KEY 并把它发给第三方。
 func (r *Registry) Build(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string) (model.LLM, error) {
 	return r.BuildWithOptions(ctx, id, apiKey, baseURL, modelName, BuildOptions{})
 }
@@ -124,9 +118,6 @@ func (r *Registry) BuildWithOptions(ctx context.Context, id ProviderID, apiKey, 
 	p, ok := r.providers[id]
 	if !ok {
 		return nil, fmt.Errorf("ark/llm: 未知供应商 %q", id)
-	}
-	if p.Anthropic {
-		return nil, fmt.Errorf("%w：Claude 供应商尚未接入", ErrNotImplemented)
 	}
 	if modelName == "" {
 		modelName = p.DefaultModel
