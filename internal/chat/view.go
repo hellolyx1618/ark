@@ -228,7 +228,7 @@ func SidebarThreads(m *Model) {
 				return 1
 			}
 			return 0
-		}))
+		})).Scrollbars(false)
 		ui.Show(func() bool { return len(m.Sessions.Get()) > collapsedSessionLimit }, func() {
 			ui.ButtonBase().Label("切换会话列表").Key("toggle-session-list").
 				Style(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Gap(6),
