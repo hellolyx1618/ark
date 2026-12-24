@@ -688,8 +688,7 @@ func mapPlaceRow(m *Model, g mapGroup, selected bool) {
 			s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 		).OnClick(func() { m.selectMapPlace(g.Place.Key) }).Children(func() {
 			ui.Box().Style(s.Width(46), s.Height(46), s.Radius(8), s.Overflow(s.Clip), s.NoShrink(true)).Children(func() {
-				ui.Image(m.thumbs.Photo(latest.OriginPath, latest.ID)).Fit(ui.Cover).
-					Style(s.Width(s.Fill), s.Height(s.Fill))
+				thumbImage(m, latest.OriginPath, latest.ID, ui.Cover, s.Width(s.Fill), s.Height(s.Fill))
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Align(s.Start)).Children(func() {
 				ui.Text(title).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.MaxLines(1)).

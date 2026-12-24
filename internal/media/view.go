@@ -112,8 +112,6 @@ func View(m *Model) {
 		filterBar(m)
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(s.Pad(0, 20, 20))).Children(func() {
 			ui.Dynamic(func() {
-				// 缩略图异步加载完成后只递增这个版本，由这里触发重画。
-				m.thumbs.Version.Get()
 				if m.Tab.Get() == "map" {
 					mapView(m)
 					return
@@ -635,8 +633,7 @@ func photoCard(m *Model, item Item, wide bool, expanded, selected bool) {
 			ratio = float32(16) / 9
 		}
 		ui.Box().Style(s.Width(s.Fill), s.AspectRatio(ratio), s.Position(s.Relative), s.Radius(12), s.Overflow(s.Clip)).Children(func() {
-			ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Cover).
-				Style(s.Width(s.Fill), s.Height(s.Fill)).
+			thumbImage(m, item.OriginPath, item.ID, ui.Cover, s.Width(s.Fill), s.Height(s.Fill)).
 				Label(fmt.Sprintf("照片 %d", item.ID))
 			ui.Show(func() bool { return hovered.Get() || selected || item.Favorite }, func() {
 				photoHoverControls(m, item, selected)

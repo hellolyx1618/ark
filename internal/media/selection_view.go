@@ -134,8 +134,8 @@ func detailBody(m *Model) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Start)).Children(func() {
 		ui.Box().Style(s.Width(500), s.Height(500), s.NoShrink(true), s.Background(s.Palette.Background),
 			s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip)).Children(func() {
-			ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Contain).
-				Style(s.Width(s.Fill), s.Height(s.Fill)).Label("详情大图")
+			thumbImage(m, item.OriginPath, item.ID, ui.Contain, s.Width(s.Fill), s.Height(s.Fill)).
+				Label("详情大图")
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {

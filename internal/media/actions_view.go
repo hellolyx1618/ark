@@ -82,8 +82,7 @@ func trashDialogBody(m *Model, loading bool, items []Item) {
 				for _, item := range items {
 					item := item
 					ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Padding(s.Pad(6))).Children(func() {
-						ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Cover).
-							Style(s.Width(52), s.Height(40), s.Radius(5), s.NoShrink(true))
+						thumbImage(m, item.OriginPath, item.ID, ui.Cover, s.Width(52), s.Height(40), s.Radius(5), s.NoShrink(true))
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 							title := uikit.Truncate(strings.TrimSpace(item.Caption), 30)
 							if strings.TrimSpace(item.Caption) == "" {

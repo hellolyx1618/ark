@@ -130,7 +130,6 @@ func (m *Model) Refresh() {
 		// 只影响地图，不该拖慢时间轴和缩略图加载。
 		c.Post(func() {
 			m.Items.Set(items)
-			m.loadThumbs()
 		})
 		// 只在内存里补上离线粗地名，不写库；已有 PlaceName 的记录保持原样。
 		AnnotateRegionLabels(enriched)
@@ -141,13 +140,6 @@ func (m *Model) Refresh() {
 			m.resetMapView()
 		})
 	}()
-}
-
-// loadThumbs 在后台读取并解码时间轴里的照片。
-func (m *Model) loadThumbs() {
-	for _, item := range m.Items.Peek() {
-		m.thumbs.Load(item.OriginPath)
-	}
 }
 
 // ShowPerson 只留下人物筛选：人物页点开某个人物时由 app 调用。

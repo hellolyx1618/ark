@@ -187,8 +187,7 @@ func searchPanelResults(m *Model, q string, st SearchState) {
 		item := item
 		ui.Button("").Label("搜索结果：照片 " + strconv.FormatInt(item.ID, 10)).Style(searchHitStyle).
 			OnClick(func() { m.openDetail(item.ID) }).Children(func() {
-			ui.Image(m.thumbs.Photo(item.OriginPath, item.ID)).Fit(ui.Cover).
-				Style(s.Width(52), s.Height(40), s.Radius(5), s.NoShrink(true))
+			thumbImage(m, item.OriginPath, item.ID, ui.Cover, s.Width(52), s.Height(40), s.Radius(5), s.NoShrink(true))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 				ui.Text(uikit.Truncate(item.Caption, 42)).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.MaxLines(1))
 				ui.Text(searchHitMeta(item)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))
