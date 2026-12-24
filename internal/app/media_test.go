@@ -26,9 +26,7 @@ func openMediaPage(t *testing.T, a *App, tt *ui.Tester) {
 	if err := tt.Click("媒体库"); err != nil {
 		t.Fatal(err)
 	}
-	uitest.WaitUntil(t, tt, func() bool {
-		return len(a.Media.Items.Peek()) > 0 || tt.HasText("还没有符合条件的照片和视频")
-	})
+	uitest.WaitUntil(t, tt, func() bool { return !a.Media.Loading.Peek() })
 }
 
 func TestMediaTimelineGroupsByDay(t *testing.T) {

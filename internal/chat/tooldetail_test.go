@@ -12,6 +12,14 @@ import (
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
+// withCST 固定测试时区，避免界面上按本地时间显示的参数随 CI 时区变化。
+func withCST(t *testing.T) {
+	t.Helper()
+	old := time.Local
+	time.Local = time.FixedZone("CST", 8*3600)
+	t.Cleanup(func() { time.Local = old })
+}
+
 func TestToolPrimaryArg(t *testing.T) {
 	oldLocal := time.Local
 	time.Local = time.FixedZone("CST", 8*3600)
@@ -107,6 +115,7 @@ func showToolDetails(t *testing.T, turn *Turn) (*ui.Tester, func()) {
 }
 
 func TestTimePhotoToolShowsMainArgAndExpandableJSON(t *testing.T) {
+	withCST(t)
 	args := `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`
 	turn := timePhotoTestTurn(args, `{"result":[]}`, "没有找到照片", ActivityCompleted)
 	tt, closeTester := showToolDetails(t, turn)
@@ -159,6 +168,7 @@ func TestTimePhotoToolShowsMainArgAndExpandableJSON(t *testing.T) {
 }
 
 func TestFailedTimePhotoToolShowsErrorBadgeAndErrorOutput(t *testing.T) {
+	withCST(t)
 	args := `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`
 	raw := `{"error":{"code":"local_model_unavailable","message":"本地模型服务没有运行","hint":"启动本地服务后重试"}}`
 	turn := timePhotoTestTurn(args, raw, summarizeToolResult(agenttools.ToolQueryPhotosByTime, raw), ActivityFailed)
@@ -211,6 +221,7 @@ func TestLongToolJSONPanelHeightIsCapped(t *testing.T) {
 }
 
 func TestToolRowTextDoesNotMoveWhenToggling(t *testing.T) {
+	withCST(t)
 	args := `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`
 	turn := timePhotoTestTurn(args, `{"result":[]}`, "没有找到照片", ActivityCompleted)
 	tt, closeTester := showToolDetails(t, turn)

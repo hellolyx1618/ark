@@ -164,11 +164,8 @@ func TestPeoplePageMergePicksKeeperAndConfirms(t *testing.T) {
 	if err := tt.Click("合并为「爸爸」"); err != nil {
 		t.Fatal(err)
 	}
-	// 等待撤销提示出现。不要先等列表刷新：在 -race 下那会跨过足够多的
-	// Tester 帧，让 8 秒的 toast 提前过期（真实窗口的时间则只过了几毫秒）。
-	for i := 0; i < 200 && !tt.HasText("撤销"); i++ {
-		tt.Frame()
-	}
+	// 等待撤销提示出现；等待会运行界面帧并让出调度，直到后台操作把提示送回来。
+	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("撤销") })
 	if !tt.HasText("撤销") {
 		t.Fatal("合并成功应出现带撤销的提示")
 	}
@@ -316,9 +313,7 @@ func TestPeoplePageIgnoreToastUndo(t *testing.T) {
 	if err := tt.Click("忽略人物：妈妈"); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 200 && !tt.HasText("撤销"); i++ {
-		tt.Frame()
-	}
+	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("撤销") })
 	if !tt.HasText("撤销") {
 		t.Fatal("忽略成功应出现带撤销的提示")
 	}

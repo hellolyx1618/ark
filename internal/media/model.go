@@ -72,6 +72,9 @@ type Model struct {
 	TrashOpen         *ui.Signal[bool]
 	TrashItems        *ui.Signal[[]Item]
 	TrashLoading      *ui.Signal[bool]
+	// Loading 表示后台正在读取整个媒体库；第一次进入页面时据此显示加载态，
+	// 避免在数据回来之前闪一下空状态。
+	Loading *ui.Signal[bool]
 
 	// 以下字段只在主线程读写，用来取消防抖、在途请求并丢弃过期结果。
 	searchSeq         int
@@ -111,6 +114,7 @@ func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 		TrashOpen:         ui.NewSignal(false),
 		TrashItems:        ui.NewSignalFunc([]Item(nil), sameItems),
 		TrashLoading:      ui.NewSignal(false),
+		Loading:           ui.NewSignal(false),
 	}
 }
 
@@ -119,10 +123,12 @@ func (m *Model) Refresh() {
 	if m.photos == nil {
 		return
 	}
+	m.Loading.Set(true)
 	c := ui.Current()
 	go func() {
 		items, err := m.photos.ListPhotos(context.Background())
 		if err != nil {
+			c.Post(func() { m.Loading.Set(false) })
 			return
 		}
 		enriched := append([]Item(nil), items...)
@@ -130,6 +136,7 @@ func (m *Model) Refresh() {
 		// 只影响地图，不该拖慢时间轴和缩略图加载。
 		c.Post(func() {
 			m.Items.Set(items)
+			m.Loading.Set(false)
 		})
 		// 只在内存里补上离线粗地名，不写库；已有 PlaceName 的记录保持原样。
 		AnnotateRegionLabels(enriched)

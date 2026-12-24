@@ -112,6 +112,10 @@ func View(m *Model) {
 		filterBar(m)
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(s.Pad(0, 20, 20))).Children(func() {
 			ui.Dynamic(func() {
+				if m.Loading.Get() && len(m.Items.Get()) == 0 {
+					mediaLoadingState()
+					return
+				}
 				if m.Tab.Get() == "map" {
 					mapView(m)
 					return
@@ -470,6 +474,13 @@ func searchLoadingState() {
 		ui.Spinner().Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Accent))
 		ui.Text("正在搜索…").Style(s.FontSize(16), s.FontWeight(s.Medium))
 		ui.Text("正在用本地语义检索查找相关照片").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	})
+}
+
+func mediaLoadingState() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(s.Pad(70, 0)), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Spinner().Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Accent)).Label("正在读取媒体库")
+		ui.Text("正在读取媒体库…").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
