@@ -53,7 +53,7 @@ func TestSettingsLocalRunningModelsShowMemoryAndStop(t *testing.T) {
 	if !tt.HasText("运行中 2 个") || !tt.HasText("本地服务内存 128 MB") {
 		t.Error("列表顶部应概括运行中的模型数量与本地服务实测内存")
 	}
-	if !tt.HasText("运行中：视觉理解模型、文本检索模型") {
+	if !tt.HasText("运行中：文本检索模型、视觉理解模型") {
 		t.Error("本地服务卡应列出正在运行的模型类型")
 	}
 	if !tt.HasText("常驻，随服务启停") {
