@@ -169,7 +169,7 @@ uv run ark-sidecar   # 监听 127.0.0.1:8970
 
 ## 开发
 
-构建、测试、图标生成、Agent 评测和单轮策略的完整说明见[开发文档](docs/development.md)。常用命令：
+构建、测试、图标生成、Agent 评测、单轮策略和环境变量的完整说明见[开发文档](docs/development.md)。常用命令：
 
 ```bash
 go build ./...            # 编译 Go 侧
@@ -199,18 +199,6 @@ ark/
 ```
 
 完整目录与各包职责见[开发文档](docs/development.md#目录结构)。
-
-## 环境变量
-
-| 变量 | 用途 | 默认值 |
-| --- | --- | --- |
-| `ARK_ROOT_DIR` | Go 应用的数据根目录（数据库、人设、记忆、会话、模型等） | `~/.myark` |
-| `ARK_WORKSPACE_DIR` | Agent 工作区根目录 | `~/MyArk` |
-| `ARK_SIDECAR_BINARY` | 指定 `ark-sidecar` 可执行文件路径 | 从 `PATH` 或可执行文件所在工作区的 `sidecar/.venv` 查找 |
-| `ARK_MODELS_DIR` | 手动启动 Python sidecar 时的模型目录 | `~/.myark/models` |
-| `HF_ENDPOINT` | 手动启动 sidecar 时的 Hugging Face 下载端点 | 直连 Hugging Face |
-
-由应用拉起的 sidecar 会使用数据根目录下的 `models/`，并接收设置页保存的下载镜像配置，因此通常不需要手动设置 `ARK_MODELS_DIR` 或 `HF_ENDPOINT`。与测试和评测相关的环境变量见[开发文档](docs/development.md)。
 
 ## 许可
 

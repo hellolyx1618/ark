@@ -71,6 +71,18 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-f
 }
 ```
 
+## 环境变量
+
+| 变量 | 用途 | 默认值 |
+| --- | --- | --- |
+| `ARK_ROOT_DIR` | Go 应用的数据根目录（数据库、人设、记忆、会话、模型等） | `~/.myark` |
+| `ARK_WORKSPACE_DIR` | Agent 工作区根目录 | `~/MyArk` |
+| `ARK_SIDECAR_BINARY` | 指定 `ark-sidecar` 可执行文件路径 | 从 `PATH` 或可执行文件所在工作区的 `sidecar/.venv` 查找 |
+| `ARK_MODELS_DIR` | 手动启动 Python sidecar 时的模型目录 | `~/.myark/models` |
+| `HF_ENDPOINT` | 手动启动 sidecar 时的 Hugging Face 下载端点 | 直连 Hugging Face |
+
+由应用拉起的 sidecar 会使用数据根目录下的 `models/`，并接收设置页保存的下载镜像配置，因此通常不需要手动设置 `ARK_MODELS_DIR` 或 `HF_ENDPOINT`。测试和评测相关的环境变量见上面的“构建与测试”和“Agent 评测”小节。
+
 ## 目录结构
 
 ```text
