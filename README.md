@@ -10,6 +10,22 @@
 
 https://github.com/user-attachments/assets/bf6d62b4-b244-4856-a4e1-5bdd8fd5b6fc
 
+## 工作原理
+
+Ark 的技术栈：
+
+| 层 | 技术 | 位置 |
+| --- | --- | --- |
+| 桌面端 | Go + [MyGo](https://github.com/egoist/mygo) 原生 UI | `main.go`、`internal/app` |
+| Agent | [ADK-Go](https://github.com/google/adk-go) Runner、工具与会话 | `internal/agent` |
+| 事件协议 | [AG-UI](https://github.com/ag-ui-protocol/ag-ui) | `internal/agent/agui` |
+| 本地推理 | Python + FastAPI + MLX / insightface + Qwen3-Embedding + Qwen3-VL | `sidecar/` |
+| 存储 | SQLite + sqlite-vec | `internal/store` |
+
+对话时，MyGo 界面把请求交给 Go 侧的 ADK-Go Runner；Runner 负责模型调用、工具执行与审批中断，产出的事件经 `internal/agent/agui` 转成 AG-UI 事件，再由对话模块消费并更新界面。需要人工确认的工具会暂停当前 run，审批决定通过 AG-UI 的 resume 传回，继续同一轮对话。
+
+照片导入的主链路是：sidecar 生成描述并解析 EXIF / 人脸 → Go 侧写入照片记录 → sidecar 生成描述向量 → 写入 sqlite-vec。对话时，Agent 根据问题调用检索工具，工具结果再交给对话模型组织回答。
+
 ## 主要能力
 
 ### 对话
@@ -150,22 +166,6 @@ uv run ark-sidecar   # 监听 127.0.0.1:8970
 - 使用 DeepSeek、OpenAI 等云端模型时，对话内容以及工具返回的结果会发送到所选供应商。照片工具的结果包含画面描述、地点、人物、文件名和原始路径，使用云端模型前请了解这一点。
 - Ark 项目本身不收集使用数据；只有你配置的模型接口、主动触发的模型下载，以及首次启动时的离线行政区划数据下载会访问网络。
 - 不想使用云端对话模型时可以选 Ollama（本机接口），这样除模型下载外不依赖云端服务。
-
-## 工作原理
-
-Ark 的技术栈：
-
-| 层 | 技术 | 位置 |
-| --- | --- | --- |
-| 桌面端 | Go + [MyGo](https://github.com/egoist/mygo) 原生 UI | `main.go`、`internal/app` |
-| Agent | [ADK-Go](https://github.com/google/adk-go) Runner、工具与会话 | `internal/agent` |
-| 事件协议 | [AG-UI](https://github.com/ag-ui-protocol/ag-ui) | `internal/agent/agui` |
-| 本地推理 | Python + FastAPI + MLX / insightface + Qwen3-Embedding + Qwen3-VL | `sidecar/` |
-| 存储 | SQLite + sqlite-vec | `internal/store` |
-
-对话时，MyGo 界面把请求交给 Go 侧的 ADK-Go Runner；Runner 负责模型调用、工具执行与审批中断，产出的事件经 `internal/agent/agui` 转成 AG-UI 事件，再由对话模块消费并更新界面。需要人工确认的工具会暂停当前 run，审批决定通过 AG-UI 的 resume 传回，继续同一轮对话。
-
-照片导入的主链路是：sidecar 生成描述并解析 EXIF / 人脸 → Go 侧写入照片记录 → sidecar 生成描述向量 → 写入 sqlite-vec。对话时，Agent 根据问题调用检索工具，工具结果再交给对话模型组织回答。
 
 ## 开发
 
