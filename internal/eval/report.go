@@ -53,6 +53,8 @@ type Summary struct {
 	ToolStats   map[string]ToolStat `json:"tool_stats,omitempty"`
 	// KSummaries 是 -repeat 时的 pass@k / pass^k 汇总，k 从 1 到最大重复次数。
 	KSummaries []KSummary `json:"k_summaries,omitempty"`
+	// SuiteKSummaries 是同样的指标按 suite 拆分后的结果。
+	SuiteKSummaries []SuiteKSummary `json:"suite_k_summaries,omitempty"`
 }
 
 // KSummary 是一组重复运行在某个 k 下的聚合指标。
@@ -68,6 +70,12 @@ type KSummary struct {
 	Cases    int     `json:"cases"`
 	PassAtK  float64 `json:"pass_at_k"`
 	PassPowK float64 `json:"pass_pow_k"`
+}
+
+// SuiteKSummary 是单个 suite 的重复运行汇总。
+type SuiteKSummary struct {
+	Suite      string     `json:"suite"`
+	KSummaries []KSummary `json:"k_summaries,omitempty"`
 }
 
 type Report struct {
@@ -122,7 +130,29 @@ func Summarize(results []CaseResult) Summary {
 		summary.PassRate = float64(summary.Passed) / float64(summary.Cases)
 	}
 	summary.KSummaries = summarizeRepeats(results)
+	summary.SuiteKSummaries = summarizeSuiteRepeats(results)
 	return summary
+}
+
+func summarizeSuiteRepeats(results []CaseResult) []SuiteKSummary {
+	bySuite := make(map[string][]CaseResult)
+	for _, result := range results {
+		bySuite[result.Suite] = append(bySuite[result.Suite], result)
+	}
+	suites := make([]string, 0, len(bySuite))
+	for suite := range bySuite {
+		suites = append(suites, suite)
+	}
+	sort.Strings(suites)
+	out := make([]SuiteKSummary, 0, len(suites))
+	for _, suite := range suites {
+		summaries := summarizeRepeats(bySuite[suite])
+		if len(summaries) == 0 {
+			continue
+		}
+		out = append(out, SuiteKSummary{Suite: suite, KSummaries: summaries})
+	}
+	return out
 }
 
 func summarizeRepeats(results []CaseResult) []KSummary {
@@ -274,6 +304,21 @@ func reportMarkdown(report Report) string {
 				item.K, item.Cases, item.PassAtK*100, item.PassPowK*100))
 		}
 		b.WriteString("\n")
+		if len(report.Summary.SuiteKSummaries) > 0 {
+			b.WriteString("### 按 suite\n\n")
+			b.WriteString("| Suite | k | 用例数 | pass@k | pass^k |\n| --- | ---: | ---: | ---: | ---: |\n")
+			for _, suite := range report.Summary.SuiteKSummaries {
+				name := suite.Suite
+				if name == "" {
+					name = "（未标注）"
+				}
+				for _, item := range suite.KSummaries {
+					b.WriteString(fmt.Sprintf("| %s | %d | %d | %.1f%% | %.1f%% |\n",
+						name, item.K, item.Cases, item.PassAtK*100, item.PassPowK*100))
+				}
+			}
+			b.WriteString("\n")
+		}
 	}
 
 	b.WriteString("## 用例\n\n")

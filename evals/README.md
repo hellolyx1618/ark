@@ -67,6 +67,16 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval \
 - `expected_files` 检查会话目录里的文件；路径相对会话目录，支持 `contains`、`not_contains`、`absent`。
 - `grounded` / `abstain` 交给可选 LLM Judge（`internal/eval/judge.go`）。
 
+## 工具选择专用 suite
+
+`cases/tool-selection.jsonl` 只写工具选择期望（`must_call_any` / `must_not_call` / `no_tools`），不写参数、回答、Judge、审批和文件副作用，用来单独看模型有没有选对工具：
+
+```bash
+ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite tool-selection -repeat 5
+```
+
+这个 suite 不需要 `-judge-model`。框架仍会检查 `run.status` 和回答非空；需要严格只看工具选择时，在报告里只统计 `tools.*` 检查。
+
 ## Fixture
 
 `fixtures/demo.json` 是演示库快照，包含演示库的用户档案、长期记忆、人设、会话文件，以及 34 张带时间、地点、人物、caption 和文件名的照片；`owner` 把 USER.md 的本人绑定指向“我”。`fixtures/basic.json` 保留为最小 fixture（4 张照片），供测试和扩展参考。

@@ -85,10 +85,10 @@ func TestSummarizeAndWriteReport(t *testing.T) {
 
 func TestSummarizeRepeatsPassAtKAndPassPowK(t *testing.T) {
 	results := []CaseResult{
-		{ID: "a#1", BaseID: "a", Pass: true},
-		{ID: "a#2", BaseID: "a", Pass: false},
-		{ID: "b#1", BaseID: "b", Pass: true},
-		{ID: "b#2", BaseID: "b", Pass: true},
+		{ID: "a#1", BaseID: "a", Suite: "photos", Pass: true},
+		{ID: "a#2", BaseID: "a", Suite: "photos", Pass: false},
+		{ID: "b#1", BaseID: "b", Suite: "commands", Pass: true},
+		{ID: "b#2", BaseID: "b", Suite: "commands", Pass: true},
 	}
 	summary := Summarize(results)
 	if len(summary.KSummaries) != 2 {
@@ -101,6 +101,16 @@ func TestSummarizeRepeatsPassAtKAndPassPowK(t *testing.T) {
 	k2 := summary.KSummaries[1]
 	if k2.K != 2 || k2.Cases != 2 || !approx(k2.PassAtK, 1) || !approx(k2.PassPowK, 0.5) {
 		t.Errorf("k=2 汇总不正确：%+v", k2)
+	}
+	if len(summary.SuiteKSummaries) != 2 {
+		t.Fatalf("SuiteKSummaries = %+v，期望按 suite 拆成两项", summary.SuiteKSummaries)
+	}
+	commands, photos := summary.SuiteKSummaries[0], summary.SuiteKSummaries[1]
+	if commands.Suite != "commands" || len(commands.KSummaries) != 2 || !approx(commands.KSummaries[1].PassPowK, 1) {
+		t.Errorf("commands suite 汇总不正确：%+v", commands)
+	}
+	if photos.Suite != "photos" || len(photos.KSummaries) != 2 || !approx(photos.KSummaries[1].PassPowK, 0) {
+		t.Errorf("photos suite 汇总不正确：%+v", photos)
 	}
 }
 

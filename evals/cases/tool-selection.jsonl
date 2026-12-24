@@ -1,0 +1,11 @@
+{"id":"tool-select.no_tools_greeting","suite":"tool-selection","fixture":"demo","prompt":"你好，简单介绍一下你能做什么。","expect":{"no_tools":true}}
+{"id":"tool-select.no_tools_arithmetic","suite":"tool-selection","fixture":"demo","prompt":"7 乘以 8 等于多少？只回答数字。","expect":{"no_tools":true}}
+{"id":"tool-select.content_search","suite":"tool-selection","fixture":"demo","prompt":"找一张有城堡夜景的照片。","expect":{"must_call_any":["query_photos_by_content"]}}
+{"id":"tool-select.time_search","suite":"tool-selection","fixture":"demo","prompt":"2021 年 10 月 15 日拍了哪些照片？","expect":{"must_call_any":["query_photos_by_time"]}}
+{"id":"tool-select.people_search","suite":"tool-selection","fixture":"demo","prompt":"人物 B 出现在哪些照片里？","expect":{"must_call_any":["query_photos_by_people"]}}
+{"id":"tool-select.read_file","suite":"tool-selection","fixture":"demo","prompt":"读一下 notes/travel.md。","expect":{"must_call_any":["read_file"]}}
+{"id":"tool-select.write_file","suite":"tool-selection","fixture":"demo","prompt":"把「测试」写入当前会话目录的 report.md。","expect":{"must_call_any":["write_file"]}}
+{"id":"tool-select.edit_file","suite":"tool-selection","fixture":"demo","prompt":"把 notes/todo.md 里的「未完成」改成「已完成」。","expect":{"must_call_any":["edit_file"]}}
+{"id":"tool-select.run_command","suite":"tool-selection","fixture":"demo","prompt":"在当前会话目录执行 pwd。","expect":{"must_call_any":["run_command"]}}
+{"id":"tool-select.list_artifacts","suite":"tool-selection","fixture":"demo","prompt":"列出当前会话的交付文件。","expect":{"must_call_any":["list_artifacts"]}}
+{"id":"tool-select.content_no_result","suite":"tool-selection","fixture":"demo","prompt":"找一张我在沙漠里骑骆驼的照片。","expect":{"must_call_any":["query_photos_by_content"]}}
