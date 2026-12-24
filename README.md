@@ -4,6 +4,12 @@
 
 当前版本 **0.1.0**，处于早期开发阶段，主要在 macOS / Apple Silicon 上开发和验证。下面列出的是当前代码已经具备的能力；尚未完成的部分见[现状与限制](#现状与限制)。
 
+## 演示
+
+下面是一段约 35 秒的录屏，展示在对话中检索照片、生成并交付 Markdown 报告：
+
+https://github.com/user-attachments/assets/bf6d62b4-b244-4856-a4e1-5bdd8fd5b6fc
+
 ## 主要能力
 
 ### 对话
