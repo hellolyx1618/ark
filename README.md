@@ -195,7 +195,7 @@ ark/
 ├── cmd/ark-eval/      Agent 评测命令行
 ├── evals/             评测用例、fixture 与说明
 ├── docs/              开发文档
-└── resources/         应用图标
+└── resources/         应用图标与社交预览图
 ```
 
 完整目录与各包职责见[开发文档](docs/development.md#目录结构)。

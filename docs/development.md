@@ -42,6 +42,10 @@ go generate ./internal/icons
 
 生成器默认下载固定版本 `1.94.0` 的 lucide-static；离线时可以用 `-src` 指向本地图标目录。图标许可证见 [`internal/icons/LICENSE`](../internal/icons/LICENSE)。
 
+## 应用图标与社交预览
+
+应用图标是 [`resources/icon.png`](../resources/icon.png)（1024×1024，MyGo 构建时转换成 `.icns` / `.ico`）；GitHub 的 Social preview 用图是 [`resources/social-preview.png`](../resources/social-preview.png)（1280×640），需要在仓库的 `Settings → General → Social preview` 手动上传。
+
 ## Agent 评测
 
 [`cmd/ark-eval`](../cmd/ark-eval) 用真实模型跑完整的 Agent 链路，数据库、会话目录和 fixture 都是隔离的。用例默认跑在演示库快照上（`evals/fixtures/demo.json`：演示库的照片、人物、本人绑定、用户档案和长期记忆）。用例、fixture 与报告字段说明见 [`evals/README.md`](../evals/README.md)。
