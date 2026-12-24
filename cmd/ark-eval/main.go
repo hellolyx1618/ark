@@ -229,6 +229,9 @@ func repeatCases(cases []eval.Case, repeat int) []eval.Case {
 	for _, c := range cases {
 		for i := 1; i <= repeat; i++ {
 			copyCase := c
+			if copyCase.BaseID == "" {
+				copyCase.BaseID = c.ID
+			}
 			copyCase.ID = fmt.Sprintf("%s#%d", c.ID, i)
 			out = append(out, copyCase)
 		}

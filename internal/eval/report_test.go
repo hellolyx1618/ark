@@ -82,3 +82,48 @@ func TestSummarizeAndWriteReport(t *testing.T) {
 		t.Fatalf("trace 文件不正确：%v / %+v", err, trace)
 	}
 }
+
+func TestSummarizeRepeatsPassAtKAndPassPowK(t *testing.T) {
+	results := []CaseResult{
+		{ID: "a#1", BaseID: "a", Pass: true},
+		{ID: "a#2", BaseID: "a", Pass: false},
+		{ID: "b#1", BaseID: "b", Pass: true},
+		{ID: "b#2", BaseID: "b", Pass: true},
+	}
+	summary := Summarize(results)
+	if len(summary.KSummaries) != 2 {
+		t.Fatalf("KSummaries = %+v，期望 k=1、k=2 两项", summary.KSummaries)
+	}
+	k1 := summary.KSummaries[0]
+	if k1.K != 1 || k1.Cases != 2 || !approx(k1.PassAtK, 0.75) || !approx(k1.PassPowK, 0.75) {
+		t.Errorf("k=1 汇总不正确：%+v", k1)
+	}
+	k2 := summary.KSummaries[1]
+	if k2.K != 2 || k2.Cases != 2 || !approx(k2.PassAtK, 1) || !approx(k2.PassPowK, 0.5) {
+		t.Errorf("k=2 汇总不正确：%+v", k2)
+	}
+}
+
+func TestPassMetricsEdges(t *testing.T) {
+	if got := passAtK(0, 3, 1); !approx(got, 0) {
+		t.Errorf("全失败时 pass@1 = %v，期望 0", got)
+	}
+	if got := passAtK(1, 3, 3); !approx(got, 1) {
+		t.Errorf("至少一次成功时 pass@3 = %v，期望 1", got)
+	}
+	if got := passPowK(1, 3, 3); !approx(got, 0) {
+		t.Errorf("不是全部成功时 pass^3 = %v，期望 0", got)
+	}
+	if got := passPowK(3, 3, 3); !approx(got, 1) {
+		t.Errorf("全部成功时 pass^3 = %v，期望 1", got)
+	}
+}
+
+func approx(got, want float64) bool {
+	const epsilon = 1e-9
+	diff := got - want
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff < epsilon
+}

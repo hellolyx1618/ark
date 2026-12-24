@@ -40,7 +40,7 @@ func RunSuite(ctx context.Context, opts SuiteOptions) (Report, error) {
 }
 
 func runOneCase(parent context.Context, opts SuiteOptions, c Case) (result CaseResult) {
-	result = CaseResult{ID: c.ID, Suite: c.Suite, Prompt: c.Prompt}
+	result = CaseResult{ID: c.ID, BaseID: c.BaseID, Suite: c.Suite, Prompt: c.Prompt}
 	ctx := parent
 	if opts.Timeout > 0 {
 		var cancel context.CancelFunc

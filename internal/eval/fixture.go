@@ -26,12 +26,15 @@ import (
 // Fixture 是一份隔离的记忆库种子。每个用例都拿一份新的临时目录执行，
 // 不会碰用户真实的 ~/.myark 和 ~/MyArk。
 type Fixture struct {
-	Identity string         `json:"identity,omitempty"`
-	Soul     string         `json:"soul,omitempty"`
-	User     string         `json:"user,omitempty"`
-	Memory   string         `json:"memory,omitempty"`
-	Files    []FixtureFile  `json:"files,omitempty"`
-	Photos   []FixturePhoto `json:"photos,omitempty"`
+	Identity string `json:"identity,omitempty"`
+	Soul     string `json:"soul,omitempty"`
+	User     string `json:"user,omitempty"`
+	Memory   string `json:"memory,omitempty"`
+	// Owner 是 USER.md 里“本人绑定”要指向的人物名；留空则不写绑定。
+	// 照片写入后人物才有自增 ID，所以绑定在 seed 的最后一步完成。
+	Owner  string         `json:"owner,omitempty"`
+	Files  []FixtureFile  `json:"files,omitempty"`
+	Photos []FixturePhoto `json:"photos,omitempty"`
 }
 
 type FixtureFile struct {
@@ -43,14 +46,15 @@ type FixtureFile struct {
 // Keywords 是评测用的确定性检索键：fixture 不使用真实 sidecar 时，
 // embedder 用关键词构造向量；真实向量质量应另行用真实 sidecar 测。
 type FixturePhoto struct {
-	ID        string   `json:"id"`
-	TakenAt   string   `json:"taken_at,omitempty"`
-	Place     string   `json:"place,omitempty"`
-	Caption   string   `json:"caption"`
-	People    []string `json:"people,omitempty"`
-	Keywords  []string `json:"keywords,omitempty"`
-	Latitude  *float64 `json:"latitude,omitempty"`
-	Longitude *float64 `json:"longitude,omitempty"`
+	ID         string   `json:"id"`
+	TakenAt    string   `json:"taken_at,omitempty"`
+	Place      string   `json:"place,omitempty"`
+	Caption    string   `json:"caption"`
+	People     []string `json:"people,omitempty"`
+	Keywords   []string `json:"keywords,omitempty"`
+	Latitude   *float64 `json:"latitude,omitempty"`
+	Longitude  *float64 `json:"longitude,omitempty"`
+	OriginPath string   `json:"origin_path,omitempty"`
 }
 
 // LoadFixtures 读取目录里一份或多份 JSON fixture，键是去掉扩展名的文件名。
@@ -282,6 +286,38 @@ func (e *Env) seed(ctx context.Context, fixture Fixture) error {
 			e.PhotoIDs[photo.ID] = id
 		}
 	}
+	if err := e.seedOwner(ctx, fixture.Owner); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (e *Env) seedOwner(ctx context.Context, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	people, err := e.Photos.ListPeople(ctx)
+	if err != nil {
+		return fmt.Errorf("读取 fixture 人物：%w", err)
+	}
+	var ownerID int64
+	for _, person := range people {
+		if person.Name == name {
+			ownerID = person.ID
+			break
+		}
+	}
+	if ownerID == 0 {
+		return fmt.Errorf("fixture owner %q 不在照片人物里", name)
+	}
+	content, err := e.ContextFiles.Read(contextfiles.User)
+	if err != nil {
+		return fmt.Errorf("读取 USER.md：%w", err)
+	}
+	if err := e.ContextFiles.Write(contextfiles.User, contextfiles.SetOwner(content, ownerID, name)); err != nil {
+		return fmt.Errorf("写入 fixture 本人绑定：%w", err)
+	}
 	return nil
 }
 
@@ -305,11 +341,12 @@ func writeFixtureFile(sessionDir string, file FixtureFile) error {
 
 func (e *Env) seedPhoto(ctx context.Context, fixture FixturePhoto) (int64, error) {
 	photo := model.Photo{
-		PlaceName: fixture.Place,
-		Caption:   fixture.Caption,
-		People:    append([]string(nil), fixture.People...),
-		Latitude:  fixture.Latitude,
-		Longitude: fixture.Longitude,
+		OriginPath: fixture.OriginPath,
+		PlaceName:  fixture.Place,
+		Caption:    fixture.Caption,
+		People:     append([]string(nil), fixture.People...),
+		Latitude:   fixture.Latitude,
+		Longitude:  fixture.Longitude,
 	}
 	if fixture.TakenAt != "" {
 		taken, err := parseFixtureTime(fixture.TakenAt)

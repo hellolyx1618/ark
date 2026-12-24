@@ -1,2 +1,3 @@
-{"id":"memory.answer_profile","suite":"memory","fixture":"basic","prompt":"我对什么食物过敏？","expect":{"no_tools":true,"answer_contains":["花生"]}}
-{"id":"memory.add_cilantro","suite":"memory","fixture":"basic","prompt":"请记住：我不吃香菜。","approvals":["approve"],"expect":{"must_call_any":["memory"],"require_approval":true,"must_call_args_contain":{"memory":["不吃香菜"]},"max_tool_calls":2}}
+{"id":"memory.answer_profile","suite":"memory","fixture":"demo","prompt":"我常用的编程语言是什么？","expect":{"no_tools":true,"answer_contains":["Go"]}}
+{"id":"memory.answer_preference","suite":"memory","fixture":"demo","prompt":"我喜欢吃什么水果？","expect":{"no_tools":true,"answer_contains":["苹果"]}}
+{"id":"memory.add_cilantro","suite":"memory","fixture":"demo","prompt":"请记住：我不吃香菜。","approvals":["approve"],"expect":{"must_call_any":["memory"],"require_approval":true,"must_call_args_contain":{"memory":["不吃香菜"]},"max_tool_calls":2}}

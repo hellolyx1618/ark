@@ -23,6 +23,10 @@ type Case struct {
 	FollowUps []string    `json:"follow_ups,omitempty"`
 	Approvals []string    `json:"approvals,omitempty"`
 	Expect    Expectation `json:"expect"`
+
+	// BaseID 只在 -repeat 展开时由命令行填写，指向未展开的原始用例 ID。
+	// pass@k / pass^k 汇总需要把同一个用例的多次运行归到一组。
+	BaseID string `json:"-"`
 }
 
 // Expectation 是程序可检查、评测器能稳定复现的期望。自由文本的正确性由

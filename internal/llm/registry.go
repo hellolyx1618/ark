@@ -147,6 +147,12 @@ func (r *Registry) BuildWithOptions(ctx context.Context, id ProviderID, apiKey, 
 		// DeepSeek 思维模式要求助手历史回传 reasoning_content，否则报 400。
 		cfg.Dialect = completions.DeepSeek
 	}
+	if id == OpenAI && baseURL != "" {
+		// 自定义 BaseURL 的 OpenAI 兼容服务（例如火山方舟的豆包）也可能
+		// 返回 reasoning_content；工具调用后的下一轮需要按原样回传思考内容。
+		// OpenAI 官方接口不会返回该字段，只有自定义地址时才启用 text dialect。
+		cfg.Dialect = completions.NewTextDialect()
+	}
 	if opts.DisableReasoning && id == DeepSeek {
 		// DeepSeek 默认会先产生 reasoning_content。标题这类短任务只有
 		// 很少的输出 token，若不关闭推理，预算会全部花在思考上，正文为空。

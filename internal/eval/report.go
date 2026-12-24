@@ -21,6 +21,7 @@ type JudgeResult struct {
 
 type CaseResult struct {
 	ID         string        `json:"id"`
+	BaseID     string        `json:"base_id,omitempty"`
 	Suite      string        `json:"suite,omitempty"`
 	Prompt     string        `json:"prompt"`
 	Pass       bool          `json:"pass"`
@@ -50,6 +51,23 @@ type Summary struct {
 	TotalTokens int64               `json:"total_tokens"`
 	ToolCalls   int                 `json:"tool_calls"`
 	ToolStats   map[string]ToolStat `json:"tool_stats,omitempty"`
+	// KSummaries 是 -repeat 时的 pass@k / pass^k 汇总，k 从 1 到最大重复次数。
+	KSummaries []KSummary `json:"k_summaries,omitempty"`
+}
+
+// KSummary 是一组重复运行在某个 k 下的聚合指标。
+//
+// 对每个原始用例，n 次重复里通过 c 次：
+//   - pass@k = k 次里至少一次通过，估计值 1 - C(n-c,k)/C(n,k)
+//   - pass^k = k 次全部通过，估计值 C(c,k)/C(n,k)
+//
+// k=1 时两者都等于普通通过率；k=n 时分别表示“至少一次通过”和“全部通过”
+// 的用例占比。
+type KSummary struct {
+	K        int     `json:"k"`
+	Cases    int     `json:"cases"`
+	PassAtK  float64 `json:"pass_at_k"`
+	PassPowK float64 `json:"pass_pow_k"`
 }
 
 type Report struct {
@@ -103,7 +121,86 @@ func Summarize(results []CaseResult) Summary {
 	if summary.Cases > 0 {
 		summary.PassRate = float64(summary.Passed) / float64(summary.Cases)
 	}
+	summary.KSummaries = summarizeRepeats(results)
 	return summary
+}
+
+func summarizeRepeats(results []CaseResult) []KSummary {
+	type group struct {
+		runs   int
+		passed int
+	}
+	groups := make(map[string]*group)
+	maxRuns := 0
+	for _, result := range results {
+		base := result.BaseID
+		if base == "" {
+			base = result.ID
+		}
+		g := groups[base]
+		if g == nil {
+			g = &group{}
+			groups[base] = g
+		}
+		g.runs++
+		if result.Pass {
+			g.passed++
+		}
+		if g.runs > maxRuns {
+			maxRuns = g.runs
+		}
+	}
+	var summaries []KSummary
+	for k := 1; k <= maxRuns; k++ {
+		var atK, powK float64
+		cases := 0
+		for _, g := range groups {
+			if g.runs < k {
+				continue
+			}
+			atK += passAtK(g.passed, g.runs, k)
+			powK += passPowK(g.passed, g.runs, k)
+			cases++
+		}
+		if cases == 0 {
+			continue
+		}
+		summaries = append(summaries, KSummary{
+			K:        k,
+			Cases:    cases,
+			PassAtK:  atK / float64(cases),
+			PassPowK: powK / float64(cases),
+		})
+	}
+	return summaries
+}
+
+// passAtK 返回 n 次运行里通过 c 次时，随机取 k 次至少成功一次的概率。
+func passAtK(passed, runs, k int) float64 {
+	if k <= 0 || k > runs {
+		return 0
+	}
+	if runs-passed < k {
+		return 1
+	}
+	ratio := 1.0
+	for i := 0; i < k; i++ {
+		ratio *= float64(runs-passed-i) / float64(runs-i)
+	}
+	return 1 - ratio
+}
+
+// passPowK 返回 n 次运行里通过 c 次时，随机取 k 次全部成功的概率，
+// 对应 pass^k 指标。
+func passPowK(passed, runs, k int) float64 {
+	if k <= 0 || k > runs || passed < k {
+		return 0
+	}
+	ratio := 1.0
+	for i := 0; i < k; i++ {
+		ratio *= float64(passed-i) / float64(runs-i)
+	}
+	return ratio
 }
 
 // WriteReport 写出 report.json、report.md 和每个用例的完整 trace。
@@ -167,6 +264,17 @@ func reportMarkdown(report Report) string {
 	}
 	b.WriteString(fmt.Sprintf("- 通过：%d / %d（%.1f%%）\n", report.Summary.Passed, report.Summary.Cases, report.Summary.PassRate*100))
 	b.WriteString(fmt.Sprintf("- 总 token：%d，工具调用：%d\n\n", report.Summary.TotalTokens, report.Summary.ToolCalls))
+
+	if len(report.Summary.KSummaries) > 0 {
+		b.WriteString("## pass@k / pass^k\n\n")
+		b.WriteString("按原始用例聚合；n 次重复中通过 c 次。k=1 等于普通通过率，k=n 时 pass@n 表示至少一次通过、pass^n 表示全部通过。\n\n")
+		b.WriteString("| k | 用例数 | pass@k | pass^k |\n| ---: | ---: | ---: | ---: |\n")
+		for _, item := range report.Summary.KSummaries {
+			b.WriteString(fmt.Sprintf("| %d | %d | %.1f%% | %.1f%% |\n",
+				item.K, item.Cases, item.PassAtK*100, item.PassPowK*100))
+		}
+		b.WriteString("\n")
+	}
 
 	b.WriteString("## 用例\n\n")
 	b.WriteString("| 用例 | Suite | 结果 | 工具 | token | 耗时 |\n")

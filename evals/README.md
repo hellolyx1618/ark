@@ -1,6 +1,6 @@
 # Ark Agent 评测集
 
-这些用例通过真实模型和真实的 `Runner` 流程运行，但使用隔离的临时数据库、会话目录和 fixture 数据，不会碰 `~/.myark` 或真实照片库。
+这些用例通过真实模型和真实的 `Runner` 流程运行，但使用隔离的临时数据库、会话目录和 fixture 数据，不会碰 `~/.myark` 或真实照片库。默认用例全部使用 `fixtures/demo.json`：它是演示库快照（34 张照片、18 个人物、本人绑定、用户档案、长期记忆和会话文件），所以评测内容与演示库一致。
 
 ## 运行
 
@@ -11,12 +11,29 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval \
 ```
 
 - 模型配置：`-provider`、`-model`、`-base-url`，API Key 从 `ARK_EVAL_API_KEY` 读取。
+- 使用 OpenAI 兼容接口的第三方服务（例如火山方舟）时用 `-provider openai`，`-base-url` 填到版本前缀为止，CLI 会自行拼接 `/chat/completions`：
+
+  ```bash
+  # 在仓库根目录执行
+  export ARK_EVAL_API_KEY="$ARK_API_KEY"
+
+  go run ./cmd/ark-eval \
+    -provider openai \
+    -base-url https://ark.cn-beijing.volces.com/api/v3 \
+    -model doubao-seed-2-2-turbo-261215 \
+    -judge-model doubao-seed-2-2-turbo-261215 \
+    -repeat 5
+  ```
+
+  Judge 不填时沿用主模型的供应商、接口地址和 API Key；不配置 Judge 会让 `grounded` / `abstain` 用例失败。
 - `-judge-model` 可选。`grounded` / `abstain` 用例需要 Judge；没配置时这些用例会失败。
 - `-out` 默认 `eval-results/`，每次在下面建一个时间目录。
 - `-fail-on-failure=false` 时即使有失败用例也返回 0。
 - `-suite` 多个 suite 用逗号分隔。
 - `-baseline <旧 report.json>` 会打印相对上次的回归 / 改善 / 新增 / 移除。
-- `-repeat N` 把每个用例重复 N 次（ID 加 `#1`、`#2`），报告按每次运行分别统计，用来观察模型稳定性。
+- `-repeat N` 把每个用例重复 N 次（ID 加 `#1`、`#2`），报告按每次运行分别统计，用来观察模型稳定性，并额外汇总 `pass@k` / `pass^k`（k=1 到 N）。
+
+  对一个原始用例的 n 次重复、其中 c 次通过：`pass@k` = 1 - C(n-c,k)/C(n,k)，表示随机取 k 次至少成功一次；`pass^k` = C(c,k)/C(n,k)，表示随机取 k 次全部成功。k=1 时两者都等于普通通过率；k=n 时 `pass@n` 是“至少一次通过”的用例占比，`pass^n` 是“全部通过”的用例占比。
 
 报告包含：
 
@@ -52,9 +69,11 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval \
 
 ## Fixture
 
-`fixtures/basic.json` 包含：用户档案、长期记忆、文本文件，以及 4 张带时间、地点、人物和 caption 的照片。
+`fixtures/demo.json` 是演示库快照，包含演示库的用户档案、长期记忆、人设、会话文件，以及 34 张带时间、地点、人物、caption 和文件名的照片；`owner` 把 USER.md 的本人绑定指向“我”。`fixtures/basic.json` 保留为最小 fixture（4 张照片），供测试和扩展参考。
 
 照片检索为了不依赖 sidecar，使用 fixture 专用的 **keyword embedder**：按照片的 `keywords` 做确定性匹配，用来测 Agent 的推理、工具选择和流程。真实 sidecar 的 embedding 检索质量不在这套 fixture 的评测范围内。
+
+Fixture 字段补充：`photos[].origin_path` 会写入照片记录，Agent 可以直接引用文件名；`owner` 在照片与人物写入后会写成 USER.md 的本人绑定，对应 `query_photos_by_people` 里的“我”。
 
 ## 加入回归
 

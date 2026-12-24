@@ -16,8 +16,8 @@ func TestIsEphemeral(t *testing.T) {
 		{"/private/tmp/photo.jpg", true},
 		{"/tmp/photo.jpg", true},
 		{filepath.Join(os.TempDir(), "photo.jpg"), true},
-		{"/Users/flyme/Downloads/photos/IMG_0001.jpg", false},
-		{"/Users/flyme/MyArk/originals/IMG_0001.jpg", false},
+		{"/Users/example/Downloads/photos/IMG_0001.jpg", false},
+		{"/Users/example/MyArk/originals/IMG_0001.jpg", false},
 	}
 	for _, tc := range cases {
 		if got := IsEphemeral(tc.path); got != tc.want {

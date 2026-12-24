@@ -81,3 +81,66 @@ func TestNewEnvSeedsIsolatedFixture(t *testing.T) {
 		t.Fatalf("Close 应删除隔离数据根目录：%v", err)
 	}
 }
+
+func TestNewEnvSeedsDemoLibraryOwnerAndOrigin(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	fixtures, err := LoadFixtures(filepath.Join("..", "..", "evals", "fixtures"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, ok := fixtures["demo"]
+	if !ok {
+		t.Fatal("缺少 demo fixture")
+	}
+	env, err := NewEnv(context.Background(), "demo-fixture-test", fixture, ModelOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+
+	if len(env.PhotoIDs) != 34 {
+		t.Fatalf("demo 照片 fixture 应写 34 张，实际 %d", len(env.PhotoIDs))
+	}
+	ownerID, ok := env.ContextFiles.OwnerPersonID()
+	if !ok || ownerID == 0 {
+		t.Fatal("demo fixture 应写入本人绑定")
+	}
+	people, err := env.Photos.ListPeople(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ownerName string
+	for _, person := range people {
+		if person.ID == ownerID {
+			ownerName = person.Name
+		}
+	}
+	if ownerName != "我" {
+		t.Fatalf("本人绑定应指向“我”，实际 %q", ownerName)
+	}
+
+	ctx := context.Background()
+	hits, err := env.Photos.Search(ctx, "我结婚时的婚纱照", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 2 {
+		t.Fatalf("婚纱照检索应命中 2 张，实际 %d", len(hits))
+	}
+	containsOrigin := false
+	for _, hit := range hits {
+		if hit.OriginPath == "2T7A0636.jpg" {
+			containsOrigin = true
+		}
+	}
+	if !containsOrigin {
+		t.Fatalf("检索结果应保留照片文件名：%+v", hits)
+	}
+	mine, err := env.Photos.PhotosForPerson(ctx, "我")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mine) == 0 {
+		t.Fatal("“我”应关联到 demo 库里的照片")
+	}
+}

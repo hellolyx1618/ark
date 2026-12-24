@@ -244,7 +244,7 @@ go generate ./internal/icons
 
 ### Agent 评测
 
-[`cmd/ark-eval`](cmd/ark-eval) 用真实模型跑完整的 Agent 链路，数据库、会话目录和 fixture 都是隔离的。用例、fixture 与报告字段说明见 [`evals/README.md`](evals/README.md)。
+[`cmd/ark-eval`](cmd/ark-eval) 用真实模型跑完整的 Agent 链路，数据库、会话目录和 fixture 都是隔离的。用例默认跑在演示库快照上（`evals/fixtures/demo.json`：演示库的照片、人物、本人绑定、用户档案和长期记忆）。用例、fixture 与报告字段说明见 [`evals/README.md`](evals/README.md)。
 
 ```bash
 ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-flash
