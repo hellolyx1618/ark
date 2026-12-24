@@ -40,7 +40,7 @@ func TestDescribeConnectionStates(t *testing.T) {
 	const key = "draft-key"
 	success := ConnectionCheck{Phase: CheckOK, ConfigKey: key, Latency: 120 * time.Millisecond}
 
-	saved := describeConnection(key, key, success)
+	saved := describeConnection(key, key, success, true)
 	if saved.Badge != "当前生效 · 已连接" {
 		t.Errorf("已保存且测试通过时徽标 = %q", saved.Badge)
 	}
@@ -48,7 +48,7 @@ func TestDescribeConnectionStates(t *testing.T) {
 		t.Errorf("已连接状态 = %+v", saved)
 	}
 
-	unsaved := describeConnection(key, "other-key", success)
+	unsaved := describeConnection(key, "other-key", success, true)
 	if unsaved.Badge != "测试通过 · 未保存" || unsaved.Saved {
 		t.Errorf("未保存的测试通过状态 = %+v", unsaved)
 	}
@@ -56,24 +56,32 @@ func TestDescribeConnectionStates(t *testing.T) {
 		t.Errorf("未保存提示 = %q", unsaved.Detail)
 	}
 
-	checking := describeConnection(key, key, ConnectionCheck{Phase: CheckChecking, ConfigKey: key})
+	checking := describeConnection(key, key, ConnectionCheck{Phase: CheckChecking, ConfigKey: key}, true)
 	if checking.Badge != "测试中…" || !checking.Fresh || checking.Phase != CheckChecking {
 		t.Errorf("测试中状态 = %+v", checking)
 	}
 
-	failed := describeConnection(key, key, ConnectionCheck{Phase: CheckFailed, ConfigKey: key, Message: "API Key 无效"})
+	failed := describeConnection(key, key, ConnectionCheck{Phase: CheckFailed, ConfigKey: key, Message: "API Key 无效"}, true)
 	if failed.Badge != "连接失败" || failed.Detail != "API Key 无效" || failed.Phase != CheckFailed {
 		t.Errorf("失败状态 = %+v", failed)
 	}
 
-	stale := describeConnection(key, key, ConnectionCheck{Phase: CheckOK, ConfigKey: "old-key", Latency: 5 * time.Millisecond})
+	stale := describeConnection(key, key, ConnectionCheck{Phase: CheckOK, ConfigKey: "old-key", Latency: 5 * time.Millisecond}, true)
 	if stale.Badge != "未验证" || stale.Fresh {
 		t.Errorf("草稿改动后的旧结果应回到未验证：%+v", stale)
 	}
 
-	idle := describeConnection(key, key, ConnectionCheck{})
+	idle := describeConnection(key, key, ConnectionCheck{}, true)
 	if idle.Badge != "未验证" || idle.Phase != CheckIdle {
 		t.Errorf("初始状态 = %+v", idle)
+	}
+
+	inactive := describeConnection(key, key, success, false)
+	if inactive.Badge != "测试通过 · 未设为当前" {
+		t.Errorf("已保存但未生效的测试通过状态 = %q", inactive.Badge)
+	}
+	if !strings.Contains(inactive.Detail, "保存并使用") {
+		t.Errorf("未生效提示 = %q", inactive.Detail)
 	}
 }
 

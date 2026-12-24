@@ -22,10 +22,15 @@ var ErrAPIKeyRequired = errors.New("ark/llm: 该供应商必须提供 API Key")
 type ProviderID string
 
 const (
-	GLM      ProviderID = "glm"
-	DeepSeek ProviderID = "deepseek"
-	OpenAI   ProviderID = "openai"
-	Ollama   ProviderID = "ollama" // 完全离线档
+	DeepSeek    ProviderID = "deepseek"
+	OpenAI      ProviderID = "openai"
+	Volcengine  ProviderID = "volcengine" // 火山方舟
+	Qwen        ProviderID = "qwen"       // 通义千问（阿里云百炼）
+	Moonshot    ProviderID = "moonshot"   // Kimi
+	GLM         ProviderID = "glm"        // 智谱 GLM
+	SiliconFlow ProviderID = "siliconflow"
+	OpenRouter  ProviderID = "openrouter"
+	Ollama      ProviderID = "ollama" // 完全离线档
 )
 
 // DefaultProvider 是首次启动时默认选中的供应商。
@@ -61,7 +66,6 @@ type Registry struct {
 // Ollama，具体模型由用户在本机运行后再填，不在代码里预置未经本机验证的模型名。
 func NewRegistry() *Registry {
 	return &Registry{providers: map[ProviderID]Provider{
-		GLM: {ID: GLM, Label: "GLM（智谱）", ChatCompletionsOnly: true, Hidden: true},
 		DeepSeek: {
 			ID:                  DeepSeek,
 			Label:               "DeepSeek",
@@ -70,6 +74,47 @@ func NewRegistry() *Registry {
 			ChatCompletionsOnly: true,
 		},
 		OpenAI: {ID: OpenAI, Label: "OpenAI"},
+		Volcengine: {
+			ID:                  Volcengine,
+			Label:               "火山方舟",
+			DefaultModel:        "deepseek-v4-1-flash-261214",
+			DefaultBaseURL:      "https://ark.cn-beijing.volces.com/api/v3",
+			ChatCompletionsOnly: true,
+		},
+		Qwen: {
+			ID:                  Qwen,
+			Label:               "通义千问（百炼）",
+			DefaultModel:        "qwen3.7-plus",
+			DefaultBaseURL:      "https://dashscope.aliyuncs.com/compatible-mode/v1",
+			ChatCompletionsOnly: true,
+		},
+		Moonshot: {
+			ID:                  Moonshot,
+			Label:               "Kimi（Moonshot）",
+			DefaultModel:        "kimi-k3.1-pro",
+			DefaultBaseURL:      "https://api.moonshot.cn/v1",
+			ChatCompletionsOnly: true,
+		},
+		GLM: {
+			ID:                  GLM,
+			Label:               "智谱 GLM",
+			DefaultModel:        "glm-5.4",
+			DefaultBaseURL:      "https://open.bigmodel.cn/api/paas/v4",
+			ChatCompletionsOnly: true,
+		},
+		SiliconFlow: {
+			ID:                  SiliconFlow,
+			Label:               "硅基流动",
+			DefaultModel:        "deepseek-ai/DeepSeek-V4.1-Flash",
+			DefaultBaseURL:      "https://api.siliconflow.cn/v1",
+			ChatCompletionsOnly: true,
+		},
+		OpenRouter: {
+			ID:                  OpenRouter,
+			Label:               "OpenRouter",
+			DefaultBaseURL:      "https://openrouter.ai/api/v1",
+			ChatCompletionsOnly: true,
+		},
 		Ollama: {
 			ID:                  Ollama,
 			Label:               "Ollama（本地）",
@@ -82,9 +127,15 @@ func NewRegistry() *Registry {
 // Default 返回默认供应商的静态描述。
 func (r *Registry) Default() Provider { return r.providers[DefaultProvider] }
 
+// Get 返回指定供应商的静态描述。
+func (r *Registry) Get(id ProviderID) (Provider, bool) {
+	p, ok := r.providers[id]
+	return p, ok
+}
+
 // List 按固定顺序返回全部供应商的静态描述（含隐藏项），供设置页筛选展示。
 func (r *Registry) List() []Provider {
-	order := []ProviderID{DeepSeek, GLM, OpenAI, Ollama}
+	order := []ProviderID{DeepSeek, OpenAI, Volcengine, Qwen, Moonshot, GLM, SiliconFlow, OpenRouter, Ollama}
 	out := make([]Provider, 0, len(order))
 	for _, id := range order {
 		if p, ok := r.providers[id]; ok {
@@ -143,14 +194,23 @@ func (r *Registry) BuildWithOptions(ctx context.Context, id ProviderID, apiKey, 
 		BaseURL:   baseURL,
 		ModelName: modelName,
 	}
-	if id == DeepSeek {
+	switch id {
+	case DeepSeek:
 		// DeepSeek 思维模式要求助手历史回传 reasoning_content，否则报 400。
 		cfg.Dialect = completions.DeepSeek
-	}
-	if id == OpenAI && baseURL != "" {
+	case OpenAI:
 		// 自定义 BaseURL 的 OpenAI 兼容服务（例如火山方舟的豆包）也可能
 		// 返回 reasoning_content；工具调用后的下一轮需要按原样回传思考内容。
 		// OpenAI 官方接口不会返回该字段，只有自定义地址时才启用 text dialect。
+		if baseURL != "" {
+			cfg.Dialect = completions.NewTextDialect()
+		}
+	case Ollama:
+		// 本地 Ollama 的 OpenAI 兼容接口不需要额外的推理字段方言。
+	default:
+		// 内置的其它第三方供应商都走 OpenAI 兼容的 Chat Completions，
+		// 思考内容以 reasoning_content 返回，需要按 text dialect 解码并在
+		// 工具调用后的下一轮回传。
 		cfg.Dialect = completions.NewTextDialect()
 	}
 	if opts.DisableReasoning && id == DeepSeek {

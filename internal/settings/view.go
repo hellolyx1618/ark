@@ -103,8 +103,42 @@ var (
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
 	)
-	settingsAdvancedBtn = s.Of(settingsQuietBtn, s.Padding(s.Pad(4, 0)))
-	personalSaveBtn     = s.Of(
+	settingsAdvancedBtn  = s.Of(settingsQuietBtn, s.Padding(s.Pad(4, 0)))
+	settingsRowActionBtn = s.Of(
+		s.Height(30), s.Padding(s.Pad(0, 12)), s.Radius(8),
+		s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		s.Disabled(s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted)),
+	)
+	settingsRowActivateBtn = s.Of(
+		s.Height(30), s.Padding(s.Pad(0, 8)), s.Radius(8),
+		s.Background(s.Transparent), s.TextColor(s.Palette.Accent),
+		s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Accent)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Accent)),
+		s.Disabled(s.TextColor(s.Palette.TextMuted)),
+	)
+	settingsRowDeleteBtn = s.Of(
+		s.Height(30), s.Padding(s.Pad(0, 10)), s.Radius(8),
+		s.Background(s.Transparent), s.TextColor(s.Palette.Danger),
+		s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Danger)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Danger)),
+		s.Disabled(s.TextColor(s.Palette.TextMuted)),
+	)
+	settingsAddProviderBtn = s.Of(
+		s.Width(s.Fill), s.Height(46), s.Radius(12),
+		s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.BorderStyle(s.Dashed),
+		s.FontSize(14), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		s.Disabled(s.TextColor(s.Palette.TextMuted)),
+	)
+	personalSaveBtn = s.Of(
 		s.Height(30),
 		s.Padding(s.Pad(3, 12)),
 		s.Radius(7),
@@ -231,6 +265,13 @@ func View(m *Model) {
 		if prev == "" || prev == id {
 			return
 		}
+		if m.skipProviderPreset == id {
+			// 这次变化来自载入已保存的连接，模型和地址已经在连接里一起
+			// 设置好了，不能被供应商预设覆盖。
+			m.skipProviderPreset = ""
+			return
+		}
+		m.skipProviderPreset = ""
 		preset, ok := providerPresets[id]
 		if !ok {
 			return
@@ -243,58 +284,153 @@ func View(m *Model) {
 	conversationAdvanced := ui.NewSignal(false)
 	imageAdvanced := ui.NewSignal(false)
 
+	// connectionEditor 是一套模型的编辑表单，用在「添加模型提供商」和
+	// 行内展开编辑两种场景；同一时间只会有一份挂载。
+	connectionEditor := func() {
+		ui.Column().Label("连接编辑").Style(localCard, s.Width(s.Fill), s.Align(s.Stretch),
+			s.Padding(20), s.Gap(16)).Children(func() {
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Text(func() string {
+						if m.EditingConnection.Get() == newConnectionID {
+							return "添加模型提供商"
+						}
+						if conn, ok := connectionByID(m.Connections.Get(), m.EditingConnection.Get()); ok {
+							return "编辑 " + m.connectionTitle(conn)
+						}
+						return "编辑连接"
+					}).Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
+					connectionBadge(m.conversationCheckView)
+				})
+				ui.Text("API Key 只保存在这台设备，仅用于访问上面的接口地址。").Style(localMutedText)
+			})
+			field("名称", m.Name, "留空则按供应商与模型自动命名")
+			ui.Column().Style(s.Gap(6)).Children(func() {
+				ui.Text("供应商").Style(s.FontSize(13), s.FontWeight(s.Medium))
+				ui.SelectNamed(m.Provider, providerIDs, providerName).Label("供应商选择").
+					Key("settings-provider").Style(settingsInput, s.Width(s.Fill))
+			})
+			field("模型", m.Model, "填写供应商提供的模型名称")
+			secretField("API Key", m.APIKey, "sk-...")
+			ui.Row().Style(s.Width(s.Fill)).Children(func() {
+				ui.Button(func() string {
+					if conversationAdvanced.Get() {
+						return "收起高级设置"
+					}
+					return "高级设置 · 接口地址"
+				}).Key("settings-conversation-advanced").Style(settingsAdvancedBtn).OnClick(func() {
+					conversationAdvanced.Set(!conversationAdvanced.Peek())
+				})
+			})
+			ui.Show(func() bool { return conversationAdvanced.Get() }, func() {
+				field("接口地址", m.BaseURL, "https://…")
+			})
+			connectionDetail(m.conversationCheckView)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
+				s.Padding(s.Pad(16, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+				ui.Text(func() string {
+					return saveStatusText(m.ConvSaving.Get(), m.Status.Get(), m.conversationDraftKey() != m.ConvSaved.Get())
+				}).Label("保存状态").Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Button("取消").Key("settings-conversation-cancel").Style(settingsTestBtn).
+					Disabled(func() bool { return m.ConvSaving.Get() }).
+					OnClick(func() { m.cancelConversationEdit() })
+				ui.Button(func() string {
+					view := m.conversationCheckView()
+					if view.Fresh && view.Phase == CheckChecking {
+						return "测试中…"
+					}
+					return "测试连接"
+				}).Key("settings-test").Style(settingsTestBtn).Disabled(func() bool {
+					view := m.conversationCheckView()
+					return view.Fresh && view.Phase == CheckChecking
+				}).OnClick(func() { m.testConversation() })
+				ui.PrimaryButton("保存").Key("settings-save").Style(settingsSaveBtn).
+					Disabled(func() bool { return m.ConvSaving.Get() }).
+					OnClick(func() { m.saveConversation() })
+			})
+		})
+	}
+
+	// connectionRow 是列表里的一套已保存连接：名称、当前状态与操作。
+	connectionRow := func(conn llm.Connection) {
+		title := m.connectionTitle(conn)
+		ui.Column().Label("连接："+title).Style(localCard, s.Width(s.Fill),
+			s.Padding(s.Pad(14, 16)), s.Gap(10)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(m.connectionName(conn)).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+						ui.Row().Style(s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+							ui.Column().Style(s.Width(7), s.Height(7), s.Radius(999), s.Background(func() s.Color {
+								if m.ActiveConnection.Get() == conn.ID {
+									return s.Palette.Success
+								}
+								return s.Palette.TextMuted
+							}))
+							ui.Text(func() string {
+								if m.ActiveConnection.Get() == conn.ID {
+									return "当前使用"
+								}
+								return "已保存"
+							}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(func() s.Color {
+								if m.ActiveConnection.Get() == conn.ID {
+									return s.Palette.Success
+								}
+								return s.Palette.TextMuted
+							}))
+						})
+					})
+					ui.Text(m.connectionSummary(conn)).Style(localMutedText, s.SingleLine(true))
+				})
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Show(func() bool { return m.ActiveConnection.Get() != conn.ID }, func() {
+						ui.Button("设为当前").Key("connection-activate-" + conn.ID).
+							Label("设为当前 " + title).Style(settingsRowActivateBtn).
+							Disabled(func() bool { return m.connectionActionsDisabled() }).
+							OnClick(func() { m.activateConnection(conn.ID) })
+					})
+					ui.Button("编辑").Key("connection-edit-" + conn.ID).
+						Label("编辑 " + title).Style(settingsRowActionBtn).
+						Disabled(func() bool { return m.connectionActionsDisabled() }).
+						OnClick(func() { m.editConnection(conn.ID) })
+					ui.Show(func() bool { return len(m.Connections.Get()) > 1 }, func() {
+						ui.Button("删除").Key("connection-delete-" + conn.ID).
+							Label("删除 " + title).Style(settingsRowDeleteBtn).
+							Disabled(func() bool { return m.connectionActionsDisabled() }).
+							OnClick(func() { m.deleteConnection(conn.ID) })
+					})
+				})
+			})
+		})
+	}
+
 	conversationPanel := func() {
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Gap(14), s.Width(s.Fill), s.Padding(s.Pad(0, 0, 24))).Children(func() {
-				ui.Column().Label("对话模型配置").Style(localCard, s.Width(s.Fill), s.MaxWidth(640),
-					s.Align(s.Stretch), s.Padding(20), s.Gap(16)).Children(func() {
-					ui.Column().Style(s.Gap(4)).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-							ui.Text("连接信息").Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
-							connectionBadge(m.conversationCheckView)
+			ui.Column().Label("对话模型配置").Style(s.Width(s.Fill), s.MaxWidth(640), s.Gap(14),
+				s.Padding(s.Pad(0, 0, 24))).Children(func() {
+				ui.Column().Style(s.Gap(4)).Children(func() {
+					ui.Text("模型").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+					ui.Text("填入各提供商的 API 密钥即可使用其模型。对话使用标记为「当前使用」的一套。").Style(localMutedText)
+				})
+				ui.Show(func() bool { return m.EditingConnection.Get() == newConnectionID }, connectionEditor)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					ui.For(m.Connections, func(conn llm.Connection) string { return conn.ID },
+						func(conn llm.Connection) {
+							ui.Show(func() bool { return m.EditingConnection.Get() != conn.ID }, func() {
+								connectionRow(conn)
+							})
+							ui.Show(func() bool { return m.EditingConnection.Get() == conn.ID }, connectionEditor)
 						})
-						ui.Text("默认使用 DeepSeek；API Key 只保存在这台设备，仅用于访问上面的接口地址。").Style(localMutedText)
-					})
-					ui.Column().Style(s.Gap(6)).Children(func() {
-						ui.Text("供应商").Style(s.FontSize(13), s.FontWeight(s.Medium))
-						ui.SelectNamed(m.Provider, providerIDs, providerName).Label("供应商选择").
-							Key("settings-provider").Style(settingsInput, s.Width(s.Fill))
-					})
-					field("模型", m.Model, "填写供应商提供的模型名称")
-					secretField("API Key", m.APIKey, "sk-...")
-					ui.Row().Style(s.Width(s.Fill)).Children(func() {
-						ui.Button(func() string {
-							if conversationAdvanced.Get() {
-								return "收起高级设置"
-							}
-							return "高级设置 · 接口地址"
-						}).Key("settings-conversation-advanced").Style(settingsAdvancedBtn).OnClick(func() {
-							conversationAdvanced.Set(!conversationAdvanced.Peek())
-						})
-					})
-					ui.Show(func() bool { return conversationAdvanced.Get() }, func() {
-						field("接口地址", m.BaseURL, "https://…")
-					})
-					connectionDetail(m.conversationCheckView)
-					ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
-						s.Padding(s.Pad(16, 0, 0, 0)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-						ui.Text(func() string {
-							return saveStatusText(m.ConvSaving.Get(), m.Status.Get(), m.conversationDraftKey() != m.ConvSaved.Get())
-						}).Label("保存状态").Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-						ui.Button(func() string {
-							view := m.conversationCheckView()
-							if view.Fresh && view.Phase == CheckChecking {
-								return "测试中…"
-							}
-							return "测试连接"
-						}).Key("settings-test").Style(settingsTestBtn).Disabled(func() bool {
-							view := m.conversationCheckView()
-							return view.Fresh && view.Phase == CheckChecking
-						}).OnClick(func() { m.testConversation() })
-						ui.PrimaryButton("保存").Key("settings-save").Style(settingsSaveBtn).
-							Disabled(func() bool { return m.ConvSaving.Get() }).
-							OnClick(func() { m.saveConversation() })
-					})
+				})
+				ui.Show(func() bool { return m.EditingConnection.Get() == "" }, func() {
+					ui.Button("＋ 添加模型提供商").Key("settings-connection-new").Label("添加模型提供商").
+						Style(settingsAddProviderBtn).Disabled(func() bool { return m.ConvSaving.Get() }).
+						OnClick(func() { m.startNewConnection() })
+				})
+				ui.Show(func() bool { return m.EditingConnection.Get() == "" && m.Status.Get() != "" }, func() {
+					ui.Text(m.Status).Label("连接保存状态").Style(s.FontSize(12), s.TextColor(func() s.Color {
+						return settingsStatusColor(m.Status.Get())
+					}))
 				})
 			})
 		})
@@ -550,6 +686,16 @@ func connectionBadge(view func() connectionView) {
 		}))
 		ui.Text(func() string { return view().Badge }).Style(s.FontSize(12), s.FontWeight(s.Semibold))
 	})
+}
+
+// settingsStatusColor 让列表下方的保存/切换/删除状态按结果着色。
+func settingsStatusColor(status string) s.Color {
+	for _, prefix := range []string{"保存失败", "删除失败", "切换失败", "读取", "未接入服务"} {
+		if strings.HasPrefix(status, prefix) {
+			return s.Palette.Danger
+		}
+	}
+	return s.Palette.TextMuted
 }
 
 func connectionDetail(view func() connectionView) {

@@ -92,8 +92,14 @@ func New(deps Deps) *App {
 	// 对话模块：切页与高亮都问外壳；用量明细卡片的模型/提供方取设置页的信号。
 	a.Chat.Navigate = func() { a.Page.Set("chat") }
 	a.Chat.OnChatPage = func() bool { return a.Page.Get() == "chat" }
-	a.Chat.ModelLabel = a.Settings.Model
-	a.Chat.ProviderLabel = a.Settings.Provider
+	// 用量卡片展示当前生效的连接；设置页里的编辑草稿不改变它。
+	a.Chat.ModelLabel = a.Settings.ActiveModel
+	a.Chat.ProviderLabel = a.Settings.ActiveProvider
+	// 对话输入框里的模型切换直接复用设置模块的连接列表与「设为当前」。
+	a.Chat.Connections = a.Settings.Connections
+	a.Chat.ActiveConnection = a.Settings.ActiveConnection
+	a.Chat.ModelSwitching = a.Settings.ConvSaving
+	a.Chat.SwitchModel = a.Settings.SetActiveConnection
 
 	// 人物 → 媒体库：点开人物时带上人物筛选并切到媒体页。
 	a.People.OpenMedia = func(name string) {

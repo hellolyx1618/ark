@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"testing"
 
@@ -92,6 +93,73 @@ func TestCloseFileTabsAndReopenFromFile(t *testing.T) {
 	}
 	if !tt.HasText("a内容") {
 		t.Fatal("重新打开 a.txt 页签后应显示其内容")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestSidebarTabsShowFileIconsAndScrollByArrows(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m.sidebarOpen.Set(true)
+	s := NewSession("s1", "测试")
+	files := make([]*GeneratedFile, 0, 6)
+	for i := range 6 {
+		f := fileSidebarTestFile(
+			fmt.Sprintf("file-%d", i),
+			fmt.Sprintf("note-%d.md", i),
+			fmt.Sprintf("/Users/example/MyArk/session/note-%d.md", i),
+			fmt.Sprintf("内容 %d", i),
+		)
+		if i == 1 {
+			f.Kind.Set(FileImage)
+		}
+		files = append(files, f)
+	}
+	s.Files.Set(files)
+	m.sessionsByID[s.ID] = s
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.Sessions.Set([]*Session{s})
+	m.ActiveID.Set(s.ID)
+	m.fileSelectedID.Set(files[0].ID)
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if _, ok := tt.Find("交付文件页签图标"); !ok {
+		t.Fatal("文件页签应显示文件类型图标")
+	}
+	if _, ok := tt.Find("向右滚动页签"); !ok {
+		t.Fatalf("页签超出宽度时应显示向右滚动按钮，当前文本：%v", tt.Texts())
+	}
+
+	before := m.fileTabsScroll.X()
+	if err := tt.Click("向右滚动页签"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if m.fileTabsScroll.X() <= before {
+		t.Fatalf("点击向右滚动后应移动页签位置：%v -> %v", before, m.fileTabsScroll.X())
+	}
+
+	// 一直向右滚到最后一个页签，再把它打开。
+	for range 20 {
+		if _, ok := tt.Find("向右滚动页签"); !ok {
+			break
+		}
+		if err := tt.Click("向右滚动页签"); err != nil {
+			break
+		}
+		tt.Frame()
+	}
+	if err := tt.Click("交付文件：note-5.md"); err != nil {
+		t.Fatalf("滚动到末尾后应能打开最后一个页签：%v", err)
+	}
+	tt.Frame()
+	if got := m.activeFile.Peek(); got == nil || got.Name != "note-5.md" {
+		t.Fatalf("打开最后一个页签后的文件 = %+v", got)
+	}
+	if m.fileTabsScroll.X() > m.fileTabsScroll.MaxX()+0.5 {
+		t.Errorf("页签滚动位置超出内容范围：%v > %v", m.fileTabsScroll.X(), m.fileTabsScroll.MaxX())
 	}
 	uitest.CheckClean(t, tt)
 }

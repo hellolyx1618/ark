@@ -21,22 +21,50 @@ func TestDefaultProviderIsDeepSeek(t *testing.T) {
 	}
 }
 
-func TestGLMIsHiddenFromProviderListButStillBuildable(t *testing.T) {
+func TestGLMIsListedAndBuildable(t *testing.T) {
 	r := NewRegistry()
 	var listed bool
 	for _, p := range r.List() {
 		if p.ID == GLM {
 			listed = true
-			if !p.Hidden {
-				t.Error("GLM 入口应标记为隐藏")
+			if p.Hidden {
+				t.Error("GLM 入口应显示在设置页")
+			}
+			if p.DefaultBaseURL == "" || p.DefaultModel == "" {
+				t.Errorf("GLM 预设应带默认地址与模型：%+v", p)
 			}
 		}
 	}
 	if !listed {
-		t.Fatal("GLM 仍应保留在供应商注册表中")
+		t.Fatal("GLM 应保留在供应商注册表中")
 	}
 	if m, err := r.Build(context.Background(), GLM, "test-key", "https://example.invalid", "glm-4.6"); err != nil || m == nil {
 		t.Fatalf("GLM 代码应保留并可构建模型：%v", err)
+	}
+}
+
+func TestBuiltinProviderPresetsAreComplete(t *testing.T) {
+	r := NewRegistry()
+	for _, id := range []ProviderID{
+		DeepSeek, OpenAI, Volcengine, Qwen, Moonshot, GLM, SiliconFlow, OpenRouter, Ollama,
+	} {
+		p, ok := r.Get(id)
+		if !ok {
+			t.Fatalf("缺少内置供应商 %q", id)
+		}
+		if p.Label == "" || p.Hidden {
+			t.Errorf("供应商 %q 应有名称且显示在列表中：%+v", id, p)
+		}
+		if id != OpenAI && p.DefaultBaseURL == "" {
+			t.Errorf("供应商 %q 应带默认接口地址", id)
+		}
+		modelName := p.DefaultModel
+		if modelName == "" {
+			modelName = "test-model"
+		}
+		if _, err := r.Build(context.Background(), id, "test-key", "", modelName); err != nil {
+			t.Errorf("供应商 %q 应可构建模型：%v", id, err)
+		}
 	}
 }
 
@@ -48,10 +76,10 @@ func TestBuildRejectsMissingThirdPartyKey(t *testing.T) {
 	}
 }
 
-func TestBuildRejectsMissingKeyWhenGLMHasNoBaseURL(t *testing.T) {
+func TestBuildRejectsMissingKeyForThirdPartyProvider(t *testing.T) {
 	_, err := NewRegistry().Build(context.Background(), GLM, "", "", "glm-4.6")
 	if !errors.Is(err, ErrAPIKeyRequired) {
-		t.Fatalf("没有默认 BaseURL 的第三方供应商也必须要求 Key，实际 %v", err)
+		t.Fatalf("第三方供应商必须要求 Key，实际 %v", err)
 	}
 }
 

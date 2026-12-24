@@ -32,8 +32,31 @@ func TestPhotoResultsSectionWidthFitsShownCards(t *testing.T) {
 	if got, want := photoResultsSectionMaxWidth(3), float32(446); got != want {
 		t.Fatalf("三张卡片时照片区域宽度 = %v，期望 %v", got, want)
 	}
+	if got, want := photoResultsSectionMaxWidth(4), float32(591); got != want {
+		t.Fatalf("四张卡片时照片区域宽度 = %v，期望 %v", got, want)
+	}
 	if got, want := photoResultsSectionMaxWidth(1), float32(156); got != want {
 		t.Fatalf("一张卡片时照片区域宽度 = %v，期望 %v", got, want)
+	}
+}
+
+func TestPhotoResultVisibleCountFitsWidth(t *testing.T) {
+	cases := []struct {
+		available float32
+		total     int
+		want      int
+	}{
+		{0, 8, 1},
+		{320, 8, 2},
+		{591, 8, 4},
+		{1036, 8, 7},
+		{800, 3, 3},
+		{800, 0, 0},
+	}
+	for _, tc := range cases {
+		if got := photoResultVisibleCount(tc.available, tc.total); got != tc.want {
+			t.Errorf("photoResultVisibleCount(%v, %d) = %d，期望 %d", tc.available, tc.total, got, tc.want)
+		}
 	}
 }
 
@@ -91,6 +114,8 @@ func TestTurnPhotoResultsOpenSidebarDetail(t *testing.T) {
 
 	tt := ui.NewTesterWith(mountChat(m), 1100, 800, ui.TesterOptions{})
 	defer tt.Close()
+	tt.Frame()
+	// 首帧量出正文列宽后照片数量才会自适应完成，再等一帧让布局稳定。
 	tt.Frame()
 
 	if m.sidebarOpen.Peek() {
@@ -176,12 +201,78 @@ func TestTurnPhotoResultsOpenSidebarDetail(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestPhotoResultsAppearAfterBodyAndBeforeFiles(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	s := m.Current()
+	turn := NewTurn("t1", "找照片并写文件")
+	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
+	file := fileSidebarTestFile("file-a", "note.md", "/tmp/note.md", "内容")
+	s.Files.Set([]*GeneratedFile{file})
+	turn.FileIDs.Set([]string{file.ID})
+	turn.Final.Set("正文内容")
+	s.Turns.Set([]*Turn{turn})
+	m.Sessions.Set([]*Session{s})
+
+	tt := ui.NewTesterWith(mountChat(m), 1100, 800, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	// 这一轮还在运行，即使正文已经出现，照片区和文件区也不能提前出现。
+	if tt.HasText("找到的照片") {
+		t.Fatal("生成中不应提前显示照片区")
+	}
+	if _, ok := tt.Find("照片分割线"); ok {
+		t.Fatal("生成中不应显示照片分割线")
+	}
+	if _, ok := tt.Find("交付文件卡片：note.md"); ok {
+		t.Fatal("生成中不应提前显示交付文件")
+	}
+
+	turn.Status.Set(TurnCompleted)
+	tt.Frame()
+	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("正文内容") })
+
+	body, ok := tt.Find("正文内容")
+	if !ok {
+		t.Fatal("找不到正文")
+	}
+	photo, ok := tt.Find("照片结果标题")
+	if !ok {
+		t.Fatal("这一轮结束后应显示照片区")
+	}
+	photoDivider, ok := tt.Find("照片分割线")
+	if !ok {
+		t.Fatal("正文和照片区之间应有分割线")
+	}
+	divider, ok := tt.Find("交付文件分割线")
+	if !ok {
+		t.Fatal("照片区下方应有交付文件分割线")
+	}
+	card, ok := tt.Find("交付文件卡片：note.md")
+	if !ok {
+		t.Fatal("交付文件应显示在分割线下方")
+	}
+	if body.Y+body.H > photo.Y {
+		t.Errorf("照片区应在正文后面：正文 %v，照片区 %v", body, photo)
+	}
+	if photoDivider.Y < body.Y+body.H || photoDivider.Y+photoDivider.H > photo.Y {
+		t.Errorf("照片分割线应在正文和照片区之间：正文 %v，分割线 %v，照片区 %v", body, photoDivider, photo)
+	}
+	if photo.Y+photo.H > divider.Y {
+		t.Errorf("分割线应在照片区下面：照片区 %v，分割线 %v", photo, divider)
+	}
+	if divider.Y+divider.H > card.Y {
+		t.Errorf("交付文件应在分割线下面：分割线 %v，文件 %v", divider, card)
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
 	var hits []agenttools.PhotoHit
-	for i := 1; i <= 5; i++ {
+	for i := 1; i <= 8; i++ {
 		hits = append(hits, agenttools.PhotoHit{ID: int64(i), Caption: "照片描述 " + strconv.Itoa(i)})
 	}
 	addPhotoResultActivity(t, turn, "call-1", hits)
@@ -200,12 +291,29 @@ func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
 		t.Fatalf("主对话照片卡片宽 %v，应保持紧凑（最多 140）", card.W)
 	}
 
+	if _, ok := tt.Find("主对话照片：照片描述 7"); !ok {
+		t.Fatal("宽窗口下主对话应显示到第七张照片")
+	}
+	if _, ok := tt.Find("主对话照片：照片描述 8"); ok {
+		t.Fatal("宽窗口下主对话不应显示放不下的第八张照片")
+	}
+	if !tt.HasText("查看全部 8 张") {
+		t.Fatalf("有照片放不下时应显示完整数量：%v", tt.Texts())
+	}
+
+	// 窗口变窄后，主对话展示的照片数量随可用宽度减少。
+	tt.Resize(600, 800)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("主对话照片：照片描述 3"); !ok {
+		t.Fatal("窄窗口下主对话仍应显示第三张照片")
+	}
 	if _, ok := tt.Find("主对话照片：照片描述 4"); ok {
-		t.Fatal("主对话最多显示前三张照片")
+		t.Fatal("窄窗口下放不下的第四张照片不应显示")
 	}
-	if !tt.HasText("查看全部 5 张") {
-		t.Fatalf("多于三张时应显示完整数量：%v", tt.Texts())
-	}
+	tt.Resize(1100, 800)
+	tt.Frame()
+	tt.Frame()
 	if err := tt.Click("查看全部照片"); err != nil {
 		t.Fatalf("查看全部照片：%v", err)
 	}
@@ -214,7 +322,7 @@ func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
 		t.Fatalf("查看全部应打开照片页签列表：open=%v tab=%v selected=%d",
 			m.sidebarOpen.Peek(), m.sidebarTab.Peek(), m.photoSelectedID.Peek())
 	}
-	if _, ok := tt.Find("侧栏照片：照片描述 5"); !ok {
+	if _, ok := tt.Find("侧栏照片：照片描述 8"); !ok {
 		t.Fatal("侧栏应显示全部照片")
 	}
 	uitest.CheckClean(t, tt)

@@ -32,9 +32,9 @@ type ConnectionCheck struct {
 
 // connectionKey 把一份连接配置变成指纹。只用于比较“测试结果是否还对应当前草稿”
 // 与“草稿是否等于已保存的配置”，不是密钥的存储方式。
-func connectionKey(provider, model, baseURL, apiKey string) string {
+func connectionKey(parts ...string) string {
 	h := sha256.New()
-	for _, value := range []string{provider, model, baseURL, apiKey} {
+	for _, value := range parts {
 		value = strings.TrimSpace(value)
 		h.Write([]byte(strconv.Itoa(len(value))))
 		h.Write([]byte{':'})
@@ -94,7 +94,9 @@ type connectionView struct {
 
 // describeConnection 根据草稿指纹、已保存配置指纹与最近一次测试结果给出展示状态。
 // 测试针对的是当时填写的内容；字段一改，旧结果就回到“未验证”，不会误标成已连接。
-func describeConnection(key, saved string, check ConnectionCheck) connectionView {
+// current 表示这份配置就是当前生效的连接；为 false 时，即使已保存且测试通过，
+// 也不能说成“当前生效”。
+func describeConnection(key, saved string, check ConnectionCheck, current bool) connectionView {
 	fresh := check.ConfigKey != "" && check.ConfigKey == key
 	savedNow := key == saved
 	if fresh {
@@ -107,9 +109,13 @@ func describeConnection(key, saved string, check ConnectionCheck) connectionView
 		case CheckOK:
 			detail := "连接成功 · 用时 " + formatCheckLatency(check.Latency) + " · 网络、API Key 与模型均可用"
 			badge := "测试通过 · 未保存"
-			if savedNow {
+			switch {
+			case savedNow && current:
 				badge = "当前生效 · 已连接"
-			} else {
+			case savedNow:
+				badge = "测试通过 · 未设为当前"
+				detail += " · 点「保存并使用」后生效"
+			default:
 				detail += " · 保存后生效"
 			}
 			return connectionView{
@@ -131,17 +137,19 @@ func describeConnection(key, saved string, check ConnectionCheck) connectionView
 
 // conversationCheckView 读取当前草稿与测试结果，返回对话模型卡片要显示的连接状态。
 func (m *Model) conversationCheckView() connectionView {
-	return describeConnection(m.conversationDraftKey(), m.ConvSaved.Get(), m.ConvCheck.Get())
+	current := m.EditingConnection.Get() == m.ActiveConnection.Get() &&
+		m.EditingConnection.Get() != newConnectionID
+	return describeConnection(m.conversationDraftKey(), m.ConvSaved.Get(), m.ConvCheck.Get(), current)
 }
 
 // imageCheckView 与 conversationCheckView 相同，用于图像生成配置。
 func (m *Model) imageCheckView() connectionView {
-	return describeConnection(m.imageDraftKey(), m.ImageSaved.Get(), m.ImageCheck.Get())
+	return describeConnection(m.imageDraftKey(), m.ImageSaved.Get(), m.ImageCheck.Get(), true)
 }
 
 // conversationDraftKey 是对话模型草稿的指纹；在绑定里调用会跟随四个输入。
 func (m *Model) conversationDraftKey() string {
-	return connectionKey(m.Provider.Get(), m.Model.Get(), m.BaseURL.Get(), m.APIKey.Get())
+	return connectionKey(m.Name.Get(), m.Provider.Get(), m.Model.Get(), m.BaseURL.Get(), m.APIKey.Get())
 }
 
 // imageDraftKey 是图像生成草稿的指纹；在绑定里调用会跟随四个输入。

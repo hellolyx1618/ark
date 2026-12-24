@@ -36,6 +36,15 @@ func openSettingsTester(t *testing.T) (*App, *testServices, *ui.Tester, *store.S
 	return a, svc, tt, st
 }
 
+// openDefaultConnectionEditor 打开默认 DeepSeek 连接的编辑区。
+func openDefaultConnectionEditor(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if err := tt.Click("编辑 DeepSeek · deepseek-flash"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+}
+
 func TestSettingsConversationConnectionCheckAndSave(t *testing.T) {
 	const apiKey = "sk-test-1234567890"
 	var gotAuth string
@@ -57,6 +66,7 @@ func TestSettingsConversationConnectionCheckAndSave(t *testing.T) {
 	a, svc, tt, st := openSettingsTester(t)
 	defer st.Close()
 	defer tt.Close()
+	openDefaultConnectionEditor(t, tt)
 	a.Settings.BaseURL.Set(srv.URL)
 	a.Settings.APIKey.Set(apiKey)
 	tt.Frame()
@@ -95,8 +105,8 @@ func TestSettingsConversationConnectionCheckAndSave(t *testing.T) {
 		return !a.Settings.ConvSaving.Peek() && strings.Contains(a.Settings.Status.Peek(), "已保存")
 	})
 	tt.Frame()
-	if !tt.HasText("当前生效 · 已连接") {
-		t.Error("保存后应显示「当前生效 · 已连接」")
+	if !tt.HasText("当前使用") {
+		t.Error("保存后编辑区应关闭，连接列表中当前连接应显示「当前使用」")
 	}
 	if !tt.HasText("已保存到本机设置") {
 		t.Error("保存后应显示保存成功状态")
@@ -106,6 +116,7 @@ func TestSettingsConversationConnectionCheckAndSave(t *testing.T) {
 	}
 
 	// 改一个字段后，旧的测试结果不再对应这份草稿，不能继续显示已连接。
+	openDefaultConnectionEditor(t, tt)
 	a.Settings.Model.Set("deepseek-v4")
 	tt.Frame()
 	if !tt.HasText("未验证") {
@@ -130,6 +141,7 @@ func TestSettingsConnectionCheckFailureExplainsReason(t *testing.T) {
 	a, _, tt, st := openSettingsTester(t)
 	defer st.Close()
 	defer tt.Close()
+	openDefaultConnectionEditor(t, tt)
 	a.Settings.BaseURL.Set(srv.URL)
 	a.Settings.APIKey.Set("sk-bad-key-000000")
 	tt.Frame()
@@ -163,6 +175,7 @@ func TestSettingsAPIKeyMaskingActions(t *testing.T) {
 	a, _, tt, st := openSettingsTester(t)
 	defer st.Close()
 	defer tt.Close()
+	openDefaultConnectionEditor(t, tt)
 
 	if _, ok := tt.Find("替换 API Key"); ok {
 		t.Error("未填写 API Key 时不应显示替换操作")
@@ -203,6 +216,7 @@ func TestSettingsProviderSelectFillsDefaults(t *testing.T) {
 	a, _, tt, st := openSettingsTester(t)
 	defer st.Close()
 	defer tt.Close()
+	openDefaultConnectionEditor(t, tt)
 
 	if err := tt.Click("供应商选择"); err != nil {
 		t.Fatal(err)
@@ -240,6 +254,30 @@ func TestSettingsProviderSelectFillsDefaults(t *testing.T) {
 	}
 	if got := a.Settings.BaseURL.Peek(); got != "https://api.deepseek.com" {
 		t.Errorf("切回 DeepSeek 后接口地址 = %q", got)
+	}
+
+	// 新增的内置供应商都出现在选择器里，选中后带出自己的预设。
+	if err := tt.Click("供应商选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, label := range []string{"火山方舟", "通义千问（百炼）", "Kimi（Moonshot）", "智谱 GLM", "硅基流动", "OpenRouter"} {
+		if !tt.HasText(label) {
+			t.Errorf("供应商选择器缺少 %q", label)
+		}
+	}
+	if err := tt.Click("火山方舟"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.Settings.Provider.Peek(); got != "volcengine" {
+		t.Errorf("选择火山方舟后 Provider = %q", got)
+	}
+	if got := a.Settings.Model.Peek(); got != "deepseek-v4-1-flash-261214" {
+		t.Errorf("选择火山方舟后模型 = %q", got)
+	}
+	if got := a.Settings.BaseURL.Peek(); got != "https://ark.cn-beijing.volces.com/api/v3" {
+		t.Errorf("选择火山方舟后接口地址 = %q", got)
 	}
 	uitest.CheckClean(t, tt)
 }
@@ -289,6 +327,165 @@ func TestSettingsImageConnectionCheckAndSave(t *testing.T) {
 	}
 	if got, _ := svc.SettingsService.GetSetting(context.Background(), imagegen.SettingAPIKey); got != apiKey {
 		t.Errorf("保存的图像 API Key = %q", got)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
+	a, svc, tt, st := openSettingsTester(t)
+	defer st.Close()
+	defer tt.Close()
+	// 列表 + 展开的编辑表单需要更高的窗口，编辑区底部的按钮才在可视范围内。
+	tt.Resize(1180, 1100)
+	tt.Frame()
+
+	if got := len(a.Settings.Connections.Peek()); got != 1 {
+		t.Fatalf("初始连接数 = %d，期望 1", got)
+	}
+	if !tt.HasText("当前使用") || !tt.HasText("DeepSeek · deepseek-flash") {
+		t.Error("列表应显示默认连接与当前状态")
+	}
+
+	// 添加一套指向第三方网关的连接。
+	if err := tt.Click("添加模型提供商"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("供应商选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("OpenAI"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	a.Settings.Name.Set("火山方舟")
+	a.Settings.Model.Set("deepseek-v4-1-flash-261214")
+	a.Settings.BaseURL.Set("https://ark.cn-beijing.volces.com/api/v3/")
+	a.Settings.APIKey.Set("sk-ark-1234567890")
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		return !a.Settings.ConvSaving.Peek() && strings.Contains(a.Settings.Status.Peek(), "已保存")
+	})
+	tt.Frame()
+
+	list := a.Settings.Connections.Peek()
+	if len(list) != 2 {
+		t.Fatalf("保存后连接数 = %d，期望 2", len(list))
+	}
+	if got := a.Settings.ActiveConnection.Peek(); got != llm.DefaultConnectionID {
+		t.Errorf("添加新连接不应改变当前使用连接，实际 %q", got)
+	}
+	var added llm.Connection
+	for _, conn := range list {
+		if conn.Name == "火山方舟" {
+			added = conn
+		}
+	}
+	if added.ID == "" || added.Provider != llm.OpenAI ||
+		added.Model != "deepseek-v4-1-flash-261214" ||
+		added.BaseURL != "https://ark.cn-beijing.volces.com/api/v3/" ||
+		added.APIKey != "sk-ark-1234567890" {
+		t.Fatalf("保存的新连接 = %+v", added)
+	}
+	// 添加新连接后，当前生效与旧版单连接设置仍是原来的 DeepSeek。
+	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingProvider); got != "deepseek" {
+		t.Errorf("添加后旧版供应商设置 = %q，不应被新连接改写", got)
+	}
+	if got := a.Chat.ModelLabel.Peek(); got != "deepseek-flash" {
+		t.Errorf("对话用量卡片的模型 = %q，期望仍是当前连接", got)
+	}
+	if _, ok := tt.Find("设为当前 火山方舟"); !ok {
+		t.Error("新添加的非当前连接应提供「设为当前」")
+	}
+
+	// 切换当前连接。
+	if err := tt.Click("设为当前 火山方舟"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		return !a.Settings.ConvSaving.Peek() && a.Settings.ActiveConnection.Peek() == added.ID
+	})
+	tt.Frame()
+	for key, want := range map[string]string{
+		llm.SettingProvider: "openai",
+		llm.SettingModel:    "deepseek-v4-1-flash-261214",
+		llm.SettingBaseURL:  "https://ark.cn-beijing.volces.com/api/v3/",
+		llm.SettingAPIKey:   "sk-ark-1234567890",
+	} {
+		if got, _ := svc.SettingsService.GetSetting(context.Background(), key); got != want {
+			t.Errorf("切换后镜像 %s = %q，期望 %q", key, got, want)
+		}
+	}
+	if got := a.Chat.ModelLabel.Peek(); got != "deepseek-v4-1-flash-261214" {
+		t.Errorf("切换后对话用量卡片的模型 = %q", got)
+	}
+	if got := a.Chat.ProviderLabel.Peek(); got != "openai" {
+		t.Errorf("切换后对话用量卡片的供应商 = %q", got)
+	}
+	if !tt.HasText("当前使用") {
+		t.Error("列表中应显示当前连接")
+	}
+
+	// 行内编辑：取消会丢弃草稿，再次编辑改名并保存后列表随之更新。
+	if err := tt.Click("编辑 火山方舟"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	a.Settings.Name.Set("临时名字")
+	tt.Frame()
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("临时名字") {
+		t.Error("取消编辑后不应保留未保存的名称")
+	}
+	if err := tt.Click("编辑 火山方舟"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	a.Settings.Name.Set("火山方舟主力")
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		return !a.Settings.ConvSaving.Peek() && strings.Contains(a.Settings.Status.Peek(), "已保存")
+	})
+	tt.Frame()
+	if !tt.HasText("火山方舟主力") {
+		t.Error("保存后列表应显示新名称")
+	}
+	if _, ok := tt.Find("设为当前 火山方舟主力"); ok {
+		t.Error("当前生效的连接不应再显示「设为当前」")
+	}
+
+	// 删除当前生效的连接，应回退到剩下的连接并同步旧版设置。
+	if err := tt.Click("删除 火山方舟主力"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		return !a.Settings.ConvSaving.Peek() && strings.Contains(a.Settings.Status.Peek(), "已删除")
+	})
+	tt.Frame()
+	if got := len(a.Settings.Connections.Peek()); got != 1 {
+		t.Errorf("删除后连接数 = %d，期望 1", got)
+	}
+	if got := a.Settings.ActiveConnection.Peek(); got != llm.DefaultConnectionID {
+		t.Errorf("删除当前连接后应回退到默认连接，实际 %q", got)
+	}
+	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingProvider); got != "deepseek" {
+		t.Errorf("删除当前连接后旧版供应商设置 = %q", got)
+	}
+	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingModel); got != "deepseek-flash" {
+		t.Errorf("删除当前连接后旧版模型设置 = %q", got)
+	}
+	if got := a.Chat.ModelLabel.Peek(); got != "deepseek-flash" {
+		t.Errorf("删除后对话用量卡片的模型 = %q", got)
 	}
 	uitest.CheckClean(t, tt)
 }

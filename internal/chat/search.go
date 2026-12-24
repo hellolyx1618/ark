@@ -99,7 +99,7 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 	if ce, ok := ev.(*events.CustomEvent); ok {
 		if meta, ok := agentagui.SessionMetaFromEvent(ce); ok {
 			if meta.SessionID != "" {
-				m.adoptSession(meta.SessionID, meta.Title)
+				m.adoptSession(s, meta.SessionID, meta.Title)
 			}
 			return
 		}

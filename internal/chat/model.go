@@ -12,6 +12,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/thumbs"
 	"github.com/hellolyx1618/ark/internal/uikit"
@@ -56,8 +57,20 @@ type Model struct {
 	// ProviderLabel 是当前设置的提供方 ID，仅供用量明细卡片展示；历史轮次
 	// 的用量记录里没有持久化提供方和模型，拿不到逐轮值时用它兜底。
 	ProviderLabel *ui.Signal[string]
+	// 输入框底部的模型切换，由 app 注入设置模块的连接列表与切换动作。
+	Connections      *ui.Signal[[]llm.Connection]
+	ActiveConnection *ui.Signal[string]
+	ModelSwitching   *ui.Signal[bool]
+	SwitchModel      func(connectionID string)
+	// modelPick 是模型选择器的选中值。它跟随真正生效的连接，选择新连接
+	// 时等待设置保存成功后才更新。
+	modelPick *ui.Signal[string]
 
 	Draft *ui.Signal[string]
+
+	// pendingFocusBody 是发送后要把焦点移过去的回答正文对应的轮次；
+	// 该轮正文第一次挂载时消费。
+	pendingFocusBody *Turn
 
 	showAll     *ui.Signal[bool]
 	visible     *ui.Memo[[]*Session]
@@ -82,6 +95,9 @@ type Model struct {
 
 	// fileLoadSeq 保证同一会话较早的异步查询不会覆盖较新的索引结果。
 	fileLoadSeq map[string]int
+	// fileTabsScroll 保存侧栏文件页签的横向滚动位置。页签超出宽度时
+	// 用左右箭头滚动，滚动条本身隐藏。
+	fileTabsScroll *ui.ScrollState
 	// fileContentAttempted 防止同一文件版本重复读取文本预览。
 	fileContentAttempted map[string]bool
 }
@@ -96,6 +112,7 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		thumbs:        cache,
 		paths:         paths,
 		Draft:         ui.NewSignal(""),
+		modelPick:     ui.NewSignal(""),
 		showAll:       ui.NewSignal(false),
 		renamingID:    ui.NewSignal(""),
 		renameDraft:   ui.NewSignal(""),
@@ -117,6 +134,7 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		photoSelectedID:      ui.NewSignal(int64(0)),
 		closedPhotoTurn:      ui.NewSignal(""),
 		fileLoadSeq:          make(map[string]int),
+		fileTabsScroll:       ui.NewScrollState(),
 		fileContentAttempted: make(map[string]bool),
 	}
 	m.md.OnLink = m.followLink
@@ -290,30 +308,37 @@ func (m *Model) resetSession(s *Session) {
 	delete(m.loaded, s.ID)
 }
 
-// adoptSession 把草稿会话替换成 agent 创建的真实会话，并接上标题。
-func (m *Model) adoptSession(id, title string) {
-	if id == "" {
+// adoptSession 处理 agent 回传的 session_meta。只有发出这轮运行的会话本身
+// 还是草稿时，才把草稿替换成 agent 创建的真实会话；已落库的会话只更新自己
+// 的标题。侧栏里没发送过的「新对话」草稿和当前会话同时存在时，不能把它
+// 改名成当前会话 ID——那会覆盖 sessionsByID 里的当前会话，界面继续绑定旧
+// 对象，而后续消息都写进被改名的草稿，看起来就像发送后没有出现。
+func (m *Model) adoptSession(s *Session, id, title string) {
+	if s == nil || id == "" {
 		return
 	}
-	draft := m.sessionsByID[draftSessionID]
-	if draft == nil {
-		if s := m.sessionsByID[id]; s != nil && title != "" {
+	if s.ID != draftSessionID {
+		if s.ID == id && title != "" {
 			s.Title.Set(title)
 		}
+		return
+	}
+	// 只有真正挂在草稿 ID 下的那个会话对象才能被提升。
+	if m.sessionsByID[draftSessionID] != s {
 		return
 	}
 	delete(m.sessionsByID, draftSessionID)
 	rt := m.sessionRt[draftSessionID]
 	delete(m.sessionRt, draftSessionID)
-	draft.ID = id
+	s.ID = id
 	if title != "" {
-		draft.Title.Set(title)
+		s.Title.Set(title)
 	}
-	m.sessionsByID[id] = draft
+	m.sessionsByID[id] = s
 	if rt != nil {
 		m.sessionRt[id] = rt
 	} else {
-		m.sessionRt[id] = newSessionRuntime(draft)
+		m.sessionRt[id] = newSessionRuntime(s)
 	}
 	m.Sessions.Set(slices.Clone(m.Sessions.Peek()))
 	if m.ActiveID.Peek() == draftSessionID {
@@ -463,12 +488,18 @@ func (m *Model) Send(feed *chatFeed) {
 	}
 
 	turn := NewTurn(newTurnID(), q)
+	// 这一轮的回答正文挂载时自动接住焦点。
+	m.pendingFocusBody = turn
 	rt := m.runtimeFor(s)
 	rt.addTurn(turn)
 	s.Turns.Update(func(turns []*Turn) []*Turn {
 		return append(slices.Clone(turns), turn)
 	})
 	s.Running.Set(true)
+	// 事件处理里的信号写入会批处理到处理函数结束；先把这一轮写进列表
+	// 再做滚动，否则 ScrollToEnd 仍按发送前的轮次数算，只会滚到上一条
+	// 旧消息，新提问和回答会落在输入框下面。
+	ui.Flush()
 	// 发送时把视图带回最新一轮；流式过程中由列表的 FollowEnd 自行跟随，
 	// 不再逐批强制滚到底，用户向上查看历史时不会被不断拽回来。
 	if feed != nil {

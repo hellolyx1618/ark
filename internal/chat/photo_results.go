@@ -49,6 +49,23 @@ func photoResultsSectionMaxWidth(cards int) float32 {
 		float32(cards-1)*photoResultCardGap
 }
 
+// photoResultVisibleCount 按可用宽度算出一行最多展示几张照片卡片，
+// 至少展示一张；可用宽度还没量出来时也先占一张。
+func photoResultVisibleCount(available float32, total int) int {
+	if total <= 0 {
+		return 0
+	}
+	usable := available - 2*photoResultsSectionInset + photoResultCardGap
+	fit := int(usable / (photoResultCardMaxWidth + photoResultCardGap))
+	if fit < 1 {
+		fit = 1
+	}
+	if fit > total {
+		fit = total
+	}
+	return fit
+}
+
 func clonePhotoHits(in []agenttools.PhotoHit) []agenttools.PhotoHit {
 	if len(in) == 0 {
 		return nil
@@ -294,8 +311,20 @@ func photoResultCard(m *Model, hit agenttools.PhotoHit, label string, compactMet
 
 // turnPhotoResultsView 把照片工具命中放在处理过程之外。这样一轮结束后
 // 处理过程默认收起，用户仍然能看到找到过哪些照片，并从这里打开侧栏。
-func turnPhotoResultsView(m *Model, turn *Turn) {
-	ui.Show(func() bool { return len(turnPhotoHits(turn)) > 0 }, func() {
+func turnPhotoResultsVisible(turn *Turn) bool {
+	return terminalStatus(turn.Status.Get()) && len(turnPhotoHits(turn)) > 0
+}
+
+// turnPhotoResultsDivider 在正文和照片区之间画一条分割线，和正文分割线同款。
+func turnPhotoResultsDivider(turn *Turn) {
+	ui.Show(func() bool { return turnPhotoResultsVisible(turn) }, func() {
+		ui.Box().Label("照片分割线").Style(s.Width(s.Fill), s.Height(1),
+			s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0, 0, 0)))
+	})
+}
+
+func turnPhotoResultsView(m *Model, turn *Turn, width ui.Reader[ui.Size]) {
+	ui.Show(func() bool { return turnPhotoResultsVisible(turn) }, func() {
 		ui.Dynamic(func() {
 			if m.thumbs != nil {
 				m.thumbs.Version.Get()
@@ -304,10 +333,7 @@ func turnPhotoResultsView(m *Model, turn *Turn) {
 			if len(hits) == 0 {
 				return
 			}
-			shown := hits
-			if len(shown) > 3 {
-				shown = shown[:3]
-			}
+			shown := hits[:photoResultVisibleCount(width.Get().Width, len(hits))]
 			for _, hit := range shown {
 				m.loadPhotoThumb(hit)
 			}
@@ -324,7 +350,7 @@ func turnPhotoResultsView(m *Model, turn *Turn) {
 					ui.ButtonBase().Label("查看全部照片").Style(photoResultLinkStyle).
 						OnClick(func() { m.openPhotoResults(turn.ID) }).Children(func() {
 						ui.Text(func() string {
-							if len(hits) > 3 {
+							if len(hits) > len(shown) {
 								return fmt.Sprintf("查看全部 %d 张", len(hits))
 							}
 							return "查看全部"
@@ -362,9 +388,13 @@ func photoSidebarTab(m *Model) {
 		func() { m.openSidebar(sidebarTabPhotos) },
 		m.closePhotoSidebarTab,
 		func() {
-			ui.Text(func() string { return fmt.Sprintf("照片结果 · %d 张", photoCount()) }).
-				Style(s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(160)).
-				Label("照片结果页签").TooltipTruncated()
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.Images()).Label("照片结果页签图标").
+					Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent))
+				ui.Text(func() string { return fmt.Sprintf("照片结果 · %d 张", photoCount()) }).
+					Style(s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(150)).
+					Label("照片结果页签").TooltipTruncated()
+			})
 		},
 	)
 }

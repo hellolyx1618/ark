@@ -101,6 +101,7 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	s.Files.Set([]*GeneratedFile{a, b})
 	turn := NewTurn("t1", "写文件")
 	turn.FileIDs.Set([]string{b.ID})
+	turn.Status.Set(TurnCompleted)
 	s.Turns.Set([]*Turn{turn})
 	m.sessionsByID[s.ID] = s
 	m.sessionRt[s.ID] = newSessionRuntime(s)
@@ -116,8 +117,8 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	if tt.HasText("b内容") {
 		t.Fatal("侧栏关闭时不应显示文件内容")
 	}
-	if !tt.HasText("交付文件") {
-		t.Fatal("交付文件区域应有明确标题")
+	if _, ok := tt.Find("交付文件分割线"); !ok {
+		t.Fatal("交付文件区域上方应有分割线")
 	}
 	if err := tt.Click("交付文件卡片：b.txt"); err != nil {
 		t.Fatal(err)
@@ -135,6 +136,56 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	}
 	if _, ok := tt.Find("交付文件路径图标"); !ok {
 		t.Fatal("生成物卡片文件名右侧应显示路径图标")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestDeliverablesAppearAfterTurnCompletes(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	s := NewSession("s1", "测试")
+	f := fileSidebarTestFile("file-a", "note-4.md", "/Users/example/MyArk/session/note-4.md", "内容")
+	s.Files.Set([]*GeneratedFile{f})
+	turn := NewTurn("t1", "写文件")
+	turn.FileIDs.Set([]string{f.ID})
+	s.Turns.Set([]*Turn{turn})
+	m.sessionsByID[s.ID] = s
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.Sessions.Set([]*Session{s})
+	m.ActiveID.Set(s.ID)
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if _, ok := tt.Find("交付文件卡片：note-4.md"); ok {
+		t.Fatal("生成中不应提前显示交付文件")
+	}
+	if _, ok := tt.Find("交付文件分割线"); ok {
+		t.Fatal("生成中不应显示交付文件分割线")
+	}
+
+	// 正文已经出现但这一轮还在运行（可能还有后续步骤），交付文件仍不展示。
+	turn.Final.Set("写好了。")
+	tt.Frame()
+	if _, ok := tt.Find("交付文件卡片：note-4.md"); ok {
+		t.Fatal("正文流式输出期间不应显示交付文件")
+	}
+
+	turn.Status.Set(TurnCompleted)
+	tt.Frame()
+	card, ok := tt.Find("交付文件卡片：note-4.md")
+	if !ok {
+		t.Fatal("这一轮结束后应显示交付文件")
+	}
+	divider, ok := tt.Find("交付文件分割线")
+	if !ok {
+		t.Fatal("这一轮结束后应显示交付文件分割线")
+	}
+	if card.Y < divider.Y+divider.H {
+		t.Errorf("交付文件应在分割线下面：分割线 %v，卡片 %v", divider, card)
+	}
+	if tt.HasExactText("交付文件") {
+		t.Error("交付文件区域不应再显示标题")
 	}
 	uitest.CheckClean(t, tt)
 }

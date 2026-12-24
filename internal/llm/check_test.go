@@ -89,8 +89,7 @@ func TestTestConnectionInputErrors(t *testing.T) {
 	}{
 		{"unknown provider", ProviderID("nope"), "key", "https://example.invalid", "m", "未知的供应商"},
 		{"missing key", DeepSeek, "", "", "", "请先填写 API Key"},
-		{"missing model", GLM, "key", "https://example.invalid", "", "请先填写模型名称"},
-		{"missing base URL", GLM, "key", "", "glm-4.6", "需要填写接口地址"},
+		{"missing model", OpenAI, "key", "https://example.invalid", "", "请先填写模型名称"},
 		{"invalid base URL", DeepSeek, "key", "api.deepseek.com", "", "http:// 或 https://"},
 		{"key with newline", DeepSeek, "sk-\nbad", "https://api.deepseek.com", "", "API Key 格式不正确"},
 	}
@@ -107,6 +106,25 @@ func TestTestConnectionInputErrors(t *testing.T) {
 				t.Errorf("错误 = %q，应包含 %q", err, tc.contains)
 			}
 		})
+	}
+}
+
+func TestTestConnectionRequiresBaseURLWithoutPreset(t *testing.T) {
+	r := NewRegistry()
+	r.providers["custom"] = Provider{ID: "custom", Label: "Custom"}
+	err := r.TestConnection(context.Background(), "custom", "key", "", "m")
+	if err == nil || !strings.Contains(err.Error(), "需要填写接口地址") {
+		t.Fatalf("没有预设地址时应提示填写接口地址，实际 %v", err)
+	}
+}
+
+func TestTestConnectionBuiltinProvidersRequireAPIKey(t *testing.T) {
+	r := NewRegistry()
+	for _, id := range []ProviderID{Volcengine, Qwen, Moonshot, GLM, SiliconFlow, OpenRouter} {
+		err := r.TestConnection(context.Background(), id, "", "", "test-model")
+		if err == nil || !strings.Contains(err.Error(), "请先填写 API Key") {
+			t.Errorf("供应商 %q 缺少 Key 时应提示填写 API Key，实际 %v", id, err)
+		}
 	}
 }
 

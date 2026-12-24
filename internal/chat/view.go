@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/hellolyx1618/ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
@@ -44,6 +45,14 @@ const sessionTimeSlotWidth float32 = 60
 // 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
 	feed := &chatFeed{}
+	if m.ActiveConnection != nil && m.modelPick != nil {
+		// 设置页或输入框切换成功后，选择器跟随真正生效的连接。
+		ui.Watch(m.ActiveConnection.Get, func(id, prev string) {
+			if m.modelPick.Peek() != id {
+				m.modelPick.Set(id)
+			}
+		})
+	}
 	mainPanel := func() {
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			// 右上角留给固定在整页右上角的侧栏开关，标题过长时截断并保留完整提示。
@@ -316,6 +325,28 @@ func chatView(m *Model, feed *chatFeed) {
 	// 内容自身的 32 像素留白不受影响。
 	list.ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 10}).
 		ScrollbarInsets(s.Pad(10, 0, 10, 0))
+	// 正文区可以获得焦点；发送后焦点会落到这里，键盘可以滚动阅读。
+	list.Label("对话正文").Focusable()
+	list.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 {
+			return false
+		}
+		page := list.Bounds().H * 0.85
+		switch k.Key {
+		case ui.KeyDown:
+			return list.ScrollBy(48)
+		case ui.KeyUp:
+			return list.ScrollBy(-48)
+		case ui.KeyPageDown:
+			return list.ScrollBy(page)
+		case ui.KeyPageUp:
+			return list.ScrollBy(-page)
+		case ui.KeyEnd:
+			list.ScrollToEnd()
+			return true
+		}
+		return false
+	})
 	if feed != nil {
 		feed.list = list
 	}
@@ -337,7 +368,7 @@ func hasAssistantContent(turn *Turn) bool {
 	return strings.TrimSpace(turn.Final.Get()) != "" ||
 		strings.TrimSpace(err.Message) != "" ||
 		strings.TrimSpace(err.Code) != "" ||
-		st == TurnCancelled || st == TurnWaitingApproval ||
+		st == TurnCancelled || st == TurnWaitingApproval || st == TurnRunning ||
 		len(turn.Steps.Get()) > 0 ||
 		len(turn.FileIDs.Get()) > 0 ||
 		len(turn.Usage.Get()) > 0
@@ -408,7 +439,14 @@ func copyButton(copied *ui.Signal[bool], key, label, iconLabel, text string) ui.
 }
 
 func assistantTurnView(m *Model, sess *Session, turn *Turn) {
-	ui.Column().Style(s.Gap(6)).Children(func() {
+	column := ui.Column().Style(s.Gap(6)).Label("回答正文").Focusable()
+	if m.pendingFocusBody == turn {
+		// 发送后焦点落到这一轮的回答正文区，而不是整段对话列表。
+		m.pendingFocusBody = nil
+		column.AutoFocus(ui.FocusOptions{NoRing: true, PreventScroll: true})
+	}
+	width := column.Size()
+	column.Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			// Ark 用中性徽标承托琥珀色字母：保留品牌色，又不和用户气泡的整块橙色抢层级。
 			ui.Text("A").Style(s.Width(24), s.Height(24), s.TextAlign(s.Center), s.LineHeight(24.0/12.0), s.FontSize(12), s.FontWeight(s.Medium),
@@ -419,12 +457,47 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 		ui.Show(func() bool { return len(turn.Steps.Get()) > 0 }, func() {
 			processView(m, sess, turn)
 		})
-		turnPhotoResultsView(m, turn)
+		bodyDivider(turn)
+		generatingNotice(turn)
 		finalView(m, turn)
 		errorView(turn)
 		statusNotice(turn)
+		// 照片区在正文之后展示，随后是交付文件分割线和文件区。
+		turnPhotoResultsDivider(turn)
+		turnPhotoResultsView(m, turn, width)
 		turnFilesView(m, sess, turn)
 		replyFooter(m, turn)
+	})
+}
+
+// bodyDivider 在处理过程与正文之间画一条分割线。运行中即使正文还没有
+// 开始输出，分割线也已经把处理过程和下面的处理状态分开。
+func bodyDivider(turn *Turn) {
+	ui.Show(func() bool {
+		if len(turn.Steps.Get()) == 0 {
+			return false
+		}
+		return turn.Status.Get() == TurnRunning || strings.TrimSpace(turn.Final.Get()) != ""
+	}, func() {
+		ui.Box().Label("正文分割线").Style(s.Width(s.Fill), s.Height(1),
+			s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0, 0, 0)))
+	})
+}
+
+// generatingNotice 在助手仍在运行、正文还没出现时显示分割线下面的状态行：
+// 「正在处理中，已用时 X …」。用时每秒刷新；正文开始后这一行让位给正文。
+func generatingNotice(turn *Turn) {
+	now := processClock(turn, nil)
+	ui.Show(func() bool {
+		return turn.Status.Get() == TurnRunning && strings.TrimSpace(turn.Final.Get()) == ""
+	}, func() {
+		ui.Row().Label("处理状态").Style(s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0))).Children(func() {
+			ui.Spinner().Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.Accent)).
+				Label("正在处理")
+			ui.Text(func() string {
+				return "正在处理中，已用时 " + formatElapsed(turnElapsed(turn, now.Get())) + " …"
+			}).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(s.Palette.Accent))
+		})
 	})
 }
 
@@ -477,6 +550,10 @@ func processView(m *Model, sess *Session, turn *Turn) {
 				}
 				toggle()
 			}).Children(func() {
+			ui.Show(func() bool { return turn.Status.Get() == TurnRunning }, func() {
+				ui.Spinner().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent)).
+					Label("处理进行中")
+			})
 			ui.Icon(func() *ui.SVG {
 				if isOpen() {
 					return icons.ChevronDown()
@@ -496,9 +573,6 @@ func processView(m *Model, sess *Session, turn *Turn) {
 						processStepView(m, sess, turn, step)
 					})
 				})
-		})
-		ui.Show(func() bool { return strings.TrimSpace(turn.Final.Get()) != "" }, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0, 0, 0)))
 		})
 	})
 }
@@ -764,6 +838,20 @@ func processSummary(turn *Turn, now time.Time) string {
 	if turn.Started.IsZero() {
 		return strings.Join(parts, " · ")
 	}
+	elapsed := turnElapsed(turn, now)
+	if terminalStatus(turn.Status.Get()) {
+		parts = append(parts, "用时 "+formatElapsed(elapsed))
+	} else {
+		parts = append(parts, "已用 "+formatElapsed(elapsed))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// turnElapsed 返回这一轮已经用掉的时间；结束后停在 Ended。
+func turnElapsed(turn *Turn, now time.Time) time.Duration {
+	if turn.Started.IsZero() {
+		return 0
+	}
 	end := now
 	if terminalStatus(turn.Status.Get()) && !turn.Ended.IsZero() {
 		end = turn.Ended
@@ -772,12 +860,7 @@ func processSummary(turn *Turn, now time.Time) string {
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	if terminalStatus(turn.Status.Get()) {
-		parts = append(parts, "用时 "+formatElapsed(elapsed))
-	} else {
-		parts = append(parts, "已用 "+formatElapsed(elapsed))
-	}
-	return strings.Join(parts, " · ")
+	return elapsed
 }
 
 func formatElapsed(d time.Duration) string {
@@ -1189,9 +1272,12 @@ var fileCardStyle = s.Of(
 )
 
 func turnFilesView(m *Model, sess *Session, turn *Turn) {
-	ui.Show(func() bool { return len(turnFiles(sess, turn)) > 0 }, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Margin(s.Pad(8, 0, 0))).Children(func() {
-			ui.Text("交付文件").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+	ui.Show(func() bool {
+		// 正文输出、这一轮结束之后再展示交付文件，避免边生成边跳动。
+		return terminalStatus(turn.Status.Get()) && len(turnFiles(sess, turn)) > 0
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Margin(s.Pad(8, 0, 0))).Children(func() {
+			ui.Box().Label("交付文件分割线").Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
 			ui.For(func() []*GeneratedFile { return turnFiles(sess, turn) }, func(f *GeneratedFile) string { return f.ID }, func(f *GeneratedFile) {
 				fileCard(m, f)
 			})
@@ -1447,14 +1533,14 @@ func composerSlot(m *Model, feed *chatFeed, empty bool) {
 
 func composer(m *Model, feed *chatFeed, empty bool) {
 	styleAttrs := []s.Attr{
-		s.Width(s.Fill), s.Margin(s.Pad(16, 0, 40, 0)), s.Gap(10), s.Align(s.Center),
-		s.Padding(s.Pad(14, 16, 14, 18)), s.MinHeight(56), s.Radius(14),
+		s.Width(s.Fill), s.Margin(s.Pad(16, 0, 40, 0)), s.Gap(6), s.Align(s.Stretch),
+		s.Padding(s.Pad(12, 14, 10, 16)), s.MinHeight(56), s.Radius(14),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 	}
 	if empty {
 		styleAttrs = append(styleAttrs, s.Padding(s.Pad(20, 16, 20, 18)), s.MinHeight(emptyChatComposerMinHeight))
 	}
-	ui.Row().Label("聊天输入框").Style(styleAttrs...).Children(func() {
+	ui.Column().Label("聊天输入框").Style(styleAttrs...).Children(func() {
 		ui.TextArea(m.Draft).Placeholder("问点什么……").Lines(1, 6).Label("问点什么").Key("draft").
 			OnKey(func(e ui.KeyEvent) bool {
 				if e.Key == ui.KeyEnter && e.Mods&ui.Shift == 0 {
@@ -1462,27 +1548,119 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 					return true
 				}
 				return false
-			}).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, 0)), s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17))
-		ui.Show(func() bool {
-			sess := m.Current()
-			return sess != nil && sess.Running.Get()
-		}, func() {
-			ui.Button("").Key("stop").Label("停止生成").Style(composerBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text),
-				s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() { m.Stop() }).Children(func() {
-				ui.Icon(icons.Square()).Style(s.Width(14), s.Height(14))
-			})
-		}, func() {
-			ui.PrimaryButton("").Key("send").Label("发送").
-				Disabled(func() bool { return strings.TrimSpace(m.Draft.Get()) == "" }).
-				Style(composerBtn).OnClick(func() { m.Send(feed) }).Children(func() {
-				ui.Icon(icons.ArrowUp()).Label("发送图标").Style(s.Width(18), s.Height(18), s.NoShrink(true))
+			}).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, 0)),
+			s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17))
+		// 底部工具行：右端依次是模型切换和发送（或停止）按钮。
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Spacer().Style(s.Grow(1))
+			modelSelector(m)
+			ui.Show(func() bool {
+				sess := m.Current()
+				return sess != nil && sess.Running.Get()
+			}, func() {
+				ui.Button("").Key("stop").Label("停止生成").Style(composerBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text),
+					s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() { m.Stop() }).Children(func() {
+					ui.Icon(icons.Square()).Style(s.Width(14), s.Height(14))
+				})
+			}, func() {
+				ui.PrimaryButton("").Key("send").Label("发送").
+					Disabled(func() bool { return strings.TrimSpace(m.Draft.Get()) == "" }).
+					Style(composerBtn).OnClick(func() { m.Send(feed) }).Children(func() {
+					ui.Icon(icons.ArrowUp()).Label("发送图标").Style(s.Width(18), s.Height(18), s.NoShrink(true))
+				})
 			})
 		})
 	})
 }
 
+// modelSelector 是输入框底部的模型切换。它列出设置里保存的连接，选择后
+// 复用「设为当前」的逻辑；真正生效的连接由 ActiveConnection 信号驱动。
+func modelSelector(m *Model) {
+	if m.Connections == nil || m.ActiveConnection == nil || m.modelPick == nil {
+		return
+	}
+	ui.Show(func() bool { return len(m.Connections.Get()) > 0 }, func() {
+		sel := ui.SelectBase(m.modelPick)
+		sel.Trigger.Label("切换模型").Style(composerModelBtn).
+			Disabled(func() bool { return m.ModelSwitching != nil && m.ModelSwitching.Get() }).
+			Children(func() {
+				ui.Text(func() string {
+					if conn, ok := m.activeModelConnection(); ok {
+						return conn.Title()
+					}
+					return "选择模型"
+				}).Style(s.SingleLine(true), s.MaxWidth(200))
+				ui.Icon(icons.ChevronDown()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+			})
+		sel.Popup(func(panel ui.Element) {
+			panel.Style(composerModelMenu)
+			for _, conn := range m.Connections.Peek() {
+				conn := conn
+				sel.Item(conn.ID).Label(conn.Title()).Style(composerModelItem).
+					OnClick(func() {
+						// 选择器内部先写入了选中值；先恢复为当前生效的连接，
+						// 等设置保存成功后由 ActiveConnection 的监听更新。
+						m.modelPick.Set(m.ActiveConnection.Peek())
+						if m.SwitchModel != nil && conn.ID != m.ActiveConnection.Peek() {
+							m.SwitchModel(conn.ID)
+						}
+					}).
+					Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+								ui.Text(conn.Title()).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+									s.FontSize(13), s.FontWeight(s.Medium))
+								ui.Show(func() bool { return m.ActiveConnection.Get() == conn.ID }, func() {
+									ui.Icon(icons.Check()).Style(s.Width(14), s.Height(14), s.NoShrink(true),
+										s.TextColor(s.Palette.Accent))
+								})
+							})
+							ui.Text(conn.Summary()).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+								s.SingleLine(true))
+						})
+					})
+			}
+		})
+	})
+}
+
+// activeModelConnection 返回当前生效的连接；选择器的触发按钮用它显示名称。
+func (m *Model) activeModelConnection() (llm.Connection, bool) {
+	if m.Connections == nil || m.ActiveConnection == nil {
+		return llm.Connection{}, false
+	}
+	id := m.ActiveConnection.Get()
+	for _, conn := range m.Connections.Get() {
+		if conn.ID == id {
+			return conn, true
+		}
+	}
+	return llm.Connection{}, false
+}
+
 var (
-	composerBtn        = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+	composerBtn      = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+	composerModelBtn = s.Of(
+		s.Height(30), s.MaxWidth(240), s.Padding(s.Pad(0, 9)), s.Gap(4), s.Radius(8),
+		s.Background(s.Palette.SurfaceHover), s.BorderWidth(0),
+		s.TextColor(s.Palette.Text), s.FontSize(12), s.FontWeight(s.Medium),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		s.Disabled(s.TextColor(s.Palette.TextMuted)),
+	)
+	composerModelMenu = s.Of(
+		s.MinWidth(260), s.MaxWidth(420), s.Padding(6), s.Gap(2),
+		s.Background(s.Palette.Surface), s.Radius(10),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	)
+	composerModelItem = s.Of(
+		s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Radius(8),
+		s.Background(s.Transparent), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Focused(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Palette.SurfaceHover)),
+	)
 	messageActionStyle = s.Of(
 		s.Width(30), s.Height(30), s.NoShrink(true), s.Padding(s.Pad(0)),
 		s.Radius(8), s.Background(s.Transparent), s.BorderWidth(0),

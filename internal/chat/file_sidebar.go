@@ -52,7 +52,12 @@ func sidebarTabs(m *Model) {
 		s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 46, 0, 10)), s.Gap(4), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	).Children(func() {
-		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.ScrollX)).Children(func() {
+		overflow := func() bool { return m.fileTabsScroll.MaxX() > 0.5 }
+		ui.Show(overflow, func() {
+			sidebarTabScrollButton(m, -1)
+		})
+		ui.Box().TrackScroll(m.fileTabsScroll).Scrollbars(false).
+			Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.ScrollX)).Children(func() {
 			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 				ui.For(func() []*GeneratedFile { return m.visibleSidebarFiles() },
 					func(f *GeneratedFile) string { return f.ID }, func(f *GeneratedFile) {
@@ -66,6 +71,44 @@ func sidebarTabs(m *Model) {
 				})
 			})
 		})
+		ui.Show(overflow, func() {
+			sidebarTabScrollButton(m, 1)
+		})
+	})
+}
+
+// sidebarTabScrollButton 在页签溢出时滚动页签条。页签条自己隐藏滚动条，
+// 用左右箭头取代它。
+func sidebarTabScrollButton(m *Model, dir float32) {
+	label := "向左滚动页签"
+	icon := icons.ChevronLeft()
+	if dir > 0 {
+		label = "向右滚动页签"
+		icon = icons.ChevronRight()
+	}
+	disabled := func() bool {
+		if dir < 0 {
+			return m.fileTabsScroll.X() <= 0.5
+		}
+		return m.fileTabsScroll.X() >= m.fileTabsScroll.MaxX()-0.5
+	}
+	ui.ButtonBase().Label(label).Style(sidebarTabScrollStyle).Disabled(disabled).OnClick(func() {
+		x := m.fileTabsScroll.X() + dir*140
+		if x < 0 {
+			x = 0
+		}
+		if max := m.fileTabsScroll.MaxX(); x > max {
+			x = max
+		}
+		m.fileTabsScroll.ScrollTo(x, 0)
+	}).Children(func() {
+		ui.Icon(icon).Label(label+"图标").
+			Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color {
+				if disabled() {
+					return s.Palette.TextMuted.Alpha(0.4)
+				}
+				return s.Palette.TextMuted
+			}))
 	})
 }
 
@@ -208,27 +251,30 @@ func (m *Model) toggleSidebar() {
 
 func sidebarTabStyle(selected func() bool) []s.Attr {
 	return []s.Attr{
-		s.Radius(7, 7, 0, 0), s.NoShrink(true), s.Align(s.Center),
-		s.BorderWidth(0, 0, 2, 0), s.Cursor(s.CursorPointer),
+		s.Height(34), s.Radius(8), s.NoShrink(true), s.Align(s.Center),
+		s.BorderWidth(0), s.Cursor(s.CursorPointer),
 		s.Background(func() s.Color {
 			if selected() {
 				return uikit.NavOn
 			}
 			return s.Transparent
 		}),
-		s.BorderColor(func() s.Color {
-			if selected() {
-				return s.Palette.Accent
-			}
-			return s.Transparent
-		}),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
 	}
 }
 
 var sidebarTabSelectStyle = s.Of(
-	s.Padding(s.Pad(5, 10, 5, 5)), s.BorderWidth(0), s.Background(s.Transparent),
+	s.Padding(s.Pad(5, 8, 5, 8)), s.BorderWidth(0), s.Background(s.Transparent),
 	s.Cursor(s.CursorPointer), s.Gap(0),
+)
+
+var sidebarTabScrollStyle = s.Of(
+	s.Width(24), s.Height(28), s.Padding(0), s.BorderWidth(0), s.Radius(7),
+	s.Background(s.Transparent), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
+	s.Hover(s.Background(s.Palette.SurfaceHover)),
+	s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	s.Disabled(s.Background(s.Transparent)),
 )
 
 var sidebarTabCloseStyle = s.Of(
@@ -274,9 +320,13 @@ func fileSidebarTab(m *Model, f *GeneratedFile) {
 		},
 		func() { m.closeFileSidebarTab(f.ID) },
 		func() {
-			ui.Text(f.Name).Style(
-				s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(128),
-			).Label("交付文件页签").TooltipTruncated()
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(func() *ui.SVG { return fileCardIcon(f.Kind.Get()) }).Label("交付文件页签图标").
+					Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent))
+				ui.Text(f.Name).Style(
+					s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(110),
+				).Label("交付文件页签").TooltipTruncated()
+			})
 		},
 	)
 }

@@ -254,6 +254,7 @@ func TestSettingsLocalModelsTab(t *testing.T) {
 	if card.W > 640 {
 		t.Errorf("对话模型配置卡片过宽：%v", card)
 	}
+	openDefaultConnectionEditor(t, tt)
 	save, ok := tt.Find("保存")
 	if !ok {
 		t.Fatal("对话模型页应显示保存按钮")

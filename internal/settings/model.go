@@ -42,8 +42,15 @@ type Model struct {
 	APIKey   *ui.Signal[string]
 	BaseURL  *ui.Signal[string]
 	Model    *ui.Signal[string]
+	Name     *ui.Signal[string]
 	Status   *ui.Signal[string]
 	Tab      *ui.Signal[int] // 0 对话模型，1 本地模型，2 助手人设，3 记忆，4 图像生成
+
+	Connections       *ui.Signal[[]llm.Connection] // 全部已保存的连接
+	ActiveConnection  *ui.Signal[string]           // 当前生效连接的 ID
+	EditingConnection *ui.Signal[string]           // 编辑区正在编辑的连接 ID
+	ActiveProvider    *ui.Signal[string]           // 当前生效连接的供应商，用于对话用量展示
+	ActiveModel       *ui.Signal[string]           // 当前生效连接的模型，用于对话用量展示
 
 	ConvCheck  *ui.Signal[ConnectionCheck] // 最近一次“测试连接”及其对应的草稿指纹
 	ConvSaved  *ui.Signal[string]          // 已保存配置的指纹，用来判断是否有未保存改动
@@ -71,6 +78,10 @@ type Model struct {
 	EndpointMode  *ui.Signal[string]
 	EndpointValue *ui.Signal[string]
 	EndpointMsg   *ui.Signal[string]
+
+	// skipProviderPreset 记录刚刚载入连接的供应商，让切换供应商时带出
+	// 预设模型与地址的监听跳过这一次载入。只在界面线程读写。
+	skipProviderPreset string
 }
 
 // NewModel 创建设置模块。settings、local 与 ps 都可以为 nil：没有服务时对应设置不落库，
@@ -80,16 +91,54 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 	hfEndpoint := ""
 	registry := llm.NewRegistry()
 	defaults := registry.Default()
-	provider, apiKey, baseURL, model := string(defaults.ID), "", defaults.DefaultBaseURL, defaults.DefaultModel
+	connections := []llm.Connection{{
+		ID:       llm.DefaultConnectionID,
+		Provider: defaults.ID,
+		Model:    defaults.DefaultModel,
+		BaseURL:  defaults.DefaultBaseURL,
+	}}
+	activeID := connections[0].ID
+	status := ""
+	if settings != nil {
+		loaded, loadedActive, stored, loadErr := llm.LoadConnections(ctx, settings)
+		switch {
+		case loadErr != nil:
+			status = "读取对话模型连接失败：" + loadErr.Error()
+		case len(loaded) > 0:
+			connections = loaded
+			activeID = loadedActive
+			if _, ok := connectionByID(connections, activeID); !ok {
+				activeID = connections[0].ID
+			}
+			changed := false
+			// 旧版本把 DeepSeek 的默认模型写成 deepseek-v4-flash。它已经换名为
+			// deepseek-flash；把旧值升级并写回，避免已经保存过设置的设备继续用旧名。
+			for i := range connections {
+				if canonical := llm.CanonicalModelName(connections[i].Provider, connections[i].Model); canonical != connections[i].Model {
+					connections[i].Model = canonical
+					changed = true
+				}
+			}
+			if changed {
+				if stored {
+					_ = llm.SaveConnections(ctx, settings, connections, activeID)
+				}
+				if active, ok := connectionByID(connections, activeID); ok {
+					_ = llm.SaveActiveSettings(ctx, settings, active)
+				}
+			}
+		}
+	}
+	active, ok := connectionByID(connections, activeID)
+	if !ok {
+		active = connections[0]
+		activeID = active.ID
+	}
 	imageDefaults := imagegen.DefaultConfig()
 	imageProvider, imageAPIKey, imageBaseURL, imageModel := imageDefaults.Provider, "", imageDefaults.BaseURL, imageDefaults.Model
 	if settings != nil {
 		hfEndpoint, _ = settings.HFEndpoint(ctx)
 		for key, dst := range map[string]*string{
-			llm.SettingProvider:      &provider,
-			llm.SettingAPIKey:        &apiKey,
-			llm.SettingBaseURL:       &baseURL,
-			llm.SettingModel:         &model,
 			imagegen.SettingProvider: &imageProvider,
 			imagegen.SettingAPIKey:   &imageAPIKey,
 			imagegen.SettingBaseURL:  &imageBaseURL,
@@ -98,14 +147,6 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 			if v, err := settings.GetSetting(ctx, key); err == nil && v != "" {
 				*dst = v
 			}
-		}
-	}
-	// 旧版本把 DeepSeek 的默认模型写成 deepseek-v4-flash。它已经换名为
-	// deepseek-flash；把旧值升级并写回，避免已经保存过设置的设备继续用旧名。
-	if canonical := llm.CanonicalModelName(llm.ProviderID(provider), model); canonical != model {
-		model = canonical
-		if settings != nil {
-			_ = settings.SetSetting(ctx, llm.SettingModel, model)
 		}
 	}
 	localModels := []service.LocalModelView(nil)
@@ -122,19 +163,26 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		localErrText = localServiceErr.Error()
 	}
 	return &Model{
-		settings:      settings,
-		local:         local,
-		contextFiles:  ps,
-		registry:      registry,
-		Sidecar:       sidecarReady,
-		Provider:      ui.NewSignal(provider),
-		APIKey:        ui.NewSignal(apiKey),
-		BaseURL:       ui.NewSignal(baseURL),
-		Model:         ui.NewSignal(model),
-		Status:        ui.NewSignal(""),
-		Tab:           ui.NewSignal(0),
-		ConvCheck:     ui.NewSignal(ConnectionCheck{}),
-		ConvSaved:     ui.NewSignal(connectionKey(provider, model, baseURL, apiKey)),
+		settings:          settings,
+		local:             local,
+		contextFiles:      ps,
+		registry:          registry,
+		Sidecar:           sidecarReady,
+		Provider:          ui.NewSignal(string(active.Provider)),
+		APIKey:            ui.NewSignal(active.APIKey),
+		BaseURL:           ui.NewSignal(active.BaseURL),
+		Model:             ui.NewSignal(active.Model),
+		Name:              ui.NewSignal(active.Name),
+		Status:            ui.NewSignal(status),
+		Tab:               ui.NewSignal(0),
+		Connections:       ui.NewSignalFunc(connections, sameConnections),
+		ActiveConnection:  ui.NewSignal(activeID),
+		EditingConnection: ui.NewSignal(""),
+		ActiveProvider:    ui.NewSignal(string(active.Provider)),
+		ActiveModel:       ui.NewSignal(active.Model),
+		ConvCheck:         ui.NewSignal(ConnectionCheck{}),
+		ConvSaved: ui.NewSignal(connectionKey(
+			active.Name, string(active.Provider), active.Model, active.BaseURL, active.APIKey)),
 		ConvSaving:    ui.NewSignal(false),
 		ImageProvider: ui.NewSignal(imageProvider),
 		ImageAPIKey:   ui.NewSignal(imageAPIKey),
@@ -229,7 +277,9 @@ func (m *Model) startRefresh() {
 	}()
 }
 
-// saveConversation 把对话模型的连接信息写入本机设置。
+// saveConversation 保存正在编辑的连接。新建连接在这一步分配 ID，但不会
+// 自动切换当前使用的连接；用户需要在列表里点「设为当前」。
+// 旧版单连接的四个设置键始终镜像当前生效的连接。
 func (m *Model) saveConversation() {
 	if m.settings == nil {
 		m.Status.Set("未接入服务，设置未保存")
@@ -239,32 +289,59 @@ func (m *Model) saveConversation() {
 		return
 	}
 	c := ui.Current()
+	name := strings.TrimSpace(m.Name.Peek())
 	provider := strings.TrimSpace(m.Provider.Peek())
 	modelName := strings.TrimSpace(m.Model.Peek())
 	baseURL := strings.TrimSpace(m.BaseURL.Peek())
 	apiKey := strings.TrimSpace(m.APIKey.Peek())
-	key := connectionKey(provider, modelName, baseURL, apiKey)
-	values := []struct{ key, value string }{
-		{llm.SettingProvider, provider},
-		{llm.SettingModel, modelName},
-		{llm.SettingBaseURL, baseURL},
-		{llm.SettingAPIKey, apiKey},
+	editing := m.EditingConnection.Peek()
+	list := append([]llm.Connection(nil), m.Connections.Peek()...)
+	index := connectionIndex(list, editing)
+	conn := llm.Connection{
+		Name:     name,
+		Provider: llm.ProviderID(provider),
+		Model:    modelName,
+		BaseURL:  baseURL,
+		APIKey:   apiKey,
 	}
+	if index >= 0 {
+		conn.ID = list[index].ID
+		list[index] = conn
+	} else {
+		conn.ID = nextConnectionIDForList(list)
+		list = append(list, conn)
+	}
+	activeID := m.ActiveConnection.Peek()
+	if _, ok := connectionByID(list, activeID); !ok {
+		activeID = list[0].ID
+	}
+	active, ok := connectionByID(list, activeID)
+	if !ok {
+		active = list[0]
+		activeID = active.ID
+	}
+	key := connectionKey(name, provider, modelName, baseURL, apiKey)
 	m.ConvSaving.Set(true)
 	m.Status.Set("正在保存…")
 	go func() {
 		status := "已保存到本机设置"
+		ctx := context.Background()
 		ok := true
-		for _, kv := range values {
-			if err := m.settings.SetSetting(context.Background(), kv.key, kv.value); err != nil {
-				status = "保存失败：" + err.Error()
-				ok = false
-				break
-			}
+		if err := llm.SaveConnections(ctx, m.settings, list, activeID); err != nil {
+			status = "保存失败：" + err.Error()
+			ok = false
+		} else if err := llm.SaveActiveSettings(ctx, m.settings, active); err != nil {
+			status = "保存失败：" + err.Error()
+			ok = false
 		}
 		c.Post(func() {
 			m.ConvSaving.Set(false)
 			if ok {
+				m.Connections.Set(list)
+				m.ActiveConnection.Set(activeID)
+				m.EditingConnection.Set("")
+				m.ActiveProvider.Set(string(active.Provider))
+				m.ActiveModel.Set(active.Model)
 				m.ConvSaved.Set(key)
 			}
 			m.Status.Set(status)
@@ -317,17 +394,18 @@ func (m *Model) saveImage() {
 
 // testConversation 在后台用当前草稿测试对话模型连接，不保存设置。
 func (m *Model) testConversation() {
+	name := strings.TrimSpace(m.Name.Peek())
 	provider := strings.TrimSpace(m.Provider.Peek())
 	modelName := strings.TrimSpace(m.Model.Peek())
 	baseURL := strings.TrimSpace(m.BaseURL.Peek())
 	apiKey := strings.TrimSpace(m.APIKey.Peek())
-	key := connectionKey(provider, modelName, baseURL, apiKey)
+	key := connectionKey(name, provider, modelName, baseURL, apiKey)
 	if check := m.ConvCheck.Peek(); check.Phase == CheckChecking && check.ConfigKey == key {
 		return
 	}
 	m.runConnectionCheck(m.ConvCheck, key,
 		func() string {
-			return connectionKey(m.Provider.Peek(), m.Model.Peek(), m.BaseURL.Peek(), m.APIKey.Peek())
+			return connectionKey(m.Name.Peek(), m.Provider.Peek(), m.Model.Peek(), m.BaseURL.Peek(), m.APIKey.Peek())
 		},
 		func(ctx context.Context) error {
 			return m.registry.TestConnection(ctx, llm.ProviderID(provider), apiKey, baseURL, modelName)
@@ -686,3 +764,5 @@ func downloadFraction(job service.LocalDownloadJob) float64 {
 func sameLocalModels(a, b []service.LocalModelView) bool { return slices.Equal(a, b) }
 
 func sameLocalDownloadJobs(a, b map[string]service.LocalDownloadJob) bool { return maps.Equal(a, b) }
+
+func sameConnections(a, b []llm.Connection) bool { return slices.Equal(a, b) }
