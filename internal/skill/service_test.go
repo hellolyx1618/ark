@@ -43,11 +43,39 @@ func writeSkill(t *testing.T, root, name, frontmatter, body string) string {
 	return dir
 }
 
+type fakeToolProvider struct {
+	has bool
+}
+
+func (p fakeToolProvider) HasTool(string) bool { return p.has }
+
+type fakeMCPProvider struct {
+	ready   bool
+	catalog string
+}
+
+func (p fakeMCPProvider) IsServerReady(string) bool { return p.ready }
+
+func (p fakeMCPProvider) RenderSkillCatalog(...string) string { return p.catalog }
+
+type recordingMCPProvider struct {
+	ready   bool
+	calls   [][]string
+	catalog string
+}
+
+func (p *recordingMCPProvider) IsServerReady(string) bool { return p.ready }
+
+func (p *recordingMCPProvider) RenderSkillCatalog(ids ...string) string {
+	p.calls = append(p.calls, append([]string(nil), ids...))
+	return p.catalog
+}
+
 func allCaps() Capabilities {
 	return Capabilities{
-		HasTool:   func(string) bool { return true },
-		LookPath:  func(string) (string, error) { return "/fake", nil },
-		MCPServer: func(string) (bool, string) { return true, "" },
+		ToolProvider: fakeToolProvider{has: true},
+		LookPath:     func(string) (string, error) { return "/fake", nil },
+		MCPProvider:  fakeMCPProvider{ready: true},
 	}
 }
 
@@ -89,9 +117,9 @@ func TestRequiresFiltersSkill(t *testing.T) {
 
 	svc := NewService(root, &fakeSettings{})
 	missingCaps := Capabilities{
-		HasTool:   func(string) bool { return false },
-		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
-		MCPServer: func(string) (bool, string) { return false, "mcp:photos（未配置）" },
+		ToolProvider: fakeToolProvider{has: false},
+		LookPath:     func(string) (string, error) { return "", os.ErrNotExist },
+		MCPProvider:  fakeMCPProvider{ready: false},
 	}
 	res, err := svc.Load(context.Background(), missingCaps)
 	if err != nil {
@@ -315,5 +343,38 @@ func TestInstallCopiesSkillAndRefusesOverwrite(t *testing.T) {
 	}
 	if err := svc.Install(context.Background(), src); err == nil {
 		t.Fatal("installing an existing skill should fail")
+	}
+}
+
+func TestInstructionsAppendMCPCatalog(t *testing.T) {
+	provider := &recordingMCPProvider{
+		ready:   true,
+		catalog: "## MCP 工具\n\n### photos\n\n- `photos_search`：搜索照片",
+	}
+	e := entry{
+		instructions: "按技能步骤使用照片工具。",
+		view:         View{Requirements: []Requirement{{Token: "mcp:photos", OK: true}}},
+	}
+	got := instructionsFor(e, Capabilities{MCPProvider: provider})
+	if !strings.Contains(got, "## MCP 工具") || !strings.Contains(got, "`photos_search`") {
+		t.Fatalf("instructions = %q", got)
+	}
+	if !strings.Contains(got, InstructionFraming) {
+		t.Fatalf("framing missing: %q", got)
+	}
+	if len(provider.calls) != 1 || len(provider.calls[0]) != 1 || provider.calls[0][0] != "photos" {
+		t.Fatalf("catalog calls = %#v", provider.calls)
+	}
+}
+
+func TestInstructionsWithoutMCPDependencySkipCatalog(t *testing.T) {
+	provider := &recordingMCPProvider{ready: true, catalog: "should not appear"}
+	e := entry{instructions: "普通技能。", view: View{}}
+	got := instructionsFor(e, Capabilities{MCPProvider: provider})
+	if strings.Contains(got, "should not appear") {
+		t.Fatalf("catalog should not be appended: %q", got)
+	}
+	if len(provider.calls) != 0 {
+		t.Fatalf("catalog should not be requested: %#v", provider.calls)
 	}
 }

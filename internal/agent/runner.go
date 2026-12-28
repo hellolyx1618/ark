@@ -21,6 +21,7 @@ import (
 	"google.golang.org/adk/v2/plugin/loggingplugin"
 	adkrunner "google.golang.org/adk/v2/runner"
 	"google.golang.org/adk/v2/session"
+	adktool "google.golang.org/adk/v2/tool"
 	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/agent/agui"
@@ -37,6 +38,12 @@ import (
 )
 
 // Runner 负责一轮对话：构造 adk-go Runner、挂载检索工具、驱动事件循环。
+// 这里也是 skill 与 tools/mcp 的装配点；接口检查放在装配层，避免实现包反向导入 skill。
+var (
+	_ skill.MCPProvider  = (*mcp.Manager)(nil)
+	_ skill.ToolProvider = (*tools.Tools)(nil)
+)
+
 // RunnerDeps 是对话运行器需要注入的具体服务。
 type RunnerDeps struct {
 	Photos         *service.PhotoService
@@ -109,21 +116,17 @@ func NewRunner(deps RunnerDeps) *Runner {
 
 // SkillCapabilities 返回当前内建工具和 MCP 状态组成的能力集，供技能求值和设置页展示。
 func (r *Runner) SkillCapabilities() skill.Capabilities {
-	names := map[string]bool{}
+	var toolProvider skill.ToolProvider
 	if r != nil && r.tools != nil {
-		if built, err := r.tools.Tools(); err == nil {
-			for _, t := range built {
-				names[t.Name()] = true
-			}
-		}
+		toolProvider = r.tools
 	}
-	var snap mcp.Snapshot
+	var mcpProvider skill.MCPProvider
 	if r != nil && r.mcp != nil {
-		snap = r.mcp.Snapshot()
+		mcpProvider = r.mcp
 	}
 	return skill.Capabilities{
-		HasTool:   func(name string) bool { return names[name] },
-		MCPServer: snap.ServerAvailable,
+		ToolProvider: toolProvider,
+		MCPProvider:  mcpProvider,
 	}
 }
 
@@ -150,6 +153,34 @@ type RunInput struct {
 	Resume []aguitypes.ResumeEntry
 }
 
+// buildToolsets 组装本轮对话的 MCP 工具集和技能工具集。
+// MCP 配置刷新与技能扫描在这里完成；单个来源失败只记录日志并降级，不阻断基础工具。
+func (r *Runner) buildToolsets(ctx context.Context) []adktool.Toolset {
+	if r.mcp != nil {
+		if err := r.mcp.RefreshIfChanged(ctx); err != nil {
+			log.Printf("ark/mcp: 刷新配置失败：%v", err)
+		}
+	}
+	var mcpSnap mcp.Snapshot
+	if r.mcp != nil {
+		mcpSnap = r.mcp.Snapshot()
+	}
+	var skillResult skill.Result
+	if r.skills != nil {
+		var err error
+		skillResult, err = r.skills.Load(ctx, r.SkillCapabilities())
+		if err != nil {
+			log.Printf("ark/skill: 加载失败：%v", err)
+			skillResult = skill.Result{}
+		}
+	}
+	toolsets := mcpSnap.Toolsets()
+	if skillResult.Toolset != nil {
+		toolsets = append(toolsets, skillResult.Toolset)
+	}
+	return toolsets
+}
+
 // newADKRunner 为当前轮构造 ADK runner；只在 ADK 事件流内部调用，不对外暴露 runner 对象。
 //
 // 这里的错误都属于 RUN_STARTED 之前的失败，由上层以 error 产出；
@@ -165,35 +196,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
-	if r.mcp != nil {
-		if err := r.mcp.RefreshIfChanged(ctx); err != nil {
-			log.Printf("ark/mcp: 刷新配置失败：%v", err)
-		}
-	}
-	var mcpSnap mcp.Snapshot
-	if r.mcp != nil {
-		mcpSnap = r.mcp.Snapshot()
-	}
-	builtNames := make(map[string]bool, len(builtTools))
-	for _, t := range builtTools {
-		builtNames[t.Name()] = true
-	}
-	var skillResult skill.Result
-	if r.skills != nil {
-		var skillErr error
-		skillResult, skillErr = r.skills.Load(ctx, skill.Capabilities{
-			HasTool:   func(name string) bool { return builtNames[name] },
-			MCPServer: mcpSnap.ServerAvailable,
-		})
-		if skillErr != nil {
-			log.Printf("ark/skill: 加载失败：%v", skillErr)
-			skillResult = skill.Result{}
-		}
-	}
-	toolsets := mcpSnap.Toolsets()
-	if skillResult.Toolset != nil {
-		toolsets = append(toolsets, skillResult.Toolset)
-	}
+	toolsets := r.buildToolsets(ctx)
 	toolGuard := guard.NewToolBudgetGuard(r.policy.ToolBudget)
 	outputGuards := guard.NewToolOutputGuards(r.policy.MaxToolOutputBytes)
 	a, err := llmagent.New(llmagent.Config{

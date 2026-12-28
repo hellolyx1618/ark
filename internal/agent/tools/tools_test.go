@@ -253,6 +253,21 @@ func TestRegistryReadsMetaProvider(t *testing.T) {
 	}
 }
 
+func TestToolsHasTool(t *testing.T) {
+	ts := NewTools(ToolDeps{})
+	if ts.HasTool("probe") {
+		t.Fatal("empty registry should not have probe")
+	}
+	ts.registry.Register(staticMetaTool{name: "probe"})
+	if !ts.HasTool("probe") {
+		t.Fatal("registered tool should be found")
+	}
+	var nilTools *Tools
+	if nilTools.HasTool("probe") {
+		t.Fatal("nil Tools should report no tools")
+	}
+}
+
 func TestDefaultClassifier(t *testing.T) {
 	if !DefaultClassifier(service.ErrSidecarUnavailable) {
 		t.Fatal("可重试的 ToolError 应返回 true")

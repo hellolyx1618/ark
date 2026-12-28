@@ -127,6 +127,23 @@ func (t *Tools) Tools() ([]tool.Tool, error) {
 	return t.registry.Tools()
 }
 
+// HasTool 报告当前注册表中是否有指定名称的工具，供技能依赖检查使用。
+func (t *Tools) HasTool(name string) bool {
+	if t == nil {
+		return false
+	}
+	list, err := t.Tools()
+	if err != nil {
+		return false
+	}
+	for _, tool := range list {
+		if tool.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
 // Registry 返回工具集配套的元数据注册表。
 func (t *Tools) Registry() *Registry {
 	if t == nil {

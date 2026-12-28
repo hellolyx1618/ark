@@ -297,3 +297,49 @@ func TestManagerConnectsInMemoryServer(t *testing.T) {
 		t.Fatalf("exposed tools = %+v", tools)
 	}
 }
+
+func TestManagerImplementsSkillMCPProvider(t *testing.T) {
+	m := NewManager("")
+	enabled := boolPtr(true)
+	search := []string{"search"}
+	spec := ServerSpec{Transport: "stdio", Command: "x", Enabled: enabled, Tools: &search}
+	m.cfg = &Config{Version: 1, Servers: map[string]ServerSpec{
+		"photos": spec,
+		"off":    {Transport: "stdio", Command: "x", Enabled: boolPtr(false)},
+	}}
+	m.servers = map[string]*serverState{
+		"photos": {
+			id:     "photos",
+			spec:   spec,
+			status: StatusConnected,
+			tools: []ToolView{
+				{RawName: "search", ExposedName: "photos_search", Description: "search photos", Enabled: true},
+				{RawName: "delete", ExposedName: "photos_delete", Description: "delete photo", Enabled: true},
+			},
+		},
+	}
+	if !m.IsServerReady("photos") {
+		t.Fatal("photos should be ready")
+	}
+	if m.IsServerReady("off") {
+		t.Fatal("disabled server should not be ready")
+	}
+	if m.IsServerReady("missing") {
+		t.Fatal("missing server should not be ready")
+	}
+	catalog := m.RenderSkillCatalog("photos")
+	if !strings.Contains(catalog, "## MCP 工具") || !strings.Contains(catalog, "### photos") ||
+		!strings.Contains(catalog, "`photos_search`") || !strings.Contains(catalog, "search photos") {
+		t.Fatalf("catalog = %q", catalog)
+	}
+	if strings.Contains(catalog, "photos_delete") {
+		t.Fatalf("disabled tool should not appear: %q", catalog)
+	}
+	if got := m.RenderSkillCatalog("off"); got != "" {
+		t.Fatalf("disabled server catalog = %q", got)
+	}
+	var nilManager *Manager
+	if nilManager.IsServerReady("photos") || nilManager.RenderSkillCatalog("photos") != "" {
+		t.Fatal("nil manager should be a safe empty provider")
+	}
+}

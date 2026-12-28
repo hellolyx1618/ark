@@ -197,8 +197,7 @@ func (m *Model) skillCapabilities() skill.Capabilities {
 	}
 	var caps skill.Capabilities
 	if m.mcp != nil {
-		snap := m.mcp.Snapshot()
-		caps.MCPServer = snap.ServerAvailable
+		caps.MCPProvider = m.mcp
 	}
 	return caps
 }

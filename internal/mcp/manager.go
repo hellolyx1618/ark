@@ -545,6 +545,65 @@ func (m *Manager) SetToolEnabled(_ context.Context, id, rawTool string, enabled 
 	return nil
 }
 
+// IsServerReady 实现 skill.MCPProvider：server 需要启用、连接成功，
+// 并且至少有一个启用的工具。
+func (m *Manager) IsServerReady(serverName string) bool {
+	if m == nil {
+		return false
+	}
+	ok, _ := m.Snapshot().ServerAvailable(serverName)
+	return ok
+}
+
+// RenderSkillCatalog 实现 skill.MCPProvider：为指定的 server ID 生成已启用
+// 工具的 Markdown 目录。server 必须已连接；没有启用工具的 server 会被跳过。
+// 目前没有 standalone_confirm 策略，只按 tools 白名单过滤。
+func (m *Manager) RenderSkillCatalog(serverNames ...string) string {
+	if m == nil || len(serverNames) == 0 {
+		return ""
+	}
+	snap := m.Snapshot()
+	var b strings.Builder
+	seen := make(map[string]bool, len(serverNames))
+	for _, id := range serverNames {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		v, ok := snap.byID[id]
+		if !ok || !v.Enabled || v.Status != StatusConnected {
+			continue
+		}
+		if ready, _ := snap.ServerAvailable(id); !ready {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("## MCP 工具\n")
+		}
+		b.WriteString("\n### " + id)
+		if v.Name != "" && v.Name != id {
+			b.WriteString("（" + v.Name + "）")
+		}
+		b.WriteString("\n\n")
+		for _, t := range v.Tools {
+			if !t.Enabled {
+				continue
+			}
+			name := t.ExposedName
+			if name == "" {
+				name = t.RawName
+			}
+			b.WriteString("- `" + name + "`")
+			if desc := strings.Join(strings.Fields(t.Description), " "); desc != "" {
+				b.WriteString("：" + desc)
+			}
+			b.WriteString("\n")
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // ServerConfig 返回某个 server 当前保存的完整配置，供编辑表单回填。
 func (m *Manager) ServerConfig(id string) (ServerSpec, bool) {
 	if m == nil {

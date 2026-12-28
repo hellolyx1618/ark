@@ -2025,3 +2025,10 @@ func TestToolErrorsReachModelAsStructuredFunctionResponse(t *testing.T) {
 		t.Fatalf("结构化错误必须带 message 和 hint：%#v", body)
 	}
 }
+
+func TestBuildToolsetsWithoutExtensions(t *testing.T) {
+	r := &Runner{}
+	if got := r.buildToolsets(context.Background()); len(got) != 0 {
+		t.Fatalf("toolsets = %#v", got)
+	}
+}

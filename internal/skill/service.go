@@ -49,15 +49,28 @@ type SettingsStore interface {
 	SetSetting(ctx context.Context, key, value string) error
 }
 
-// Capabilities 是本轮运行时能力事实。MCP 状态通常来自 mcp.Snapshot.ServerAvailable。
+// MCPProvider 抽象 MCP 依赖状态与工具目录查询，skill 包不直接依赖 mcp 包。
+type MCPProvider interface {
+	// IsServerReady 返回指定 MCP Server 是否已启用、连接成功，并且至少有一个启用工具。
+	IsServerReady(serverName string) bool
+	// RenderSkillCatalog 为指定 MCP Server 列表生成可用的工具 Markdown 说明。
+	RenderSkillCatalog(serverNames ...string) string
+}
+
+// ToolProvider 抽象本轮可用工具查询，tools 包可实现它，skill 包不依赖 tools。
+type ToolProvider interface {
+	HasTool(name string) bool
+}
+
+// Capabilities 是本轮运行时能力事实。
 type Capabilities struct {
-	HasTool   func(name string) bool
-	LookPath  func(token string) (string, error)
-	MCPServer func(id string) (ok bool, reason string)
+	ToolProvider ToolProvider
+	LookPath     func(token string) (string, error)
+	MCPProvider  MCPProvider
 }
 
 func (c Capabilities) hasTool(name string) bool {
-	return c.HasTool != nil && c.HasTool(name)
+	return c.ToolProvider != nil && c.ToolProvider.HasTool(name)
 }
 
 func (c Capabilities) lookPath(token string) error {
@@ -70,14 +83,13 @@ func (c Capabilities) lookPath(token string) error {
 }
 
 func (c Capabilities) mcp(id string) (bool, string) {
-	if c.MCPServer == nil {
+	if c.MCPProvider == nil {
 		return false, "mcp:" + id + "（MCP 未接入）"
 	}
-	ok, reason := c.MCPServer(id)
-	if !ok && strings.TrimSpace(reason) == "" {
-		reason = "mcp:" + id + "（不可用）"
+	if !c.MCPProvider.IsServerReady(id) {
+		return false, "mcp:" + id + "（不可用）"
 	}
-	return ok, reason
+	return true, ""
 }
 
 // View 是给设置页展示的技能状态。
@@ -154,7 +166,7 @@ func (s *Service) Load(ctx context.Context, caps Capabilities) (Result, error) {
 		}
 		inMemory = append(inMemory, adkskill.InMemorySkill{
 			Frontmatter:  e.frontmatter,
-			Instructions: frameInstructions(e.instructions),
+			Instructions: instructionsFor(e, caps),
 			Resources:    e.resources,
 		})
 	}
@@ -461,6 +473,37 @@ func frameInstructions(body string) string {
 		return body
 	}
 	return strings.TrimRight(body, "\n") + InstructionFraming
+}
+
+// instructionsFor 把技能依赖的 MCP 工具目录追加到技能正文，再统一加边界说明。
+func instructionsFor(e entry, caps Capabilities) string {
+	body := e.instructions
+	if catalog := renderMCPCatalog(caps.MCPProvider, e.view.Requirements); catalog != "" {
+		if strings.TrimSpace(body) == "" {
+			body = catalog
+		} else {
+			body = strings.TrimRight(body, "\n") + "\n\n" + catalog
+		}
+	}
+	return frameInstructions(body)
+}
+
+func renderMCPCatalog(provider MCPProvider, requirements []Requirement) string {
+	if provider == nil {
+		return ""
+	}
+	ids := make([]string, 0)
+	for _, req := range requirements {
+		if strings.HasPrefix(req.Token, "mcp:") {
+			if id := strings.TrimPrefix(req.Token, "mcp:"); id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(provider.RenderSkillCatalog(ids...))
 }
 
 func parseDisabled(raw string) (map[string]bool, error) {
