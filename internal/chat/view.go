@@ -1565,7 +1565,9 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 			}, func() {
 				ui.PrimaryButton("").Key("send").Label("发送").
 					Disabled(func() bool { return strings.TrimSpace(m.Draft.Get()) == "" }).
-					Style(composerBtn).OnClick(func() { m.Send(feed) }).Children(func() {
+					DimDisabled(false).
+					Style(composerBtn, s.Disabled(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted))).
+					OnClick(func() { m.Send(feed) }).Children(func() {
 					ui.Icon(icons.ArrowUp()).Label("发送图标").Style(s.Width(18), s.Height(18), s.NoShrink(true))
 				})
 			})
@@ -1639,23 +1641,23 @@ func (m *Model) activeModelConnection() (llm.Connection, bool) {
 }
 
 var (
-	composerBtn      = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+	composerBtn      = s.Of(s.Width(36), s.Height(36), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
 	composerModelBtn = s.Of(
-		s.Height(30), s.MaxWidth(240), s.Padding(s.Pad(0, 9)), s.Gap(4), s.Radius(8),
-		s.Background(s.Palette.SurfaceHover), s.BorderWidth(0),
-		s.TextColor(s.Palette.Text), s.FontSize(12), s.FontWeight(s.Medium),
+		s.Height(36), s.MaxWidth(240), s.Padding(s.Pad(0, 10)), s.Gap(4), s.Radius(10),
+		s.Background(s.Transparent), s.BorderWidth(0),
+		s.TextColor(s.Palette.TextMuted), s.FontSize(13), s.FontWeight(s.Medium),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
 		s.Disabled(s.TextColor(s.Palette.TextMuted)),
 	)
 	composerModelMenu = s.Of(
-		s.MinWidth(260), s.MaxWidth(420), s.Padding(6), s.Gap(2),
+		s.MinWidth(256), s.MaxWidth(416), s.Padding(8), s.Gap(8),
 		s.Background(s.Palette.Surface), s.Radius(10),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 	)
 	composerModelItem = s.Of(
-		s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Radius(8),
+		s.Width(s.Fill), s.Padding(s.Pad(8, 12)), s.Radius(8),
 		s.Background(s.Transparent), s.Cursor(s.CursorPointer),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 		s.Focused(s.Background(s.Palette.SurfaceHover)),
