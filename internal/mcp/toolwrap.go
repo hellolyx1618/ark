@@ -1,9 +1,6 @@
 package mcp
 
 import (
-	"fmt"
-	"strings"
-
 	"google.golang.org/adk/v2/agent"
 	adkmodel "google.golang.org/adk/v2/model"
 	adktool "google.golang.org/adk/v2/tool"
@@ -96,36 +93,4 @@ func (t *exposedTool) ProcessRequest(_ agent.Context, req *adkmodel.LLMRequest) 
 // Run 直接调用底层 MCP 工具；审批等治理由外层 ManagedTool 完成。
 func (t *exposedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
 	return t.inner.Run(ctx, args)
-}
-
-func sanitizeToolName(name string) string {
-	var b strings.Builder
-	b.Grow(len(name))
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z',
-			r >= 'A' && r <= 'Z',
-			r >= '0' && r <= '9',
-			r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	return b.String()
-}
-
-func exposedToolName(serverID, raw string) (string, error) {
-	if strings.TrimSpace(raw) == "" {
-		return "", fmt.Errorf("mcp: 工具名为空")
-	}
-	sanitized := sanitizeToolName(raw)
-	if sanitized == "" {
-		return "", fmt.Errorf("mcp: 工具名 %q 不合法", raw)
-	}
-	exposed := serverID + "_" + sanitized
-	if len(exposed) > 64 {
-		return "", fmt.Errorf("mcp: 工具名 %q 加前缀后超过 64 字符", raw)
-	}
-	return exposed, nil
 }

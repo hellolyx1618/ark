@@ -110,9 +110,9 @@ func TestServerAvailableRequiresEnabledTool(t *testing.T) {
 		spec:   spec,
 		status: StatusConnected,
 		tools: []ToolView{
-			{RawName: "search", ExposedName: "photos_search"},
-			{RawName: "delete", ExposedName: "photos_delete"},
-			{RawName: "new-tool", ExposedName: "photos_new_tool"},
+			{RawName: "search", ExposedName: "mcp__photos__search"},
+			{RawName: "delete", ExposedName: "mcp__photos__delete"},
+			{RawName: "new-tool", ExposedName: "mcp__photos__new_tool"},
 		},
 	}
 
@@ -158,7 +158,7 @@ func TestToolNameSanitization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name != "photos_search_photo" {
+	if name != "mcp__photos__search_photo" {
 		t.Fatalf("name = %q", name)
 	}
 	if _, err := exposedToolName("photos", strings.Repeat("x", 64)); err == nil {
@@ -269,7 +269,7 @@ func TestManagerConnectsInMemoryServer(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	v := snap.byID["photos"]
-	if len(v.Tools) != 1 || v.Tools[0].RawName != "search" || v.Tools[0].ExposedName != "photos_search" {
+	if len(v.Tools) != 1 || v.Tools[0].RawName != "search" || v.Tools[0].ExposedName != "mcp__photos__search" {
 		t.Fatalf("tools = %+v", v.Tools)
 	}
 	if ok, reason := snap.ServerAvailable("photos"); !ok {
@@ -293,7 +293,7 @@ func TestManagerConnectsInMemoryServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools) != 1 || tools[0].Name() != "photos_search" {
+	if len(tools) != 1 || tools[0].Name() != "mcp__photos__search" {
 		t.Fatalf("exposed tools = %+v", tools)
 	}
 }
@@ -313,8 +313,8 @@ func TestManagerImplementsSkillMCPProvider(t *testing.T) {
 			spec:   spec,
 			status: StatusConnected,
 			tools: []ToolView{
-				{RawName: "search", ExposedName: "photos_search", Description: "search photos", Enabled: true},
-				{RawName: "delete", ExposedName: "photos_delete", Description: "delete photo", Enabled: true},
+				{RawName: "search", ExposedName: "mcp__photos__search", Description: "search photos", Enabled: true},
+				{RawName: "delete", ExposedName: "mcp__photos__delete", Description: "delete photo", Enabled: true},
 			},
 		},
 	}
@@ -329,10 +329,10 @@ func TestManagerImplementsSkillMCPProvider(t *testing.T) {
 	}
 	catalog := m.RenderSkillCatalog("photos")
 	if !strings.Contains(catalog, "## MCP 工具") || !strings.Contains(catalog, "### photos") ||
-		!strings.Contains(catalog, "`photos_search`") || !strings.Contains(catalog, "search photos") {
+		!strings.Contains(catalog, "`mcp__photos__search`") || !strings.Contains(catalog, "search photos") {
 		t.Fatalf("catalog = %q", catalog)
 	}
-	if strings.Contains(catalog, "photos_delete") {
+	if strings.Contains(catalog, "mcp__photos__delete") {
 		t.Fatalf("disabled tool should not appear: %q", catalog)
 	}
 	if got := m.RenderSkillCatalog("off"); got != "" {

@@ -403,7 +403,10 @@ func (t *commandTailBuffer) Bytes() []byte {
 }
 
 func (t *Tools) registerCommandTool() {
-	RegisterFunc(t.registry, functiontool.Config{
+	if t.workspaceFiles == nil {
+		return
+	}
+	t.registerFunc(functiontool.Config{
 		Name: ToolRunCommand,
 		Description: "在本机用用户 shell 执行一条命令并返回 exit_code、stdout 和 stderr；支持管道、重定向。" +
 			"command 必填；cwd 可选，默认当前会话目录，相对路径按会话目录解析，只允许会话目录或用户主目录内已存在的目录；" +

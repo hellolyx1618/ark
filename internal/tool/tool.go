@@ -33,7 +33,7 @@ type RetryPolicy struct {
 	MaxAttempts int           // 最大尝试次数（<=1 表示不重试）
 	Backoff     time.Duration // 每次重试前的固定退避时间
 	// Retryable 可选的错误过滤函数；为 nil 时默认仅只读工具允许自动重试
-	Retryable func(err error) bool
+	Retryable ErrorClassifier
 }
 
 // ToolMeta 是 ADK tool.Tool 没有表达的执行治理元数据。
@@ -177,36 +177,26 @@ func (w *ManagedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
 	}
 
 	// 2. 通过审批后，进入带总时限与重试的执行引擎
-	res, err := ExecWithRetry(ctx, w.meta, func(execCtx agent.Context) (any, error) {
+	return ExecWithRetry(ctx, w.meta, func(execCtx agent.Context) (map[string]any, error) {
 		return runner.Run(execCtx, args)
 	})
-	if err != nil {
-		return nil, err
-	}
-	if res == nil {
-		return nil, nil
-	}
-	result, ok := res.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("tool %q returned %T, want map[string]any", w.Name(), res)
-	}
-	return result, nil
 }
 
-// ExecWithRetry 执行带总超时（Timeout）与重试策略（RetryPolicy）的调用。
+// ExecWithRetry 按 ToolMeta 执行带总超时（Timeout）与重试策略的调用。
 //
 // ctx 必须是 ADK 工具上下文：超时通过 ctx.WithAgentTimeout 派生，保留
 // SessionID / Actions / ToolConfirmation 等 ADK 方法。
-func ExecWithRetry(
+func ExecWithRetry[T any](
 	ctx agent.Context,
 	meta ToolMeta,
-	fn func(execCtx agent.Context) (any, error),
-) (any, error) {
+	fn func(execCtx agent.Context) (T, error),
+) (T, error) {
+	var zero T
 	if ctx == nil {
-		return nil, errors.New("tool: nil tool context")
+		return zero, errors.New("tool: nil tool context")
 	}
 	if fn == nil {
-		return nil, errors.New("tool: nil execution handler")
+		return zero, errors.New("tool: nil execution handler")
 	}
 
 	execCtx := ctx
@@ -215,57 +205,83 @@ func ExecWithRetry(
 		execCtx, cancel = ctx.WithAgentTimeout(meta.Timeout)
 		defer cancel()
 	}
+	return execWithRetry(execCtx, meta.Retry, meta.ReadOnly, func(context.Context) (T, error) {
+		return fn(execCtx)
+	})
+}
 
-	maxAttempts := meta.Retry.MaxAttempts
+// ExecWithContext 是只带普通 context.Context 的重试入口，供不持有 ADK 工具
+// 上下文的内部调用（如 artifacts 预取）复用同一套重试逻辑。
+func ExecWithContext[T any](
+	ctx context.Context,
+	policy RetryPolicy,
+	fn func(context.Context) (T, error),
+) (T, error) {
+	var zero T
+	if ctx == nil {
+		return zero, errors.New("tool: nil context")
+	}
+	if fn == nil {
+		return zero, errors.New("tool: nil execution handler")
+	}
+	return execWithRetry(ctx, policy, false, fn)
+}
+
+func execWithRetry[T any](
+	ctx context.Context,
+	policy RetryPolicy,
+	fallbackReadOnly bool,
+	fn func(context.Context) (T, error),
+) (T, error) {
+	var zero T
+
+	maxAttempts := policy.MaxAttempts
 	if maxAttempts < 1 {
 		maxAttempts = 1
 	}
 
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if err := execCtx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			if lastErr != nil {
-				return nil, fmt.Errorf("%w (last error: %v)", err, lastErr)
+				return zero, fmt.Errorf("%w (last error: %v)", err, lastErr)
 			}
-			return nil, err
+			return zero, err
 		}
 
-		res, err := fn(execCtx)
+		res, err := fn(ctx)
 		if err == nil {
 			return res, nil
 		}
 		lastErr = err
 
-		// 达到最大次数或不可重试错误，立即退出
-		if attempt >= maxAttempts || !isRetryable(meta, err) {
+		if attempt >= maxAttempts || !isRetryable(policy, fallbackReadOnly, err) {
 			break
 		}
 
-		// 退避等待（支持被外层取消或超时打断）
-		if meta.Retry.Backoff > 0 {
-			timer := time.NewTimer(meta.Retry.Backoff)
+		if policy.Backoff > 0 {
+			timer := time.NewTimer(policy.Backoff)
 			select {
-			case <-execCtx.Done():
+			case <-ctx.Done():
 				timer.Stop()
-				return nil, fmt.Errorf("%w (last error: %v)", execCtx.Err(), lastErr)
+				return zero, fmt.Errorf("%w (last error: %v)", ctx.Err(), lastErr)
 			case <-timer.C:
 			}
 		}
 	}
-
-	return nil, lastErr
+	return zero, lastErr
 }
 
-func isRetryable(meta ToolMeta, err error) bool {
+func isRetryable(policy RetryPolicy, fallbackReadOnly bool, err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	if errors.Is(err, adktool.ErrConfirmationRequired) || errors.Is(err, adktool.ErrConfirmationRejected) {
 		return false
 	}
-	if meta.Retry.Retryable != nil {
-		return meta.Retry.Retryable(err)
+	if policy.Retryable != nil {
+		return policy.Retryable(err)
 	}
 	// 默认策略：仅只读工具允许在未显式配置 Retryable 时自动重试，防止写操作产生副作用
-	return meta.ReadOnly
+	return fallbackReadOnly
 }

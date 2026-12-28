@@ -37,7 +37,7 @@ const (
 // ToolView 是给设置页展示的工具状态。
 type ToolView struct {
 	RawName     string // server 发布的原始工具名，mcp.json 的 tools 使用它
-	ExposedName string // 模型看到的 <serverID>_<raw>
+	ExposedName string // 模型看到的 mcp__<serverID>__<raw>
 	Description string
 	Enabled     bool
 }

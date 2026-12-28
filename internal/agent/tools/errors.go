@@ -134,15 +134,13 @@ func ToolErrorResult(err error, readOnly bool) map[string]any {
 }
 
 // ToolErrorCallback 把 Go error 转成结构化 FunctionResponse，而不是只给模型
-// 一段错误字符串。它依赖工具注册表，按工具名读取只读标记；未登记的工具按写
-// 工具处理。
-type ToolErrorCallback struct {
-	registry *Registry
-}
+// 一段错误字符串。只读标记直接从工具自身携带的 ToolMeta 读取；没有 Meta 的
+// 工具按写工具处理。
+type ToolErrorCallback struct{}
 
-// NewToolErrorCallback 创建绑定到 reg 的工具错误回调。
-func NewToolErrorCallback(reg *Registry) *ToolErrorCallback {
-	return &ToolErrorCallback{registry: reg}
+// NewToolErrorCallback 创建工具错误回调。
+func NewToolErrorCallback() *ToolErrorCallback {
+	return &ToolErrorCallback{}
 }
 
 // OnToolError 是 ADK 的 OnToolErrorCallback。返回 nil error 表示这已经是一个
@@ -152,8 +150,10 @@ func (c *ToolErrorCallback) OnToolError(_ adkagent.Context, t adktool.Tool, _ ma
 		return nil, nil
 	}
 	readOnly := false
-	if c != nil && c.registry != nil && t != nil {
-		readOnly = c.registry.IsReadOnly(t.Name())
+	if t != nil {
+		if provider, ok := t.(MetaProvider); ok {
+			readOnly = provider.Meta().ReadOnly
+		}
 	}
 	return ToolErrorResult(err, readOnly), nil
 }

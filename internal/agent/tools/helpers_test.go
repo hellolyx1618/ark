@@ -139,3 +139,24 @@ func (c *testToolContext) RequestConfirmation(hint string, payload any) error {
 	}
 	return nil
 }
+
+// toolMetaByName 在测试里从工具自身携带的 MetaProvider 读取元数据。
+func toolMetaByName(t *testing.T, tools *Tools, name string) ToolMeta {
+	t.Helper()
+	built, err := tools.Tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range built {
+		if tl.Name() != name {
+			continue
+		}
+		provider, ok := tl.(MetaProvider)
+		if !ok {
+			t.Fatalf("tool %q does not implement MetaProvider", name)
+		}
+		return provider.Meta()
+	}
+	t.Fatalf("tool %q not found", name)
+	return ToolMeta{}
+}

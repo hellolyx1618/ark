@@ -21,6 +21,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
+	arktool "github.com/hellolyx1618/ark/internal/tool"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -136,7 +137,7 @@ func (*loadArtifactsTool) Declaration() *genai.FunctionDeclaration {
 	}
 */
 func (t *loadArtifactsTool) Run(ctx agent.Context, args any) (map[string]any, error) {
-	return Exec(ctx, t.Meta(), func(callCtx agent.Context) (map[string]any, error) {
+	return arktool.ExecWithRetry(ctx, t.Meta(), func(callCtx agent.Context) (map[string]any, error) {
 		return t.run(callCtx, args)
 	})
 }
@@ -220,7 +221,7 @@ func (t *loadArtifactsTool) ProcessRequest(ctx agent.Context, req *adkmodel.LLMR
 	if err := toolutils.PackTool(req, t); err != nil {
 		return err
 	}
-	listed, err := ExecWithRetry(ctx, t.Meta().Retry, func(context.Context) (*artifact.ListResponse, error) {
+	listed, err := arktool.ExecWithContext(ctx, t.Meta().Retry, func(context.Context) (*artifact.ListResponse, error) {
 		return artifactsService.List(ctx)
 	})
 	if err != nil {
@@ -272,11 +273,11 @@ func (t *loadArtifactsTool) processLoadArtifactsFunctionCall(ctx agent.Context, 
 			var content *genai.Content
 			var err error
 			if job.listVersions {
-				content, err = ExecWithRetry(childCtx, t.Meta().Retry, func(context.Context) (*genai.Content, error) {
+				content, err = arktool.ExecWithContext(childCtx, t.Meta().Retry, func(context.Context) (*genai.Content, error) {
 					return t.listArtifactVersions(childCtx, ctx.SessionID(), job.loadItem)
 				})
 			} else {
-				content, err = ExecWithRetry(childCtx, t.Meta().Retry, func(context.Context) (*genai.Content, error) {
+				content, err = arktool.ExecWithContext(childCtx, t.Meta().Retry, func(context.Context) (*genai.Content, error) {
 					return t.loadIndividualArtifact(childCtx, artifactsService, job.loadItem)
 				})
 			}
@@ -604,11 +605,14 @@ func parseStringSliceArg(m map[string]any, key string) ([]string, error) {
 }
 
 func (t *Tools) registerArtifactTools() {
-	RegisterFunc(t.registry, functiontool.Config{
+	if t.artifacts == nil {
+		return
+	}
+	t.registerFunc(functiontool.Config{
 		Name: ToolListArtifacts,
 		Description: "列出当前会话可用的生成物及各自保留的版本。查看内容用 load_artifacts 按名称加载；" +
 			"只在需要了解生成物时调用，不要每轮都调用。",
 	}, t.ListArtifacts, readOnlyOption())
-	// 手写工具：Register 会读取它的 MetaProvider 实现。
-	t.registry.Register(newLoadArtifactsTool(t.artifacts))
+	// 手写工具：不经过 ManagedTool 包装，由自身实现 MetaProvider 携带元数据。
+	t.addTool(newLoadArtifactsTool(t.artifacts), nil)
 }

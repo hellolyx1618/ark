@@ -53,14 +53,11 @@ func TestRunCommandRegisteredAsWriteToolWithTimeout(t *testing.T) {
 	if !found {
 		t.Fatal("有工作区文件服务时应注册 run_command")
 	}
-	meta, ok := tools.Registry().MetaByName(ToolRunCommand)
-	if !ok {
-		t.Fatal("run_command 缺少元数据")
-	}
+	meta := toolMetaByName(t, tools, ToolRunCommand)
 	if meta.ReadOnly {
 		t.Error("run_command 会修改本机状态，不能登记为只读工具")
 	}
-	if meta.Retry.MaxRetries != 0 {
+	if meta.Retry.MaxAttempts > 1 {
 		t.Error("run_command 不能自动重试，避免重复执行有副作用的命令")
 	}
 	if meta.Timeout < MaxCommandTimeout+commandWaitDelay {

@@ -1,36 +1,26 @@
 package tools
 
 import (
-	"context"
 	"time"
 
-	adkagent "google.golang.org/adk/v2/agent"
 	adktool "google.golang.org/adk/v2/tool"
+
+	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
 const defaultRetryBackoff = 100 * time.Millisecond
 
-// ErrorClassifier 判断错误是否适合自动重试。
-type ErrorClassifier func(err error) bool
+// ErrorClassifier / RetryPolicy / ToolMeta 统一复用 internal/tool 的定义，
+// 内置工具和 MCP 工具共享同一套超时/重试语义。
+type (
+	ErrorClassifier = arktool.ErrorClassifier
+	RetryPolicy     = arktool.RetryPolicy
+	ToolMeta        = arktool.ToolMeta
+)
 
-// RetryPolicy 是工具的重试配置。
-type RetryPolicy struct {
-	MaxRetries int
-	Backoff    time.Duration
-	Classifier ErrorClassifier
-}
-
-// ToolMeta 是 ADK tool.Tool 没有表达的生命周期元数据。
-type ToolMeta struct {
-	ReadOnly bool
-	Retry    RetryPolicy
-	// Timeout 是单次工具调用的总时限（含内部重试与退避）；0 表示不限时。
-	Timeout time.Duration
-}
-
-// MetaProvider 是手写工具可选的元数据能力接口，用于自描述 ToolMeta。
-// 这份元数据既是 registry 的登记值，也是工具自己执行时的策略来源；手写工具
-// 必须用 Exec(ctx, t.Meta(), ...) 执行，超时/重试才会真正生效。
+// MetaProvider 是手写工具可选的自描述元数据能力接口。
+// ManagedTool 自动实现该接口，手写工具需要自己实现 Meta() 并在 Run 内通过
+// internal/tool 的 ExecWithRetry / ExecWithContext 执行，元数据才会真正生效。
 type MetaProvider interface {
 	adktool.Tool
 	Meta() ToolMeta
@@ -47,89 +37,85 @@ func readOnlyMeta() ToolMeta {
 	return ToolMeta{
 		ReadOnly: true,
 		Retry: RetryPolicy{
-			MaxRetries: 1,
-			Backoff:    defaultRetryBackoff,
-			Classifier: DefaultClassifier,
+			MaxAttempts: 2,
+			Backoff:     defaultRetryBackoff,
+			Retryable:   DefaultClassifier,
 		},
 	}
 }
 
 // writeMeta 返回写工具的默认元数据：不自动重试。写操作可能已有副作用。
-func writeMeta() ToolMeta {
-	return ToolMeta{}
-}
+func writeMeta() ToolMeta { return ToolMeta{} }
 
 // readOnlyOption / writeOption 是注册只读/写工具时使用的元数据选项。
 func readOnlyOption() Option { return WithMeta(readOnlyMeta()) }
 func writeOption() Option    { return WithMeta(writeMeta()) }
 
-// ExecWithRetry 统一执行工具 handler，按 policy.Classifier 判断错误是否可重试
-// 并做退避重试。Classifier 为空时使用 DefaultClassifier。
-// 写工具应把 Meta.Retry.MaxRetries 设为 0。
-func ExecWithRetry[T any](
-	ctx context.Context,
-	policy RetryPolicy,
-	fn func(context.Context) (T, error),
-) (T, error) {
-	var zero T
-	attempts := 1
-	if policy.MaxRetries > 0 {
-		attempts += policy.MaxRetries
-	}
-	backoff := policy.Backoff
-	if backoff <= 0 {
-		backoff = defaultRetryBackoff
-	}
-	classifier := policy.Classifier
-	if classifier == nil {
-		classifier = DefaultClassifier
-	}
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		if err := ctx.Err(); err != nil {
-			return zero, context.Cause(ctx)
-		}
-		result, err := fn(ctx)
-		if err == nil {
-			return result, nil
-		}
-		lastErr = err
-		if i == attempts-1 {
-			break
-		}
-		if !classifier(err) {
-			break
-		}
+// Option 修改 built-in 工具构建时使用的 ToolMeta。
+type Option func(*ToolMeta)
 
-		timer := time.NewTimer(backoff * time.Duration(i+1))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return zero, context.Cause(ctx)
-		case <-timer.C:
-		}
+// WithMeta 整体替换元数据。
+func WithMeta(meta ToolMeta) Option {
+	return func(m *ToolMeta) {
+		*m = meta
 	}
-	return zero, lastErr
 }
 
-// Exec 按 ToolMeta 统一执行工具 handler：Timeout 是一次调用的总时限（含内部
-// 重试和退避），Retry 决定重试策略。
-//
-// ctx 必须是 ADK 工具上下文：超时通过 ctx.WithAgentTimeout 派生，保留
-// SessionID / Actions / ToolConfirmation 等 ADK 方法；普通的 context.WithTimeout
-// 会得到一个只有 context.Context 方法的值，不能再交给工具 handler 使用。
-func Exec[T any](
-	ctx adkagent.Context,
-	meta ToolMeta,
-	fn func(adkagent.Context) (T, error),
-) (T, error) {
-	callCtx := ctx
-	if meta.Timeout > 0 {
-		var cancel context.CancelFunc
-		callCtx, cancel = ctx.WithAgentTimeout(meta.Timeout)
-		defer cancel()
+// WithReadOnly 设置工具是否只读。
+func WithReadOnly(readOnly bool) Option {
+	return func(m *ToolMeta) {
+		m.ReadOnly = readOnly
 	}
-	return ExecWithRetry(callCtx, meta.Retry, func(context.Context) (T, error) {
-		return fn(callCtx)
-	})
+}
+
+// WithRetry 整体替换重试策略。
+func WithRetry(policy RetryPolicy) Option {
+	return func(m *ToolMeta) {
+		m.Retry = policy
+	}
+}
+
+// WithMaxRetries 设置额外重试次数（0 表示不重试）。
+func WithMaxRetries(n int) Option {
+	return func(m *ToolMeta) {
+		if n <= 0 {
+			m.Retry.MaxAttempts = 1
+			return
+		}
+		m.Retry.MaxAttempts = n + 1
+	}
+}
+
+// WithBackoff 设置重试退避时间。
+func WithBackoff(backoff time.Duration) Option {
+	return func(m *ToolMeta) {
+		m.Retry.Backoff = backoff
+	}
+}
+
+// WithClassifier 设置错误分类器。
+func WithClassifier(classifier ErrorClassifier) Option {
+	return func(m *ToolMeta) {
+		m.Retry.Retryable = classifier
+	}
+}
+
+// WithTimeout 设置单次工具调用的总时限（含内部重试与退避）；0 表示不限时。
+func WithTimeout(timeout time.Duration) Option {
+	return func(m *ToolMeta) {
+		m.Timeout = timeout
+	}
+}
+
+// resolveMeta 应用 opts，并兜底补全默认错误分类器。
+func resolveMeta(meta ToolMeta, opts []Option) ToolMeta {
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&meta)
+		}
+	}
+	if meta.Retry.Retryable == nil {
+		meta.Retry.Retryable = DefaultClassifier
+	}
+	return meta
 }

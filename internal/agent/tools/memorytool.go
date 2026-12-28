@@ -210,7 +210,10 @@ func removeMemoryEntry(content string, entry contextfiles.MemoryEntry) string {
 }
 
 func (t *Tools) registerMemoryTool() {
-	RegisterFunc(t.registry, functiontool.Config{
+	if t.contextFiles == nil {
+		return
+	}
+	t.registerFunc(functiontool.Config{
 		Name:        ToolMemory,
 		Description: "维护长期记忆和用户档案。每个条目是一条顶层 Markdown 列表项（含缩进子项，以“- ”开头）。action：add 追加；replace 用 old_text 全文唯一匹配定位一条，再整条替换为 content；remove 定位后删除整条。add 和 replace 的 content 必须是完整的单条顶层列表项；old_text 只需全文唯一且落在这条内。target 默认 memory（MEMORY.md），也可 user（USER.md）。文件有严格字符上限，超限会报错，不会自动截断或摘要；满了先 replace/remove 整合。只有用户明确要求“记住 / 修改 / 忘记”时才修改，不要主动写入。写入前展示 diff 并请求用户批准，批准前不会写入。",
 	}, t.Memory, writeOption())

@@ -4,12 +4,17 @@ package tools
 
 import (
 	"errors"
+	"fmt"
 
+	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/functiontool"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
+	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
 // 这里是**工具契约**：工具叫什么、返回什么结构。
@@ -61,6 +66,7 @@ type ToolDeps struct {
 	Settings       *service.SettingsService
 	Artifacts      *service.ArtifactService
 	Paths          config.Paths
+	Approval       *approval.Guard
 }
 
 // Tools 是暴露给对话模型的工具集合，也是所有工具执行的唯一入口。
@@ -73,13 +79,20 @@ type Tools struct {
 	settings       *service.SettingsService      // generate_image 读取生成配置，可为 nil
 	artifacts      *service.ArtifactService      // 跨工具的大内容快照，可为 nil
 	paths          config.Paths
+	approval       *approval.Guard // 与 MCP 工具共用的审批守卫
 
-	registry *Registry
+	built []tool.Tool
+	errs  []error
 }
 
-// NewTools 创建工具集，并在此时把各领域工具注册进 registry。
+// NewTools 创建工具集，并在此时把各领域工具注册进 Tools。
 // 依赖为 nil 时对应能力不暴露；注册错误留给 Tools 方法返回。
 func NewTools(deps ToolDeps) *Tools {
+	guard := deps.Approval
+	if guard == nil {
+		// 测试或未显式注入时使用临时守卫；生产环境由 main 注入共享的持久化 Guard。
+		guard, _ = approval.NewGuard("")
+	}
 	t := &Tools{
 		photos:         deps.Photos,
 		imports:        deps.Imports,
@@ -88,43 +101,73 @@ func NewTools(deps ToolDeps) *Tools {
 		settings:       deps.Settings,
 		artifacts:      deps.Artifacts,
 		paths:          deps.Paths,
-		registry:       NewRegistry(),
+		approval:       guard,
 	}
 	t.registerTools()
 	return t
 }
 
-// registerTools 把有依赖的领域工具注册进 registry。
-func (t *Tools) registerTools() {
-	if t.photos != nil {
-		t.registerPhotoTools()
+// registerFunc 构建声明式工具并收集到 Tools；注册错误留给 Tools() 返回。
+func (t *Tools) registerFunc[In, Out any](
+	cfg functiontool.Config,
+	handler func(adkagent.Context, In) (Out, error),
+	opts ...Option,
+) {
+	meta := resolveMeta(ToolMeta{}, opts)
+	built, err := arktool.NewFunctionTool(cfg, handler, meta, nil)
+	if err != nil {
+		t.addTool(nil, fmt.Errorf("failed to build function tool %q: %w", cfg.Name, err))
+		return
 	}
-	if t.workspaceFiles != nil || t.contextFiles != nil {
-		t.registerFileTools()
-	}
-	if t.workspaceFiles != nil {
-		t.registerCommandTool()
-	}
-	if t.contextFiles != nil {
-		t.registerMemoryTool()
-	}
-	if t.workspaceFiles != nil {
-		t.registerImageTools()
-	}
-	if t.imports != nil {
-		t.registerImportTaskTools()
-	}
-	if t.artifacts != nil {
-		t.registerArtifactTools()
-	}
+	t.addTool(built, nil)
 }
 
-// Tools 只从 registry 获取工具副本；注册在 NewTools 时已经完成。
+func (t *Tools) addTool(built tool.Tool, err error) {
+	if err != nil {
+		t.errs = append(t.errs, err)
+		return
+	}
+	if built == nil {
+		t.errs = append(t.errs, fmt.Errorf("cannot register nil tool"))
+		return
+	}
+	name := built.Name()
+	if name == "" {
+		t.errs = append(t.errs, fmt.Errorf("cannot register tool with empty name"))
+		return
+	}
+	for _, existing := range t.built {
+		if existing.Name() == name {
+			t.errs = append(t.errs, fmt.Errorf("duplicate tool name registered: %s", name))
+			return
+		}
+	}
+	t.built = append(t.built, built)
+}
+
+// registerTools 按固定顺序注册各领域工具；缺少依赖的领域由各自的
+// register 方法直接返回，保持工具暴露顺序不变。
+func (t *Tools) registerTools() {
+	t.registerPhotoTools()
+	t.registerFileTools()
+	t.registerCommandTool()
+	t.registerMemoryTool()
+	t.registerImageTools()
+	t.registerImportTaskTools()
+	t.registerArtifactTools()
+}
+
+// Tools 返回已构建工具的副本；注册期错误由这里统一返回。
 func (t *Tools) Tools() ([]tool.Tool, error) {
 	if t == nil {
 		return nil, nil
 	}
-	return t.registry.Tools()
+	if len(t.errs) > 0 {
+		return nil, fmt.Errorf("tool registry initialization failed: %w", errors.Join(t.errs...))
+	}
+	out := make([]tool.Tool, len(t.built))
+	copy(out, t.built)
+	return out, nil
 }
 
 // HasTool 报告当前注册表中是否有指定名称的工具，供技能依赖检查使用。
@@ -142,12 +185,4 @@ func (t *Tools) HasTool(name string) bool {
 		}
 	}
 	return false
-}
-
-// Registry 返回工具集配套的元数据注册表。
-func (t *Tools) Registry() *Registry {
-	if t == nil {
-		return nil
-	}
-	return t.registry
 }

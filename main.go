@@ -139,6 +139,7 @@ func initRuntime() (*runtime, error) {
 		Paths:          paths,
 		MCP:            mcpManager,
 		Skills:         skills,
+		Approval:       approvalGuard,
 	})
 	if err := mcpManager.Start(context.Background()); err != nil {
 		log.Printf("ark/mcp: 启动失败：%v", err)

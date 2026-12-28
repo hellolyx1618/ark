@@ -351,19 +351,22 @@ func sortPhotosNewestFirst(items []model.Photo) {
 
 // registerPhotoTools 注册所有照片相关的 ADK 工具。新增照片工具时只改这个文件。
 func (t *Tools) registerPhotoTools() {
-	RegisterFunc(t.registry, functiontool.Config{
+	if t.photos == nil {
+		return
+	}
+	t.registerFunc(functiontool.Config{
 		Name:        ToolQueryPhotosByContent,
 		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按时间范围找用 query_photos_by_time，按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
 	}, t.SearchPhotos, readOnlyOption())
-	RegisterFunc(t.registry, functiontool.Config{
+	t.registerFunc(functiontool.Config{
 		Name:        ToolQueryPhotosByTime,
 		Description: "按拍摄时间范围查本机照片。start、end 都需要是 RFC 3339 时间（例如 2024-01-01T00:00:00+08:00），范围包含两端，结果按拍摄时间从早到晚排列。只知道年份或地点的模糊问题先用 query_photos_by_content 或 query_photos_by_place；明确给了日期区间才用这个。",
 	}, t.QueryPhotoTimeline, readOnlyOption())
-	RegisterFunc(t.registry, functiontool.Config{
+	t.registerFunc(functiontool.Config{
 		Name:        ToolQueryPhotosByPeople,
 		Description: "按人物名称查与该人相关的照片。用户提到某个人的名字时调用。",
 	}, t.QueryPhotosByPerson, readOnlyOption())
-	RegisterFunc(t.registry, functiontool.Config{
+	t.registerFunc(functiontool.Config{
 		Name:        ToolQueryPhotosByPlace,
 		Description: "按地名查询本机的带坐标照片，可同时筛选地点、时间和人物：地名先解析为离线行政区划边界，再按照片经纬度判断，不联网。用户说「我去西安的照片」「海淀区拍的照片」时用这个，不要只靠 query_photos_by_content 猜；组合问句优先用这个工具。place 可用省 / 市 / 区县名；start、end 可选，为 RFC 3339 时间且包含两端；people 可选，是人物名列表（支持「我」）；peopleMatch 为 any 时出现任一人即可（默认），all 时需要所选人物同框。过滤后再应用 limit；结果按时间倒序，默认 20 张，limit 最多 50。地名有歧义或查不到会报错，请向用户确认完整地名后再调用。",
 	}, t.QueryPhotosByPlace, readOnlyOption())

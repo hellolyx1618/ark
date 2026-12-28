@@ -27,6 +27,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/agent/guard"
 	"github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/llm"
@@ -58,6 +59,7 @@ type RunnerDeps struct {
 	Paths          config.Paths
 	MCP            *mcp.Manager
 	Skills         *skill.Service
+	Approval       *approval.Guard
 }
 
 type Runner struct {
@@ -99,7 +101,7 @@ func NewRunner(deps RunnerDeps) *Runner {
 		tools: tools.NewTools(tools.ToolDeps{
 			Photos: deps.Photos, Imports: deps.Imports, WorkspaceFiles: deps.WorkspaceFiles,
 			ContextFiles: deps.ContextFiles, Settings: deps.Settings, Artifacts: deps.Artifacts,
-			Paths: deps.Paths,
+			Paths: deps.Paths, Approval: deps.Approval,
 		}),
 		registry:     deps.Registry,
 		contextFiles: deps.ContextFiles,
@@ -216,7 +218,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel},
 		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{toolGuard.BeforeTool},
 		AfterToolCallbacks:   []llmagent.AfterToolCallback{toolGuard.AfterTool, outputGuards.AfterTool},
-		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.NewToolErrorCallback(r.tools.Registry()).OnToolError},
+		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.NewToolErrorCallback().OnToolError},
 		GenerateContentConfig: &genai.GenerateContentConfig{
 			ThinkingConfig: thinkingConfig(in.Thinking),
 		},

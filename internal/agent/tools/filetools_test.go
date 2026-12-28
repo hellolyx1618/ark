@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -382,5 +383,80 @@ func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
 	got, ok = rewriteCtx.actions.StateDelta[FileDiffStateKey].(*FileDiff)
 	if !ok || got == nil || got.Added != 1 || got.Deleted != 1 {
 		t.Fatalf("覆盖已有文件也应展示前后差异：%#v", rewriteCtx.actions.StateDelta)
+	}
+}
+
+func TestEditFileApprovalScopeAlwaysPersists(t *testing.T) {
+	svc, _, ps := newReadPolicyTestEnv(t)
+	allowlistPath := filepath.Join(t.TempDir(), "allowlist.json")
+	guard, err := approval.NewGuard(allowlistPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := NewTools(ToolDeps{
+		WorkspaceFiles: svc.WorkspaceFileService,
+		ContextFiles:   ps,
+		Paths:          testPaths(t),
+		Approval:       guard,
+	})
+	before := "# 表达风格\n\n- 回答先给结论。\n- 不用 emoji。\n"
+	if err := ps.Write(contextfiles.Soul, before); err != nil {
+		t.Fatal(err)
+	}
+	path := ps.Path(contextfiles.Soul)
+	args := EditFileArgs{Path: path, Edits: []FileEdit{{Old: "不用 emoji。", New: "偶尔用 emoji。"}}}
+
+	pendingCtx := newTestToolContext("s1")
+	if _, err := tools.EditFile(pendingCtx, args); err != nil {
+		t.Fatal(err)
+	}
+	if len(pendingCtx.hints) != 1 {
+		t.Fatalf("编辑 SOUL.md 应先请求用户批准：%v", pendingCtx.hints)
+	}
+	if len(pendingCtx.payloads) != 1 {
+		t.Fatalf("审批 payload 数量 = %d", len(pendingCtx.payloads))
+	}
+	if pendingCtx.payloads[0]["tool_name"] != ToolEditFile {
+		t.Fatalf("审批 payload 缺少 tool_name：%#v", pendingCtx.payloads[0])
+	}
+	options, ok := pendingCtx.payloads[0]["options"].([]approval.Scope)
+	if !ok || len(options) != 3 {
+		t.Fatalf("审批 payload 应带 once/session/always：%#v", pendingCtx.payloads[0]["options"])
+	}
+	if got, err := ps.Read(contextfiles.Soul); err != nil || got != before {
+		t.Fatalf("批准前不应修改 SOUL.md：%q / %v", got, err)
+	}
+
+	approvedCtx := newTestToolContext("s1")
+	approvedCtx.confirmation = &toolconfirmation.ToolConfirmation{
+		Confirmed: true,
+		Payload:   map[string]any{"scope": string(approval.ScopeAlways)},
+	}
+	res, err := tools.EditFile(approvedCtx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Replacements != 1 {
+		t.Fatalf("批准后替换次数 = %d，期望 1", res.Replacements)
+	}
+	if len(approvedCtx.hints) != 0 {
+		t.Fatalf("恢复调用不应再次请求批准：%v", approvedCtx.hints)
+	}
+
+	nextArgs := EditFileArgs{Path: path, Edits: []FileEdit{{Old: "偶尔用 emoji。", New: "回答简洁。"}}}
+	autoCtx := newTestToolContext("s2")
+	if _, err := tools.EditFile(autoCtx, nextArgs); err != nil {
+		t.Fatal(err)
+	}
+	if len(autoCtx.hints) != 0 {
+		t.Fatalf("always allow 后不应再次请求批准：%v", autoCtx.hints)
+	}
+
+	reloaded, err := approval.NewGuard(allowlistPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Evaluate("s3", ToolEditFile, map[string]any{}, false); got != approval.DecisionAllow {
+		t.Fatalf("重新加载 allowlist 后 Evaluate = %v，期望 allow", got)
 	}
 }
