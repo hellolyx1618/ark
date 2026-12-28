@@ -76,6 +76,12 @@ func (p Paths) MemoriesDir() string { return filepath.Join(p.RootDir, "memories"
 // SessionsDir 返回对话快照目录：RootDir/sessions。
 func (p Paths) SessionsDir() string { return filepath.Join(p.RootDir, "sessions") }
 
+// SkillsDir 返回用户技能目录：RootDir/skills。
+func (p Paths) SkillsDir() string { return filepath.Join(p.RootDir, "skills") }
+
+// MCPFile 返回 MCP 配置文件：RootDir/mcp.json。
+func (p Paths) MCPFile() string { return filepath.Join(p.RootDir, "mcp.json") }
+
 // OriginalsDir 返回导入照片的托管原件副本目录：WorkspaceDir/originals。
 // 它放在用户可见的工作区下，便于找回；临时来源的照片会复制到这里再入库。
 func (p Paths) OriginalsDir() string { return filepath.Join(p.WorkspaceDir, "originals") }

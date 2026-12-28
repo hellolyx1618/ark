@@ -29,8 +29,10 @@ import (
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/mcp"
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/skill"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -47,6 +49,8 @@ type RunnerDeps struct {
 	Registry       *llm.Registry
 	ContextFiles   *contextfiles.Store
 	Paths          config.Paths
+	MCP            *mcp.Manager
+	Skills         *skill.Service
 }
 
 type Runner struct {
@@ -60,6 +64,8 @@ type Runner struct {
 	model          adkmodel.LLM // 非空时覆盖注册表配置，主要给测试注入替身
 	contextFiles   *contextfiles.Store
 	paths          config.Paths
+	mcp            *mcp.Manager
+	skills         *skill.Service
 	policy         RunPolicy
 	snapshotsMu    sync.Mutex
 	snapshots      map[string]string // 会话 → 会话开始时的系统提示词快照
@@ -71,12 +77,18 @@ type Runner struct {
 // NewRunner 用显式依赖创建对话运行器。提供方与密钥从本机设置读取，默认 DeepSeek。
 // 工具集由 NewRunner 构造，调用方无需直接创建 Tools。
 func NewRunner(deps RunnerDeps) *Runner {
+	skills := deps.Skills
+	if skills == nil {
+		skills = skill.NewService(deps.Paths.SkillsDir(), deps.Settings)
+	}
 	r := &Runner{
 		conversations:  deps.Conversations,
 		sessions:       deps.Sessions,
 		artifacts:      deps.Artifacts,
 		settings:       deps.Settings,
 		workspaceFiles: deps.WorkspaceFiles,
+		mcp:            deps.MCP,
+		skills:         skills,
 		tools: tools.NewTools(tools.ToolDeps{
 			Photos: deps.Photos, Imports: deps.Imports, WorkspaceFiles: deps.WorkspaceFiles,
 			ContextFiles: deps.ContextFiles, Settings: deps.Settings, Artifacts: deps.Artifacts,
@@ -93,6 +105,26 @@ func NewRunner(deps RunnerDeps) *Runner {
 		log.Printf("接入 Langfuse 失败：%v", err)
 	}
 	return r
+}
+
+// SkillCapabilities 返回当前内建工具和 MCP 状态组成的能力集，供技能求值和设置页展示。
+func (r *Runner) SkillCapabilities() skill.Capabilities {
+	names := map[string]bool{}
+	if r != nil && r.tools != nil {
+		if built, err := r.tools.Tools(); err == nil {
+			for _, t := range built {
+				names[t.Name()] = true
+			}
+		}
+	}
+	var snap mcp.Snapshot
+	if r != nil && r.mcp != nil {
+		snap = r.mcp.Snapshot()
+	}
+	return skill.Capabilities{
+		HasTool:   func(name string) bool { return names[name] },
+		MCPServer: snap.ServerAvailable,
+	}
 }
 
 // ThinkingMode 是本轮对话的思考模式。
@@ -133,6 +165,35 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
+	if r.mcp != nil {
+		if err := r.mcp.RefreshIfChanged(ctx); err != nil {
+			log.Printf("ark/mcp: 刷新配置失败：%v", err)
+		}
+	}
+	var mcpSnap mcp.Snapshot
+	if r.mcp != nil {
+		mcpSnap = r.mcp.Snapshot()
+	}
+	builtNames := make(map[string]bool, len(builtTools))
+	for _, t := range builtTools {
+		builtNames[t.Name()] = true
+	}
+	var skillResult skill.Result
+	if r.skills != nil {
+		var skillErr error
+		skillResult, skillErr = r.skills.Load(ctx, skill.Capabilities{
+			HasTool:   func(name string) bool { return builtNames[name] },
+			MCPServer: mcpSnap.ServerAvailable,
+		})
+		if skillErr != nil {
+			log.Printf("ark/skill: 加载失败：%v", skillErr)
+			skillResult = skill.Result{}
+		}
+	}
+	toolsets := mcpSnap.Toolsets()
+	if skillResult.Toolset != nil {
+		toolsets = append(toolsets, skillResult.Toolset)
+	}
 	toolGuard := guard.NewToolBudgetGuard(r.policy.ToolBudget)
 	outputGuards := guard.NewToolOutputGuards(r.policy.MaxToolOutputBytes)
 	a, err := llmagent.New(llmagent.Config{
@@ -148,6 +209,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 			return instruction, nil
 		},
 		Tools:                builtTools,
+		Toolsets:             toolsets,
 		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel},
 		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{toolGuard.BeforeTool},
 		AfterToolCallbacks:   []llmagent.AfterToolCallback{toolGuard.AfterTool, outputGuards.AfterTool},

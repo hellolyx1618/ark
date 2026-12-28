@@ -16,11 +16,13 @@ import (
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/importer"
 	"github.com/hellolyx1618/ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/mcp"
 	"github.com/hellolyx1618/ark/internal/media"
 	"github.com/hellolyx1618/ark/internal/people"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/settings"
 	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/skill"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/thumbs"
 )
@@ -66,6 +68,8 @@ type runtime struct {
 	imports        *service.ImportService
 	settings       *service.SettingsService
 	local          *service.LocalModelService
+	mcp            *mcp.Manager
+	skills         *skill.Service
 }
 
 // initRuntime 按顺序完成初始化：解析路径、打开数据库、创建服务与 Runner。
@@ -113,6 +117,8 @@ func initRuntime() (*runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	mcpManager := mcp.NewManager(paths.MCPFile())
+	skills := skill.NewService(paths.SkillsDir(), settings)
 	runner := agent.NewRunner(agent.RunnerDeps{
 		Photos:         photos,
 		Conversations:  conversations,
@@ -124,7 +130,12 @@ func initRuntime() (*runtime, error) {
 		Registry:       llm.NewRegistry(),
 		ContextFiles:   contextFiles,
 		Paths:          paths,
+		MCP:            mcpManager,
+		Skills:         skills,
 	})
+	if err := mcpManager.Start(context.Background()); err != nil {
+		log.Printf("ark/mcp: 启动失败：%v", err)
+	}
 	return &runtime{
 		paths:          paths,
 		store:          st,
@@ -136,6 +147,8 @@ func initRuntime() (*runtime, error) {
 		imports:        imports,
 		settings:       settings,
 		local:          local,
+		mcp:            mcpManager,
+		skills:         skills,
 	}, nil
 }
 
@@ -145,6 +158,11 @@ func (rt *runtime) shutdown() {
 	defer cancel()
 	if err := rt.runner.Shutdown(ctx); err != nil {
 		log.Printf("关闭 Langfuse 失败：%v", err)
+	}
+	if rt.mcp != nil {
+		if err := rt.mcp.Close(); err != nil {
+			log.Printf("关闭 MCP 失败：%v", err)
+		}
 	}
 	rt.imports.Close()
 	if err := rt.local.StopLocalService(); err != nil {
@@ -160,6 +178,17 @@ func newApp(rt *runtime) *app.App {
 	cache := thumbs.New(rt.photos)
 	state, _ := rt.local.LocalServiceStatus()
 	sidecarReady := ui.NewSignal(state == sidecar.StateReady)
+	settingsModel := settings.NewModel(rt.settings, rt.local, rt.contextFiles, sidecarReady)
+	settingsModel.SetExtensions(rt.skills, rt.mcp, rt.runner.SkillCapabilities)
+	settingsModel.SetExtensionPaths(rt.paths.MCPFile(), rt.paths.SkillsDir())
+	if rt.mcp != nil {
+		chat.SetMCPToolLabeler(func(name string) string {
+			if serverID, rawTool, ok := rt.mcp.DescribeTool(name); ok {
+				return "MCP · " + serverID + " / " + rawTool
+			}
+			return ""
+		})
+	}
 	return app.New(app.Deps{
 		LocalModels: rt.local,
 		Sidecar:     sidecarReady,
@@ -168,6 +197,6 @@ func newApp(rt *runtime) *app.App {
 		Media:       media.NewModel(rt.photos, cache),
 		People:      people.NewModel(rt.photos, rt.contextFiles, cache),
 		Importer:    importer.NewModel(rt.imports, rt.photos, rt.local, sidecarReady),
-		Settings:    settings.NewModel(rt.settings, rt.local, rt.contextFiles, sidecarReady),
+		Settings:    settingsModel,
 	})
 }

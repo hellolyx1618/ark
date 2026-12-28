@@ -13,8 +13,20 @@ import (
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
+var mcpToolLabeler func(string) string
+
+// SetMCPToolLabeler 注入 MCP 工具名的展示解析；由应用组装方在启动时调用。
+func SetMCPToolLabeler(fn func(string) string) {
+	mcpToolLabeler = fn
+}
+
 // toolDisplayName 把内部工具方法名转换成界面上的中文动作名。
 func toolDisplayName(name string) string {
+	if mcpToolLabeler != nil {
+		if label := mcpToolLabeler(name); label != "" {
+			return label
+		}
+	}
 	switch name {
 	case agenttools.ToolQueryPhotosByContent:
 		return "照片语义检索"
@@ -50,6 +62,12 @@ func toolDisplayName(name string) string {
 		return "读取文件"
 	case agenttools.ToolMemory:
 		return "记忆"
+	case "list_skills":
+		return "查看可用技能"
+	case "load_skill":
+		return "加载技能"
+	case "load_skill_resource":
+		return "读取技能资源"
 	}
 	return name
 }

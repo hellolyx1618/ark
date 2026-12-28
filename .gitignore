@@ -41,3 +41,4 @@ ark.db-shm
 
 # Agent 评测的本地报告输出
 /eval-results/
+/.gocache/

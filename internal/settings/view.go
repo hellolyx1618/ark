@@ -34,6 +34,7 @@ var settingsSections = [...]struct {
 	{"本地模型", icons.Cpu, true},
 	{"助手人设", icons.Sparkles, true},
 	{"记忆", icons.Brain, true},
+	{"扩展", icons.Blocks, true},
 	{"图像生成", icons.Image, imagegen.Enabled},
 }
 
@@ -652,11 +653,11 @@ func View(m *Model) {
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(1080), s.Padding(s.Pad(16, 20)), s.Gap(14)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(28), s.Align(s.Stretch)).Children(func() {
 				settingsNav(m.Tab)
+				panels := []func(){conversationPanel, localPanel, assistantPanel, memoryPanel, extensionPanel(m)}
 				if imagegen.Enabled {
-					ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel, memoryPanel, imagePanel)
-				} else {
-					ui.TabPanels(m.Tab, conversationPanel, localPanel, assistantPanel, memoryPanel)
+					panels = append(panels, imagePanel)
 				}
+				ui.TabPanels(m.Tab, panels...)
 			})
 		})
 	})

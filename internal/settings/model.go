@@ -17,15 +17,18 @@ import (
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/llm"
+	"github.com/hellolyx1618/ark/internal/mcp"
 	"github.com/hellolyx1618/ark/internal/memory"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/skill"
 )
 
 const (
-	fullRefreshInterval    = time.Second
-	jobRefreshInterval     = 200 * time.Millisecond
-	connectionCheckTimeout = 15 * time.Second
+	fullRefreshInterval       = time.Second
+	jobRefreshInterval        = 200 * time.Millisecond
+	extensionsRefreshInterval = 2 * time.Second
+	connectionCheckTimeout    = 15 * time.Second
 )
 
 // Model 是设置模块的状态。app 持有它并把 View 接到路由上。
@@ -34,6 +37,11 @@ type Model struct {
 	local        *service.LocalModelService
 	contextFiles *contextfiles.Store
 	registry     *llm.Registry
+	skills       *skill.Service
+	mcp          *mcp.Manager
+	skillCaps    func() skill.Capabilities
+	mcpPath      string
+	skillsDir    string
 
 	// Sidecar 是本地服务是否就绪的共享信号：本模块与导入模块都会写它，由组装方创建后注入。
 	Sidecar *ui.Signal[bool]
@@ -44,7 +52,7 @@ type Model struct {
 	Model    *ui.Signal[string]
 	Name     *ui.Signal[string]
 	Status   *ui.Signal[string]
-	Tab      *ui.Signal[int] // 0 对话模型，1 本地模型，2 助手人设，3 记忆，4 图像生成
+	Tab      *ui.Signal[int] // 顺序与 settingsSections 中启用的分区一致；图像生成分区仅在 imagegen.Enabled 时存在
 
 	Connections       *ui.Signal[[]llm.Connection] // 全部已保存的连接
 	ActiveConnection  *ui.Signal[string]           // 当前生效连接的 ID
@@ -78,6 +86,31 @@ type Model struct {
 	EndpointMode  *ui.Signal[string]
 	EndpointValue *ui.Signal[string]
 	EndpointMsg   *ui.Signal[string]
+	Skills        *ui.Signal[[]skill.View]
+	SkillsErr     *ui.Signal[string]
+	MCP           *ui.Signal[[]mcp.ServerView]
+	MCPErr        *ui.Signal[string]
+	// ExtTab 是设置 → 扩展里当前打开的子页：0 技能，1 MCP 服务。
+	ExtTab *ui.Signal[int]
+	// PickSkillFolder 是“添加技能”的文件夹选择器；测试可替换。
+	PickSkillFolder func() (string, error)
+
+	// MCP 服务表单。MCPFormEditID 为空表示新增，否则表示编辑对应 server。
+	MCPDialogOpen    *ui.Signal[bool]
+	MCPFormEditID    *ui.Signal[string]
+	MCPFormID        *ui.Signal[string]
+	MCPFormName      *ui.Signal[string]
+	MCPFormTransport *ui.Signal[int] // 0 stdio，1 http
+	MCPFormCommand   *ui.Signal[string]
+	MCPFormArgs      *ui.Signal[string]
+	MCPFormEnv       *ui.Signal[string]
+	MCPFormURL       *ui.Signal[string]
+	MCPFormHeaders   *ui.Signal[string]
+	MCPFormEnabled   *ui.Signal[bool]
+	MCPFormErr       *ui.Signal[string]
+	MCPFileOpen      *ui.Signal[bool]
+	MCPFileText      *ui.Signal[string]
+	MCPFileErr       *ui.Signal[string]
 
 	// skipProviderPreset 记录刚刚载入连接的供应商，让切换供应商时带出
 	// 预设模型与地址的监听跳过这一次载入。只在界面线程读写。
@@ -203,10 +236,38 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		MemoryStats:   ui.NewSignal(sidecar.MemoryStats{}),
 		DownloadJobs:  ui.NewSignalFunc(localJobs, sameLocalDownloadJobs),
 
-		EndpointMode:  ui.NewSignal(endpointMode(hfEndpoint)),
-		EndpointValue: ui.NewSignal(endpointCustomValue(hfEndpoint)),
-		EndpointMsg:   ui.NewSignal(""),
+		EndpointMode:     ui.NewSignal(endpointMode(hfEndpoint)),
+		EndpointValue:    ui.NewSignal(endpointCustomValue(hfEndpoint)),
+		EndpointMsg:      ui.NewSignal(""),
+		Skills:           ui.NewSignalFunc([]skill.View{}, sameDeep[[]skill.View]),
+		SkillsErr:        ui.NewSignal(""),
+		MCP:              ui.NewSignalFunc([]mcp.ServerView{}, sameDeep[[]mcp.ServerView]),
+		MCPErr:           ui.NewSignal(""),
+		ExtTab:           ui.NewSignal(0),
+		PickSkillFolder:  pickSkillFolder,
+		MCPDialogOpen:    ui.NewSignal(false),
+		MCPFormEditID:    ui.NewSignal(""),
+		MCPFormID:        ui.NewSignal(""),
+		MCPFormName:      ui.NewSignal(""),
+		MCPFormTransport: ui.NewSignal(0),
+		MCPFormCommand:   ui.NewSignal(""),
+		MCPFormArgs:      ui.NewSignal(""),
+		MCPFormEnv:       ui.NewSignal(""),
+		MCPFormURL:       ui.NewSignal(""),
+		MCPFormHeaders:   ui.NewSignal(""),
+		MCPFormEnabled:   ui.NewSignal(true),
+		MCPFormErr:       ui.NewSignal(""),
+		MCPFileOpen:      ui.NewSignal(false),
+		MCPFileText:      ui.NewSignal(""),
+		MCPFileErr:       ui.NewSignal(""),
 	}
+}
+
+// SetExtensions 注入 MCP 管理器、技能服务和技能能力提供器。供运行时组装方调用。
+func (m *Model) SetExtensions(skills *skill.Service, mcpManager *mcp.Manager, caps func() skill.Capabilities) {
+	m.skills = skills
+	m.mcp = mcpManager
+	m.skillCaps = caps
 }
 
 // startRefresh 启动本地模型与服务状态的轮询；视图构建时调用一次。

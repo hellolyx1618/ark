@@ -1,0 +1,68 @@
+package settings
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/hellolyx1618/ark/internal/mcp"
+)
+
+func TestParseMCPFormHelpers(t *testing.T) {
+	args := parseMCPArgs("-y\n@modelcontextprotocol/server-everything\n\n")
+	if len(args) != 2 || args[0] != "-y" || args[1] != "@modelcontextprotocol/server-everything" {
+		t.Fatalf("args = %#v", args)
+	}
+	env, err := parseMCPKeyValues("A=1\n# comment\nB=x=y\n", "=", "环境变量")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["A"] != "1" || env["B"] != "x=y" || len(env) != 2 {
+		t.Fatalf("env = %#v", env)
+	}
+	headers, err := parseMCPKeyValues("Authorization: Bearer abc\nX-Test: 1\n", ":", "请求头")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers["Authorization"] != "Bearer abc" || headers["X-Test"] != "1" {
+		t.Fatalf("headers = %#v", headers)
+	}
+	if _, err := parseMCPKeyValues("no separator", "=", "环境变量"); err == nil {
+		t.Fatal("invalid line should fail")
+	}
+	if _, err := parseMCPKeyValues("A=1\nA=2", "=", "环境变量"); err == nil {
+		t.Fatal("duplicate key should fail")
+	}
+}
+
+func TestFormatMCPFormKeyValues(t *testing.T) {
+	got := formatKeyValues(map[string]string{"B": "2", "A": "1"}, ": ")
+	if got != "A: 1\nB: 2" {
+		t.Fatalf("format = %q", got)
+	}
+}
+
+func TestSaveMCPFormFromDialog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m.mcp = mcp.NewManager(path)
+	m.Tab.Set(4)
+	m.ExtTab.Set(1)
+	m.MCPDialogOpen.Set(true)
+	m.MCPFormID.Set("echo")
+	m.MCPFormCommand.Set("/bin/echo")
+	m.MCPFormEnabled.Set(false)
+	tt := ui.NewTester(func() { View(m) }, 1100, 760)
+	if err := tt.Click("保存 MCP 服务"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := mcp.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := cfg.Servers["echo"]
+	if !ok || spec.Command != "/bin/echo" || spec.IsEnabled() {
+		t.Fatalf("server = %+v, ok=%v", spec, ok)
+	}
+}
