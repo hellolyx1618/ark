@@ -142,13 +142,25 @@ func (w *ManagedTool) FunctionDeclaration() *genai.FunctionDeclaration {
 	return w.Declaration()
 }
 
-// ProcessRequest 把包装后的自身放进 LLM 请求。这里绝不能转发内层的
-// ProcessRequest，否则 ADK 会把内层工具登记进请求，后续调用将绕过审批。
-func (w *ManagedTool) ProcessRequest(_ agent.Context, req *model.LLMRequest) error {
+// ProcessRequest 把包装后的自身放进 LLM 请求。
+//
+// 对于声明式工具（functiontool、MCP 工具、手写工具）必须把 w 自身打包进
+// 请求，绝不能转发内层 ProcessRequest，否则 ADK 会直接用内层工具执行并绕过审批。
+// 只有无 FunctionDeclaration 的模型内置工具（如 GoogleSearch）才透传内层
+// ProcessRequest，让它们继续向 req.Config 注入服务端工具定义。
+func (w *ManagedTool) ProcessRequest(ctx agent.Context, req *model.LLMRequest) error {
 	if req == nil {
 		return errors.New("tool: nil LLM request")
 	}
-	return toolutils.PackTool(req, w)
+	if w.Declaration() != nil {
+		return toolutils.PackTool(req, w)
+	}
+	if pr, ok := w.inner.(interface {
+		ProcessRequest(agent.Context, *model.LLMRequest) error
+	}); ok {
+		return pr.ProcessRequest(ctx, req)
+	}
+	return nil
 }
 
 // --- 核心执行入口：先审批，后超时/重试 ---

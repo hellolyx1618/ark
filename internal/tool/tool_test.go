@@ -313,3 +313,40 @@ func TestManagedToolApprovalScopeAlwaysPersists(t *testing.T) {
 		t.Fatalf("reloaded Evaluate = %v, want allow", got)
 	}
 }
+
+type nonDeclaredTool struct {
+	name         string
+	processed    bool
+	processCalls int
+}
+
+func (t *nonDeclaredTool) Name() string        { return t.name }
+func (t *nonDeclaredTool) Description() string { return "non-declared test tool" }
+func (t *nonDeclaredTool) IsLongRunning() bool { return false }
+func (t *nonDeclaredTool) ProcessRequest(_ agent.Context, req *model.LLMRequest) error {
+	t.processed = true
+	t.processCalls++
+	if req.Config == nil {
+		req.Config = &genai.GenerateContentConfig{}
+	}
+	req.Config.Tools = append(req.Config.Tools, &genai.Tool{GoogleSearch: &genai.GoogleSearch{}})
+	return nil
+}
+
+func TestManagedToolProcessRequestPassesThroughWithoutDeclaration(t *testing.T) {
+	inner := &nonDeclaredTool{name: "google_search"}
+	wrapped := Wrap(inner, nil, nil)
+	req := &model.LLMRequest{}
+	if err := wrapped.ProcessRequest(nil, req); err != nil {
+		t.Fatalf("ProcessRequest error = %v", err)
+	}
+	if !inner.processed || inner.processCalls != 1 {
+		t.Fatalf("inner ProcessRequest calls = %d, want 1", inner.processCalls)
+	}
+	if len(req.Config.Tools) != 1 || req.Config.Tools[0].GoogleSearch == nil {
+		t.Fatalf("server tool config not injected: %#v", req.Config.Tools)
+	}
+	if _, ok := req.Tools[inner.name]; ok {
+		t.Fatalf("non-declared tool should not be packed into req.Tools: %#v", req.Tools)
+	}
+}
