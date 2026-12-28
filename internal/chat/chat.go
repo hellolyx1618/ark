@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/approval"
 )
 
 /**
@@ -109,6 +110,10 @@ type ActivityState struct {
 	Photos     *ui.Signal[[]agenttools.PhotoHit] // 照片检索命中的证据；只由结果事件写入
 	FileDiff   *ui.Signal[*agenttools.FileDiff]  // write/edit 的结构化文件差异；审批与工具详情共用
 	ToolCallID string                            // 审批 Activity 对应的原始工具调用 ID
+	// ApprovalScopes 是审批请求支持的授权范围；nil 表示旧式审批，仅支持单次批准。
+	ApprovalScopes []approval.Scope
+	// ApprovalScope 是用户最终选择的授权范围，供恢复请求回传给审批守卫。
+	ApprovalScope approval.Scope
 }
 
 func NewActivity(id, action string) *ActivityState {

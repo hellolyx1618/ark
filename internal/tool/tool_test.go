@@ -1,0 +1,315 @@
+package tool
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/hellolyx1618/ark/internal/approval"
+	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/model"
+	adktool "google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
+	"google.golang.org/genai"
+)
+
+type testContext struct {
+	agent.StrictContextMock
+	base         context.Context
+	sessionID    string
+	confirmation *toolconfirmation.ToolConfirmation
+	requests     []string
+	payloads     []any
+}
+
+func newTestContext(ctx context.Context) *testContext {
+	return &testContext{
+		StrictContextMock: agent.NewStrictContextMock(ctx),
+		base:              ctx,
+		sessionID:         "session-1",
+	}
+}
+
+func (c *testContext) SessionID() string { return c.sessionID }
+func (c *testContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
+	return c.confirmation
+}
+func (c *testContext) RequestConfirmation(hint string, payload any) error {
+	c.requests = append(c.requests, hint)
+	c.payloads = append(c.payloads, payload)
+	return nil
+}
+func (c *testContext) WithAgentTimeout(timeout time.Duration) (agent.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(c.base, timeout)
+	cp := *c
+	cp.base = ctx
+	cp.StrictContextMock = agent.NewStrictContextMock(ctx)
+	return &cp, cancel
+}
+
+type testTool struct {
+	name  string
+	decl  *genai.FunctionDeclaration
+	calls int
+	run   func(agent.Context, any) (map[string]any, error)
+}
+
+func (t *testTool) Name() string        { return t.name }
+func (t *testTool) Description() string { return "test tool" }
+func (t *testTool) IsLongRunning() bool { return false }
+func (t *testTool) Declaration() *genai.FunctionDeclaration {
+	if t.decl != nil {
+		return t.decl
+	}
+	return &genai.FunctionDeclaration{Name: t.name}
+}
+func (t *testTool) Run(ctx agent.Context, args any) (map[string]any, error) {
+	t.calls++
+	if t.run != nil {
+		return t.run(ctx, args)
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+func TestManagedToolRequestsApprovalBeforeRun(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "mcp_photos_search"}
+	wrapped := Wrap(inner, guard, nil)
+	ctx := newTestContext(context.Background())
+
+	_, err = wrapped.Run(ctx, map[string]any{"q": "cat"})
+	if !errors.Is(err, adktool.ErrConfirmationRequired) {
+		t.Fatalf("Run error = %v, want ErrConfirmationRequired", err)
+	}
+	if inner.calls != 0 {
+		t.Fatalf("inner calls = %d, want 0", inner.calls)
+	}
+	if len(ctx.requests) != 1 {
+		t.Fatalf("confirmation requests = %d, want 1", len(ctx.requests))
+	}
+}
+
+func TestManagedToolRejectedDoesNotRun(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "mcp_photos_delete"}
+	wrapped := Wrap(inner, guard, nil)
+	ctx := newTestContext(context.Background())
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: false}
+
+	_, err = wrapped.Run(ctx, nil)
+	if !errors.Is(err, adktool.ErrConfirmationRejected) {
+		t.Fatalf("Run error = %v, want ErrConfirmationRejected", err)
+	}
+	if inner.calls != 0 {
+		t.Fatalf("inner calls = %d, want 0", inner.calls)
+	}
+}
+
+func TestManagedToolApprovedRunsOnce(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "mcp_photos_search"}
+	wrapped := Wrap(inner, guard, nil)
+	ctx := newTestContext(context.Background())
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+
+	result, err := wrapped.Run(ctx, nil)
+	if err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if result["ok"] != true {
+		t.Fatalf("result = %#v", result)
+	}
+	if inner.calls != 1 {
+		t.Fatalf("inner calls = %d, want 1", inner.calls)
+	}
+}
+
+func TestManagedToolReadOnlySkipsConfirmation(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "mcp_photos_search"}
+	meta := ToolMeta{ReadOnly: true, Timeout: time.Second}
+	wrapped := Wrap(inner, guard, &meta)
+	ctx := newTestContext(context.Background())
+
+	if _, err := wrapped.Run(ctx, nil); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if inner.calls != 1 {
+		t.Fatalf("inner calls = %d, want 1", inner.calls)
+	}
+	if len(ctx.requests) != 0 {
+		t.Fatalf("confirmation requests = %d, want 0", len(ctx.requests))
+	}
+}
+
+func TestManagedToolProcessRequestPacksWrapper(t *testing.T) {
+	inner := &testTool{name: "mcp_photos_search"}
+	wrapped := Wrap(inner, nil, nil)
+	req := &model.LLMRequest{}
+	if err := wrapped.ProcessRequest(nil, req); err != nil {
+		t.Fatalf("ProcessRequest error = %v", err)
+	}
+	packed, ok := req.Tools[wrapped.Name()]
+	if !ok {
+		t.Fatalf("wrapper not packed; tools = %#v", req.Tools)
+	}
+	if _, ok := packed.(*ManagedTool); !ok {
+		t.Fatalf("packed tool type = %T, want *ManagedTool", packed)
+	}
+	if len(req.Config.Tools) != 1 || len(req.Config.Tools[0].FunctionDeclarations) != 1 {
+		t.Fatalf("declarations not packed: %#v", req.Config.Tools)
+	}
+}
+
+func TestManagedToolTimeout(t *testing.T) {
+	inner := &testTool{
+		name: "slow",
+		run: func(ctx agent.Context, _ any) (map[string]any, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	meta := ToolMeta{Timeout: 20 * time.Millisecond}
+	wrapped := Wrap(inner, nil, &meta)
+	ctx := newTestContext(context.Background())
+
+	_, err := wrapped.Run(ctx, nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run error = %v, want DeadlineExceeded", err)
+	}
+	if inner.calls != 1 {
+		t.Fatalf("inner calls = %d, want 1", inner.calls)
+	}
+}
+
+func TestManagedToolRetriesReadOnly(t *testing.T) {
+	inner := &testTool{name: "flaky"}
+	inner.run = func(ctx agent.Context, _ any) (map[string]any, error) {
+		if inner.calls < 3 {
+			return nil, errors.New("temporary failure")
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	meta := ToolMeta{
+		ReadOnly: true,
+		Timeout:  time.Second,
+		Retry: RetryPolicy{
+			MaxAttempts: 3,
+			Backoff:     time.Millisecond,
+		},
+	}
+	wrapped := Wrap(inner, nil, &meta)
+	ctx := newTestContext(context.Background())
+
+	result, err := wrapped.Run(ctx, nil)
+	if err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if result["ok"] != true || inner.calls != 3 {
+		t.Fatalf("result=%#v calls=%d, want success after 3 attempts", result, inner.calls)
+	}
+}
+
+type testToolset struct {
+	name   string
+	tools  []adktool.Tool
+	closed bool
+}
+
+func (s *testToolset) Name() string { return s.name }
+func (s *testToolset) Tools(agent.ReadonlyContext) ([]adktool.Tool, error) {
+	return s.tools, nil
+}
+func (s *testToolset) Close() error {
+	s.closed = true
+	return nil
+}
+
+func TestManagedToolsetWrapsToolsAndCloses(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "search"}
+	ts := &testToolset{name: "mcp_photos", tools: []adktool.Tool{inner}}
+	wrapped := WrapToolset(ts, guard, WithMetaResolver(func(t adktool.Tool) ToolMeta {
+		return ToolMeta{ReadOnly: t.Name() == "search", Timeout: time.Second}
+	}))
+	tools, err := wrapped.Tools(newTestContext(context.Background()))
+	if err != nil {
+		t.Fatalf("Tools error = %v", err)
+	}
+	if len(tools) != 1 {
+		t.Fatalf("tools = %d, want 1", len(tools))
+	}
+	managed, ok := tools[0].(*ManagedTool)
+	if !ok {
+		t.Fatalf("tool type = %T, want *ManagedTool", tools[0])
+	}
+	if !managed.Meta().ReadOnly {
+		t.Fatalf("meta = %#v, want ReadOnly", managed.Meta())
+	}
+	if err := wrapped.Close(); err != nil {
+		t.Fatalf("Close error = %v", err)
+	}
+	if !ts.closed {
+		t.Fatal("inner toolset was not closed")
+	}
+}
+
+func TestManagedToolApprovalScopeAlwaysPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "allowlist.json")
+	guard, err := approval.NewGuard(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "mcp_photos_search"}
+	wrapped := Wrap(inner, guard, &ToolMeta{Timeout: time.Second})
+	ctx := newTestContext(context.Background())
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{
+		Confirmed: true,
+		Payload:   map[string]any{"scope": string(approval.ScopeAlways)},
+	}
+	if _, err := wrapped.Run(ctx, nil); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if inner.calls != 1 {
+		t.Fatalf("inner calls = %d, want 1", inner.calls)
+	}
+
+	// 下一次调用不需要再次弹审批。
+	next := newTestContext(context.Background())
+	next.sessionID = "another-session"
+	if _, err := wrapped.Run(next, nil); err != nil {
+		t.Fatalf("second Run error = %v", err)
+	}
+	if inner.calls != 2 {
+		t.Fatalf("inner calls = %d, want 2", inner.calls)
+	}
+	if len(next.requests) != 0 {
+		t.Fatalf("always allow 后不应再次请求确认，实际 %d 次", len(next.requests))
+	}
+
+	// 规则已经持久化，重新加载 allowlist.json 后依然生效。
+	reloaded, err := approval.NewGuard(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Evaluate("another-session", "mcp_photos_search", nil, false); got != approval.DecisionAllow {
+		t.Fatalf("reloaded Evaluate = %v, want allow", got)
+	}
+}

@@ -20,7 +20,8 @@ type runnableMCPTool interface {
 }
 
 // serverToolset 把某个 server 缓存下来的原始 MCP 工具按当前工具白名单过滤，
-// 加上 <serverID>_ 前缀并包装人工审批。
+// 加上 <serverID>_ 前缀。审批、超时与重试由外层的 tool.ManagedToolset 统一注入，
+// 这里只负责工具面的过滤和改名。
 //
 // 工具对象在连接时从 mcptoolset 取一次并缓存，避免每个模型请求都重新 tools/list。
 type serverToolset struct {
@@ -54,7 +55,7 @@ func (s *serverToolset) Tools(_ agent.ReadonlyContext) ([]adktool.Tool, error) {
 		if name == "" {
 			continue
 		}
-		out = append(out, &approvedTool{
+		out = append(out, &exposedTool{
 			inner:       rt,
 			serverID:    s.serverID,
 			rawName:     raw,
@@ -64,19 +65,20 @@ func (s *serverToolset) Tools(_ agent.ReadonlyContext) ([]adktool.Tool, error) {
 	return out, nil
 }
 
-// approvedTool 给一个 MCP 工具加人工审批。Run 之前先请求确认，确认后才调用底层工具。
-type approvedTool struct {
+// exposedTool 让一个 MCP 工具以 <serverID>_<raw> 的名字暴露给模型。
+// 真正的执行治理（审批/超时/重试）由外层的 ManagedTool 负责。
+type exposedTool struct {
 	inner       runnableMCPTool
 	serverID    string
 	rawName     string
 	exposedName string
 }
 
-func (t *approvedTool) Name() string        { return t.exposedName }
-func (t *approvedTool) Description() string { return t.inner.Description() }
-func (t *approvedTool) IsLongRunning() bool { return t.inner.IsLongRunning() }
+func (t *exposedTool) Name() string        { return t.exposedName }
+func (t *exposedTool) Description() string { return t.inner.Description() }
+func (t *exposedTool) IsLongRunning() bool { return t.inner.IsLongRunning() }
 
-func (t *approvedTool) Declaration() *genai.FunctionDeclaration {
+func (t *exposedTool) Declaration() *genai.FunctionDeclaration {
 	decl := t.inner.Declaration()
 	if decl == nil {
 		return nil
@@ -86,34 +88,14 @@ func (t *approvedTool) Declaration() *genai.FunctionDeclaration {
 	return &clone
 }
 
-// ProcessRequest 把包装后的自己放进 LLM 请求，否则 ADK 可能直接调用底层的 mcpTool。
-func (t *approvedTool) ProcessRequest(_ agent.Context, req *adkmodel.LLMRequest) error {
+// ProcessRequest 把改名后的自己放进 LLM 请求，否则 ADK 会用原名直接调用底层工具。
+func (t *exposedTool) ProcessRequest(_ agent.Context, req *adkmodel.LLMRequest) error {
 	return toolutils.PackTool(req, t)
 }
 
-func (t *approvedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
-	if confirmation := ctx.ToolConfirmation(); confirmation != nil {
-		if !confirmation.Confirmed {
-			return nil, fmt.Errorf("%w: %s", adktool.ErrConfirmationRejected, t.exposedName)
-		}
-		return t.inner.Run(ctx, args)
-	}
-
-	hint := fmt.Sprintf(
-		"允许调用 MCP 工具 %s（server：%s，原始名：%s）？\n\n参数：%s",
-		t.exposedName, t.serverID, t.rawName, summarizeArgs(args),
-	)
-	payload := map[string]any{
-		"kind":   "mcp_tool",
-		"server": t.serverID,
-		"tool":   t.rawName,
-		"name":   t.exposedName,
-		"args":   args,
-	}
-	if err := ctx.RequestConfirmation(hint, payload); err != nil {
-		return nil, err
-	}
-	return nil, fmt.Errorf("%w: %s", adktool.ErrConfirmationRequired, t.exposedName)
+// Run 直接调用底层 MCP 工具；审批等治理由外层 ManagedTool 完成。
+func (t *exposedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
+	return t.inner.Run(ctx, args)
 }
 
 func sanitizeToolName(name string) string {

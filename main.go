@@ -11,6 +11,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/app"
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/chat"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
@@ -117,7 +118,13 @@ func initRuntime() (*runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	mcpManager := mcp.NewManager(paths.MCPFile())
+	approvalGuard, err := approval.NewGuard(paths.AllowlistFile())
+	if err != nil {
+		// 白名单文件损坏时降级为空规则的内存守卫；工具依然需要逐次审批。
+		log.Printf("ark/approval: 加载白名单失败：%v", err)
+		approvalGuard, _ = approval.NewGuard("")
+	}
+	mcpManager := mcp.NewManager(paths.MCPFile(), approvalGuard)
 	skills := skill.NewService(paths.SkillsDir(), settings)
 	runner := agent.NewRunner(agent.RunnerDeps{
 		Photos:         photos,

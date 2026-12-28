@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/icons"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/uikit"
@@ -651,7 +652,14 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 			ui.Text(func() string {
 				switch act.Decision.Get() {
 				case ApprovalApproved:
-					return "已批准"
+					switch act.ApprovalScope {
+					case approval.ScopeSession:
+						return "已批准（本会话）"
+					case approval.ScopeAlways:
+						return "已批准（始终）"
+					default:
+						return "已批准"
+					}
 				case ApprovalRejected:
 					return "已拒绝"
 				default:
@@ -686,9 +694,17 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 		}, func() {
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				ui.PrimaryButton("批准").Key("approval-approve-"+act.ID).Label("批准").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
-					OnClick(func() { m.decideApproval(sess, turn, act, true) })
+					OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeOnce) })
+				ui.Show(func() bool { return activitySupportsApprovalScope(act, approval.ScopeSession) }, func() {
+					ui.Button("本会话允许").Key("approval-session-"+act.ID).Label("本会话允许").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
+						OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeSession) })
+				})
+				ui.Show(func() bool { return activitySupportsApprovalScope(act, approval.ScopeAlways) }, func() {
+					ui.Button("始终允许").Key("approval-always-"+act.ID).Label("始终允许").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
+						OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeAlways) })
+				})
 				ui.Button("拒绝").Key("approval-reject-"+act.ID).Label("拒绝").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
-					OnClick(func() { m.decideApproval(sess, turn, act, false) })
+					OnClick(func() { m.decideApprovalWithScope(sess, turn, act, false, approval.ScopeOnce) })
 			})
 		})
 	})

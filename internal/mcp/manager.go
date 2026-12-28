@@ -8,6 +8,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -17,6 +18,9 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	adktool "google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/mcptoolset"
+
+	"github.com/hellolyx1618/ark/internal/approval"
+	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
 const connectTimeout = 30 * time.Second
@@ -121,16 +125,46 @@ type Manager struct {
 	servers map[string]*serverState
 	wg      sync.WaitGroup
 
+	// guard 审批守卫；NewManager 默认创建一个不落盘的临时守卫，避免绕过审批。
+	guard *approval.Guard
+
 	// transportFor 是测试替身入口；生产环境为 nil，使用 buildTransport。
 	transportFor func(ServerSpec) (mcpsdk.Transport, error)
 }
 
-func NewManager(path string) *Manager {
+func NewManager(path string, guards ...*approval.Guard) *Manager {
+	var guard *approval.Guard
+	for _, g := range guards {
+		if g != nil {
+			guard = g
+			break
+		}
+	}
+	if guard == nil {
+		// 未显式传入时，沿用与 mcp.json 同目录的 allowlist.json 持久化规则。
+		allowlistPath := ""
+		if path != "" {
+			allowlistPath = filepath.Join(filepath.Dir(path), "allowlist.json")
+		}
+		guard, _ = approval.NewGuard(allowlistPath)
+	}
 	return &Manager{
 		path:    path,
 		cfg:     &Config{Version: 1, Servers: map[string]ServerSpec{}},
 		servers: map[string]*serverState{},
+		guard:   guard,
 	}
+}
+
+// SetGuard 替换全局审批守卫。应用启动时应直接把持久化 Guard 传给 NewManager；
+// 该方法是兼容入口，传入 nil 会被忽略。
+func (m *Manager) SetGuard(guard *approval.Guard) {
+	if m == nil || guard == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.guard = guard
 }
 
 // Start 读取 mcp.json 并异步连接所有 enabled server。
@@ -442,7 +476,8 @@ func (m *Manager) Snapshot() Snapshot {
 					enabled[raw] = true
 				}
 			}
-			snap.toolsets = append(snap.toolsets, newServerToolset(id, st.baseTools, exposed, enabled))
+			ts := newServerToolset(id, st.baseTools, exposed, enabled)
+			snap.toolsets = append(snap.toolsets, arktool.WrapToolset(ts, m.guard))
 		}
 	}
 	snap.byID = make(map[string]ServerView, len(snap.servers))

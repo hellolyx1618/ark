@@ -82,6 +82,9 @@ func (p Paths) SkillsDir() string { return filepath.Join(p.RootDir, "skills") }
 // MCPFile 返回 MCP 配置文件：RootDir/mcp.json。
 func (p Paths) MCPFile() string { return filepath.Join(p.RootDir, "mcp.json") }
 
+// AllowlistFile 返回工具审批持久化文件：RootDir/allowlist.json。
+func (p Paths) AllowlistFile() string { return filepath.Join(p.RootDir, "allowlist.json") }
+
 // OriginalsDir 返回导入照片的托管原件副本目录：WorkspaceDir/originals。
 // 它放在用户可见的工作区下，便于找回；临时来源的照片会复制到这里再入库。
 func (p Paths) OriginalsDir() string { return filepath.Join(p.WorkspaceDir, "originals") }

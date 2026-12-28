@@ -1,0 +1,259 @@
+// Package tool 为 ADK 工具（尤其是 MCP 工具）补齐审批、超时与重试治理。
+//
+// ManagedTool 是 ADK 工具的统一装饰器：
+//  1. 元数据（ToolMeta）：只读标记、超时、重试策略；
+//  2. 审批（Guard）：执行前经过审批白名单/人工确认；
+//  3. 执行（ExecWithRetry）：审批通过后才进入带超时和重试的执行引擎。
+//
+// ManagedTool 会正确转发 Declaration，并把包装后的自身放进 LLM 请求，
+// 避免 ADK 绕过包装直接执行内层工具。
+package tool
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/hellolyx1618/ark/internal/approval"
+
+	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/model"
+	adktool "google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/functiontool"
+	"google.golang.org/adk/v2/tool/toolutils"
+	"google.golang.org/genai"
+)
+
+// ErrorClassifier 判断错误是否适合自动重试。nil 表示使用默认分类器。
+type ErrorClassifier func(err error) bool
+
+// RetryPolicy 定义工具执行失败时的重试策略。
+type RetryPolicy struct {
+	MaxAttempts int           // 最大尝试次数（<=1 表示不重试）
+	Backoff     time.Duration // 每次重试前的固定退避时间
+	// Retryable 可选的错误过滤函数；为 nil 时默认仅只读工具允许自动重试
+	Retryable func(err error) bool
+}
+
+// ToolMeta 是 ADK tool.Tool 没有表达的执行治理元数据。
+type ToolMeta struct {
+	ReadOnly bool
+	Retry    RetryPolicy
+	// Timeout 是单次工具调用的总时限（含内部重试与退避）；0 表示不限时。
+	// 等待用户审批的时间不计入此超时。
+	Timeout time.Duration
+}
+
+// runnableTool 是 ADK 可执行工具的内部形状。
+type runnableTool interface {
+	Run(ctx agent.Context, args any) (map[string]any, error)
+}
+
+// declarer 是能向模型声明函数签名的工具。
+type declarer interface {
+	Declaration() *genai.FunctionDeclaration
+}
+
+// ManagedTool 统一托管工具的：1.元数据(ToolMeta) 2.审批拦截(Guard) 3.超时与重试(ExecWithRetry)
+type ManagedTool struct {
+	inner adktool.Tool
+	meta  ToolMeta
+	guard *approval.Guard
+}
+
+var (
+	_ adktool.Tool = (*ManagedTool)(nil)
+	_ declarer     = (*ManagedTool)(nil)
+)
+
+// Wrap 将任意 adktool.Tool 包装为受统一治理的 ManagedTool。
+// 传入非空的 overrideMeta 时使用该元数据，否则使用默认元数据；
+// 更细粒度的按工具配置由 ManagedToolset.WithMetaResolver 完成。
+func Wrap(t adktool.Tool, guard *approval.Guard, overrideMeta *ToolMeta) *ManagedTool {
+	if t == nil {
+		return nil
+	}
+	if mt, ok := t.(*ManagedTool); ok && overrideMeta == nil && guard == nil {
+		return mt
+	}
+
+	meta := ToolMeta{
+		ReadOnly: false,
+		Timeout:  30 * time.Second,
+	}
+	if overrideMeta != nil {
+		meta = *overrideMeta
+	}
+
+	return &ManagedTool{
+		inner: t,
+		meta:  meta,
+		guard: guard,
+	}
+}
+
+// NewFunctionTool 创建自带 ToolMeta 和 Guard 审批拦截的声明式工具。
+// 注意：请勿在 cfg 中重复设置 RequireConfirmation，避免触发双重弹窗。
+func NewFunctionTool[TArgs, TResults any](
+	cfg functiontool.Config,
+	handler functiontool.Func[TArgs, TResults],
+	meta ToolMeta,
+	guard *approval.Guard,
+) (*ManagedTool, error) {
+	// 确保原生确认钩子关闭，统一由 ManagedTool 接管
+	cfg.RequireConfirmation = false
+	cfg.RequireConfirmationProvider = nil
+
+	rawTool, err := functiontool.New(cfg, handler)
+	if err != nil {
+		return nil, err
+	}
+	return Wrap(rawTool, guard, &meta), nil
+}
+
+// --- 基础与可选接口透传 ---
+
+func (w *ManagedTool) Name() string        { return w.inner.Name() }
+func (w *ManagedTool) Description() string { return w.inner.Description() }
+func (w *ManagedTool) IsLongRunning() bool { return w.inner.IsLongRunning() }
+
+// Meta 返回该工具当前生效的执行治理元数据。
+func (w *ManagedTool) Meta() ToolMeta { return w.meta }
+
+// Unwrap 返回被包装的底层工具。
+func (w *ManagedTool) Unwrap() adktool.Tool { return w.inner }
+
+// Declaration 转发底层工具的函数声明。ADK 通过这个接口把工具暴露给模型。
+func (w *ManagedTool) Declaration() *genai.FunctionDeclaration {
+	if d, ok := w.inner.(declarer); ok {
+		return d.Declaration()
+	}
+	if fd, ok := w.inner.(interface {
+		FunctionDeclaration() *genai.FunctionDeclaration
+	}); ok {
+		return fd.FunctionDeclaration()
+	}
+	return nil
+}
+
+// FunctionDeclaration 保留旧式调用名，内部转发到 ADK v2 的 Declaration。
+func (w *ManagedTool) FunctionDeclaration() *genai.FunctionDeclaration {
+	return w.Declaration()
+}
+
+// ProcessRequest 把包装后的自身放进 LLM 请求。这里绝不能转发内层的
+// ProcessRequest，否则 ADK 会把内层工具登记进请求，后续调用将绕过审批。
+func (w *ManagedTool) ProcessRequest(_ agent.Context, req *model.LLMRequest) error {
+	if req == nil {
+		return errors.New("tool: nil LLM request")
+	}
+	return toolutils.PackTool(req, w)
+}
+
+// --- 核心执行入口：先审批，后超时/重试 ---
+
+func (w *ManagedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
+	// 1. 审批检查：挂起等待用户点击不消耗 Timeout；拒绝或挂起时直接返回，不触发 Retry
+	if err := CheckApproval(ctx, w.guard, w.Name(), args, w.meta.ReadOnly); err != nil {
+		return nil, err
+	}
+
+	runner, ok := w.inner.(runnableTool)
+	if !ok {
+		return nil, fmt.Errorf("tool %q does not implement Run", w.Name())
+	}
+
+	// 2. 通过审批后，进入带总时限与重试的执行引擎
+	res, err := ExecWithRetry(ctx, w.meta, func(execCtx agent.Context) (any, error) {
+		return runner.Run(execCtx, args)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if res == nil {
+		return nil, nil
+	}
+	result, ok := res.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("tool %q returned %T, want map[string]any", w.Name(), res)
+	}
+	return result, nil
+}
+
+// ExecWithRetry 执行带总超时（Timeout）与重试策略（RetryPolicy）的调用。
+//
+// ctx 必须是 ADK 工具上下文：超时通过 ctx.WithAgentTimeout 派生，保留
+// SessionID / Actions / ToolConfirmation 等 ADK 方法。
+func ExecWithRetry(
+	ctx agent.Context,
+	meta ToolMeta,
+	fn func(execCtx agent.Context) (any, error),
+) (any, error) {
+	if ctx == nil {
+		return nil, errors.New("tool: nil tool context")
+	}
+	if fn == nil {
+		return nil, errors.New("tool: nil execution handler")
+	}
+
+	execCtx := ctx
+	if meta.Timeout > 0 {
+		var cancel context.CancelFunc
+		execCtx, cancel = ctx.WithAgentTimeout(meta.Timeout)
+		defer cancel()
+	}
+
+	maxAttempts := meta.Retry.MaxAttempts
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := execCtx.Err(); err != nil {
+			if lastErr != nil {
+				return nil, fmt.Errorf("%w (last error: %v)", err, lastErr)
+			}
+			return nil, err
+		}
+
+		res, err := fn(execCtx)
+		if err == nil {
+			return res, nil
+		}
+		lastErr = err
+
+		// 达到最大次数或不可重试错误，立即退出
+		if attempt >= maxAttempts || !isRetryable(meta, err) {
+			break
+		}
+
+		// 退避等待（支持被外层取消或超时打断）
+		if meta.Retry.Backoff > 0 {
+			timer := time.NewTimer(meta.Retry.Backoff)
+			select {
+			case <-execCtx.Done():
+				timer.Stop()
+				return nil, fmt.Errorf("%w (last error: %v)", execCtx.Err(), lastErr)
+			case <-timer.C:
+			}
+		}
+	}
+
+	return nil, lastErr
+}
+
+func isRetryable(meta ToolMeta, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, adktool.ErrConfirmationRequired) || errors.Is(err, adktool.ErrConfirmationRejected) {
+		return false
+	}
+	if meta.Retry.Retryable != nil {
+		return meta.Retry.Retryable(err)
+	}
+	// 默认策略：仅只读工具允许在未显式配置 Retryable 时自动重试，防止写操作产生副作用
+	return meta.ReadOnly
+}
