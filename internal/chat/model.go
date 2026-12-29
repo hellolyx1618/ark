@@ -76,8 +76,6 @@ type Model struct {
 	contextWindow *ui.Memo[int]
 	// ContextUsed 是最近一次模型请求上报的输入 token，用于计算上下文窗口占比。
 	ContextUsed *ui.Signal[int64]
-	// SessionInputTokens 是当前会话所有轮次累计的输入 token，仅作展示，不参与窗口占比。
-	SessionInputTokens *ui.Signal[int64]
 	// ContextBreakdown 是最近一次模型请求的三部分上下文估算；nil 表示无分项。
 	ContextBreakdown *ui.Signal[*agentagui.ContextUsageBreakdown]
 
@@ -120,20 +118,19 @@ type Model struct {
 // NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
 func NewModel(photos *service.PhotoService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache, paths config.Paths) *Model {
 	m := &Model{
-		State:              NewState(),
-		photos:             photos,
-		conversations:      conversations,
-		runner:             runner,
-		thumbs:             cache,
-		paths:              paths,
-		Draft:              ui.NewSignal(""),
-		modelPick:          ui.NewSignal(""),
-		ContextUsed:        ui.NewSignal(int64(0)),
-		SessionInputTokens: ui.NewSignal(int64(0)),
-		ContextBreakdown:   ui.NewSignal[*agentagui.ContextUsageBreakdown](nil),
-		showAll:            ui.NewSignal(false),
-		renamingID:         ui.NewSignal(""),
-		renameDraft:        ui.NewSignal(""),
+		State:            NewState(),
+		photos:           photos,
+		conversations:    conversations,
+		runner:           runner,
+		thumbs:           cache,
+		paths:            paths,
+		Draft:            ui.NewSignal(""),
+		modelPick:        ui.NewSignal(""),
+		ContextUsed:      ui.NewSignal(int64(0)),
+		ContextBreakdown: ui.NewSignal[*agentagui.ContextUsageBreakdown](nil),
+		showAll:          ui.NewSignal(false),
+		renamingID:       ui.NewSignal(""),
+		renameDraft:      ui.NewSignal(""),
 		md: markdown.Options{
 			Theme: markdown.DefaultTheme(uikit.Theme(false)),
 			Reveal: &markdown.Reveal{
@@ -228,25 +225,17 @@ func (m *Model) current() *Session {
 }
 
 // syncContextUsage 同步当前会话的上下文占用：ContextUsed 与 ContextBreakdown
-// 取最近一次模型请求，SessionInputTokens 累加当前会话所有轮次的输入。
+// 都取最近一次模型请求。
 func (m *Model) syncContextUsage(s *Session) {
 	if s == nil || s != m.current() {
 		return
 	}
-	var sessionInput, lastPrompt int64
+	var lastPrompt int64
 	for _, turn := range s.Turns.Peek() {
-		if turn == nil {
-			continue
-		}
-		b := usageBreakdownOf(turn.Usage.Peek())
-		if b.HasInput {
-			sessionInput += b.Input
-		}
-		if turn.LastPromptTokens > 0 {
+		if turn != nil && turn.LastPromptTokens > 0 {
 			lastPrompt = turn.LastPromptTokens
 		}
 	}
-	m.SessionInputTokens.Set(sessionInput)
 	m.ContextUsed.Set(lastPrompt)
 	m.ContextBreakdown.Set(s.ContextBreakdown)
 }

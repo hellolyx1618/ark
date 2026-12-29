@@ -333,7 +333,6 @@ func contextUsageTestModel(t *testing.T) *Model {
 		current:     ui.NewSignal("default"),
 	}
 	m.ContextUsed.Set(190_000)
-	m.SessionInputTokens.Set(480_000)
 	m.ContextBreakdown.Set(&agentagui.ContextUsageBreakdown{System: 1_700, Tools: 11_800, Messages: 176_500})
 	return m
 }
@@ -348,8 +347,7 @@ func exactTextCount(texts []string, want string) int {
 	return n
 }
 
-// 输入框右下角显示最近一次请求占上下文窗口的百分比，卡片列出三部分构成
-// 与会话累计输入；会话累计输入不参与百分比。
+// 输入框右下角显示最近一次请求占上下文窗口的百分比，卡片列出三部分构成。
 func TestComposerContextUsageBadgeAndCard(t *testing.T) {
 	m := contextUsageTestModel(t)
 	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
@@ -370,13 +368,12 @@ func TestComposerContextUsageBadgeAndCard(t *testing.T) {
 		"系统提示词", "~1.7K",
 		"工具定义", "~11.8K",
 		"对话消息", "~176.5K",
-		"会话累计输入", "480,000 tok",
 	} {
 		if !tt.HasExactText(want) {
 			t.Fatalf("上下文卡片缺少 %q：%v", want, tt.Texts())
 		}
 	}
-	for _, old := range []string{"模型输出"} {
+	for _, old := range []string{"模型输出", "会话累计输入"} {
 		if tt.HasExactText(old) {
 			t.Fatalf("上下文卡片不应再显示 %q：%v", old, tt.Texts())
 		}

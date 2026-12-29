@@ -148,7 +148,7 @@ func TestFormatTokenCountExact(t *testing.T) {
 
 func TestContextUsageMetrics(t *testing.T) {
 	bd := &agentagui.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500}
-	m := contextUsageMetricsOf(190_000, 1_000_000, 480_000, bd)
+	m := contextUsageMetricsOf(190_000, 1_000_000, bd)
 	if !m.HasRatio || m.Ratio != 0.19 || contextUsagePercent(m) != "19%" {
 		t.Fatalf("最近一次请求占窗口比例不对：%+v %q", m, contextUsagePercent(m))
 	}
@@ -159,24 +159,19 @@ func TestContextUsageMetrics(t *testing.T) {
 		t.Fatalf("没有分项时应显示 —，实际 %q", got)
 	}
 	for _, tc := range []struct{ used, window int64 }{{0, 1_000_000}, {190_000, 0}, {0, 0}} {
-		if got := contextUsageMetricsOf(tc.used, tc.window, 0, nil); got.HasRatio || contextUsagePercent(got) != "" {
+		if got := contextUsageMetricsOf(tc.used, tc.window, nil); got.HasRatio || contextUsagePercent(got) != "" {
 			t.Fatalf("used=%d window=%d 时不应显示占比：%+v", tc.used, tc.window, got)
 		}
 	}
 }
 
-func TestSyncContextUsageUsesLastRequestAndSessionInput(t *testing.T) {
+func TestSyncContextUsageUsesLastRequest(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	s := m.Current()
 	first := NewTurn("t1", "第一问")
 	first.LastPromptTokens = 1000
-	first.Usage.Set([]events.TokenUsage{{InputTokens: events.TokenCount(1000), OutputTokens: events.TokenCount(50)}})
 	second := NewTurn("t2", "第二问")
 	second.LastPromptTokens = 190_000
-	second.Usage.Set([]events.TokenUsage{
-		{InputTokens: events.TokenCount(40_000), OutputTokens: events.TokenCount(100)},
-		{InputTokens: events.TokenCount(50_000), OutputTokens: events.TokenCount(200)},
-	})
 	s.Turns.Set([]*Turn{first, second})
 	bd := &agentagui.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500}
 	s.ContextBreakdown = bd
@@ -184,9 +179,6 @@ func TestSyncContextUsageUsesLastRequestAndSessionInput(t *testing.T) {
 	m.syncContextUsage(s)
 	if got := m.ContextUsed.Peek(); got != 190_000 {
 		t.Fatalf("ContextUsed = %d，期望最近一次请求的 190000", got)
-	}
-	if got := m.SessionInputTokens.Peek(); got != 91_000 {
-		t.Fatalf("SessionInputTokens = %d，期望各轮输入之和 91000", got)
 	}
 	if m.ContextBreakdown.Peek() != bd {
 		t.Fatalf("ContextBreakdown 应为最近一次请求的分项")
@@ -210,9 +202,6 @@ func TestApplyGUIEventUpdatesContextBreakdown(t *testing.T) {
 	}
 	if got := m.ContextUsed.Peek(); got != 190_000 {
 		t.Fatalf("ContextUsed = %d，期望 190000", got)
-	}
-	if got := m.SessionInputTokens.Peek(); got != 190_000 {
-		t.Fatalf("SessionInputTokens = %d，期望 190000", got)
 	}
 }
 
@@ -243,8 +232,5 @@ func TestApplyHistoryRestoresLastContextBreakdown(t *testing.T) {
 	}
 	if got := m.ContextUsed.Peek(); got != 190_000 {
 		t.Fatalf("ContextUsed = %d，期望 190000", got)
-	}
-	if got := m.SessionInputTokens.Peek(); got != 191_000 {
-		t.Fatalf("SessionInputTokens = %d，期望两轮输入之和 191000", got)
 	}
 }

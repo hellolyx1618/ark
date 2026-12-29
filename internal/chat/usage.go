@@ -12,19 +12,17 @@ import (
 
 // contextUsageMetrics 是输入框右下角上下文提示的展示口径。
 // Used 取最近一次模型请求上报的 PromptTokenCount，对应当前上下文窗口占用；
-// Window 是当前生效连接的上下文窗口；SessionInput 是当前会话所有轮次累计
-// 输入 token，只作展示，不参与窗口占比，也不代表单次请求的上下文大小。
+// Window 是当前生效连接的上下文窗口。
 type contextUsageMetrics struct {
-	Used         int64
-	Window       int64
-	Ratio        float64
-	HasRatio     bool
-	SessionInput int64
-	Breakdown    *agentagui.ContextUsageBreakdown
+	Used      int64
+	Window    int64
+	Ratio     float64
+	HasRatio  bool
+	Breakdown *agentagui.ContextUsageBreakdown
 }
 
-func contextUsageMetricsOf(used, window, sessionInput int64, bd *agentagui.ContextUsageBreakdown) contextUsageMetrics {
-	m := contextUsageMetrics{Used: used, Window: window, SessionInput: sessionInput, Breakdown: bd}
+func contextUsageMetricsOf(used, window int64, bd *agentagui.ContextUsageBreakdown) contextUsageMetrics {
+	m := contextUsageMetrics{Used: used, Window: window, Breakdown: bd}
 	if used > 0 && window > 0 {
 		m.Ratio = float64(used) / float64(window)
 		m.HasRatio = true

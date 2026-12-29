@@ -1598,24 +1598,25 @@ func turnText(turn *Turn) string {
 // contextUsageBadge 是输入框底部的上下文占用入口：环形进度显示最近一次
 // 模型请求占当前上下文窗口的比例，悬停或点击展开三部分构成。
 func contextUsageBadge(m *Model) {
-	if m.ContextUsed == nil || m.SessionInputTokens == nil || m.ContextBreakdown == nil || m.contextWindow == nil {
+	if m.ContextUsed == nil || m.ContextBreakdown == nil || m.contextWindow == nil {
 		return
 	}
 	metrics := func() contextUsageMetrics {
-		return contextUsageMetricsOf(m.ContextUsed.Get(), int64(m.contextWindow.Get()), m.SessionInputTokens.Get(), m.ContextBreakdown.Get())
+		return contextUsageMetricsOf(m.ContextUsed.Get(), int64(m.contextWindow.Get()), m.ContextBreakdown.Get())
 	}
 	// 卡片每次打开时重建，取一次快照即可，避免在绑定之外读取信号。
 	metricsPeek := func() contextUsageMetrics {
-		return contextUsageMetricsOf(m.ContextUsed.Peek(), int64(m.contextWindow.Peek()), m.SessionInputTokens.Peek(), m.ContextBreakdown.Peek())
+		return contextUsageMetricsOf(m.ContextUsed.Peek(), int64(m.contextWindow.Peek()), m.ContextBreakdown.Peek())
 	}
 	open := ui.NewSignal(false)
 	ui.Show(func() bool { return metrics().HasRatio }, func() {
 		trigger := ui.ButtonBase().Key("context-usage").Label("上下文占用").
 			Style(s.Of(
-				s.Height(30), s.Padding(s.Pad(0, 8, 0, 5)), s.Gap(5), s.Radius(8), s.NoShrink(true),
-				s.Background(s.Palette.SurfaceHover), s.BorderWidth(0), s.Cursor(s.CursorPointer),
-				s.Align(s.Center),
-				s.Hover(s.Background(s.Palette.SurfacePressed)),
+				s.Height(36), s.Padding(s.Pad(0, 10, 0, 8)), s.Gap(6), s.Radius(10), s.NoShrink(true),
+				s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
+				s.Align(s.Center), s.TextColor(s.Palette.TextMuted),
+				s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+				s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
 			)).
 			OnClick(func() { open.Set(!open.Peek()) })
 		trigger.Children(func() {
@@ -1625,12 +1626,13 @@ func contextUsageBadge(m *Model) {
 					cx, cy := r.X+r.W/2, r.Y+r.H/2
 					rad := min(r.W, r.H)/2 - 2
 					p.StrokePath(contextRingPath(cx, cy, rad), 2, s.Palette.Border)
-					if ratio > 0 {
+					// 占比很小时弧段只剩一个孤点，交给百分比文字表达，不画强调色。
+					if ratio >= 0.05 {
 						p.StrokePath(contextRingPath(cx, cy, rad).Trim(0, float32(min(ratio, 1))), 2, s.Palette.Accent)
 					}
 				})
 			ui.Text(func() string { return contextUsagePercent(metrics()) }).
-				Label("上下文占用百分比").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				Label("上下文占用百分比").Style(s.FontSize(13))
 		})
 		ui.PreviewCard(trigger, func(panel ui.Element) {
 			contextUsageDetailCard(panel, metricsPeek())
@@ -1654,9 +1656,8 @@ func contextRingPath(cx, cy, r float32) *ui.Path {
 	return &p
 }
 
-// contextUsageDetailCard 是上下文占用卡片：最近一次请求占窗口的比例、
-// 系统提示词 / 工具定义 / 对话消息三项估算，底部另列会话累计输入。
-// 旧会话没有分项时三项显示 —，不加说明。
+// contextUsageDetailCard 是上下文占用卡片：最近一次请求占窗口的比例与
+// 系统提示词 / 工具定义 / 对话消息三项估算。旧会话没有分项时三项显示 —。
 func contextUsageDetailCard(panel ui.Element, m contextUsageMetrics) {
 	panel.Style(s.Width(300), s.Padding(s.Pad(14, 16)), s.Gap(9))
 
@@ -1679,8 +1680,6 @@ func contextUsageDetailCard(panel ui.Element, m contextUsageMetrics) {
 	contextUsageRow("系统提示词", s.Palette.TextMuted, system)
 	contextUsageRow("工具定义", s.Palette.Warning, tools)
 	contextUsageRow("对话消息", s.Palette.Accent, messages)
-	ui.Divider()
-	usageDetailRow("会话累计输入", usageTokenText(m.SessionInput, m.SessionInput > 0))
 }
 
 func contextUsageRow(label string, color s.Color, value string) {
@@ -1721,15 +1720,18 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 			}).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, 0)),
 			s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17))
 		// 底部工具行：右端依次是上下文占用、模型切换和发送（或停止）按钮。
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		// 前两项默认透明、悬停才出底色；与动作按钮之间拉开间距，形成分组。
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
 			ui.Spacer().Style(s.Grow(1))
-			contextUsageBadge(m)
-			modelSelector(m)
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				contextUsageBadge(m)
+				modelSelector(m)
+			})
 			ui.Show(func() bool {
 				sess := m.Current()
 				return sess != nil && sess.Running.Get()
 			}, func() {
-				ui.Button("").Key("stop").Label("停止生成").Style(composerBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text),
+				ui.Button("").Key("stop").Label("停止生成").Style(composerSendBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text),
 					s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() { m.Stop() }).Children(func() {
 					ui.Icon(icons.Square()).Style(s.Width(14), s.Height(14))
 				})
@@ -1737,7 +1739,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 				ui.PrimaryButton("").Key("send").Label("发送").
 					Disabled(func() bool { return strings.TrimSpace(m.Draft.Get()) == "" }).
 					DimDisabled(false).
-					Style(composerBtn, s.Disabled(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted))).
+					Style(composerSendBtn, s.Disabled(s.Background(s.Palette.Accent.Alpha(0.3)), s.TextColor(s.Palette.Accent))).
 					OnClick(func() { m.Send(feed) }).Children(func() {
 					ui.Icon(icons.ArrowUp()).Label("发送图标").Style(s.Width(18), s.Height(18), s.NoShrink(true))
 				})
@@ -1824,7 +1826,7 @@ func (m *Model) activeModelConnection() (llm.Connection, bool) {
 }
 
 var (
-	composerBtn      = s.Of(s.Width(36), s.Height(36), s.NoShrink(true), s.Radius(10), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+	composerSendBtn  = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(999), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
 	composerModelBtn = s.Of(
 		s.Height(36), s.MaxWidth(240), s.Padding(s.Pad(0, 10)), s.Gap(4), s.Radius(10),
 		s.Background(s.Transparent), s.BorderWidth(0),
