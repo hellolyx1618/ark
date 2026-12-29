@@ -1070,15 +1070,62 @@ func rejectedApprovalForActivity(turn *Turn, act *ActivityState) *ActivityState 
 // toolDetailPanel 是工具调用展开后的面板。run_command 使用像终端一样的
 // 命令卡；其它工具沿用输入 / 输出 JSON 的通用详情。
 func toolDetailPanel(turn *Turn, act *ActivityState) {
-	if act != nil && act.Action == agenttools.ToolRunCommand {
+	if act == nil {
+		return
+	}
+	switch act.Action {
+	case agenttools.ToolRunCommand:
 		ui.Show(func() bool { return rejectedApprovalForActivity(turn, act) == nil }, func() {
 			commandToolDetailPanel(turn, act)
 		}, func() {
 			genericToolDetailPanel(turn, act)
 		})
-		return
+	case "list_skills":
+		ui.Dynamic(func() {
+			if skills, ok := parseSkillsXML([]byte(toolResultText(act))); ok {
+				skillsDetailPanel(skills)
+			} else {
+				genericToolDetailPanel(turn, act)
+			}
+		})
+	default:
+		genericToolDetailPanel(turn, act)
 	}
-	genericToolDetailPanel(turn, act)
+}
+
+func toolResultText(act *ActivityState) string {
+	if act == nil || act.Result == nil {
+		return ""
+	}
+	return strings.TrimSpace(act.Result.Get())
+}
+
+// skillsDetailPanel 把 list_skills 的 XML 清单渲染成技能名与说明，
+// 不让标签和转义后的换行占满详情面板。
+func skillsDetailPanel(skills []skillListItem) {
+	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.SurfaceHover), s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border), s.Radius(10)).Children(func() {
+		ui.ScrollView().Label("工具调用详情").Style(s.Width(s.Fill), s.MaxHeight(320), s.Padding(s.Pad(8, 12))).
+			Selectable().Children(func() {
+			if len(skills) == 0 {
+				ui.Text("没有可用技能").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).
+					Label("技能列表").Selectable()
+				return
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				for _, skill := range skills {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						ui.Text(skill.Name).Style(s.FontSize(12), s.FontWeight(s.Medium)).
+							Label("技能名称").Selectable()
+						if skill.Description != "" {
+							ui.Text(skill.Description).Style(s.FontSize(12), s.LineHeight(1.5),
+								s.TextColor(s.Palette.TextMuted)).Label("技能说明").Selectable()
+						}
+					})
+				}
+			})
+		})
+	})
 }
 
 // genericToolDetailPanel 是通用工具详情：输入和输出都显示成缩进 JSON，

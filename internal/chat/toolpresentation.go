@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -122,9 +123,100 @@ func summarizeToolResult(name, raw string) string {
 	case agenttools.ToolCreateImportTask, agenttools.ToolGetImportTask, agenttools.ToolListImportTasks,
 		agenttools.ToolCancelImportTask, agenttools.ToolRetryImportTask:
 		return summarizeTaskResult(b)
+	case "list_skills":
+		return summarizeListSkillsResult(b)
+	case "load_skill":
+		return summarizeLoadSkillResult(b)
+	case "load_skill_resource":
+		return summarizeLoadSkillResourceResult(b)
 	default:
 		return summarizeResult(b)
 	}
+}
+
+// skillListItem 是 ADK list_skills 返回的 <available_skills> 清单里的单项。
+type skillListItem struct {
+	Name        string `xml:"name"`
+	Description string `xml:"description"`
+}
+
+type skillsXMLDocument struct {
+	XMLName xml.Name        `xml:"available_skills"`
+	Skills  []skillListItem `xml:"skill"`
+}
+
+// parseSkillsXML 解析 list_skills 的结果；兼容 functiontool 的 {"result": ...}
+// 包装、MCP 风格的 {"output": ...} 包装，以及直接的 XML 文本。
+func parseSkillsXML(raw []byte) ([]skillListItem, bool) {
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return nil, false
+	}
+	var wrapped struct {
+		Result string `json:"result"`
+		Output string `json:"output"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil {
+		if wrapped.Result != "" {
+			text = wrapped.Result
+		} else if wrapped.Output != "" {
+			text = wrapped.Output
+		}
+	}
+	var doc skillsXMLDocument
+	if err := xml.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, false
+	}
+	for i := range doc.Skills {
+		doc.Skills[i].Name = strings.TrimSpace(doc.Skills[i].Name)
+		doc.Skills[i].Description = strings.TrimSpace(doc.Skills[i].Description)
+	}
+	return doc.Skills, true
+}
+
+func summarizeListSkillsResult(raw []byte) string {
+	skills, ok := parseSkillsXML(raw)
+	if !ok {
+		return summarizeResult(raw)
+	}
+	if len(skills) == 0 {
+		return "没有可用技能"
+	}
+	return strconv.Itoa(len(skills)) + " 个技能"
+}
+
+func summarizeLoadSkillResult(raw []byte) string {
+	var result struct {
+		SkillName    string `json:"skill_name"`
+		Instructions string `json:"instructions"`
+	}
+	if !decodePayload(raw, &result) {
+		return summarizeResult(raw)
+	}
+	if result.SkillName != "" {
+		return "已加载 " + briefText(result.SkillName, 24)
+	}
+	if result.Instructions != "" {
+		return "已加载技能说明"
+	}
+	return summarizeResult(raw)
+}
+
+func summarizeLoadSkillResourceResult(raw []byte) string {
+	var result struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if !decodePayload(raw, &result) {
+		return summarizeResult(raw)
+	}
+	if result.Path != "" {
+		return "已读取 " + briefText(result.Path, 40)
+	}
+	if result.Content != "" {
+		return "已读取技能资源"
+	}
+	return summarizeResult(raw)
 }
 
 func summarizePhotoResult(raw []byte) string {

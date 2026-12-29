@@ -58,6 +58,10 @@ func toolPrimaryArg(name, raw string) string {
 		if old := argText(args, "old_text"); old != "" {
 			return "“" + briefText(old, 40) + "”"
 		}
+	case "load_skill":
+		return briefText(argText(args, "name"), 24)
+	case "load_skill_resource":
+		return briefText(argText(args, "resource_path"), 40)
 	}
 	return ""
 }

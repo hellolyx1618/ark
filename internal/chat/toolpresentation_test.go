@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -108,6 +109,57 @@ func TestProvenanceDoesNotPolluteResultSummary(t *testing.T) {
 	}
 	if strings.Contains(got, "_provenance") || strings.Contains(got, "untrusted") {
 		t.Errorf("宿主来源标注不应出现在工具行摘要：%q", got)
+	}
+}
+
+func TestSkillToolPresentation(t *testing.T) {
+	xmlResult := `<available_skills>
+<skill>
+<name>
+weekly-report
+</name>
+<description>
+整理周报。当用户要求总结本周工作时使用
+</description>
+</skill>
+<skill>
+<name>
+escape
+</name>
+<description>
+描述里有 &lt;script&gt; 标签
+</description>
+</skill>
+</available_skills>`
+	wrapped, err := json.Marshal(map[string]string{"result": xmlResult})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"wrapped XML", string(wrapped), "2 个技能"},
+		{"plain XML", xmlResult, "2 个技能"},
+		{"empty", `{"result":"<available_skills></available_skills>"}`, "没有可用技能"},
+		{"error", `{"error":{"message":"扫描失败"}}`, "错误：扫描失败"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := summarizeToolResult("list_skills", tc.raw); got != tc.want {
+				t.Errorf("list_skills 摘要 = %q，想要 %q", got, tc.want)
+			}
+		})
+	}
+	skills, ok := parseSkillsXML(wrapped)
+	if !ok || len(skills) != 2 || skills[0].Name != "weekly-report" ||
+		skills[1].Description != "描述里有 <script> 标签" {
+		t.Fatalf("技能清单解析结果 = %+v, ok=%v", skills, ok)
+	}
+	if got := summarizeToolResult("load_skill", `{"result":{"skill_name":"weekly-report","instructions":"..."}}`); got != "已加载 weekly-report" {
+		t.Errorf("load_skill 摘要 = %q", got)
+	}
+	if got := summarizeToolResult("load_skill_resource",
+		`{"result":{"skill_name":"weekly-report","path":"references/template.md","content":"..."}}`); got != "已读取 references/template.md" {
+		t.Errorf("load_skill_resource 摘要 = %q", got)
 	}
 }
 

@@ -35,6 +35,8 @@ func TestToolPrimaryArg(t *testing.T) {
 		{"read", agenttools.ToolReadFile, `{"path":"/x/notes.md","offset":20}`, "notes.md"},
 		{"command", agenttools.ToolRunCommand, `{"command":"git status --short","cwd":"/x"}`, "git status --short"},
 		{"image", agenttools.ToolGenerateImage, `{"prompt":"一只橘猫"}`, "“一只橘猫”"},
+		{"load skill", "load_skill", `{"name":"weekly-report"}`, "weekly-report"},
+		{"load skill resource", "load_skill_resource", `{"skill_name":"weekly-report","resource_path":"references/template.md"}`, "references/template.md"},
 		{"empty", agenttools.ToolQueryPhotosByTime, ``, ``},
 		{"invalid", agenttools.ToolQueryPhotosByTime, `{oops`, ``},
 	}
@@ -438,6 +440,41 @@ func TestApprovedApprovalCardIsNoLongerShown(t *testing.T) {
 	defer closeTester()
 	if tt.HasText("审批说明文字") || tt.HasExactText("审批动作") {
 		t.Fatalf("已批准的审批卡片不应再单独显示：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestListSkillsToolShowsReadableSummaryAndDetail(t *testing.T) {
+	raw := `{"result":"<available_skills>\n<skill>\n<name>\nweekly-report\n</name>\n<description>\n整理周报。当用户要求总结本周工作时使用\n</description>\n</skill>\n</available_skills>"}`
+	turn := NewTurn("t1", "有什么技能")
+	step := NewStep("tools-1", StepTools, "执行过程")
+	act := NewActivity("call-1", "list_skills")
+	act.Name = toolDisplayName("list_skills")
+	act.Args.Set("{}")
+	act.Result.Set(raw)
+	act.Detail.Set(summarizeToolResult("list_skills", raw))
+	act.Status.Set(ActivityCompleted)
+	step.Activities.Set([]*ActivityState{act})
+	turn.Steps.Set([]*StepState{step})
+	turn.Status.Set(TurnCompleted)
+
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if !tt.HasExactText("查看可用技能") || !tt.HasExactText("1 个技能") {
+		t.Fatalf("工具行应显示技能数而不是原始 XML：%v", tt.Texts())
+	}
+	if tt.HasText("<available_skills>") {
+		t.Fatalf("行内不应露出原始标签：%v", tt.Texts())
+	}
+	if err := tt.Click("查看可用技能"); err != nil {
+		t.Fatalf("展开技能工具详情：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("weekly-report") || !tt.HasText("整理周报。当用户要求总结本周工作时使用") {
+		t.Fatalf("详情面板应列出技能名和说明：%v", tt.Texts())
+	}
+	if tt.HasText("<available_skills>") || tt.HasText(`\n`) {
+		t.Fatalf("详情面板不应显示转义后的 XML：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
 }
