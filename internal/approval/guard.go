@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 // Guard 管理工具调用的三态权限决策与多层白名单/黑名单存储
@@ -16,6 +19,9 @@ type Guard struct {
 	filePath     string
 	alwaysRules  []Rule            // 持久化规则（allowlist.json）
 	sessionRules map[string][]Rule // 内存会话级规则：sessionID -> []Rule
+
+	watcher *fsnotify.Watcher // 文件变更监听器；未调用 Watch 时为空
+	done    chan struct{}     // 监听协程退出信号
 }
 
 // NewGuard 初始化 Guard 并从 filePath 加载持久化规则（若文件不存在则正常初始化空列表）
@@ -212,26 +218,148 @@ func removeToolRule(rules []Rule, toolName string) []Rule {
 }
 
 func (g *Guard) load() error {
-	if g.filePath == "" {
-		return nil
-	}
-	data, err := os.ReadFile(g.filePath)
-	if os.IsNotExist(err) {
-		return nil
-	}
+	rules, err := readAllowlistFile(g.filePath)
 	if err != nil {
 		return err
 	}
+	g.alwaysRules = rules
+	return nil
+}
+
+// readAllowlistFile 读取 allowlist.json；文件不存在或为空时视为没有规则。
+func readAllowlistFile(filePath string) ([]Rule, error) {
+	if filePath == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(filePath)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	if len(data) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var fileData AllowlistFile
 	if err := json.Unmarshal(data, &fileData); err != nil {
+		return nil, err
+	}
+	return fileData.Rules, nil
+}
+
+// Reload 重新读取 allowlist.json 并替换内存中的持久化规则。
+// 文件解析失败时保留原有规则，避免写到一半的文件导致权限放开或收紧。
+func (g *Guard) Reload() error {
+	rules, err := readAllowlistFile(g.filePath)
+	if err != nil {
 		return err
 	}
-	g.alwaysRules = fileData.Rules
+	g.mu.Lock()
+	g.alwaysRules = rules
+	g.mu.Unlock()
 	return nil
+}
+
+// Watch 监听 allowlist.json 所在目录的文件变更，手动编辑后自动 Reload。
+// 监听目录而非文件本身，以便编辑器原子重命名替换文件时仍能收到事件。
+// 调用方应在退出时调用 Close。
+func (g *Guard) Watch() error {
+	if g.filePath == "" {
+		return nil
+	}
+
+	g.mu.Lock()
+	if g.watcher != nil {
+		g.mu.Unlock()
+		return nil
+	}
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		g.mu.Unlock()
+		return err
+	}
+	if err := watcher.Add(filepath.Dir(g.filePath)); err != nil {
+		g.mu.Unlock()
+		_ = watcher.Close()
+		return err
+	}
+	g.watcher = watcher
+	done := make(chan struct{})
+	g.done = done
+	g.mu.Unlock()
+
+	go g.watchLoop(watcher, done)
+	return nil
+}
+
+func (g *Guard) watchLoop(watcher *fsnotify.Watcher, done chan struct{}) {
+	defer close(done)
+
+	const debounce = 50 * time.Millisecond
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	resetTimer := func() {
+		if timer == nil {
+			timer = time.NewTimer(debounce)
+		} else {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(debounce)
+		}
+		timerC = timer.C
+	}
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+
+	target := filepath.Clean(g.filePath)
+	for {
+		select {
+		case event, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+			if filepath.Clean(event.Name) != target {
+				continue
+			}
+			resetTimer()
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
+			log.Printf("ark/approval: 白名单监听出错：%v", err)
+		case <-timerC:
+			timerC = nil
+			if err := g.Reload(); err != nil {
+				log.Printf("ark/approval: 重新加载白名单失败，继续使用旧规则：%v", err)
+			}
+		}
+	}
+}
+
+// Close 停止文件监听并等待监听协程退出。
+func (g *Guard) Close() {
+	g.mu.Lock()
+	watcher := g.watcher
+	done := g.done
+	g.watcher = nil
+	g.done = nil
+	g.mu.Unlock()
+
+	if watcher != nil {
+		_ = watcher.Close()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 // saveLocked 通过写入临时文件再 Rename 的方式实现原子落盘，防止崩溃损坏配置

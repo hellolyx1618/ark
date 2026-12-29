@@ -71,6 +71,7 @@ type runtime struct {
 	local          *service.LocalModelService
 	mcp            *mcp.Manager
 	skills         *skill.Service
+	approval       *approval.Guard
 }
 
 // initRuntime 按顺序完成初始化：解析路径、打开数据库、创建服务与 Runner。
@@ -124,6 +125,9 @@ func initRuntime() (*runtime, error) {
 		log.Printf("ark/approval: 加载白名单失败：%v", err)
 		approvalGuard, _ = approval.NewGuard("")
 	}
+	if err := approvalGuard.Watch(); err != nil {
+		log.Printf("ark/approval: 启动白名单监听失败：%v", err)
+	}
 	mcpManager := mcp.NewManager(paths.MCPFile(), approvalGuard)
 	skills := skill.NewService(paths.SkillsDir(), settings)
 	runner := agent.NewRunner(agent.RunnerDeps{
@@ -157,6 +161,7 @@ func initRuntime() (*runtime, error) {
 		local:          local,
 		mcp:            mcpManager,
 		skills:         skills,
+		approval:       approvalGuard,
 	}, nil
 }
 
@@ -171,6 +176,9 @@ func (rt *runtime) shutdown() {
 		if err := rt.mcp.Close(); err != nil {
 			log.Printf("关闭 MCP 失败：%v", err)
 		}
+	}
+	if rt.approval != nil {
+		rt.approval.Close()
 	}
 	rt.imports.Close()
 	if err := rt.local.StopLocalService(); err != nil {
