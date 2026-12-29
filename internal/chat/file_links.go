@@ -367,25 +367,27 @@ func isPathByte(b byte) bool {
 }
 
 // followLink 处理所有 Markdown 链接。生成物链接在右侧栏打开；普通网页和
-// 邮件链接保持原来的外部打开行为。
-func (m *Model) followLink(dest string) {
+// 邮件链接保持原来的外部打开行为。按迁移约定每条路径都返回 true，
+// 未识别的链接仍由这里忽略，不交回 Markdown 视图默认处理。
+func (m *Model) followLink(dest string) bool {
 	if id, ok := strings.CutPrefix(dest, generatedFileLinkPrefix); ok {
 		m.openGeneratedFile(id)
-		return
+		return true
 	}
 	if path, ok := linkFilePath(dest); ok {
 		if !m.openGeneratedFileByPath(path) {
 			m.openLinkedFilePath(path)
 		}
-		return
+		return true
 	}
 	if strings.HasPrefix(dest, "www.") {
 		ui.Current().OpenURL("https://" + dest)
-		return
+		return true
 	}
 	if ui.SafeToOpen(dest) {
 		ui.Current().OpenURL(dest)
 	}
+	return true
 }
 
 // linkPreview 给生成物链接提供更具体的悬浮提示，避免显示内部 ark-file 地址。

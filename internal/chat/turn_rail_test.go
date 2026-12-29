@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -37,8 +38,8 @@ func TestTurnRailJumpsToTurnAndMarksActive(t *testing.T) {
 
 			// 只能有一套刻度，避免新旧两套叠加出现重影。
 			railCount := 0
-			for _, node := range tt.Access().Nodes {
-				if node.Label == "对话轮次刻度" {
+			for _, node := range tt.AccessAll() {
+				if node.Name == "对话轮次刻度" {
 					railCount++
 				}
 			}
@@ -99,9 +100,7 @@ func TestTurnRailJumpsToTurnAndMarksActive(t *testing.T) {
 			assertTick("滚动到底部时的最新一轮刻度", newest, true)
 			assertTick("滚动到底部时的最早一轮刻度", oldest, false)
 
-			if err := tt.Click("轮次 1：第1轮提问"); err != nil {
-				t.Fatal(err)
-			}
+			clickRailTurn(t, tt, 6, 0, 0)
 			tt.Frame()
 			if y := m.feed.scroll.Y(); y > 2 {
 				t.Fatalf("点击最早一轮刻度后应滚到顶部，实际 y=%.1f", y)
@@ -109,9 +108,7 @@ func TestTurnRailJumpsToTurnAndMarksActive(t *testing.T) {
 			assertTick("滚动到顶部时的最早一轮刻度", oldest, true)
 			assertTick("滚动到顶部时的最新一轮刻度", newest, false)
 
-			if err := tt.Click("轮次 6：第6轮提问"); err != nil {
-				t.Fatal(err)
-			}
+			clickRailTurn(t, tt, 6, 5, 0)
 			tt.Frame()
 			if maxY := m.feed.scroll.MaxY(); m.feed.scroll.Y() < maxY-2 {
 				t.Fatalf("点击最新一轮刻度后应滚到底部，实际 y=%.1f / %.1f", m.feed.scroll.Y(), maxY)
@@ -120,4 +117,144 @@ func TestTurnRailJumpsToTurnAndMarksActive(t *testing.T) {
 			uitest.CheckClean(t, tt)
 		})
 	}
+}
+
+// 刻度线只有 3 像素高，用户点击时很容易偏离线的中心；
+// 整条刻度栏在纵向不应有「点了没反应」的死区，轻微偏离也应落到最近的轮次。
+func TestTurnRailClickTolerance(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	var turns []*Turn
+	for i := 0; i < 6; i++ {
+		turn := NewTurn(fmt.Sprintf("t%d", i), fmt.Sprintf("第%d轮提问", i+1))
+		turn.Final.Set(strings.Repeat("这是一段回答内容，用来把对话撑高以便滚动。", 12) + fmt.Sprintf("第%d轮结束", i+1))
+		turn.Status.Set(TurnCompleted)
+		turns = append(turns, turn)
+	}
+	m.Current().Turns.Set(turns)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	oldest, ok := tt.Find("轮次 1：第1轮提问")
+	if !ok {
+		t.Fatal("找不到最早一轮的刻度")
+	}
+	second, ok := tt.Find("轮次 2：第2轮提问")
+	if !ok {
+		t.Fatal("找不到第二轮刻度")
+	}
+	if oldest.H < 16 || oldest.Y+oldest.H != second.Y {
+		t.Fatalf("刻度点击行应至少 16 像素且首尾相接，无点击死区：第 1 行 %v，第 2 行 %v", oldest, second)
+	}
+
+	maxY := m.feed.scroll.MaxY()
+	if maxY <= 2 {
+		t.Fatalf("对话应可滚动，实际 maxY=%.1f", maxY)
+	}
+
+	// 先滚到底部，再点在刻度组上方或偏离线中心的位置：都应落到第一轮。
+	for _, dy := range []float32{-60, -8, 8} {
+		clickRailTurn(t, tt, 6, 5, 0)
+		tt.Frame()
+		clickRailTurn(t, tt, 6, 0, dy)
+		tt.Frame()
+		if got := m.feed.scroll.Y(); got > 2 {
+			t.Fatalf("偏离第一轮刻度 %v 像素点击后未跳到顶部：y=%.1f", dy, got)
+		}
+	}
+
+	// 点在两行交界下方一点，应落到第二轮，而不是毫无反应。
+	clickRailTurn(t, tt, 6, 5, 0)
+	tt.Frame()
+	clickRailTurn(t, tt, 6, 1, -turnRailRowHeight/2+2)
+	tt.Frame()
+	if got := m.feed.scroll.Y(); got >= maxY-2 || got <= 2 {
+		t.Fatalf("点击第二轮刻度交界处未跳转：y=%.1f / %.1f", got, maxY)
+	}
+
+	// 按下后指针轻微移动再抬起，仍应触发最近一轮的跳转。
+	clickRailTurn(t, tt, 6, 5, 0)
+	tt.Frame()
+	rail, _ := tt.Find("对话轮次刻度")
+	start := ui.Point{X: rail.X + rail.W/2, Y: oldest.Y + oldest.H/2 - 4}
+	end := ui.Point{X: rail.X + rail.W/2, Y: oldest.Y + oldest.H/2 + 4}
+	tt.PressButton(start, 0, 1)
+	tt.MoveTo(end)
+	tt.ReleaseButton(end, 0)
+	tt.Frame()
+	if got := m.feed.scroll.Y(); got > 2 {
+		t.Fatalf("按下后轻微移动抬起未跳转：y=%.1f", got)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// 滚到底部后点击倒数第二个刻度：即使最后一轮很长且随后继续增长，
+// 也应跳到倒数第二轮并停在那里，不被末尾跟随拉回底部。
+func TestTurnRailSecondLastTickStaysPut(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	var turns []*Turn
+	for i := 0; i < 6; i++ {
+		turn := NewTurn(fmt.Sprintf("t%d", i), fmt.Sprintf("第%d轮提问", i+1))
+		count := 6
+		if i == 5 {
+			count = 30
+		}
+		turn.Final.Set(strings.Repeat("这是一段回答内容，用来把对话撑高以便滚动。", count))
+		turn.Status.Set(TurnCompleted)
+		turns = append(turns, turn)
+	}
+	m.Current().Turns.Set(turns)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	maxY := m.feed.scroll.MaxY()
+	if got := m.feed.scroll.Y(); got < maxY-2 {
+		t.Fatalf("对话应初始停在底部：y=%.1f / %.1f", got, maxY)
+	}
+
+	// 先悬停倒数第二个刻度，再略微偏离中心按下、移动、抬起。
+	rail, ok := tt.Find("对话轮次刻度")
+	if !ok {
+		t.Fatal("找不到对话轮次刻度")
+	}
+	y := (rail.H-6*turnRailRowHeight)/2 + 4*turnRailRowHeight + turnRailRowHeight/2
+	at := ui.Point{X: rail.X + rail.W/2, Y: rail.Y + y}
+	tt.MoveTo(at)
+	tt.Frame()
+	tt.PressButton(ui.Point{X: at.X, Y: at.Y - 4}, 0, 1)
+	tt.MoveTo(ui.Point{X: at.X, Y: at.Y + 4})
+	tt.ReleaseButton(ui.Point{X: at.X, Y: at.Y + 4}, 0)
+	tt.Frame()
+
+	got := m.feed.scroll.Y()
+	if got > maxY-100 {
+		t.Fatalf("点击倒数第二个刻度后未向上跳转：y=%.1f / %.1f", got, maxY)
+	}
+	if active := railActiveIndex(m, m.feed); active != 4 {
+		t.Fatalf("跳转后应高亮倒数第二轮，实际 %d", active)
+	}
+
+	// 最后一条继续增长时，视图应留在当前位置而不是被拉回底部。
+	turns[5].Final.Set(turns[5].Final.Get() + strings.Repeat("更多回答内容。", 40))
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	if y, max := m.feed.scroll.Y(), m.feed.scroll.MaxY(); y > max-100 {
+		t.Fatalf("末尾内容增长后不应被拉回底部：%.1f -> %.1f（maxY=%.1f）", got, y, max)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// clickRailTurn 在刻度栏中第 index 轮的中心点击，dy 为纵向偏移。
+func clickRailTurn(t *testing.T, tt *ui.Tester, count, index int, dy float32) {
+	t.Helper()
+	rail, ok := tt.Find("对话轮次刻度")
+	if !ok {
+		t.Fatal("找不到对话轮次刻度")
+	}
+	y := (rail.H-float32(count)*turnRailRowHeight)/2 +
+		float32(index)*turnRailRowHeight + turnRailRowHeight/2 + dy
+	tt.ClickAt(ui.Point{X: rail.X + rail.W/2, Y: rail.Y + y})
 }

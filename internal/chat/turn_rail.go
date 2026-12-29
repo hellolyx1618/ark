@@ -11,12 +11,14 @@ import (
 )
 
 const (
-	// 刻度栏占满正文左留白并居中，短线收窄后在左右两侧各留出约 19 像素呼吸空间。
+	// 刻度栏占满正文左留白并居中，最长刻度两侧仍各留 16 像素呼吸空间。
 	turnRailWidth      float32 = chatColumnGutter
-	turnRailTickWidth  float32 = 10
-	turnRailTickShort  float32 = 6
+	turnRailTickWidth  float32 = 16
+	turnRailTickShort  float32 = 10
 	turnRailTickHeight float32 = 3
-	turnRailTickGap    float32 = 4
+	// 每条刻度占一行连续可点的高度，行间不留缝隙；
+	// 3 像素短线在行内居中，视觉间距与行高一致。
+	turnRailRowHeight float32 = 17
 )
 
 // railItem 是刻度行的一项，顺序与会话轮次一致：最早一轮在上，最新一轮在下。
@@ -30,20 +32,41 @@ type railItem struct {
 // turnRail 在左侧会话栏右缘画一条窄的轮次刻度：每轮一条短线，
 // 当前滚动位置对应的轮次为深色长线，其余为浅灰短线。
 // 刻度组在标题栏与输入框之间的消息区垂直居中，绝对定位在正文左留白里。
+// 整条刻度栏是一个连续的指针交互区，按点击的纵坐标落到最近一轮，
+// 避免一排细小按钮之间出现「点了没反应」的死区。
 func turnRail(m *Model, feed *chatFeed) {
-	ui.Box().Label("对话轮次刻度").Style(
+	hovered := ui.NewSignal(-1)
+	var rail ui.Element
+	rail = ui.Box().Label("对话轮次刻度").Style(
 		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0),
-		s.Width(turnRailWidth),
-	).Children(func() {
+		s.Width(turnRailWidth), s.Cursor(s.CursorPointer),
+	).OnPointer(func(ev ui.PointerEvent) {
+		idx := railNearestIndex(m.Current().Turns.Get(), ev.Y, rail.Bounds().H)
+		switch ev.Kind {
+		case ui.PointerMove, ui.PointerPress:
+			hovered.Set(idx)
+		case ui.PointerRelease:
+			hovered.Set(-1)
+			if ev.Button == 0 && idx >= 0 {
+				feedScrollToTurn(feed, idx)
+			}
+		case ui.PointerCancel:
+			hovered.Set(-1)
+		}
+	}).OnHover(func(on bool) {
+		if !on {
+			hovered.Set(-1)
+		}
+	}).Children(func() {
 		ui.Show(func() bool {
 			c := m.Current()
 			return c != nil && len(c.Turns.Get()) > 0
 		}, func() {
 			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center),
-				s.Align(s.Center), s.Gap(turnRailTickGap)).Children(func() {
+				s.Align(s.Center)).Children(func() {
 				ui.For(func() []railItem { return turnRailItems(m.Current().Turns.Get()) },
 					func(item railItem) string { return item.ID }, func(item railItem) {
-						turnRailTick(m, feed, item)
+						turnRailTick(m, feed, item, hovered)
 					})
 			})
 		})
@@ -63,23 +86,19 @@ func turnRailItems(turns []*Turn) []railItem {
 	return out
 }
 
-func turnRailTick(m *Model, feed *chatFeed, item railItem) {
+func turnRailTick(m *Model, feed *chatFeed, item railItem, hovered *ui.Signal[int]) {
 	active := func() bool {
 		return railActiveIndex(m, feed) == item.Index
 	}
-	ui.ButtonBase().Label("轮次 "+strconv.Itoa(item.Index+1)+"："+uikit.Truncate(item.Prompt, 16)).
+	emphasized := func() bool {
+		return active() || hovered.Get() == item.Index
+	}
+	ui.Box().Label("轮次 " + strconv.Itoa(item.Index+1) + "：" + uikit.Truncate(item.Prompt, 16)).
 		Tooltip(func() string { return uikit.Truncate(item.Prompt, 40) }).
-		Style(s.Width(turnRailWidth), s.Height(turnRailTickHeight+10), s.Padding(0), s.BorderWidth(0),
-			s.Background(s.Transparent), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(s.Palette.SurfaceHover))).
-		OnClick(func() {
-			if feed != nil && feed.list != nil {
-				feed.list.ScrollTo(item.Index, s.Start)
-			}
-		}).Children(func() {
+		Style(s.Width(turnRailWidth), s.Height(turnRailRowHeight), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 		ui.Box().Label("轮次刻度线").Style(
 			s.Width(func() float32 {
-				if active() {
+				if emphasized() {
 					return turnRailTickWidth
 				}
 				return turnRailTickShort
@@ -88,10 +107,33 @@ func turnRailTick(m *Model, feed *chatFeed, item railItem) {
 				if active() {
 					return s.Palette.Text
 				}
+				if hovered.Get() == item.Index {
+					return s.Palette.TextMuted.Alpha(0.9)
+				}
 				return s.Palette.TextMuted.Alpha(0.45)
 			}),
 		)
 	})
+}
+
+// railNearestIndex 把刻度栏内的纵坐标映射到最近的一轮；
+// 点在刻度组上方或下方时落到第一轮或最后一轮，整条竖栏都能接住点击。
+func railNearestIndex(turns []*Turn, y, railHeight float32) int {
+	n := len(turns)
+	if n == 0 {
+		return -1
+	}
+	top := (railHeight - float32(n)*turnRailRowHeight) / 2
+	idx := int(math.Floor(float64(y-top) / float64(turnRailRowHeight)))
+	return min(max(idx, 0), n-1)
+}
+
+func feedScrollToTurn(feed *chatFeed, index int) {
+	if feed != nil && feed.list != nil {
+		// 主动跳转后暂停末尾跟随，避免正在增长的最后一条把视图拽回底部。
+		feed.list.HoldPlace()
+		feed.list.ScrollTo(index, s.Start)
+	}
 }
 
 // railActiveIndex 把滚动位置映射到刻度序号（0 为最早一轮，n-1 为最新一轮）。
