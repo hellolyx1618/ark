@@ -4,8 +4,6 @@ import (
 	"context"
 	"net/url"
 	"strings"
-
-	"github.com/hellolyx1618/ark/internal/modelcheck"
 )
 
 const defaultOpenAIBaseURL = "https://api.openai.com/v1"
@@ -17,7 +15,7 @@ const defaultOpenAIBaseURL = "https://api.openai.com/v1"
 func (r *Registry) TestConnection(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string) error {
 	p, ok := r.providers[id]
 	if !ok {
-		return modelcheck.Errorf(modelcheck.StageInput, "未知的供应商 %q，请重新选择供应商", id)
+		return Errorf(StageInput, "未知的供应商 %q，请重新选择供应商", id)
 	}
 	apiKey = strings.TrimSpace(apiKey)
 	baseURL = strings.TrimSpace(baseURL)
@@ -34,13 +32,13 @@ func (r *Registry) TestConnection(ctx context.Context, id ProviderID, apiKey, ba
 		}
 	}
 	if modelName == "" {
-		return modelcheck.Errorf(modelcheck.StageInput, "请先填写模型名称")
+		return Errorf(StageInput, "请先填写模型名称")
 	}
 	if baseURL == "" {
-		return modelcheck.Errorf(modelcheck.StageInput, "该供应商需要填写接口地址")
+		return Errorf(StageInput, "该供应商需要填写接口地址")
 	}
 	if strings.ContainsAny(apiKey, "\r\n") {
-		return modelcheck.Errorf(modelcheck.StageInput, "API Key 格式不正确，请重新粘贴密钥")
+		return Errorf(StageInput, "API Key 格式不正确，请重新粘贴密钥")
 	}
 	isLocal := isLocalBaseURL(baseURL)
 	if isLocal && apiKey == "" && id == Ollama {
@@ -48,13 +46,13 @@ func (r *Registry) TestConnection(ctx context.Context, id ProviderID, apiKey, ba
 		apiKey = "ollama"
 	}
 	if !isLocal && apiKey == "" {
-		return modelcheck.Errorf(modelcheck.StageInput, "请先填写 API Key")
+		return Errorf(StageInput, "请先填写 API Key")
 	}
 	endpoint, err := chatModelsEndpoint(baseURL)
 	if err != nil {
 		return err
 	}
-	return modelcheck.CheckModels(ctx, endpoint, apiKey, modelName)
+	return CheckModels(ctx, endpoint, apiKey, modelName)
 }
 
 func chatModelsEndpoint(baseURL string) (string, error) {
@@ -75,10 +73,10 @@ func chatModelsEndpoint(baseURL string) (string, error) {
 func modelEndpointURL(baseURL string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, modelcheck.Errorf(modelcheck.StageInput, "接口地址需为 http:// 或 https:// 开头的完整地址")
+		return nil, Errorf(StageInput, "接口地址需为 http:// 或 https:// 开头的完整地址")
 	}
 	if u.User != nil {
-		return nil, modelcheck.Errorf(modelcheck.StageInput, "接口地址不能包含用户名或密码")
+		return nil, Errorf(StageInput, "接口地址不能包含用户名或密码")
 	}
 	return u, nil
 }

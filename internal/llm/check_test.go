@@ -7,8 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/hellolyx1618/ark/internal/modelcheck"
 )
 
 func modelsServer(t *testing.T, ids ...string) *httptest.Server {
@@ -69,7 +67,7 @@ func TestTestConnectionMissingModel(t *testing.T) {
 	srv := modelsServer(t, "m")
 	defer srv.Close()
 	err := NewRegistry().TestConnection(context.Background(), DeepSeek, "sk-test-key", srv.URL, "not-listed")
-	if err == nil || modelcheck.StageOf(err) != modelcheck.StageModel {
+	if err == nil || StageOf(err) != StageModel {
 		t.Fatalf("未列出的模型应报模型阶段错误，实际 %v", err)
 	}
 	if !strings.Contains(err.Error(), "not-listed") {
@@ -99,7 +97,7 @@ func TestTestConnectionInputErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("TestConnection() 应返回错误")
 			}
-			if got := modelcheck.StageOf(err); got != modelcheck.StageInput {
+			if got := StageOf(err); got != StageInput {
 				t.Errorf("阶段 = %q，期望输入阶段（%v）", got, err)
 			}
 			if !strings.Contains(err.Error(), tc.contains) {

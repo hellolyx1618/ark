@@ -1,9 +1,9 @@
-// Package modelcheck 通过 OpenAI 兼容的模型列表接口验证一份模型连接配置。
+// 通过 OpenAI 兼容的模型列表接口验证一份模型连接配置。
 //
 // 它只发送 GET /models 请求：能确认网络可达、API Key 被接受，以及所填模型对这把
 // 密钥可见，又不会消耗对话或图像生成的额度。endpoint 由调用方按各自供应商的约定
 // 拼好（例如 https://api.deepseek.com/models）。
-package modelcheck
+package llm
 
 import (
 	"context"

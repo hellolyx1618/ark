@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hellolyx1618/ark/internal/modelcheck"
+	"github.com/hellolyx1618/ark/internal/llm"
 )
 
 func TestTestConnectionImageConfig(t *testing.T) {
@@ -63,7 +63,7 @@ func TestTestConnectionImageInputErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("TestConnection() 应返回错误")
 			}
-			if got := modelcheck.StageOf(err); got != modelcheck.StageInput {
+			if got := llm.StageOf(err); got != llm.StageInput {
 				t.Errorf("阶段 = %q，期望输入阶段（%v）", got, err)
 			}
 			if !strings.Contains(err.Error(), tc.contains) {
@@ -81,7 +81,7 @@ func TestTestConnectionImageModelNotListed(t *testing.T) {
 	err := TestConnection(context.Background(), Config{
 		Provider: "openai", APIKey: "sk-image-key", BaseURL: srv.URL + "/v1", Model: "gpt-image-1",
 	})
-	if err == nil || modelcheck.StageOf(err) != modelcheck.StageModel {
+	if err == nil || llm.StageOf(err) != llm.StageModel {
 		t.Fatalf("未列出的图像模型应报模型阶段错误，实际 %v", err)
 	}
 	if !strings.Contains(err.Error(), "other-image-model") {

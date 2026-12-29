@@ -1,8 +1,8 @@
-// Package localmodels 定义 Ark 内置且不可编辑的本地模型清单。
+// Ark 内置且不可编辑的本地模型清单。
 //
 // Python sidecar 负责实际下载与推理；这里的 catalog 负责 Go 侧 UI 展示与操作能力。
 // 两侧的模型 ID 必须一致（见 sidecar/tests/test_catalog_consistency.py）。
-package localmodels
+package service
 
 import (
 	"os"

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ark_sidecar import config
 
-CATALOG_GO = Path(__file__).resolve().parents[2] / "internal" / "localmodels" / "catalog.go"
+CATALOG_GO = Path(__file__).resolve().parents[2] / "internal" / "service" / "local_models_catalog.go"
 
 
 def test_go_catalog_ids_match_python_models() -> None:

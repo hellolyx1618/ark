@@ -19,7 +19,7 @@ cd sidecar
 uv run pytest
 ```
 
-测试默认使用替身服务、临时数据库和 `internal/media/regionstest` 里的合成行政区划数据，不会访问真实的 `~/.myark`、照片库或网络。需要真实本地服务的链路测试要先启动 sidecar 并下载对应模型：
+测试默认使用替身服务、临时数据库和 `internal/regions/regionstest` 里的合成行政区划数据，不会访问真实的 `~/.myark`、照片库或网络。需要真实本地服务的链路测试要先启动 sidecar 并下载对应模型：
 
 ```bash
 ARK_E2E_SIDECAR=1 go test ./internal/agent/tools -run TestSearchPhotosWithRealSidecar
@@ -110,10 +110,8 @@ ark/
 │   ├── pipeline/            照片加工与入库流程
 │   ├── sidecar/             Python 服务进程守护与 HTTP 客户端
 │   ├── llm/                 对话模型供应商注册表
-│   ├── localmodels/         本地模型清单与展示信息
 │   ├── model/               领域模型：会话、照片、导入任务等
 │   ├── imagegen/            图像生成后端（当前关闭）
-│   ├── modelcheck/          模型连接检查
 │   ├── originals/           原始照片来源与持久化
 │   ├── contextfiles/        人设、用户档案与长期记忆文件存储
 │   ├── config/              数据目录与工作区配置

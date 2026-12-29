@@ -1,4 +1,4 @@
-package modelcheck
+package llm
 
 import (
 	"context"

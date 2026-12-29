@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/hellolyx1618/ark/internal/config"
-	"github.com/hellolyx1618/ark/internal/localmodels"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 )
 
@@ -81,7 +80,7 @@ func (s *LocalModelService) ListLocalModels(ctx context.Context) ([]LocalModelVi
 	for _, info := range infos {
 		byID[info.ID] = info
 	}
-	catalog := localmodels.All()
+	catalog := All()
 	views := make([]LocalModelView, 0, len(catalog))
 	for i, descriptor := range catalog {
 		info, found := byID[descriptor.ID]
@@ -96,7 +95,7 @@ func (s *LocalModelService) ListLocalModels(ctx context.Context) ([]LocalModelVi
 
 // DownloadLocalModel 创建下载任务并返回 job_id。
 func (s *LocalModelService) DownloadLocalModel(ctx context.Context, modelID string) (string, error) {
-	descriptor, ok := localmodels.Get(modelID)
+	descriptor, ok := Get(modelID)
 	if !ok {
 		return "", fmt.Errorf("未知的本地模型：%s", modelID)
 	}
@@ -288,7 +287,7 @@ func (s *LocalModelService) LocalServiceError() error {
 
 // LoadLocalModel 按需加载一个模型。
 func (s *LocalModelService) LoadLocalModel(ctx context.Context, modelID string) error {
-	descriptor, ok := localmodels.Get(modelID)
+	descriptor, ok := Get(modelID)
 	if !ok {
 		return fmt.Errorf("未知的本地模型：%s", modelID)
 	}
@@ -300,13 +299,13 @@ func (s *LocalModelService) LoadLocalModel(ctx context.Context, modelID string) 
 
 // UnloadLocalModel 卸载一个按需模型。
 func (s *LocalModelService) UnloadLocalModel(ctx context.Context, modelID string) error {
-	if _, ok := localmodels.Get(modelID); !ok {
+	if _, ok := Get(modelID); !ok {
 		return fmt.Errorf("未知的本地模型：%s", modelID)
 	}
 	return s.client.UnloadModel(ctx, modelID)
 }
 
-func newLocalModelView(descriptor localmodels.Descriptor, info sidecar.ModelInfo, found bool) LocalModelView {
+func newLocalModelView(descriptor Descriptor, info sidecar.ModelInfo, found bool) LocalModelView {
 	view := LocalModelView{
 		ID:              descriptor.ID,
 		Kind:            descriptor.Kind,
@@ -354,7 +353,7 @@ func newLocalModelView(descriptor localmodels.Descriptor, info sidecar.ModelInfo
 }
 
 func (s *LocalModelService) cachedLocalModelsLocked(ready bool) []LocalModelView {
-	catalog := localmodels.All()
+	catalog := All()
 	cached := make(map[string]LocalModelView, len(s.localModels))
 	for _, view := range s.localModels {
 		cached[view.ID] = view
