@@ -190,6 +190,10 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 	for _, ev := range group.CompactionEvents {
 		usage = agui.AddUsage(usage, ev)
 	}
+	// 发生压缩的轮次在历史回放时也恢复分割线。
+	if len(group.CompactionEvents) > 0 {
+		turn.Compaction.Set(true)
+	}
 	// 历史事件不持久化 ModelVersion，用量里的模型标签可能为空，但 token 计数仍然有效。
 	if len(usage) > 0 {
 		turn.Usage.Set(usage)

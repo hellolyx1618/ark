@@ -417,3 +417,40 @@ func TestOpenSessionClearsPhotoSidebar(t *testing.T) {
 			m.sidebarOpen.Peek(), m.sidebarTab.Peek(), m.photoTurnID.Peek(), m.photoSelectedID.Peek())
 	}
 }
+
+func TestPhotoResultsHeaderStaysSingleLineWithOnePhoto(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	s := m.Current()
+	turn := NewTurn("t1", "找照片")
+	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "职业肖像照"}})
+	turn.Status.Set(TurnCompleted)
+	s.Turns.Set([]*Turn{turn})
+	m.Sessions.Set([]*Session{s})
+
+	tt := ui.NewTesterWith(mountChat(m), 1100, 800, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	title, ok := tt.Find("照片结果标题")
+	if !ok {
+		t.Fatal("找不到照片结果标题")
+	}
+	count, ok := tt.Find("照片结果数量")
+	if !ok {
+		t.Fatal("找不到照片结果数量")
+	}
+	link, ok := tt.Find("查看全部照片")
+	if !ok {
+		t.Fatal("找不到查看全部按钮")
+	}
+	if title.H > 24 || title.W < 40 {
+		t.Fatalf("照片结果标题被挤压竖排：%v", title)
+	}
+	if count.H > 24 || count.Y+count.H < title.Y || title.Y+title.H < count.Y {
+		t.Fatalf("照片结果数量应与标题同行且单行：标题 %v，数量 %v", title, count)
+	}
+	if link.Y+link.H < title.Y || title.Y+title.H < link.Y {
+		t.Fatalf("查看全部应与标题同行：标题 %v，按钮 %v", title, link)
+	}
+	uitest.CheckClean(t, tt)
+}

@@ -103,6 +103,12 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 			}
 			return
 		}
+		if _, ok := agentagui.CompactionFromEvent(ce); ok {
+			if s != nil && turn != nil {
+				turn.Compaction.Set(true)
+			}
+			return
+		}
 	}
 	if s == nil || turn == nil || ev == nil {
 		return

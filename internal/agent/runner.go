@@ -201,6 +201,8 @@ type turn struct {
 	toolGuard    *guard.ToolBudgetGuard
 	outputGuards guard.ToolOutputGuards
 	usageTracker *contextUsageTracker
+	// compactions 接收本轮落库的压缩事件；adk-go 不把它们放进 Runner.Run 的事件流。
+	compactions chan *session.Event
 }
 
 func newTurn(sessionID string, policy RunPolicy) *turn {
@@ -211,7 +213,45 @@ func newTurn(sessionID string, policy RunPolicy) *turn {
 		toolGuard:    guard.NewToolBudgetGuard(policy.ToolBudget),
 		outputGuards: guard.NewToolOutputGuards(policy.ToolBudget.MaxOutputBytes),
 		usageTracker: newContextUsageTracker(),
+		compactions:  make(chan *session.Event, 8),
 	}
+}
+
+// drainCompactions 取出本轮尚未投给 AG-UI 的压缩事件，按落库顺序返回。
+func (t *turn) drainCompactions() []*session.Event {
+	if t == nil || t.compactions == nil {
+		return nil
+	}
+	var out []*session.Event
+	for {
+		select {
+		case ev := <-t.compactions:
+			out = append(out, ev)
+		default:
+			return out
+		}
+	}
+}
+
+// compactionObserver 包装 session.Service，只在压缩事件成功落库后通知本轮。
+// adk-go 的 compactor 直接调用 session.Service.AppendEvent 写入摘要事件，
+// 这条路径既不经过 Runner.Run 的事件流，也不经过插件，所以界面提示与摘要
+// 用量都要从这里观察。
+type compactionObserver struct {
+	session.Service
+	sessionID    string
+	onCompaction func(*session.Event)
+}
+
+func (s *compactionObserver) AppendEvent(ctx context.Context, sess session.Session, ev *session.Event) error {
+	if err := s.Service.AppendEvent(ctx, sess, ev); err != nil {
+		return err
+	}
+	if ev != nil && ev.Actions.Compaction != nil && s.onCompaction != nil &&
+		(s.sessionID == "" || sess == nil || sess.ID() == s.sessionID) {
+		s.onCompaction(ev)
+	}
+	return nil
 }
 
 // plugins 返回本轮挂到 ADK runner 上的插件：身份提示清理、宿主上下文、日志，
@@ -287,10 +327,27 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput, t *turn) (*adkru
 	if err != nil {
 		return nil, err
 	}
+	sessionSvc := r.sessions
+	if sessionSvc != nil && t != nil && t.compactions != nil {
+		sessionSvc = &compactionObserver{
+			Service:   sessionSvc,
+			sessionID: t.sessionID,
+			onCompaction: func(ev *session.Event) {
+				// 摘要调用也消耗 token，按本轮预算口径直接计入；不回注 ADK 事件流。
+				if ev != nil && !ev.Partial {
+					t.tokenGuard.AddUsage(ev.UsageMetadata)
+				}
+				select {
+				case t.compactions <- ev:
+				default:
+				}
+			},
+		}
+	}
 	ar, err := adkrunner.New(adkrunner.Config{
 		AppName:         model.AgentAppName,
 		Agent:           a,
-		SessionService:  r.sessions,
+		SessionService:  sessionSvc,
 		ArtifactService: r.artifacts,
 		Compaction:      compactCfg,
 		PluginConfig: adkrunner.PluginConfig{
@@ -351,7 +408,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput, t *turn) iter.Seq2[
 				yield(nil, err)
 				return
 			}
-			// 事件流统一累计用量：主模型响应与压缩摘要事件走同一口径，
+			// 事件流统一累计用量：主模型响应走同一口径，
 			// 跳过 partial 分片避免重复计数；下一次模型/工具调用前由 guard 拦截。
 			if ev != nil && !ev.Partial {
 				t.tokenGuard.AddUsage(ev.UsageMetadata)
@@ -377,6 +434,16 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 		// finish 是唯一的错误出口：用户停止是中断终态，其他失败才是 RUN_ERROR。
 		// persist 为 true 表示错误来自 streamADK 的 error 通道；ADK 没有把它存成
 		// 会话事件，需要补一条，否则重启后无法从 agent_events 恢复失败轮次。
+		// 压缩事件不进入 ADK 事件流，由 turn.compactions 观察队列送达；
+		// CUSTOM 与 RUN_STARTED 的先后顺序交给 Converter 维护。
+		emitCompactions := func() bool {
+			for _, ev := range t.drainCompactions() {
+				if !e.Emit(c.ObserveCompaction(ev)) {
+					return false
+				}
+			}
+			return true
+		}
 		finish := func(err error, persist bool) {
 			switch {
 			case errors.Is(err, context.Canceled) && ctx.Err() != nil:
@@ -394,6 +461,9 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 			}
 		}
 		for ev, err := range r.streamADK(ctx, in, t) {
+			if !emitCompactions() {
+				return
+			}
 			if err != nil {
 				finish(err, true)
 				return
@@ -401,17 +471,14 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 			if ev == nil {
 				continue
 			}
-			// 压缩摘要事件不带正文，也不应该开启一轮新的 AG-UI run；
-			// ObserveContext 对压缩事件只累计用量，不记录上下文快照。
-			if ev.Actions.Compaction != nil {
-				c.ObserveContext(ev)
-				continue
-			}
 			if !c.RunStarted() {
 				if !e.Emit(c.StartRun(ev.InvocationID)) {
 					return
 				}
 				if meta != nil && !e.Emit(agui.NewSessionMetaEvent(*meta)) {
+					return
+				}
+				if !e.Emit(c.FlushCompactions()...) {
 					return
 				}
 			}
@@ -426,6 +493,9 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 			if !e.Emit(c.Convert(ev)...) {
 				return // 消费者 break：不补终态
 			}
+		}
+		if !emitCompactions() {
+			return
 		}
 		// 没有 RUN_STARTED 就不发终态，避免出现只有 RUN_FINISHED 的非法序列。
 		if !c.RunStarted() {

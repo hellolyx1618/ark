@@ -46,6 +46,7 @@ const sessionTimeSlotWidth float32 = 60
 // 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
 	feed := &chatFeed{}
+	m.feed = feed
 	if m.ModelSwitcher != nil && m.modelPick != nil {
 		if current := m.ModelSwitcher.CurrentConnection(); current != nil {
 			// 设置页或输入框切换成功后，选择器跟随真正生效的连接。
@@ -378,6 +379,7 @@ func hasAssistantContent(turn *Turn) bool {
 		strings.TrimSpace(err.Message) != "" ||
 		strings.TrimSpace(err.Code) != "" ||
 		st == TurnCancelled || st == TurnWaitingApproval || st == TurnRunning ||
+		turn.Compaction.Get() ||
 		len(turn.Steps.Get()) > 0 ||
 		len(turn.FileIDs.Get()) > 0 ||
 		len(turn.Usage.Get()) > 0
@@ -494,6 +496,8 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 
 // bodyDivider 在处理过程与正文之间画一条分割线。运行中即使正文还没有
 // 开始输出，分割线也已经把处理过程和下面的处理状态分开。
+// 本轮发生压缩时，这条线顺带标注「正在压缩 / 上下文已压缩」，不额外画第二条线；
+// 压缩摘要正文不展示。
 func bodyDivider(turn *Turn) {
 	ui.Show(func() bool {
 		if len(turn.Steps.Get()) == 0 {
@@ -501,8 +505,34 @@ func bodyDivider(turn *Turn) {
 		}
 		return turn.Status.Get() == TurnRunning || strings.TrimSpace(turn.Final.Get()) != ""
 	}, func() {
-		ui.Box().Label("正文分割线").Style(s.Width(s.Fill), s.Height(1),
-			s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0, 0, 0)))
+		ui.Show(func() bool { return !turn.Compaction.Get() }, func() {
+			ui.Box().Label("正文分割线").Style(s.Width(s.Fill), s.Height(1),
+				s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0, 0, 0)))
+		})
+		ui.Show(func() bool { return turn.Compaction.Get() }, func() {
+			ui.Row().Label("压缩分割线").Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
+				s.Margin(s.Pad(4, 0, 0, 0))).Children(func() {
+				ui.Box().Style(s.Grow(1), s.Height(1), s.Background(s.Palette.Border))
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Show(func() bool { return turn.Status.Get() == TurnRunning }, func() {
+						ui.Spinner().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent)).
+							Label("压缩进行中")
+					})
+					ui.Text(func() string {
+						if turn.Status.Get() == TurnRunning {
+							return "正在压缩"
+						}
+						return "上下文已压缩"
+					}).Style(s.FontSize(11), s.TextColor(func() s.Color {
+						if turn.Status.Get() == TurnRunning {
+							return s.Palette.Accent
+						}
+						return s.Palette.TextMuted
+					}), s.NoShrink(true)).Label("压缩提示")
+				})
+				ui.Box().Style(s.Grow(1), s.Height(1), s.Background(s.Palette.Border))
+			})
+		})
 	})
 }
 

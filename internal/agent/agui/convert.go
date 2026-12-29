@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
@@ -132,6 +133,7 @@ type partialFlags struct {
 // Converter 不是并发安全的：同一轮的 Convert、终止事件和后续读取应由调用方
 // 在同一条调用链上顺序进行。
 type Converter struct {
+	// 标识与 run 状态。
 	threadID string
 	// runID 是本轮 AG-UI run 的 ID：每次 Run 一个，恢复也是新 run。
 	runID string
@@ -140,10 +142,14 @@ type Converter struct {
 	// runStarted 表示 StartRun 已发出过 RUN_STARTED；一轮只能开始一次。
 	runStarted bool
 
+	// 缓冲与待回答队列。
+	// pendingCompactions 缓存早于 RUN_STARTED 到达的压缩提示，等 StartRun 后补发。
+	pendingCompactions []CompactionInfo
 	// pending 是尚未被回答的 interrupt，按请求出现的顺序保存。
 	pending      []types.Interrupt
 	pendingIndex map[string]int
 
+	// 用量与上下文。
 	// usage：本轮用量累计器。
 	usage []events.TokenUsage
 	// lastPromptTokens 是最近一次模型请求上报的 PromptTokenCount；与 usage
@@ -151,7 +157,9 @@ type Converter struct {
 	lastPromptTokens int64
 	// lastBreakdown 是最近一次请求的三部分上下文估算，随终态事件交给界面。
 	lastBreakdown *ContextUsageBreakdown
-	partialSeen   map[string]partialFlags
+
+	// 流式内容与消息开合状态。
+	partialSeen map[string]partialFlags
 
 	currentMessageID string // 当前打开的正文消息
 	messageStarted   bool
@@ -305,6 +313,41 @@ func (c *Converter) ObserveContext(ev *session.Event) {
 	if bd, ok := ContextBreakdownFromCustomMetadata(ev.CustomMetadata); ok {
 		c.lastBreakdown = &bd
 	}
+}
+
+// ObserveCompaction 记录一条压缩摘要事件：累计它的用量，并在 RUN_STARTED 之后
+// 返回 EventCompaction CUSTOM 事件；压缩早于本轮首个正常事件到达时先缓存，
+// 等 StartRun 后由 FlushCompactions 补发，保证 CUSTOM 不早于 RUN_STARTED。
+func (c *Converter) ObserveCompaction(ev *session.Event) events.Event {
+	if ev == nil || ev.Actions.Compaction == nil {
+		return nil
+	}
+	c.ObserveContext(ev)
+	info := CompactionInfo{}
+	if !ev.Actions.Compaction.StartTimestamp.IsZero() {
+		info.StartTimestamp = ev.Actions.Compaction.StartTimestamp.Format(time.RFC3339Nano)
+	}
+	if !ev.Actions.Compaction.EndTimestamp.IsZero() {
+		info.EndTimestamp = ev.Actions.Compaction.EndTimestamp.Format(time.RFC3339Nano)
+	}
+	if !c.runStarted {
+		c.pendingCompactions = append(c.pendingCompactions, info)
+		return nil
+	}
+	return NewCompactionEvent(info)
+}
+
+// FlushCompactions 取出 RUN_STARTED 之前缓存的压缩提示事件并清空缓存。
+func (c *Converter) FlushCompactions() []events.Event {
+	if len(c.pendingCompactions) == 0 {
+		return nil
+	}
+	out := make([]events.Event, 0, len(c.pendingCompactions))
+	for _, info := range c.pendingCompactions {
+		out = append(out, NewCompactionEvent(info))
+	}
+	c.pendingCompactions = nil
+	return out
 }
 
 // SetContextBreakdown 记录最近一次模型请求的三部分上下文估算，随终态事件输出。

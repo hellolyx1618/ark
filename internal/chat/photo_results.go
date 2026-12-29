@@ -36,6 +36,9 @@ const (
 	photoResultCardMaxWidth  float32 = 140
 	photoResultCardGap       float32 = 5
 	photoResultsSectionInset float32 = 8
+	// photoResultsHeaderMinWidth 是标题行（图标 + 找到的照片 + N 张 + 查看全部）
+	// 不被挤压成竖排的最小宽度；单张卡片时卡片宽度不足以容纳这一行。
+	photoResultsHeaderMinWidth float32 = 220
 )
 
 // photoResultsSectionMaxWidth 让照片区域只占展示卡片所需的宽度，
@@ -337,17 +340,21 @@ func turnPhotoResultsView(m *Model, turn *Turn, width ui.Reader[ui.Size]) {
 			for _, hit := range shown {
 				m.loadPhotoThumb(hit)
 			}
-			ui.Column().Style(photoResultsSectionStyle, s.MaxWidth(photoResultsSectionMaxWidth(len(shown)))).
+			maxWidth := photoResultsSectionMaxWidth(len(shown))
+			if maxWidth < photoResultsHeaderMinWidth {
+				maxWidth = photoResultsHeaderMinWidth
+			}
+			ui.Column().Style(photoResultsSectionStyle, s.MaxWidth(maxWidth)).
 				Label("找到的照片").Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Icon(icons.Images()).Label("找到的照片图标").
 						Style(s.Width(15), s.Height(15), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
-					ui.Text("找到的照片").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).
-						Label("照片结果标题")
-					ui.Text(fmt.Sprintf("%d 张", len(hits))).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).
-						Label("照片结果数量")
+					ui.Text("找到的照片").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text),
+						s.SingleLine(true), s.NoShrink(true)).Label("照片结果标题")
+					ui.Text(fmt.Sprintf("%d 张", len(hits))).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+						s.SingleLine(true), s.NoShrink(true)).Label("照片结果数量")
 					ui.Spacer().Style(s.Grow(1))
-					ui.ButtonBase().Label("查看全部照片").Style(photoResultLinkStyle).
+					ui.ButtonBase().Label("查看全部照片").Style(photoResultLinkStyle, s.NoShrink(true)).
 						OnClick(func() { m.openPhotoResults(turn.ID) }).Children(func() {
 						ui.Text(func() string {
 							if len(hits) > len(shown) {

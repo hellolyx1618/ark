@@ -67,3 +67,43 @@ type AgentTransfer struct {
 func NewAgentTransferEvent(agent string) *events.CustomEvent {
 	return events.NewCustomEvent(EventAgentTransfer, events.WithValue(AgentTransfer{Agent: agent}))
 }
+
+// EventCompaction 是本轮发生上下文压缩时的 CUSTOM 事件名。
+// 压缩摘要本身不是助手正文，界面只用它显示一条「正在压缩」分割线。
+const EventCompaction = "compaction"
+
+// CompactionInfo 是 EventCompaction 的载荷。
+type CompactionInfo struct {
+	StartTimestamp string `json:"startTimestamp,omitempty"`
+	EndTimestamp   string `json:"endTimestamp,omitempty"`
+}
+
+// NewCompactionEvent 构造压缩提示事件。
+func NewCompactionEvent(info CompactionInfo) *events.CustomEvent {
+	return events.NewCustomEvent(EventCompaction, events.WithValue(info))
+}
+
+// CompactionFromEvent 从 CUSTOM 事件解析压缩提示；事件名或载荷不匹配时返回 false。
+func CompactionFromEvent(e *events.CustomEvent) (CompactionInfo, bool) {
+	if e == nil || e.Name != EventCompaction || e.Value == nil {
+		return CompactionInfo{}, false
+	}
+	switch v := e.Value.(type) {
+	case CompactionInfo:
+		return v, true
+	case *CompactionInfo:
+		if v == nil {
+			return CompactionInfo{}, false
+		}
+		return *v, true
+	}
+	raw, err := json.Marshal(e.Value)
+	if err != nil {
+		return CompactionInfo{}, false
+	}
+	var info CompactionInfo
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return CompactionInfo{}, false
+	}
+	return info, true
+}

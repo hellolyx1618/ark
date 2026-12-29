@@ -222,7 +222,7 @@ func TestContextWindowTriggersCompactionWithoutLeakingSummary(t *testing.T) {
 		t.Fatal("首轮未产出会话 ID")
 	}
 	spreadEventTimestamps(t, st, sessionID)
-	runStream(t, r, ctx, sessionID, "问题二")
+	third := runStream(t, r, ctx, sessionID, "问题二")
 	spreadEventTimestamps(t, st, sessionID)
 	second := runStream(t, r, ctx, sessionID, "问题三")
 
@@ -233,9 +233,11 @@ func TestContextWindowTriggersCompactionWithoutLeakingSummary(t *testing.T) {
 	if mdl.summaries == 0 {
 		t.Fatal("上下文窗口应触发压缩摘要调用")
 	}
-	for _, ev := range second {
-		if content, ok := ev.(*events.TextMessageContentEvent); ok && strings.Contains(content.Delta, "摘要：") {
-			t.Error("压缩摘要不应作为助手正文推给界面")
+	for _, run := range [][]events.Event{first, third, second} {
+		for _, ev := range run {
+			if content, ok := ev.(*events.TextMessageContentEvent); ok && strings.Contains(content.Delta, "摘要：") {
+				t.Error("压缩摘要不应作为助手正文推给界面")
+			}
 		}
 	}
 	compacted := 0
@@ -246,5 +248,18 @@ func TestContextWindowTriggersCompactionWithoutLeakingSummary(t *testing.T) {
 	}
 	if compacted == 0 {
 		t.Error("压缩摘要事件未持久化到会话历史")
+	}
+	notified := 0
+	for _, run := range [][]events.Event{first, third, second} {
+		for _, ev := range run {
+			if ce, ok := ev.(*events.CustomEvent); ok {
+				if _, ok := agui.CompactionFromEvent(ce); ok {
+					notified++
+				}
+			}
+		}
+	}
+	if notified == 0 {
+		t.Error("发生压缩时应向界面发出压缩提示事件")
 	}
 }

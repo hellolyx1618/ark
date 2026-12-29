@@ -22,9 +22,10 @@ State
          └─ Running *ui.Signal[bool]
              └─ Turn
                  ├─ Prompt / Started（不可变）
-                 ├─ Final *ui.Signal[string]       // 最终输出
-                 ├─ Complete *ui.Signal[bool]      // 完成后折叠 Steps
-                 ├─ Steps *ui.Signal[[]*StepState] // 只管理增删和顺序
+                ├─ Final *ui.Signal[string]       // 最终输出
+                ├─ Complete *ui.Signal[bool]      // 完成后折叠 Steps
+                ├─ Compaction *ui.Signal[bool]    // 本轮是否发生过上下文压缩
+                ├─ Steps *ui.Signal[[]*StepState] // 只管理增删和顺序
                  └─ FileIDs *ui.Signal[[]string]   // 本轮引用的生成物文件 ID
                      └─ StepState
                          ├─ Kind StepKind          // Message / Think / Tools
@@ -178,9 +179,11 @@ type Turn struct {
 	FileIDs *ui.Signal[[]string]  // 最终输出附带的生成物文件 ID
 	Final   *ui.Signal[string]    // 最终文本
 	Error   *ui.Signal[TurnError] // 本轮运行错误；零值表示没有错误
-	Steps   *ui.Signal[[]*StepState]
-	Status  *ui.Signal[TurnStatus]
-	Usage   *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
+	// Compaction 表示本轮发生过上下文压缩；界面据此显示压缩分割线。
+	Compaction *ui.Signal[bool]
+	Steps      *ui.Signal[[]*StepState]
+	Status     *ui.Signal[TurnStatus]
+	Usage      *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
 	// LastPromptTokens 是本轮最近一次模型请求上报的 PromptTokenCount（0 表示未上报）。
 	LastPromptTokens int64
 	// Feedback 是当前运行内对回答的赞 / 踩标记；不写库。
@@ -197,6 +200,7 @@ func NewTurn(id, prompt string) *Turn {
 		FileIDs:           ui.NewSignalFunc([]string{}, nil),
 		Final:             ui.NewSignal(""),
 		Error:             ui.NewSignal(TurnError{}),
+		Compaction:        ui.NewSignal(false),
 		Steps:             ui.NewSignalFunc([]*StepState{}, nil),
 		Status:            ui.NewSignal(TurnRunning),
 		Usage:             ui.NewSignalFunc([]events.TokenUsage{}, nil),

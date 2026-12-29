@@ -234,3 +234,45 @@ func TestApplyHistoryRestoresLastContextBreakdown(t *testing.T) {
 		t.Fatalf("ContextUsed = %d，期望 190000", got)
 	}
 }
+
+func TestApplyGUIEventCompactionSetsTurnFlag(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	s := m.Current()
+	turn := NewTurn("t1", "你好")
+	s.Turns.Set([]*Turn{turn})
+	if turn.Compaction.Get() {
+		t.Fatal("初始轮次不应标记压缩")
+	}
+
+	m.applyGUIEvent(s, turn, agentagui.NewCompactionEvent(agentagui.CompactionInfo{
+		StartTimestamp: "2026-12-29T07:57:26.845Z",
+		EndTimestamp:   "2026-12-29T09:31:26.041Z",
+	}))
+	if !turn.Compaction.Get() {
+		t.Fatal("收到压缩提示事件后应标记本轮发生过压缩")
+	}
+}
+
+func TestApplyHistoryRestoresCompaction(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	s := m.Current()
+	now := time.Now()
+	history := []*session.Event{
+		{ID: "ev-1", InvocationID: "inv-1", Author: "user", Timestamp: now,
+			LLMResponse: model.LLMResponse{Content: genai.NewContentFromText("问题", genai.RoleUser)}},
+		{ID: "ev-2", InvocationID: "inv-1", Author: "ark_agent", Timestamp: now.Add(time.Second),
+			LLMResponse: model.LLMResponse{Content: genai.NewContentFromText("回答", genai.RoleModel)}},
+		{ID: "ev-3", InvocationID: "inv-compaction", Author: "ark_agent", Timestamp: now.Add(2 * time.Second),
+			Actions: session.EventActions{Compaction: &session.EventCompaction{
+				CompactedContent: genai.NewContentFromText("摘要", genai.RoleModel),
+			}}},
+	}
+	m.applyHistory(s, history)
+	turns := s.Turns.Peek()
+	if len(turns) != 1 {
+		t.Fatalf("压缩事件不应自成一轮，实际轮次数 %d", len(turns))
+	}
+	if !turns[0].Compaction.Get() {
+		t.Fatal("历史回放应恢复压缩提示")
+	}
+}

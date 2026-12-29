@@ -84,6 +84,64 @@ func TestGeneratingStatusCoversStreamingGaps(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestCompactionReplacesBodyDivider(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	sess := m.Current()
+	turn := NewTurn("t1", "问题")
+	rt := newTurnRuntime(turn)
+	applyTurnEvent(turn, rt, events.NewReasoningMessageStartEvent("reason-1", "assistant"))
+	applyTurnEvent(turn, rt, events.NewReasoningMessageContentEvent("reason-1", "想一下"))
+	applyTurnEvent(turn, rt, events.NewReasoningMessageEndEvent("reason-1"))
+	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "正文内容"))
+	sess.Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if _, ok := tt.Find("压缩分割线"); ok {
+		t.Fatal("未发生压缩时不应显示压缩分割线")
+	}
+	if _, ok := tt.Find("正文分割线"); !ok {
+		t.Fatal("测试前置：未压缩时应显示普通正文分割线")
+	}
+
+	turn.Compaction.Set(true)
+	tt.Frame()
+	divider, ok := tt.Find("压缩分割线")
+	if !ok {
+		t.Fatal("发生压缩后应显示带压缩标签的分割线")
+	}
+	if _, ok := tt.Find("正文分割线"); ok {
+		t.Fatal("发生压缩时不应再画第二条正文分割线")
+	}
+	if !tt.HasExactText("正在压缩") || !tt.HasExactText("压缩进行中") {
+		t.Fatalf("运行中应显示正在压缩提示，当前文本：%v", tt.Texts())
+	}
+	if tt.HasExactText("摘要：") {
+		t.Fatal("压缩提示不应展示摘要正文")
+	}
+	body, ok := tt.Find("正文内容")
+	if !ok {
+		t.Fatal("找不到正文内容")
+	}
+	if divider.Y+divider.H > body.Y {
+		t.Errorf("压缩分割线应在正文上方：分割线 %v，正文 %v", divider, body)
+	}
+
+	turn.finish(TurnCompleted)
+	tt.Frame()
+	if tt.HasExactText("正在压缩") || !tt.HasExactText("上下文已压缩") {
+		t.Fatalf("完成后应显示已压缩提示，当前文本：%v", tt.Texts())
+	}
+	if _, ok := tt.Find("压缩分割线"); !ok {
+		t.Fatal("完成后压缩分割线仍应保留")
+	}
+	if _, ok := tt.Find("正文分割线"); ok {
+		t.Fatal("完成后仍不应出现第二条分割线")
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestTurnElapsedUpdatesWhileRunningAndStopsAtEnd(t *testing.T) {
 	base := time.Unix(1_700_000_000, 0)
 	turn := NewTurn("t1", "问题")

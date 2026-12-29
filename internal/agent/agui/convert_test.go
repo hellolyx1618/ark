@@ -789,3 +789,69 @@ func TestConvertTerminalCarriesLastRequestContextOnly(t *testing.T) {
 func (c *Converter) hasBreakdown(bd ContextUsageBreakdown) bool {
 	return c.lastBreakdown != nil && *c.lastBreakdown == bd
 }
+
+func TestConverterCompactionBeforeAndAfterStartRun(t *testing.T) {
+	start := time.Date(2026, 12, 29, 7, 57, 26, 845000000, time.UTC)
+	end := time.Date(2026, 12, 29, 9, 31, 26, 41000000, time.UTC)
+	ev := func() *session.Event {
+		return &session.Event{
+			ID:           "ev-compact",
+			InvocationID: "e-compact",
+			Actions: session.EventActions{
+				Compaction: &session.EventCompaction{
+					StartTimestamp:   start,
+					EndTimestamp:     end,
+					CompactedContent: genai.NewContentFromText("摘要", genai.RoleModel),
+				},
+			},
+			LLMResponse: model.LLMResponse{
+				UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+					PromptTokenCount: 1000, CandidatesTokenCount: 50, TotalTokenCount: 1050,
+				},
+			},
+		}
+	}
+	want := CompactionInfo{
+		StartTimestamp: "2026-12-29T07:57:26.845Z",
+		EndTimestamp:   "2026-12-29T09:31:26.041Z",
+	}
+
+	// 压缩早于 RUN_STARTED：先缓存，StartRun 后由 FlushCompactions 补发。
+	conv := NewConverter("sess-1")
+	conv.SetRunID("run-1")
+	if got := conv.ObserveCompaction(ev()); got != nil {
+		t.Fatalf("RUN_STARTED 之前不应直接产出 CUSTOM 事件：%+v", got)
+	}
+	conv.StartRun("inv-1")
+	flushed := conv.FlushCompactions()
+	if len(flushed) != 1 {
+		t.Fatalf("StartRun 后应补发 1 条压缩提示，实际 %d 条", len(flushed))
+	}
+	ce, ok := flushed[0].(*events.CustomEvent)
+	if !ok {
+		t.Fatalf("补发事件应为 CUSTOM，实际 %T", flushed[0])
+	}
+	if got, ok := CompactionFromEvent(ce); !ok || got != want {
+		t.Fatalf("补发的压缩提示 = %+v / %v，期望 %+v", got, ok, want)
+	}
+	if again := conv.FlushCompactions(); len(again) != 0 {
+		t.Fatalf("补发后缓存应清空，实际 %d 条", len(again))
+	}
+	usage := conv.Usage()
+	if len(usage) != 1 || usage[0].TotalTokens == nil || int64(*usage[0].TotalTokens) != 1050 {
+		t.Fatalf("摘要模型调用用量应被累计：%+v", usage)
+	}
+
+	// RUN_STARTED 之后到达的压缩事件直接产出，不进缓存。
+	if got := conv.ObserveCompaction(ev()); got == nil {
+		t.Fatal("RUN_STARTED 之后应立即产出压缩提示")
+	} else if info, ok := CompactionFromEvent(got.(*events.CustomEvent)); !ok || info != want {
+		t.Fatalf("压缩提示 = %+v / %v，期望 %+v", info, ok, want)
+	}
+	if again := conv.FlushCompactions(); len(again) != 0 {
+		t.Fatalf("已发出的压缩提示不应再缓存，实际 %d 条", len(again))
+	}
+	if got := conv.ObserveCompaction(textEvent("ev-1", "inv-1", "ark_agent", "回答", false)); got != nil {
+		t.Fatalf("普通事件不应走压缩提示：%+v", got)
+	}
+}
