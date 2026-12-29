@@ -58,12 +58,13 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-f
 
 ## Agent 单轮策略
 
-首次启动会生成 `~/.myark/policy.json`，可调整单轮时长、模型调用次数、工具调用次数、重复调用次数、连续失败次数、工具输出总量和上下文压缩参数。文件采用与 `RunPolicy` 字段对齐的平铺键，省略字段沿用代码默认值；修改后自动热加载，下一轮对话生效。默认值示例：
+首次启动会生成 `~/.myark/policy.json`，可调整单轮时长、模型调用次数、token 总量、工具调用次数、重复调用次数、连续失败次数、工具输出总量和上下文压缩参数。文件采用与 `RunPolicy` 字段对齐的平铺键，省略字段沿用代码默认值；修改后自动热加载，下一轮对话生效。默认值示例：
 
 ```json
 {
   "wall_clock": "1h0m0s",
   "max_llm_calls": 30,
+  "max_total_tokens": 0,
   "tool_max_calls": 40,
   "tool_max_same_call": 3,
   "tool_max_error_streak": 3,
@@ -74,6 +75,8 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-f
   "compaction_summary_timeout": "1m0s"
 }
 ```
+
+`max_total_tokens` 是一个逻辑轮次的累计 token 上限（包含主模型调用与压缩摘要调用，审批暂停/恢复会按 ADK invocation 带入暂停前的用量），默认 `0` 表示不启用；超限时当前回答会完整返回，但不再发起后续模型调用或工具执行，本轮以 `RUN_ERROR`（`token_budget`）结束。
 
 `tool_max_output_bytes` 也接受带单位字符串，如 `"256kb"`、`"1mb"`（按 1024 进制，大小写不敏感），`0` 表示不限制工具输出总量。
 

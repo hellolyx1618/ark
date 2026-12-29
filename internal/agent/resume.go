@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
+	"github.com/hellolyx1618/ark/internal/agent/guard"
 	"github.com/hellolyx1618/ark/internal/model"
 )
 
@@ -124,6 +126,67 @@ func (r *Runner) validateResume(ctx context.Context, in RunInput) error {
 		}
 	}
 	return nil
+}
+
+// priorTurnTokens 统计审批恢复所属逻辑轮次在之前 run 中已经花掉的 token。
+// 审批恢复复用同一个 ADK invocation ID，所以按待确认调用所在的 invocation
+// 汇总已落库的非分片事件用量（含这段时间内的压缩摘要），与 chat 层按 invocation
+// 合并 Turn.Usage 同口径；读取失败时返回 0，不阻断审批恢复。
+func (r *Runner) priorTurnTokens(ctx context.Context, sessionID string, entries []aguitypes.ResumeEntry) int64 {
+	if r.sessions == nil || len(entries) == 0 {
+		return 0
+	}
+	resp, err := r.sessions.Get(ctx, &session.GetRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: strings.TrimSpace(sessionID),
+	})
+	if err != nil || resp == nil || resp.Session == nil {
+		return 0
+	}
+	pending := make(map[string]struct{}, len(entries))
+	for _, e := range entries {
+		if id := strings.TrimSpace(e.InterruptID); id != "" {
+			pending[id] = struct{}{}
+		}
+	}
+	var all []*session.Event
+	for ev := range resp.Session.Events().All() {
+		all = append(all, ev)
+	}
+	invocations := make(map[string]struct{})
+	var turnStart time.Time
+	for _, ev := range all {
+		if ev == nil || ev.Content == nil {
+			continue
+		}
+		for _, part := range ev.Content.Parts {
+			if part == nil || part.FunctionCall == nil || part.FunctionCall.Name != toolconfirmation.FunctionCallName {
+				continue
+			}
+			if _, ok := pending[part.FunctionCall.ID]; !ok {
+				continue
+			}
+			invocations[ev.InvocationID] = struct{}{}
+			if turnStart.IsZero() || (!ev.Timestamp.IsZero() && ev.Timestamp.Before(turnStart)) {
+				turnStart = ev.Timestamp
+			}
+		}
+	}
+	if len(invocations) == 0 {
+		return 0
+	}
+	var total int64
+	for _, ev := range all {
+		if ev == nil || ev.Partial || ev.UsageMetadata == nil {
+			continue
+		}
+		_, sameTurn := invocations[ev.InvocationID]
+		compactionInTurn := ev.Actions.Compaction != nil && !turnStart.IsZero() && !ev.Timestamp.Before(turnStart)
+		if !sameTurn && !compactionInTurn {
+			continue
+		}
+		total += guard.TokenUsageTotal(ev.UsageMetadata)
+	}
+	return total
 }
 
 func pendingConfirmationIDs(events session.Events) map[string]struct{} {

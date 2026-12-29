@@ -196,10 +196,12 @@ func (r *Runner) buildToolsets(ctx context.Context) []adktool.Toolset {
 }
 
 // newADKRunner 为当前轮构造 ADK runner；只在 ADK 事件流内部调用，不对外暴露 runner 对象。
+// policy 是本轮各预算与压缩配置共用的同一份快照；tokenGuard 由事件流 owner 创建并
+// 统一累计用量，这里只把它接到 BeforeModel / BeforeTool 拦截回调上。
 //
 // 这里的错误都属于 RUN_STARTED 之前的失败，由上层以 error 产出；
 // 进入运行期后的失败由 ADK 事件流透出并由 streamAGUI 转成 RUN_ERROR。
-func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runner, error) {
+func (r *Runner) newADKRunner(ctx context.Context, in RunInput, policy RunPolicy, tokenGuard *guard.TokenBudgetGuard) (*adkrunner.Runner, error) {
 	sessionID := strings.TrimSpace(in.SessionID)
 
 	mdl, err := r.buildModel(ctx)
@@ -211,7 +213,6 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
 	toolsets := r.buildToolsets(ctx)
-	policy := r.policy.Snapshot() // 本轮各预算与压缩配置共用同一份快照
 	toolGuard := guard.NewToolBudgetGuard(policy.ToolBudget)
 	outputGuards := guard.NewToolOutputGuards(policy.ToolBudget.MaxOutputBytes)
 	a, err := llmagent.New(llmagent.Config{
@@ -228,8 +229,8 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		},
 		Tools:                builtTools,
 		Toolsets:             toolsets,
-		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel},
-		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{toolGuard.BeforeTool},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel, tokenGuard.BeforeModel},
+		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{toolGuard.BeforeTool, tokenGuard.BeforeTool},
 		AfterToolCallbacks:   []llmagent.AfterToolCallback{toolGuard.AfterTool, outputGuards.AfterTool},
 		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.NewToolErrorCallback().OnToolError},
 		GenerateContentConfig: &genai.GenerateContentConfig{
@@ -285,7 +286,15 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 // prepare 阶段的失败以 error 产出，ADK 运行期的 error 原样透出。
 func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.Event, error] {
 	return func(yield func(*session.Event, error) bool) {
-		ar, err := r.newADKRunner(ctx, in)
+		sessionID := strings.TrimSpace(in.SessionID)
+		policy := r.policy.Snapshot() // 本轮各预算与压缩配置共用同一份快照
+		tokenGuard := guard.NewTokenBudgetGuard(policy.MaxTotalTokens)
+		if len(in.Resume) > 0 {
+			// 预算覆盖整个逻辑轮次：把审批暂停前已落库的用量先计入，
+			// 若已超限则在恢复轮的第一个模型调用前直接拦截。
+			tokenGuard.Seed(r.priorTurnTokens(ctx, sessionID, in.Resume))
+		}
+		ar, err := r.newADKRunner(ctx, in, policy, tokenGuard)
 		if err != nil {
 			yield(nil, err)
 			return
@@ -298,7 +307,6 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 		// 就是生成序，库内 ORDER BY timestamp, id 在时间戳并列时才能保住同一轮事件的
 		// 先后顺序；随机 v4 会让同一轮里的顺序随机。
 		ctx = platform.WithUUIDProvider(ctx, utils.UUIDv7Provider())
-		sessionID := strings.TrimSpace(in.SessionID)
 		msg, err := buildRunMessage(in)
 		if err != nil {
 			yield(nil, err)
@@ -306,7 +314,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 		}
 		cfg := agent.RunConfig{
 			StreamingMode: agent.StreamingModeSSE,
-			MaxLLMCalls:   r.policy.Snapshot().MaxLLMCalls,
+			MaxLLMCalls:   policy.MaxLLMCalls,
 		}
 		for ev, err := range ar.Run(ctx, model.AgentUserID, sessionID, msg, cfg) {
 			// context 结束优先于框架随后返回的错误。
@@ -324,6 +332,11 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 				}
 				yield(nil, err)
 				return
+			}
+			// 事件流统一累计用量：主模型响应与压缩摘要事件走同一口径，
+			// 跳过 partial 分片避免重复计数；下一次模型/工具调用前由 guard 拦截。
+			if ev != nil && !ev.Partial {
+				tokenGuard.AddUsage(ev.UsageMetadata)
 			}
 			if !yield(ev, nil) {
 				return

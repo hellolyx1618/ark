@@ -13,6 +13,7 @@ import (
 const (
 	RunErrorCodeWallClockExceeded = "wall_clock_exceeded"
 	RunErrorCodeModelCallBudget   = "model_call_budget"
+	RunErrorCodeTokenBudget       = "token_budget"
 	RunErrorCodeToolCallBudget    = "tool_call_budget"
 	RunErrorCodeToolLoop          = "tool_loop"
 	RunErrorCodeToolErrorStreak   = "tool_error_streak"
@@ -50,6 +51,8 @@ func RunErrorCode(err error) string {
 		return RunErrorCodeWallClockExceeded
 	case errors.Is(err, adkagent.ErrLLMCallsLimitExceeded):
 		return RunErrorCodeModelCallBudget
+	case errors.Is(err, guard.ErrTokenBudgetExceeded):
+		return RunErrorCodeTokenBudget
 	case errors.Is(err, guard.ErrToolCallBudgetExceeded):
 		return RunErrorCodeToolCallBudget
 	case errors.Is(err, guard.ErrToolLoopDetected):
@@ -77,6 +80,9 @@ func RunErrorMessage(err error) string {
 	}
 	if errors.Is(err, guard.ErrToolErrorStreakExceeded) {
 		return guard.ErrToolErrorStreakExceeded.Error()
+	}
+	if errors.Is(err, guard.ErrTokenBudgetExceeded) {
+		return guard.ErrTokenBudgetExceeded.Error()
 	}
 	if errors.Is(err, adkagent.ErrLLMCallsLimitExceeded) {
 		return "本轮模型调用次数已达上限，已停止。"

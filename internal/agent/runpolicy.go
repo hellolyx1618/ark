@@ -20,6 +20,8 @@ type RunPolicy struct {
 	WallClock time.Duration
 	// MaxLLMCalls 是一轮最多允许多少次模型调用，由 ADK 的 RunConfig 执行。
 	MaxLLMCalls int
+	// MaxTotalTokens 是一轮累计 token 上限，包含模型主调用与压缩摘要调用；0 表示不启用。
+	MaxTotalTokens int
 	// ToolBudget 是工具调用与输出护栏的限制，对应策略文件里的 tool_ 前缀字段。
 	ToolBudget guard.ToolBudgetPolicy
 
@@ -68,6 +70,7 @@ func defaultRunPolicy() RunPolicy {
 type runPolicyFile struct {
 	WallClock                    string        `json:"wall_clock"`
 	MaxLLMCalls                  *int          `json:"max_llm_calls"`
+	MaxTotalTokens               *int          `json:"max_total_tokens"`
 	ToolMaxCalls                 *int          `json:"tool_max_calls"`
 	ToolMaxSameCall              *int          `json:"tool_max_same_call"`
 	ToolMaxErrorStreak           *int          `json:"tool_max_error_streak"`
@@ -128,6 +131,12 @@ func parseRunPolicy(data []byte, defaults RunPolicy) (RunPolicy, error) {
 			return RunPolicy{}, errors.New("max_llm_calls 不能为负数")
 		}
 		policy.MaxLLMCalls = *file.MaxLLMCalls
+	}
+	if file.MaxTotalTokens != nil {
+		if *file.MaxTotalTokens < 0 {
+			return RunPolicy{}, errors.New("max_total_tokens 不能为负数")
+		}
+		policy.MaxTotalTokens = *file.MaxTotalTokens
 	}
 	if file.ToolMaxCalls != nil {
 		if *file.ToolMaxCalls < 0 {
@@ -289,6 +298,7 @@ func defaultRunPolicyFile(policy RunPolicy) runPolicyFile {
 	return runPolicyFile{
 		WallClock:                    policy.WallClock.String(),
 		MaxLLMCalls:                  intPtr(policy.MaxLLMCalls),
+		MaxTotalTokens:               intPtr(policy.MaxTotalTokens),
 		ToolMaxCalls:                 intPtr(policy.ToolBudget.MaxToolCalls),
 		ToolMaxSameCall:              intPtr(policy.ToolBudget.MaxSameToolCall),
 		ToolMaxErrorStreak:           intPtr(policy.ToolBudget.MaxToolErrorStreak),

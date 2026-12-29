@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -51,6 +52,7 @@ func (m *budgetHangingModel) GenerateContent(ctx context.Context, _ *adkmodel.LL
 // budgetToolLoopModel 每次都请求同一个工具，直到 ADK 的模型调用预算把它拦住。
 type budgetToolLoopModel struct {
 	calls atomic.Int64
+	usage *genai.GenerateContentResponseUsageMetadata
 }
 
 func (*budgetToolLoopModel) Name() string { return "fake-budget-tool-loop" }
@@ -70,7 +72,8 @@ func (m *budgetToolLoopModel) GenerateContent(_ context.Context, _ *adkmodel.LLM
 					Args: map[string]any{"path": "/nonexistent/ark-budget-test.txt"},
 				},
 			}}},
-			TurnComplete: true,
+			UsageMetadata: m.usage,
+			TurnComplete:  true,
 		}, nil)
 	}
 }
@@ -258,6 +261,138 @@ func TestMaxLLMCallsStopsEndlessToolLoop(t *testing.T) {
 	}
 }
 
+func TestMaxTotalTokensStopsRun(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	mdl := &budgetToolLoopModel{
+		usage: &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 60},
+	}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
+	mutateTestPolicy(r, func(p *RunPolicy) {
+		p.MaxTotalTokens = 100
+		p.ToolBudget.MaxToolCalls = 0
+		p.ToolBudget.MaxSameToolCall = 0
+		p.ToolBudget.MaxToolErrorStreak = 0
+	})
+	convID, err := r.createSession(ctx, "token预算")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	evs := runStream(t, r, ctx, convID, "一直查")
+	runErr := runErrorEventOf(evs)
+	if runErr == nil {
+		t.Fatal("token 预算耗尽应产生 RUN_ERROR")
+	}
+	if runErr.Code == nil || *runErr.Code != RunErrorCodeTokenBudget {
+		t.Fatalf("RUN_ERROR code = %v，期望 %q", runErr.Code, RunErrorCodeTokenBudget)
+	}
+	if runErr.Message != "本轮 token 预算已用尽，已停止。" {
+		t.Fatalf("RUN_ERROR message = %q", runErr.Message)
+	}
+	if got := mdl.calls.Load(); got != 2 {
+		t.Fatalf("模型调用次数 = %d，期望 2（两次累计 120 token 已超上限）", got)
+	}
+	stored := storedErrorEvents(t, r, convID)
+	if len(stored) != 1 || stored[0].ErrorCode != RunErrorCodeTokenBudget {
+		t.Fatalf("token 预算错误应补写进一条会话事件：%+v", stored)
+	}
+}
+
+// approvalBudgetModel 每次模型调用都产生一次需要审批的 write_file 调用并上报 60 token。
+// 恢复轮若不带入暂停前的用量，第二次模型调用后累计 60 < 100，不会触发预算错误；
+// 带入后累计 120 >= 100，下一次工具调用会被拦截。
+type approvalBudgetModel struct {
+	path  string
+	calls atomic.Int64
+}
+
+func (*approvalBudgetModel) Name() string { return "fake-approval-budget" }
+
+func (*approvalBudgetModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
+
+func (m *approvalBudgetModel) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		n := m.calls.Add(1)
+		yield(&adkmodel.LLMResponse{
+			Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
+				FunctionCall: &genai.FunctionCall{
+					ID:   fmt.Sprintf("call_budget_%d", n),
+					Name: "write_file",
+					Args: map[string]any{"path": m.path, "content": "budget"},
+				},
+			}}},
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 60},
+			TurnComplete:  true,
+		}, nil)
+	}
+}
+
+func TestMaxTotalTokensCoversApprovalResume(t *testing.T) {
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	target := filepath.Join(root, "outside", "approved.md")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mdl := &approvalBudgetModel{path: target}
+	r := NewRunner(newTestService(t, st, nil).runnerDeps(nil, nil))
+	r.model = mdl
+	mutateTestPolicy(r, func(p *RunPolicy) { p.MaxTotalTokens = 100 })
+	convID, err := r.createSession(ctx, "审批预算")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 暂停前的一次模型调用已花 60 token，且等待审批。
+	evs := runStream(t, r, ctx, convID, "帮我写一篇日记")
+	if msg := streamError(evs); msg != "" {
+		t.Fatalf("等待审批时不应报错：%s", msg)
+	}
+	interrupts := interruptOutcomeOf(t, evs)
+	if len(interrupts) != 1 {
+		t.Fatalf("应有一个待审批 interrupt，实际 %+v", interrupts)
+	}
+
+	// 恢复轮执行审批后的工具，再调用一次模型（60 token）。
+	// 若带入暂停前的 60 token 则累计 120 超上限，下一次工具调用被拦截。
+	resumed, err := runResume(t, r, ctx, convID, []aguitypes.ResumeEntry{{
+		InterruptID: interrupts[0].ID,
+		Status:      aguitypes.ResumeStatusResolved,
+		Payload:     map[string]any{"confirmed": true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runErr := runErrorEventOf(resumed)
+	if runErr == nil {
+		t.Fatal("恢复轮累计超过 token 上限应产生 RUN_ERROR")
+	}
+	if runErr.Code == nil || *runErr.Code != RunErrorCodeTokenBudget {
+		t.Fatalf("RUN_ERROR code = %v，期望 %q", runErr.Code, RunErrorCodeTokenBudget)
+	}
+	if got := mdl.calls.Load(); got != 2 {
+		t.Fatalf("模型调用次数 = %d，期望 2（暂停前 1 次 + 恢复后 1 次）", got)
+	}
+	stored := storedErrorEvents(t, r, convID)
+	if len(stored) != 1 || stored[0].ErrorCode != RunErrorCodeTokenBudget {
+		t.Fatalf("token 预算错误应补写进一条会话事件：%+v", stored)
+	}
+}
+
 func TestUserStopIsNotClassifiedAsWallClockTimeout(t *testing.T) {
 	st, err := store.InitAt(":memory:")
 	if err != nil {
@@ -341,6 +476,7 @@ func TestParseRunPolicy(t *testing.T) {
 	data := []byte(`{
 		"wall_clock": "2m30s",
 		"max_llm_calls": 12,
+		"max_total_tokens": 8000,
 		"tool_max_calls": 20,
 		"tool_max_same_call": 2,
 		"tool_max_error_streak": 4,
@@ -350,7 +486,7 @@ func TestParseRunPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.WallClock != 2*time.Minute+30*time.Second || got.MaxLLMCalls != 12 ||
+	if got.WallClock != 2*time.Minute+30*time.Second || got.MaxLLMCalls != 12 || got.MaxTotalTokens != 8000 ||
 		got.ToolBudget.MaxToolCalls != 20 || got.ToolBudget.MaxSameToolCall != 2 ||
 		got.ToolBudget.MaxToolErrorStreak != 4 || got.ToolBudget.MaxOutputBytes != 65536 {
 		t.Fatalf("解析结果不正确：%+v", got)
@@ -406,6 +542,7 @@ func TestParseRunPolicyRejectsInvalidValues(t *testing.T) {
 		`{"wall_clock":"bad"}`,
 		`{"wall_clock":"-1s"}`,
 		`{"tool_max_calls":-1}`,
+		`{"max_total_tokens":-1}`,
 		`{"tool_max_output_bytes":-1}`,
 		`{"tool_max_output_bytes":"-1kb"}`,
 		`{"tool_max_output_bytes":"1.5mb"}`,
