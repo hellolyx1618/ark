@@ -170,14 +170,12 @@ type RunInput struct {
 // buildToolsets 组装本轮对话的 MCP 工具集和技能工具集。
 // MCP 配置刷新与技能扫描在这里完成；单个来源失败只记录日志并降级，不阻断基础工具。
 func (r *Runner) buildToolsets(ctx context.Context) []adktool.Toolset {
+	var toolsets []adktool.Toolset
 	if r.mcp != nil {
 		if err := r.mcp.RefreshIfChanged(ctx); err != nil {
 			log.Printf("ark/mcp: 刷新配置失败：%v", err)
 		}
-	}
-	var mcpSnap mcp.Snapshot
-	if r.mcp != nil {
-		mcpSnap = r.mcp.Snapshot()
+		toolsets = r.mcp.Snapshot().Toolsets()
 	}
 	var skillResult skill.Result
 	if r.skills != nil {
@@ -188,62 +186,40 @@ func (r *Runner) buildToolsets(ctx context.Context) []adktool.Toolset {
 			skillResult = skill.Result{}
 		}
 	}
-	toolsets := mcpSnap.Toolsets()
 	if skillResult.Toolset != nil {
 		toolsets = append(toolsets, skillResult.Toolset)
 	}
 	return toolsets
 }
 
-// newADKRunner 为当前轮构造 ADK runner；只在 ADK 事件流内部调用，不对外暴露 runner 对象。
-// policy 是本轮各预算与压缩配置共用的同一份快照；tokenGuard 与 usageTracker 由
-// 事件流 owner 创建，分别负责预算拦截与上下文分项采集，这里只把它们接到回调上。
-//
-// 这里的错误都属于 RUN_STARTED 之前的失败，由上层以 error 产出；
-// 进入运行期后的失败由 ADK 事件流透出并由 streamAGUI 转成 RUN_ERROR。
-func (r *Runner) newADKRunner(ctx context.Context, in RunInput, policy RunPolicy, tokenGuard *guard.TokenBudgetGuard, usageTracker *contextUsageTracker) (*adkrunner.Runner, error) {
-	sessionID := strings.TrimSpace(in.SessionID)
+// turn 是一轮对话的运行期状态：策略快照，以及由它派生的全部预算守卫与用量计数器。
+// 它们必须基于同一份快照，所以放在一起创建；sessionID 是 Run 归一化后的值。
+type turn struct {
+	sessionID    string
+	policy       RunPolicy
+	tokenGuard   *guard.TokenBudgetGuard
+	toolGuard    *guard.ToolBudgetGuard
+	outputGuards guard.ToolOutputGuards
+	usageTracker *contextUsageTracker
+}
 
-	mdl, err := r.buildModel(ctx)
-	if err != nil {
-		return nil, err
+func newTurn(sessionID string, policy RunPolicy) *turn {
+	return &turn{
+		sessionID:    sessionID,
+		policy:       policy,
+		tokenGuard:   guard.NewTokenBudgetGuard(policy.MaxTotalTokens),
+		toolGuard:    guard.NewToolBudgetGuard(policy.ToolBudget),
+		outputGuards: guard.NewToolOutputGuards(policy.ToolBudget.MaxOutputBytes),
+		usageTracker: newContextUsageTracker(),
 	}
-	builtTools, err := r.tools.Tools()
-	if err != nil {
-		return nil, fmt.Errorf("构造工具失败：%w", err)
-	}
-	toolsets := r.buildToolsets(ctx)
-	toolGuard := guard.NewToolBudgetGuard(policy.ToolBudget)
-	outputGuards := guard.NewToolOutputGuards(policy.ToolBudget.MaxOutputBytes)
-	a, err := llmagent.New(llmagent.Config{
-		Name:        agentName,
-		Description: agentDescription,
-		Model:       mdl,
-		// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
-		InstructionProvider: func(ctx agent.ReadonlyContext) (string, error) {
-			instruction, fresh := r.sessionInstruction(ctx, sessionID)
-			if fresh {
-				log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", sessionID, instruction)
-			}
-			return instruction, nil
-		},
-		Tools:                builtTools,
-		Toolsets:             toolsets,
-		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel, tokenGuard.BeforeModel, usageTracker.BeforeModel},
-		AfterModelCallbacks:  []llmagent.AfterModelCallback{usageTracker.AfterModel},
-		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{toolGuard.BeforeTool, tokenGuard.BeforeTool},
-		AfterToolCallbacks:   []llmagent.AfterToolCallback{toolGuard.AfterTool, outputGuards.AfterTool},
-		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.NewToolErrorCallback().OnToolError},
-		GenerateContentConfig: &genai.GenerateContentConfig{
-			ThinkingConfig: thinkingConfig(in.Thinking),
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("构造 Agent 失败：%w", err)
-	}
+}
+
+// plugins 返回本轮挂到 ADK runner 上的插件：身份提示清理、宿主上下文、日志，
+// 以及接入后才有的 Langfuse 追踪。
+func (r *Runner) plugins(sessionID string) ([]*plugin.Plugin, error) {
 	sessionDir := ""
 	if r.workspaceFiles != nil {
-		if dir, dirErr := r.workspaceFiles.SessionDir(sessionID); dirErr == nil {
+		if dir, err := r.workspaceFiles.SessionDir(sessionID); err == nil {
 			sessionDir = dir
 		}
 	}
@@ -259,12 +235,58 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput, policy RunPolicy
 	if err != nil {
 		return nil, fmt.Errorf("构造日志插件失败：%w", err)
 	}
-	compactCfg, err := r.compactionConfig(ctx, mdl, policy)
+	plugins := []*plugin.Plugin{stripIdentityPlugin, hostContextPlugin, loggingPlugin}
+	return append(plugins, r.langfusePlugins...), nil
+}
+
+// newADKRunner 为当前轮构造 ADK runner；只在 ADK 事件流内部调用，不对外暴露 runner 对象。
+// t 是本轮的预算与用量状态，这里只把它们接到回调上。
+//
+// 这里的错误都属于 RUN_STARTED 之前的失败，由上层以 error 产出；
+// 进入运行期后的失败由 ADK 事件流透出并由 streamAGUI 转成 RUN_ERROR。
+func (r *Runner) newADKRunner(ctx context.Context, in RunInput, t *turn) (*adkrunner.Runner, error) {
+	mdl, err := r.buildModel(ctx)
 	if err != nil {
 		return nil, err
 	}
-	plugins := []*plugin.Plugin{stripIdentityPlugin, hostContextPlugin, loggingPlugin}
-	plugins = append(plugins, r.langfusePlugins...)
+	builtTools, err := r.tools.Tools()
+	if err != nil {
+		return nil, fmt.Errorf("构造工具失败：%w", err)
+	}
+	a, err := llmagent.New(llmagent.Config{
+		Name:        agentName,
+		Description: agentDescription,
+		Model:       mdl,
+		// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
+		InstructionProvider: func(ctx agent.ReadonlyContext) (string, error) {
+			instruction, fresh := r.sessionInstruction(ctx, t.sessionID)
+			if fresh {
+				log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", t.sessionID, instruction)
+			}
+			return instruction, nil
+		},
+		Tools:                builtTools,
+		Toolsets:             r.buildToolsets(ctx),
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{t.toolGuard.BeforeModel, t.tokenGuard.BeforeModel, t.usageTracker.BeforeModel},
+		AfterModelCallbacks:  []llmagent.AfterModelCallback{t.usageTracker.AfterModel},
+		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{t.toolGuard.BeforeTool, t.tokenGuard.BeforeTool},
+		AfterToolCallbacks:   []llmagent.AfterToolCallback{t.toolGuard.AfterTool, t.outputGuards.AfterTool},
+		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.NewToolErrorCallback().OnToolError},
+		GenerateContentConfig: &genai.GenerateContentConfig{
+			ThinkingConfig: thinkingConfig(in.Thinking),
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("构造 Agent 失败：%w", err)
+	}
+	plugins, err := r.plugins(t.sessionID)
+	if err != nil {
+		return nil, err
+	}
+	compactCfg, err := r.compactionConfig(ctx, mdl, t.policy)
+	if err != nil {
+		return nil, err
+	}
 	ar, err := adkrunner.New(adkrunner.Config{
 		AppName:         model.AgentAppName,
 		Agent:           a,
@@ -281,27 +303,21 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput, policy RunPolicy
 	return ar, nil
 }
 
-// streamADK 准备并运行一轮 ADK，产出原始 ADK session.Event。
+// streamADK 准备并运行一轮 ADK，产出原始 ADK session.Event。t 是 Run 为本轮
+// 创建的运行期状态，这里只负责恢复轮的预算补种与事件循环。
 //
 // 会话创建与标题设置由 Run 在调用前完成；这里假定 in.SessionID 非空。
 // prepare 阶段的失败以 error 产出，ADK 运行期的 error 原样透出。
-func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.Event, error] {
+func (r *Runner) streamADK(ctx context.Context, in RunInput, t *turn) iter.Seq2[*session.Event, error] {
 	return func(yield func(*session.Event, error) bool) {
-		sessionID := strings.TrimSpace(in.SessionID)
-		policy := r.policy.Snapshot() // 本轮各预算与压缩配置共用同一份快照
-		tokenGuard := guard.NewTokenBudgetGuard(policy.MaxTotalTokens)
-		usageTracker := newContextUsageTracker()
 		if len(in.Resume) > 0 {
 			// 预算覆盖整个逻辑轮次：把审批暂停前已落库的用量先计入，
 			// 若已超限则在恢复轮的第一个模型调用前直接拦截。
-			tokenGuard.Seed(r.priorTurnTokens(ctx, sessionID, in.Resume))
+			t.tokenGuard.Seed(r.priorTurnTokens(ctx, t.sessionID, in.Resume))
 		}
-		ar, err := r.newADKRunner(ctx, in, policy, tokenGuard, usageTracker)
+		ar, err := r.newADKRunner(ctx, in, t)
 		if err != nil {
 			yield(nil, err)
-			return
-		}
-		if ar == nil {
 			return
 		}
 		// 覆盖框架默认的随机 UUIDv4：框架生成模型事件 ID 的地方用的就是
@@ -316,9 +332,9 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 		}
 		cfg := agent.RunConfig{
 			StreamingMode: agent.StreamingModeSSE,
-			MaxLLMCalls:   policy.MaxLLMCalls,
+			MaxLLMCalls:   t.policy.MaxLLMCalls,
 		}
-		for ev, err := range ar.Run(ctx, model.AgentUserID, sessionID, msg, cfg) {
+		for ev, err := range ar.Run(ctx, model.AgentUserID, t.sessionID, msg, cfg) {
 			// context 结束优先于框架随后返回的错误。
 			if ctx.Err() != nil {
 				// cause 已经带最终原因：WithTimeoutCause 给的是 errWallClockExceeded，
@@ -338,7 +354,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 			// 事件流统一累计用量：主模型响应与压缩摘要事件走同一口径，
 			// 跳过 partial 分片避免重复计数；下一次模型/工具调用前由 guard 拦截。
 			if ev != nil && !ev.Partial {
-				tokenGuard.AddUsage(ev.UsageMetadata)
+				t.tokenGuard.AddUsage(ev.UsageMetadata)
 			}
 			if !yield(ev, nil) {
 				return
@@ -352,7 +368,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 //
 // RUN_STARTED 产出之前的失败以 error 产出；一旦 RUN_STARTED 产出，后续失败
 // 一律在事件流里表达为 RUN_ERROR。
-func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.SessionMeta) iter.Seq2[aguiev.Event, error] {
+func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.SessionMeta, t *turn) iter.Seq2[aguiev.Event, error] {
 	return func(yield func(aguiev.Event, error) bool) {
 		e := agui.NewEmitter(func(ev aguiev.Event) bool { return yield(ev, nil) })
 		c := agui.NewConverter(in.SessionID)
@@ -377,7 +393,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 				yield(nil, err)
 			}
 		}
-		for ev, err := range r.streamADK(ctx, in) {
+		for ev, err := range r.streamADK(ctx, in, t) {
 			if err != nil {
 				finish(err, true)
 				return
@@ -437,10 +453,12 @@ func runErrorFromEvent(ev *session.Event) error {
 func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, error] {
 	return func(yield func(aguiev.Event, error) bool) {
 		input := in
+		// 本轮只取这一份策略快照：墙钟、预算与压缩配置都从它读取。
+		policy := r.policy.Snapshot()
 		// 墙钟只作用于本轮；它是 streamTurn 传入 context 的子 context。
 		// 用户停止仍由父 context 的 cancel 触发，两者不能混成一个来源。
 		runCtx := ctx
-		if wallClock := r.policy.Snapshot().WallClock; wallClock > 0 {
+		if wallClock := policy.WallClock; wallClock > 0 {
 			var cancel context.CancelFunc
 			runCtx, cancel = context.WithTimeoutCause(ctx, wallClock, errWallClockExceeded)
 			defer cancel()
@@ -471,7 +489,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 			meta = &agui.SessionMeta{SessionID: id, Title: title}
 		}
 
-		for ev, err := range r.streamAGUI(runCtx, input, meta) {
+		for ev, err := range r.streamAGUI(runCtx, input, meta, newTurn(input.SessionID, policy)) {
 			if err != nil {
 				yield(nil, err)
 				return
