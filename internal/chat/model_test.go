@@ -15,6 +15,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
@@ -745,5 +746,58 @@ func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
 	acts := steps[1].Activities.Peek()
 	if len(acts) != 1 || acts[0].Status.Peek() != ActivityFailed {
 		t.Fatalf("仍在运行的工具应标记失败：%+v", acts)
+	}
+}
+
+func TestHistoryCompactionEventIsNotRenderedAsTurn(t *testing.T) {
+	user := &session.Event{
+		ID: "ev-user", InvocationID: "inv-1", Author: "user",
+		LLMResponse: adkmodel.LLMResponse{Content: genai.NewContentFromText("问题一", genai.RoleUser)},
+	}
+	answer := &session.Event{
+		ID: "ev-answer", InvocationID: "inv-1", Author: "ark_agent",
+		LLMResponse: adkmodel.LLMResponse{
+			Content: genai.NewContentFromText("回答一", genai.RoleModel),
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 100, CandidatesTokenCount: 10, TotalTokenCount: 110,
+			},
+		},
+	}
+	compaction := &session.Event{
+		ID: "ev-compact", InvocationID: "e-compact", Author: "user",
+		Actions: session.EventActions{
+			Compaction: &session.EventCompaction{
+				CompactedContent: genai.NewContentFromText("摘要：用户问了问题一", genai.RoleModel),
+			},
+		},
+		LLMResponse: adkmodel.LLMResponse{
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 1000, CandidatesTokenCount: 50, TotalTokenCount: 1050,
+			},
+		},
+	}
+	groups := groupEventsByInvocation([]*session.Event{user, answer, compaction})
+	if len(groups) != 1 {
+		t.Fatalf("压缩事件不应自成一轮，组数 = %d", len(groups))
+	}
+	if len(groups[0].CompactionEvents) != 1 {
+		t.Fatalf("压缩事件应并入上一轮用量，实际 %d 条", len(groups[0].CompactionEvents))
+	}
+	s := NewSession("sess-1", "标题")
+	turn := buildHistoryTurn(s, groups[0])
+	if turn == nil {
+		t.Fatal("应重建正常轮次")
+	}
+	if turn.Prompt != "问题一" || turn.Final.Peek() != "回答一" {
+		t.Errorf("重建轮次 = %q / %q", turn.Prompt, turn.Final.Peek())
+	}
+	var total int64
+	for _, u := range turn.Usage.Peek() {
+		if u.TotalTokens != nil {
+			total += int64(*u.TotalTokens)
+		}
+	}
+	if total != 1160 {
+		t.Errorf("压缩摘要调用用量应并入本轮，总 token = %d，期望 1160", total)
 	}
 }

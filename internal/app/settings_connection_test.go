@@ -132,6 +132,75 @@ func TestSettingsConversationConnectionCheckAndSave(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestSettingsContextWindowProbeAndSave(t *testing.T) {
+	const apiKey = "sk-test-1234567890"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, `{"object":"list","data":[{"id":"deepseek-flash","context_length":65536}]}`)
+	}))
+	defer srv.Close()
+
+	a, svc, tt, st := openSettingsTester(t)
+	defer st.Close()
+	defer tt.Close()
+	tt.Resize(1180, 1100)
+	tt.Frame()
+	openDefaultConnectionEditor(t, tt)
+	if err := tt.Click("高级设置 · 接口地址与上下文窗口"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("上下文窗口（tokens）") {
+		t.Error("高级设置应展示上下文窗口输入框")
+	}
+
+	a.Settings.BaseURL.Set(srv.URL)
+	a.Settings.APIKey.Set(apiKey)
+	tt.Frame()
+	if err := tt.Click("测试连接"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return a.Settings.ConvCheck.Peek().Phase == settings.CheckOK })
+	tt.Frame()
+	if got := a.Settings.ContextWindow.Peek(); got != "65536" {
+		t.Errorf("测试成功后自动回填的上下文窗口 = %q，期望 65536", got)
+	}
+	if !tt.HasText("已探测上下文窗口 65536 tokens") {
+		t.Error("连接状态应说明探测到的上下文窗口")
+	}
+	if !tt.HasText("测试通过 · 未保存") {
+		t.Error("自动回填窗口后仍应保持测试通过状态")
+	}
+
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		return !a.Settings.ConvSaving.Peek() && strings.Contains(a.Settings.Status.Peek(), "已保存")
+	})
+	tt.Frame()
+	active, err := llm.ActiveConnection(context.Background(), svc.SettingsService)
+	if err != nil || active.ContextWindow != 65536 {
+		t.Errorf("保存的上下文窗口 = %+v / %v，期望 65536", active, err)
+	}
+
+	// 非法窗口应阻止保存并给出提示。
+	openDefaultConnectionEditor(t, tt)
+	a.Settings.ContextWindow.Set("abc")
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("保存失败：上下文窗口请填写") {
+		t.Error("非法上下文窗口应阻止保存并提示原因")
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestSettingsConnectionCheckFailureExplainsReason(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)

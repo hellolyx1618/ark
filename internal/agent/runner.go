@@ -21,6 +21,7 @@ import (
 	"google.golang.org/adk/v2/plugin/loggingplugin"
 	adkrunner "google.golang.org/adk/v2/runner"
 	"google.golang.org/adk/v2/session"
+	"google.golang.org/adk/v2/session/compaction"
 	adktool "google.golang.org/adk/v2/tool"
 	"google.golang.org/genai"
 
@@ -256,6 +257,10 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, fmt.Errorf("构造日志插件失败：%w", err)
 	}
+	compactCfg, err := r.compactionConfig(ctx, mdl, policy)
+	if err != nil {
+		return nil, err
+	}
 	plugins := []*plugin.Plugin{stripIdentityPlugin, hostContextPlugin, loggingPlugin}
 	plugins = append(plugins, r.langfusePlugins...)
 	ar, err := adkrunner.New(adkrunner.Config{
@@ -263,6 +268,7 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		Agent:           a,
 		SessionService:  r.sessions,
 		ArtifactService: r.artifacts,
+		Compaction:      compactCfg,
 		PluginConfig: adkrunner.PluginConfig{
 			Plugins: plugins,
 		},
@@ -311,6 +317,11 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 				return
 			}
 			if err != nil {
+				// 压缩只是优化：本轮事件已经落库，摘要失败不应把回答变成 RUN_ERROR。
+				if errors.Is(err, compaction.ErrCompaction) {
+					log.Printf("ark/agent: 上下文压缩失败，继续本轮对话：%v", err)
+					continue
+				}
 				yield(nil, err)
 				return
 			}
@@ -357,6 +368,12 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 				return
 			}
 			if ev == nil {
+				continue
+			}
+			// 压缩摘要事件不带正文，也不应该开启一轮新的 AG-UI run；
+			// 仅把摘要模型调用的花费计入本轮用量。
+			if ev.Actions.Compaction != nil {
+				c.AddUsage(ev)
 				continue
 			}
 			if !c.RunStarted() {

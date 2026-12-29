@@ -13,9 +13,22 @@ const defaultOpenAIBaseURL = "https://api.openai.com/v1"
 // 它走 OpenAI 兼容的 GET /models 接口，不会发起对话，也不消耗对话额度。供应商、
 // 模型与接口地址的默认值解析和 Build 保持一致。
 func (r *Registry) TestConnection(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string) error {
+	apiKey, baseURL, modelName, err := r.resolveTarget(id, apiKey, baseURL, modelName)
+	if err != nil {
+		return err
+	}
+	endpoint, err := chatModelsEndpoint(baseURL)
+	if err != nil {
+		return err
+	}
+	return CheckModels(ctx, endpoint, apiKey, modelName)
+}
+
+// resolveTarget 按供应商预设补全并校验一次连接测试的四个参数。
+func (r *Registry) resolveTarget(id ProviderID, apiKey, baseURL, modelName string) (string, string, string, error) {
 	p, ok := r.providers[id]
 	if !ok {
-		return Errorf(StageInput, "未知的供应商 %q，请重新选择供应商", id)
+		return "", "", "", Errorf(StageInput, "未知的供应商 %q，请重新选择供应商", id)
 	}
 	apiKey = strings.TrimSpace(apiKey)
 	baseURL = strings.TrimSpace(baseURL)
@@ -32,13 +45,13 @@ func (r *Registry) TestConnection(ctx context.Context, id ProviderID, apiKey, ba
 		}
 	}
 	if modelName == "" {
-		return Errorf(StageInput, "请先填写模型名称")
+		return "", "", "", Errorf(StageInput, "请先填写模型名称")
 	}
 	if baseURL == "" {
-		return Errorf(StageInput, "该供应商需要填写接口地址")
+		return "", "", "", Errorf(StageInput, "该供应商需要填写接口地址")
 	}
 	if strings.ContainsAny(apiKey, "\r\n") {
-		return Errorf(StageInput, "API Key 格式不正确，请重新粘贴密钥")
+		return "", "", "", Errorf(StageInput, "API Key 格式不正确，请重新粘贴密钥")
 	}
 	isLocal := isLocalBaseURL(baseURL)
 	if isLocal && apiKey == "" && id == Ollama {
@@ -46,13 +59,9 @@ func (r *Registry) TestConnection(ctx context.Context, id ProviderID, apiKey, ba
 		apiKey = "ollama"
 	}
 	if !isLocal && apiKey == "" {
-		return Errorf(StageInput, "请先填写 API Key")
+		return "", "", "", Errorf(StageInput, "请先填写 API Key")
 	}
-	endpoint, err := chatModelsEndpoint(baseURL)
-	if err != nil {
-		return err
-	}
-	return CheckModels(ctx, endpoint, apiKey, modelName)
+	return apiKey, baseURL, modelName, nil
 }
 
 func chatModelsEndpoint(baseURL string) (string, error) {

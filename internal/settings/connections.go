@@ -73,8 +73,10 @@ func (m *Model) loadConnection(conn llm.Connection) {
 	m.Model.Set(conn.Model)
 	m.BaseURL.Set(conn.BaseURL)
 	m.APIKey.Set(conn.APIKey)
+	m.ContextWindow.Set(contextWindowText(conn.ContextWindow))
 	m.EditingConnection.Set(conn.ID)
-	m.ConvSaved.Set(connectionKey(conn.Name, string(conn.Provider), conn.Model, conn.BaseURL, conn.APIKey))
+	m.ConvSaved.Set(connectionKey(conn.Name, string(conn.Provider), conn.Model, conn.BaseURL, conn.APIKey,
+		contextWindowText(conn.ContextWindow)))
 }
 
 // editConnection 打开一条已保存连接的编辑区，不改变当前生效的连接。

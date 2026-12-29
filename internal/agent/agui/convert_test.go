@@ -698,3 +698,31 @@ func TestConvertConfirmationBecomesInterrupt(t *testing.T) {
 		t.Fatalf("回答后仍有待处理 interrupt：%+v", got)
 	}
 }
+
+func TestConvertIgnoresCompactionEventButCountsUsage(t *testing.T) {
+	conv := NewConverter("sess-1")
+	conv.SetRunID("run-1")
+	conv.StartRun("inv-1")
+	ev := &session.Event{
+		ID:           "ev-compact",
+		InvocationID: "e-compact",
+		Author:       "user",
+		Actions: session.EventActions{
+			Compaction: &session.EventCompaction{
+				CompactedContent: genai.NewContentFromText("摘要：历史内容", genai.RoleModel),
+			},
+		},
+		LLMResponse: model.LLMResponse{
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 1000, CandidatesTokenCount: 50, TotalTokenCount: 1050,
+			},
+		},
+	}
+	if got := conv.Convert(ev); len(got) != 0 {
+		t.Fatalf("压缩摘要不应产出 AG-UI 事件：%+v", got)
+	}
+	usage := conv.Usage()
+	if len(usage) != 1 || usage[0].TotalTokens == nil || int64(*usage[0].TotalTokens) != 1050 {
+		t.Fatalf("摘要模型调用用量应被累计：%+v", usage)
+	}
+}

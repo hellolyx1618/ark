@@ -22,12 +22,13 @@ const (
 )
 
 // ConnectionCheck 记录一次“测试连接”针对哪份配置、结果是什么。
-// ConfigKey 是测试时四个字段的指纹；草稿改动后，这份结果不再适用。
+// ConfigKey 是测试时草稿的指纹；草稿改动后，这份结果不再适用。
 type ConnectionCheck struct {
-	Phase     CheckPhase
-	ConfigKey string
-	Message   string
-	Latency   time.Duration
+	Phase         CheckPhase
+	ConfigKey     string
+	Message       string
+	Latency       time.Duration
+	ContextWindow int // 测试连接时顺带探测到的上下文窗口，0 表示未探测到
 }
 
 // connectionKey 把一份连接配置变成指纹。只用于比较“测试结果是否还对应当前草稿”
@@ -108,6 +109,9 @@ func describeConnection(key, saved string, check ConnectionCheck, current bool) 
 			}
 		case CheckOK:
 			detail := "连接成功 · 用时 " + formatCheckLatency(check.Latency) + " · 网络、API Key 与模型均可用"
+			if check.ContextWindow > 0 {
+				detail += " · 已探测上下文窗口 " + contextWindowText(check.ContextWindow) + " tokens"
+			}
 			badge := "测试通过 · 未保存"
 			switch {
 			case savedNow && current:
@@ -147,12 +151,48 @@ func (m *Model) imageCheckView() connectionView {
 	return describeConnection(m.imageDraftKey(), m.ImageSaved.Get(), m.ImageCheck.Get(), true)
 }
 
-// conversationDraftKey 是对话模型草稿的指纹；在绑定里调用会跟随四个输入。
+// conversationDraftKey 是对话模型草稿的指纹；在绑定里调用会跟随全部编辑输入。
 func (m *Model) conversationDraftKey() string {
-	return connectionKey(m.Name.Get(), m.Provider.Get(), m.Model.Get(), m.BaseURL.Get(), m.APIKey.Get())
+	return connectionKey(m.Name.Get(), m.Provider.Get(), m.Model.Get(), m.BaseURL.Get(), m.APIKey.Get(),
+		contextWindowDraftText(m.ContextWindow.Get()))
 }
 
 // imageDraftKey 是图像生成草稿的指纹；在绑定里调用会跟随四个输入。
 func (m *Model) imageDraftKey() string {
 	return connectionKey(m.ImageProvider.Get(), m.ImageModel.Get(), m.ImageBaseURL.Get(), m.ImageAPIKey.Get())
+}
+
+// contextWindowText 把探测或保存的窗口值格式化成输入框文本；0 表示未设置。
+func contextWindowText(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// contextWindowDraftText 把输入框文本归一化成指纹里的窗口值：
+// 允许用逗号或空格分组，例如 128,000；非法输入保留原文，避免被误判为已保存。
+func contextWindowDraftText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if n, err := parseContextWindow(s); err == nil {
+		return contextWindowText(n)
+	}
+	return s
+}
+
+// parseContextWindow 解析用户填写的上下文窗口（token）。留空返回 0。
+func parseContextWindow(raw string) (int, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, nil
+	}
+	cleaned := strings.NewReplacer(",", "", " ", "", "_", "").Replace(s)
+	n, err := strconv.Atoi(cleaned)
+	if err != nil || n < 1000 || n > 10_000_000 {
+		return 0, fmt.Errorf("上下文窗口请填写 1000 到 10000000 之间的整数（token），或留空")
+	}
+	return n, nil
 }

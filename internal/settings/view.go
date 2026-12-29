@@ -241,13 +241,16 @@ func View(m *Model) {
 					if conversationAdvanced.Get() {
 						return "收起高级设置"
 					}
-					return "高级设置 · 接口地址"
+					return "高级设置 · 接口地址与上下文窗口"
 				}).Key("settings-conversation-advanced").Style(settingsAdvancedBtn).OnClick(func() {
 					conversationAdvanced.Set(!conversationAdvanced.Peek())
 				})
 			})
 			ui.Show(func() bool { return conversationAdvanced.Get() }, func() {
 				field("接口地址", m.BaseURL, "https://…")
+				field("上下文窗口（tokens）", m.ContextWindow, "留空则测试连接时自动探测")
+				ui.Text("上下文窗口决定对话历史何时触发压缩；支持手填数字（如 128000），或留空在「测试连接」时自动识别。").
+					Style(localMutedText)
 			})
 			connectionDetail(m.conversationCheckView)
 			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center),

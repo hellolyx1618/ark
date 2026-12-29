@@ -46,13 +46,14 @@ type Model struct {
 	// Sidecar 是本地服务是否就绪的共享信号：本模块与导入模块都会写它，由组装方创建后注入。
 	Sidecar *ui.Signal[bool]
 
-	Provider *ui.Signal[string]
-	APIKey   *ui.Signal[string]
-	BaseURL  *ui.Signal[string]
-	Model    *ui.Signal[string]
-	Name     *ui.Signal[string]
-	Status   *ui.Signal[string]
-	Tab      *ui.Signal[int] // 顺序与 settingsSections 中启用的分区一致；图像生成分区仅在 imagegen.Enabled 时存在
+	Provider      *ui.Signal[string]
+	APIKey        *ui.Signal[string]
+	BaseURL       *ui.Signal[string]
+	Model         *ui.Signal[string]
+	Name          *ui.Signal[string]
+	ContextWindow *ui.Signal[string]
+	Status        *ui.Signal[string]
+	Tab           *ui.Signal[int] // 顺序与 settingsSections 中启用的分区一致；图像生成分区仅在 imagegen.Enabled 时存在
 
 	Connections       *ui.Signal[[]llm.Connection] // 全部已保存的连接
 	ActiveConnection  *ui.Signal[string]           // 当前生效连接的 ID
@@ -194,6 +195,7 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		BaseURL:           ui.NewSignal(active.BaseURL),
 		Model:             ui.NewSignal(active.Model),
 		Name:              ui.NewSignal(active.Name),
+		ContextWindow:     ui.NewSignal(contextWindowText(active.ContextWindow)),
 		Status:            ui.NewSignal(status),
 		Tab:               ui.NewSignal(0),
 		Connections:       ui.NewSignalFunc(connections, sameConnections),
@@ -203,7 +205,8 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		ActiveModel:       ui.NewSignal(active.Model),
 		ConvCheck:         ui.NewSignal(ConnectionCheck{}),
 		ConvSaved: ui.NewSignal(connectionKey(
-			active.Name, string(active.Provider), active.Model, active.BaseURL, active.APIKey)),
+			active.Name, string(active.Provider), active.Model, active.BaseURL, active.APIKey,
+			contextWindowText(active.ContextWindow))),
 		ConvSaving:    ui.NewSignal(false),
 		ImageProvider: ui.NewSignal(imageProvider),
 		ImageAPIKey:   ui.NewSignal(imageAPIKey),
@@ -342,15 +345,21 @@ func (m *Model) saveConversation() {
 	modelName := strings.TrimSpace(m.Model.Peek())
 	baseURL := strings.TrimSpace(m.BaseURL.Peek())
 	apiKey := strings.TrimSpace(m.APIKey.Peek())
+	contextWindow, err := parseContextWindow(m.ContextWindow.Peek())
+	if err != nil {
+		m.Status.Set("保存失败：" + err.Error())
+		return
+	}
 	editing := m.EditingConnection.Peek()
 	list := append([]llm.Connection(nil), m.Connections.Peek()...)
 	index := connectionIndex(list, editing)
 	conn := llm.Connection{
-		Name:     name,
-		Provider: llm.ProviderID(provider),
-		Model:    modelName,
-		BaseURL:  baseURL,
-		APIKey:   apiKey,
+		Name:          name,
+		Provider:      llm.ProviderID(provider),
+		Model:         modelName,
+		BaseURL:       baseURL,
+		APIKey:        apiKey,
+		ContextWindow: contextWindow,
 	}
 	if index >= 0 {
 		conn.ID = list[index].ID
@@ -368,7 +377,7 @@ func (m *Model) saveConversation() {
 		active = list[0]
 		activeID = active.ID
 	}
-	key := connectionKey(name, provider, modelName, baseURL, apiKey)
+	key := connectionKey(name, provider, modelName, baseURL, apiKey, contextWindowText(contextWindow))
 	m.ConvSaving.Set(true)
 	m.Status.Set("正在保存…")
 	go func() {
@@ -438,22 +447,27 @@ func (m *Model) saveImage() {
 }
 
 // testConversation 在后台用当前草稿测试对话模型连接，不保存设置。
+// 窗口留空时，测试成功后会顺带探测并回填上下文窗口。
 func (m *Model) testConversation() {
 	name := strings.TrimSpace(m.Name.Peek())
 	provider := strings.TrimSpace(m.Provider.Peek())
 	modelName := strings.TrimSpace(m.Model.Peek())
 	baseURL := strings.TrimSpace(m.BaseURL.Peek())
 	apiKey := strings.TrimSpace(m.APIKey.Peek())
-	key := connectionKey(name, provider, modelName, baseURL, apiKey)
+	window := contextWindowDraftText(m.ContextWindow.Peek())
+	key := connectionKey(name, provider, modelName, baseURL, apiKey, window)
 	if check := m.ConvCheck.Peek(); check.Phase == CheckChecking && check.ConfigKey == key {
 		return
 	}
-	m.runConnectionCheck(m.ConvCheck, key,
-		func() string {
-			return connectionKey(m.Name.Peek(), m.Provider.Peek(), m.Model.Peek(), m.BaseURL.Peek(), m.APIKey.Peek())
-		},
-		func(ctx context.Context) error {
-			return m.registry.TestConnection(ctx, llm.ProviderID(provider), apiKey, baseURL, modelName)
+	m.runConnectionCheck(m.ConvCheck, key, m.conversationDraftKey,
+		func(ctx context.Context) (int, error) {
+			if err := m.registry.TestConnection(ctx, llm.ProviderID(provider), apiKey, baseURL, modelName); err != nil {
+				return 0, err
+			}
+			if window != "" {
+				return 0, nil
+			}
+			return m.registry.ProbeContextWindow(ctx, llm.ProviderID(provider), apiKey, baseURL, modelName), nil
 		})
 }
 
@@ -467,29 +481,26 @@ func (m *Model) testImage() {
 	if check := m.ImageCheck.Peek(); check.Phase == CheckChecking && check.ConfigKey == key {
 		return
 	}
-	m.runConnectionCheck(m.ImageCheck, key,
-		func() string {
-			return connectionKey(m.ImageProvider.Peek(), m.ImageModel.Peek(), m.ImageBaseURL.Peek(), m.ImageAPIKey.Peek())
-		},
-		func(ctx context.Context) error {
-			return imagegen.TestConnection(ctx, imagegen.Config{
+	m.runConnectionCheck(m.ImageCheck, key, m.imageDraftKey,
+		func(ctx context.Context) (int, error) {
+			return 0, imagegen.TestConnection(ctx, imagegen.Config{
 				Provider: provider, APIKey: apiKey, BaseURL: baseURL, Model: modelName,
 			})
 		})
 }
 
 // runConnectionCheck 执行一次连接测试。结果回来时如果草稿已经变了就丢弃，
-// 避免旧的测试结果被安到新配置上。
-func (m *Model) runConnectionCheck(check *ui.Signal[ConnectionCheck], key string, currentKey func() string, test func(context.Context) error) {
+// 避免旧的测试结果被安到新配置上。test 可顺带返回探测到的上下文窗口。
+func (m *Model) runConnectionCheck(check *ui.Signal[ConnectionCheck], key string, currentKey func() string, test func(context.Context) (int, error)) {
 	c := ui.Current()
 	check.Set(ConnectionCheck{Phase: CheckChecking, ConfigKey: key})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), connectionCheckTimeout)
 		defer cancel()
 		start := time.Now()
-		err := test(ctx)
+		window, err := test(ctx)
 		latency := time.Since(start)
-		result := ConnectionCheck{ConfigKey: key}
+		result := ConnectionCheck{ConfigKey: key, ContextWindow: window}
 		if err != nil {
 			result.Phase = CheckFailed
 			result.Message = err.Error()
@@ -501,6 +512,10 @@ func (m *Model) runConnectionCheck(check *ui.Signal[ConnectionCheck], key string
 			if currentKey() != key {
 				return
 			}
+			if err == nil && window > 0 && check == m.ConvCheck {
+				m.ContextWindow.Set(contextWindowText(window))
+			}
+			result.ConfigKey = currentKey()
 			check.Set(result)
 		})
 	}()

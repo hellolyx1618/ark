@@ -85,6 +85,36 @@ func TestDescribeConnectionStates(t *testing.T) {
 	}
 }
 
+func TestParseContextWindow(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    int
+		wantErr bool
+	}{
+		{"", 0, false},
+		{"   ", 0, false},
+		{"128000", 128000, false},
+		{"128,000", 128000, false},
+		{"128 000", 128000, false},
+		{"999", 0, true},
+		{"abc", 0, true},
+		{"10000001", 0, true},
+		{"-1000", 0, true},
+	}
+	for _, tc := range cases {
+		got, err := parseContextWindow(tc.in)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("parseContextWindow(%q) = %d, %v，期望 %d, err=%v", tc.in, got, err, tc.want, tc.wantErr)
+		}
+	}
+	if got := contextWindowDraftText(" 128,000 "); got != "128000" {
+		t.Errorf("contextWindowDraftText() = %q，期望 128000", got)
+	}
+	if got := contextWindowDraftText("oops"); got != "oops" {
+		t.Errorf("非法窗口应保留原文以便显示未保存，实际 %q", got)
+	}
+}
+
 func TestSaveStatusText(t *testing.T) {
 	cases := []struct {
 		name   string

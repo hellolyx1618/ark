@@ -40,6 +40,9 @@ func (m *Model) loadSessionTurns(s *Session) {
 type invocationGroup struct {
 	InvocationID string
 	Events       []*session.Event
+	// CompactionEvents 是紧随本轮产生的压缩摘要事件，只用于累计摘要调用用量，
+	// 不参与正文回放；它们自带独立 InvocationID，不能自成一轮空对话。
+	CompactionEvents []*session.Event
 }
 
 func groupEventsByInvocation(events []*session.Event) []invocationGroup {
@@ -47,6 +50,13 @@ func groupEventsByInvocation(events []*session.Event) []invocationGroup {
 	index := make(map[string]int)
 	for _, ev := range events {
 		if ev == nil {
+			continue
+		}
+		if ev.Actions.Compaction != nil {
+			if len(groups) > 0 {
+				last := &groups[len(groups)-1]
+				last.CompactionEvents = append(last.CompactionEvents, ev)
+			}
 			continue
 		}
 		id := ev.InvocationID
@@ -160,6 +170,10 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		// 历史轮次用最后一个事件的时间作为结束时间，这样恢复后显示的
 		// 用时与当时实际经过的时间一致，而不是恢复时刻的时间。
 		turn.Ended = ended
+	}
+	// 压缩摘要调用也消耗了 token，并入触发它的那一轮用量。
+	for _, ev := range group.CompactionEvents {
+		usage = agui.AddUsage(usage, ev)
 	}
 	// 历史事件不持久化 ModelVersion，用量里的模型标签可能为空，但 token 计数仍然有效。
 	if len(usage) > 0 {

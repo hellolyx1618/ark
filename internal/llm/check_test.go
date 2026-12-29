@@ -159,3 +159,51 @@ func TestChatModelsEndpointDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeContextWindowFromModels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, `{"data":[
+			{"id":"other-model","context_length":4096},
+			{"id":"demo-model","top_provider":{"context_length":131072}}
+		]}`)
+	}))
+	defer srv.Close()
+	got := NewRegistry().ProbeContextWindow(context.Background(), DeepSeek, "sk-test-key", srv.URL+"/v1", "demo-model")
+	if got != 131072 {
+		t.Fatalf("ProbeContextWindow() = %d，期望 131072", got)
+	}
+}
+
+func TestProbeContextWindowFromOllama(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/show" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, `{"parameters":"num_ctx 32768\n","model_info":{"llama.context_length":8192}}`)
+	}))
+	defer srv.Close()
+	if !strings.HasPrefix(srv.URL, "http://127.0.0.1") {
+		t.Skip("测试服务器不在本机回环地址上")
+	}
+	got := NewRegistry().ProbeContextWindow(context.Background(), Ollama, "", srv.URL+"/v1", "qwen3:8b")
+	if got != 32768 {
+		t.Fatalf("ProbeContextWindow(Ollama) = %d，期望 32768", got)
+	}
+}
+
+func TestProbeContextWindowFailureReturnsZero(t *testing.T) {
+	srv := modelsServer(t, "demo-model")
+	defer srv.Close()
+	// /models 存在但不提供窗口字段，以及接口不可达，都不应报错或给出假值。
+	if got := NewRegistry().ProbeContextWindow(context.Background(), DeepSeek, "sk-test-key", srv.URL, "demo-model"); got != 0 {
+		t.Errorf("无窗口字段时应返回 0，实际 %d", got)
+	}
+	if got := NewRegistry().ProbeContextWindow(context.Background(), DeepSeek, "sk-test-key", "http://127.0.0.1:1", "demo-model"); got != 0 {
+		t.Errorf("探测失败时应返回 0，实际 %d", got)
+	}
+}

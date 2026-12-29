@@ -97,6 +97,12 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 	if ev == nil {
 		return nil
 	}
+	// 压缩摘要事件以 user 身份携带 CompactedContent，但它不是用户消息，
+	// 也不是助手回复；只累计摘要模型调用实际花费的用量，不产出正文事件。
+	if ev.Actions.Compaction != nil {
+		c.AddUsage(ev)
+		return nil
+	}
 
 	// 用量累计：错误事件也可能带用量，那部分 token 已经花掉了。
 	c.AddUsage(ev)
