@@ -452,9 +452,11 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 	column.Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			// Ark 用中性徽标承托琥珀色字母：保留品牌色，又不和用户气泡的整块橙色抢层级。
-			ui.Text("A").Style(s.Width(24), s.Height(24), s.TextAlign(s.Center), s.LineHeight(24.0/12.0), s.FontSize(12), s.FontWeight(s.Medium),
-				s.Radius(7), s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Accent),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Label("Ark 头像")
+			ui.Column().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center),
+				s.Radius(7), s.Background(s.Palette.SurfaceHover),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Label("Ark 头像").Children(func() {
+				ui.Text("A").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Accent))
+			})
 			ui.Text("Ark").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text)).Label("回复作者 Ark")
 		})
 		ui.Show(func() bool { return len(turn.Steps.Get()) > 0 }, func() {
