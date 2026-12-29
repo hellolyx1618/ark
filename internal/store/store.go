@@ -37,6 +37,7 @@ type Store struct {
 	Artifacts    *ArtifactStore
 	ImportTasks  *ImportTaskStore
 	Settings     *SettingsStore
+	Connections  *ConnectionStore
 	Workspaces   *WorkspaceStore
 }
 
@@ -101,6 +102,7 @@ func openStore(path, root string) (*Store, error) {
 		Artifacts:    &ArtifactStore{db: db, artifactRoot: artifactRoot},
 		ImportTasks:  &ImportTaskStore{db: db},
 		Settings:     &SettingsStore{db: db},
+		Connections:  &ConnectionStore{db: db},
 		Workspaces:   &WorkspaceStore{db: db, workspaceRoot: root},
 	}
 	return st, nil

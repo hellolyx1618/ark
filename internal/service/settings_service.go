@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/store"
 )
 
@@ -24,13 +25,14 @@ func setManagerHFEndpoint(manager LocalServiceManager, endpoint string) {
 
 // SettingsService 负责本机设置的读取与校验。
 type SettingsService struct {
-	settings *store.SettingsStore
-	manager  LocalServiceManager
+	settings    *store.SettingsStore
+	connections *store.ConnectionStore
+	manager     LocalServiceManager
 }
 
 // NewSettingsService 创建设置服务并应用已保存的本地模型端点。
 func NewSettingsService(st *store.Store, manager LocalServiceManager) (*SettingsService, error) {
-	s := &SettingsService{settings: st.Settings, manager: manager}
+	s := &SettingsService{settings: st.Settings, connections: st.Connections, manager: manager}
 	endpoint, err := s.settings.GetSetting(context.Background(), SettingHFEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("ark/service: 读取本地模型端点设置：%w", err)
@@ -51,6 +53,41 @@ func (s *SettingsService) GetSetting(ctx context.Context, key string) (string, e
 // SetSetting 写入本机设置。
 func (s *SettingsService) SetSetting(ctx context.Context, key, value string) error {
 	return s.settings.SetSetting(ctx, key, value)
+}
+
+// ListConnections 按保存顺序读取全部对话模型连接。
+func (s *SettingsService) ListConnections(ctx context.Context) ([]llm.Connection, error) {
+	return s.connections.List(ctx)
+}
+
+// GetConnection 读取一条对话模型连接。
+func (s *SettingsService) GetConnection(ctx context.Context, id string) (llm.Connection, bool, error) {
+	return s.connections.Get(ctx, id)
+}
+
+// SaveConnection 新增或更新一条对话模型连接。
+func (s *SettingsService) SaveConnection(ctx context.Context, conn llm.Connection) error {
+	return s.connections.Upsert(ctx, conn)
+}
+
+// DeleteConnection 删除一条对话模型连接。
+func (s *SettingsService) DeleteConnection(ctx context.Context, id string) error {
+	return s.connections.Delete(ctx, id)
+}
+
+// ActiveConnectionID 读取当前生效的连接 ID。
+func (s *SettingsService) ActiveConnectionID(ctx context.Context) (string, error) {
+	return s.connections.ActiveID(ctx)
+}
+
+// SetActiveConnectionID 设置当前生效的连接 ID。
+func (s *SettingsService) SetActiveConnectionID(ctx context.Context, id string) error {
+	return s.connections.SetActiveID(ctx, id)
+}
+
+// DeleteAndActivateConnection 原子删除一条连接并把另一条设为当前。
+func (s *SettingsService) DeleteAndActivateConnection(ctx context.Context, deleteID, activeID string) error {
+	return s.connections.DeleteAndActivate(ctx, deleteID, activeID)
 }
 
 // HFEndpoint 返回当前保存的模型下载端点；空串表示直连 Hugging Face。

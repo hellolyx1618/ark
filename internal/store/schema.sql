@@ -280,3 +280,15 @@ CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT
 );
+
+-- 对话模型连接：每条连接一行，当前连接 ID 存在 settings 的 llm.activeConnection。
+CREATE TABLE IF NOT EXISTS llm_connections (
+  id             TEXT PRIMARY KEY,
+  name           TEXT NOT NULL DEFAULT '',
+  provider       TEXT NOT NULL,
+  model          TEXT NOT NULL DEFAULT '',
+  base_url       TEXT NOT NULL DEFAULT '',
+  api_key        TEXT NOT NULL DEFAULT '',
+  context_window INTEGER NOT NULL DEFAULT 0,
+  sort_order     INTEGER NOT NULL DEFAULT 0
+);

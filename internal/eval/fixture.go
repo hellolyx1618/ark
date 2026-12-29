@@ -238,21 +238,24 @@ func newEnvTempDir() (string, error) {
 }
 
 func applyModelOptions(ctx context.Context, settings *service.SettingsService, opts ModelOptions) error {
-	pairs := []struct {
-		key, value string
-	}{
-		{llm.SettingProvider, strings.TrimSpace(opts.Provider)},
-		{llm.SettingAPIKey, strings.TrimSpace(opts.APIKey)},
-		{llm.SettingBaseURL, strings.TrimSpace(opts.BaseURL)},
-		{llm.SettingModel, strings.TrimSpace(opts.Model)},
+	conn := llm.DefaultConnection()
+	if v := strings.TrimSpace(opts.Provider); v != "" {
+		conn.Provider = llm.ProviderID(v)
 	}
-	for _, pair := range pairs {
-		if pair.value == "" {
-			continue
-		}
-		if err := settings.SetSetting(ctx, pair.key, pair.value); err != nil {
-			return fmt.Errorf("写入评测模型设置 %s：%w", pair.key, err)
-		}
+	if v := strings.TrimSpace(opts.APIKey); v != "" {
+		conn.APIKey = v
+	}
+	if v := strings.TrimSpace(opts.BaseURL); v != "" {
+		conn.BaseURL = v
+	}
+	if v := strings.TrimSpace(opts.Model); v != "" {
+		conn.Model = v
+	}
+	if err := llm.SaveConnection(ctx, settings, conn); err != nil {
+		return fmt.Errorf("写入评测模型连接：%w", err)
+	}
+	if err := llm.SetActiveConnection(ctx, settings, conn.ID); err != nil {
+		return fmt.Errorf("设置评测当前模型连接：%w", err)
 	}
 	return nil
 }

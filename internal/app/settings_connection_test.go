@@ -111,8 +111,9 @@ func TestSettingsConversationConnectionCheckAndSave(t *testing.T) {
 	if !tt.HasText("已保存到本机设置") {
 		t.Error("保存后应显示保存成功状态")
 	}
-	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingAPIKey); got != apiKey {
-		t.Errorf("保存的 API Key = %q", got)
+	active, err := llm.ActiveConnection(context.Background(), svc.SettingsService)
+	if err != nil || active.APIKey != apiKey {
+		t.Errorf("保存的 API Key = %q / %v", active.APIKey, err)
 	}
 
 	// 改一个字段后，旧的测试结果不再对应这份草稿，不能继续显示已连接。
@@ -391,9 +392,9 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 		added.APIKey != "sk-ark-1234567890" {
 		t.Fatalf("保存的新连接 = %+v", added)
 	}
-	// 添加新连接后，当前生效与旧版单连接设置仍是原来的 DeepSeek。
-	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingProvider); got != "deepseek" {
-		t.Errorf("添加后旧版供应商设置 = %q，不应被新连接改写", got)
+	// 添加新连接不应改变当前生效的 DeepSeek。
+	if active, err := llm.ActiveConnection(context.Background(), svc.SettingsService); err != nil || active.Provider != llm.DeepSeek {
+		t.Errorf("添加后当前连接 = %+v / %v，不应被新连接改写", active, err)
 	}
 	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-flash" {
 		t.Errorf("对话用量卡片的模型 = %q，期望仍是当前连接", got)
@@ -410,15 +411,15 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 		return !a.Settings.ConvSaving.Peek() && a.Settings.ActiveConnection.Peek() == added.ID
 	})
 	tt.Frame()
-	for key, want := range map[string]string{
-		llm.SettingProvider: "openai",
-		llm.SettingModel:    "deepseek-v4-1-flash-261214",
-		llm.SettingBaseURL:  "https://ark.cn-beijing.volces.com/api/v3/",
-		llm.SettingAPIKey:   "sk-ark-1234567890",
-	} {
-		if got, _ := svc.SettingsService.GetSetting(context.Background(), key); got != want {
-			t.Errorf("切换后镜像 %s = %q，期望 %q", key, got, want)
-		}
+	active, err := llm.ActiveConnection(context.Background(), svc.SettingsService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.ID != added.ID || active.Provider != llm.OpenAI ||
+		active.Model != "deepseek-v4-1-flash-261214" ||
+		active.BaseURL != "https://ark.cn-beijing.volces.com/api/v3/" ||
+		active.APIKey != "sk-ark-1234567890" {
+		t.Errorf("切换后当前连接 = %+v，期望 %+v", active, added)
 	}
 	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-v4-1-flash-261214" {
 		t.Errorf("切换后对话用量卡片的模型 = %q", got)
@@ -464,7 +465,7 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 		t.Error("当前生效的连接不应再显示「设为当前」")
 	}
 
-	// 删除当前生效的连接，应回退到剩下的连接并同步旧版设置。
+	// 删除当前生效的连接，应回退到剩下的连接。
 	if err := tt.Click("删除 火山方舟主力"); err != nil {
 		t.Fatal(err)
 	}
@@ -478,11 +479,9 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 	if got := a.Settings.ActiveConnection.Peek(); got != llm.DefaultConnectionID {
 		t.Errorf("删除当前连接后应回退到默认连接，实际 %q", got)
 	}
-	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingProvider); got != "deepseek" {
-		t.Errorf("删除当前连接后旧版供应商设置 = %q", got)
-	}
-	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingModel); got != "deepseek-flash" {
-		t.Errorf("删除当前连接后旧版模型设置 = %q", got)
+	active, err = llm.ActiveConnection(context.Background(), svc.SettingsService)
+	if err != nil || active.Provider != llm.DeepSeek || active.Model != "deepseek-flash" {
+		t.Errorf("删除当前连接后当前连接 = %+v / %v", active, err)
 	}
 	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-flash" {
 		t.Errorf("删除后对话用量卡片的模型 = %q", got)

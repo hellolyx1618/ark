@@ -36,14 +36,6 @@ const (
 // DefaultProvider 是首次启动时默认选中的供应商。
 const DefaultProvider = DeepSeek
 
-// 设置键：密钥只存本机 SQLite，不进代码、不进日志。
-const (
-	SettingProvider = "llm.provider"
-	SettingAPIKey   = "llm.apiKey"
-	SettingBaseURL  = "llm.baseURL"
-	SettingModel    = "llm.model"
-)
-
 // Provider 是一个供应商的静态描述（不含任何密钥）。
 type Provider struct {
 	ID             ProviderID `json:"id"`

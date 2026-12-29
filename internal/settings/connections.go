@@ -115,8 +115,7 @@ func (m *Model) startNewConnection() {
 	m.Status.Set("")
 }
 
-// activateConnection 把一条已保存的连接设为当前对话模型。旧版单连接设置
-// 同步改写，Agent 下一次请求就会使用它。
+// activateConnection 把一条已保存的连接设为当前对话模型，Agent 下一次请求就会使用它。
 func (m *Model) activateConnection(id string) {
 	if m.settings == nil {
 		m.Status.Set("未接入服务，设置未保存")
@@ -138,10 +137,7 @@ func (m *Model) activateConnection(id string) {
 		status := "已切换当前连接：" + title
 		failed := false
 		ctx := context.Background()
-		if err := llm.SaveConnections(ctx, m.settings, list, id); err != nil {
-			status = "切换失败：" + err.Error()
-			failed = true
-		} else if err := llm.SaveActiveSettings(ctx, m.settings, conn); err != nil {
+		if err := llm.SetActiveConnection(ctx, m.settings, id); err != nil {
 			status = "切换失败：" + err.Error()
 			failed = true
 		}
@@ -205,10 +201,7 @@ func (m *Model) deleteConnection(id string) {
 		status := "已删除连接：" + m.connectionTitle(removed)
 		failed := false
 		ctx := context.Background()
-		if err := llm.SaveConnections(ctx, m.settings, next, activeID); err != nil {
-			status = "删除失败：" + err.Error()
-			failed = true
-		} else if err := llm.SaveActiveSettings(ctx, m.settings, active); err != nil {
+		if err := llm.DeleteConnection(ctx, m.settings, id, activeID); err != nil {
 			status = "删除失败：" + err.Error()
 			failed = true
 		}

@@ -31,10 +31,12 @@ func TestChatComposerSwitchesModel(t *testing.T) {
 			APIKey: "sk-volcengine",
 		},
 	}
-	if err := llm.SaveConnections(ctx, svc.SettingsService, connections, "deepseek"); err != nil {
-		t.Fatal(err)
+	for _, conn := range connections {
+		if err := llm.SaveConnection(ctx, svc.SettingsService, conn); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := llm.SaveActiveSettings(ctx, svc.SettingsService, connections[0]); err != nil {
+	if err := llm.SetActiveConnection(ctx, svc.SettingsService, "deepseek"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -100,15 +102,12 @@ func TestChatComposerSwitchesModel(t *testing.T) {
 	if got := a.Chat.ModelSwitcher.ActiveProviderLabel().Peek(); got != "volcengine" {
 		t.Errorf("切换后对话模块的供应商 = %q", got)
 	}
-	for key, want := range map[string]string{
-		llm.SettingProvider: "volcengine",
-		llm.SettingModel:    "deepseek-v4-1-flash-261214",
-		llm.SettingBaseURL:  "https://ark.cn-beijing.volces.com/api/v3",
-		llm.SettingAPIKey:   "sk-volcengine",
-	} {
-		if got, _ := svc.SettingsService.GetSetting(ctx, key); got != want {
-			t.Errorf("切换后镜像 %s = %q，期望 %q", key, got, want)
-		}
+	active, err := llm.ActiveConnection(ctx, svc.SettingsService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := connections[1]; active != want {
+		t.Errorf("切换后当前连接 = %+v，期望 %+v", active, want)
 	}
 	if !tt.HasText("火山方舟") {
 		t.Error("输入框的模型切换应显示新连接")
@@ -126,8 +125,8 @@ func TestChatComposerSwitchesModel(t *testing.T) {
 		return a.Settings.ActiveConnection.Peek() == "deepseek"
 	})
 	tt.Frame()
-	if got, _ := svc.SettingsService.GetSetting(ctx, llm.SettingProvider); got != "deepseek" {
-		t.Errorf("切回后镜像供应商 = %q", got)
+	if active, err := llm.ActiveConnection(ctx, svc.SettingsService); err != nil || active.Provider != llm.DeepSeek {
+		t.Errorf("切回后当前连接 = %+v / %v", active, err)
 	}
 	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-flash" {
 		t.Errorf("切回后对话模块的模型 = %q", got)

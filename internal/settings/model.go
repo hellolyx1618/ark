@@ -140,24 +140,12 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		case len(loaded) > 0:
 			connections = loaded
 			activeID = loadedActive
-			if _, ok := connectionByID(connections, activeID); !ok {
-				activeID = connections[0].ID
-			}
-			changed := false
-			// 旧版本把 DeepSeek 的默认模型写成 deepseek-v4-flash。它已经换名为
-			// deepseek-flash；把旧值升级并写回，避免已经保存过设置的设备继续用旧名。
-			for i := range connections {
-				if canonical := llm.CanonicalModelName(connections[i].Provider, connections[i].Model); canonical != connections[i].Model {
-					connections[i].Model = canonical
-					changed = true
-				}
-			}
-			if changed {
-				if stored {
-					_ = llm.SaveConnections(ctx, settings, connections, activeID)
-				}
-				if active, ok := connectionByID(connections, activeID); ok {
-					_ = llm.SaveActiveSettings(ctx, settings, active)
+			if !stored {
+				// 首次运行：把默认连接落库，保证设置页与 Runner 读到同一份配置。
+				if err := llm.SaveConnection(ctx, settings, connections[0]); err != nil {
+					status = "保存默认连接失败：" + err.Error()
+				} else if err := llm.SetActiveConnection(ctx, settings, activeID); err != nil {
+					status = "保存默认连接失败：" + err.Error()
 				}
 			}
 		}
@@ -340,7 +328,6 @@ func (m *Model) startRefresh() {
 
 // saveConversation 保存正在编辑的连接。新建连接在这一步分配 ID，但不会
 // 自动切换当前使用的连接；用户需要在列表里点「设为当前」。
-// 旧版单连接的四个设置键始终镜像当前生效的连接。
 func (m *Model) saveConversation() {
 	if m.settings == nil {
 		m.Status.Set("未接入服务，设置未保存")
@@ -388,10 +375,7 @@ func (m *Model) saveConversation() {
 		status := "已保存到本机设置"
 		ctx := context.Background()
 		ok := true
-		if err := llm.SaveConnections(ctx, m.settings, list, activeID); err != nil {
-			status = "保存失败：" + err.Error()
-			ok = false
-		} else if err := llm.SaveActiveSettings(ctx, m.settings, active); err != nil {
+		if err := llm.SaveConnection(ctx, m.settings, conn); err != nil {
 			status = "保存失败：" + err.Error()
 			ok = false
 		}

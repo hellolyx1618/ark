@@ -459,15 +459,15 @@ func TestGenerateSessionTitleDisablesDeepSeekReasoning(t *testing.T) {
 	defer srv.Close()
 
 	ctx := context.Background()
-	for key, value := range map[string]string{
-		llm.SettingProvider: string(llm.DeepSeek),
-		llm.SettingAPIKey:   "test-key",
-		llm.SettingBaseURL:  srv.URL,
-		llm.SettingModel:    "deepseek-test",
-	} {
-		if err := svc.SettingsService.SetSetting(ctx, key, value); err != nil {
-			t.Fatal(err)
-		}
+	conn := llm.Connection{
+		ID: llm.DefaultConnectionID, Provider: llm.DeepSeek,
+		APIKey: "test-key", BaseURL: srv.URL, Model: "deepseek-test",
+	}
+	if err := llm.SaveConnection(ctx, svc.SettingsService, conn); err != nil {
+		t.Fatal(err)
+	}
+	if err := llm.SetActiveConnection(ctx, svc.SettingsService, conn.ID); err != nil {
+		t.Fatal(err)
 	}
 	r := NewRunner(svc.runnerDeps(llm.NewRegistry(), nil))
 	// 超过 20 字才会走模型摘要；这个长度也覆盖了实测失败的同类问句。

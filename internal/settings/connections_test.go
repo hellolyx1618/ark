@@ -22,10 +22,12 @@ func TestNewModelLoadsMultipleConnections(t *testing.T) {
 			Model: "deepseek-v4-1-flash", BaseURL: "https://ark.example/api/v3", APIKey: "sk-b",
 		},
 	}
-	if err := llm.SaveConnections(ctx, svc, list, "b"); err != nil {
-		t.Fatal(err)
+	for _, conn := range list {
+		if err := llm.SaveConnection(ctx, svc, conn); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := llm.SaveActiveSettings(ctx, svc, list[1]); err != nil {
+	if err := llm.SetActiveConnection(ctx, svc, "b"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -74,25 +76,22 @@ func TestNewModelLoadsMultipleConnections(t *testing.T) {
 	}
 }
 
-func TestNewModelUpgradesLegacyConnectionIntoList(t *testing.T) {
+func TestNewModelLoadsSingleConnectionWithoutActiveID(t *testing.T) {
 	ctx := context.Background()
 	svc := newSettingsServiceForTest(t)
-	if err := svc.SetSetting(ctx, llm.SettingProvider, string(llm.OpenAI)); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.SetSetting(ctx, llm.SettingModel, "gpt-test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.SetSetting(ctx, llm.SettingAPIKey, "sk-old"); err != nil {
+	if err := llm.SaveConnection(ctx, svc, llm.Connection{
+		ID: llm.DefaultConnectionID, Provider: llm.OpenAI,
+		Model: "gpt-test", BaseURL: "https://api.openai.com/v1", APIKey: "sk-old",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	m := NewModel(svc, nil, nil, ui.NewSignal(false))
 	if got := len(m.Connections.Peek()); got != 1 {
-		t.Fatalf("旧设置应迁移为一条连接，实际 %d 条", got)
+		t.Fatalf("已保存的连接应被载入，实际 %d 条", got)
 	}
 	conn := m.Connections.Peek()[0]
 	if conn.ID != llm.DefaultConnectionID || conn.Provider != llm.OpenAI || conn.Model != "gpt-test" || conn.APIKey != "sk-old" {
-		t.Errorf("迁移的连接 = %+v", conn)
+		t.Errorf("载入的连接 = %+v", conn)
 	}
 	if m.ActiveConnection.Peek() != llm.DefaultConnectionID {
 		t.Errorf("当前连接 = %q", m.ActiveConnection.Peek())

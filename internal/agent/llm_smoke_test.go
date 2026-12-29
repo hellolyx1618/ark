@@ -37,17 +37,21 @@ func realSettingsStore(t *testing.T) *store.Store {
 	t.Cleanup(func() { tmp.Close() })
 
 	ctx := context.Background()
-	for _, key := range []string{
-		llm.SettingProvider,
-		llm.SettingAPIKey,
-		llm.SettingBaseURL,
-		llm.SettingModel,
-	} {
-		value, err := real.Settings.GetSetting(ctx, key)
-		if err != nil {
+	conns, err := real.Connections.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, conn := range conns {
+		if err := tmp.Connections.Upsert(ctx, conn); err != nil {
 			t.Fatal(err)
 		}
-		if err := tmp.Settings.SetSetting(ctx, key, value); err != nil {
+	}
+	active, err := real.Connections.ActiveID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active != "" {
+		if err := tmp.Connections.SetActiveID(ctx, active); err != nil {
 			t.Fatal(err)
 		}
 	}

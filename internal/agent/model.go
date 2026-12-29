@@ -28,25 +28,11 @@ func (r *Runner) buildModelWithOptions(ctx context.Context, opts llm.BuildOption
 	if r.registry == nil {
 		return nil, errors.New("ark/agent: 缺少模型注册表")
 	}
-	provider := llm.DefaultProvider
-	if v, err := r.settings.GetSetting(ctx, llm.SettingProvider); err != nil {
-		return nil, err
-	} else if v != "" {
-		provider = llm.ProviderID(v)
-	}
-	apiKey, err := r.settings.GetSetting(ctx, llm.SettingAPIKey)
+	conn, err := llm.ActiveConnection(ctx, r.settings)
 	if err != nil {
 		return nil, err
 	}
-	baseURL, err := r.settings.GetSetting(ctx, llm.SettingBaseURL)
-	if err != nil {
-		return nil, err
-	}
-	modelName, err := r.settings.GetSetting(ctx, llm.SettingModel)
-	if err != nil {
-		return nil, err
-	}
-	return r.registry.BuildWithOptions(ctx, provider, apiKey, baseURL, modelName, opts)
+	return r.registry.BuildWithOptions(ctx, conn.Provider, conn.APIKey, conn.BaseURL, conn.Model, opts)
 }
 
 // thinkingConfig 把本轮的思考模式映射成模型配置。ThinkingOff 返回 nil，

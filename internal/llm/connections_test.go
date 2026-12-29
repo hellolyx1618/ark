@@ -2,95 +2,102 @@ package llm
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"testing"
 )
 
-type connectionStore map[string]string
-
-func (s connectionStore) GetSetting(_ context.Context, key string) (string, error) {
-	return s[key], nil
+// connStore 是 ConnectionStore 的内存实现，供 llm 包单元测试使用。
+type connStore struct {
+	list   []Connection
+	active string
 }
 
-func (s connectionStore) SetSetting(_ context.Context, key, value string) error {
-	s[key] = value
+func (s *connStore) ListConnections(_ context.Context) ([]Connection, error) {
+	return append([]Connection(nil), s.list...), nil
+}
+
+func (s *connStore) GetConnection(_ context.Context, id string) (Connection, bool, error) {
+	for _, conn := range s.list {
+		if conn.ID == id {
+			return conn, true, nil
+		}
+	}
+	return Connection{}, false, nil
+}
+
+func (s *connStore) SaveConnection(_ context.Context, conn Connection) error {
+	for i := range s.list {
+		if s.list[i].ID == conn.ID {
+			s.list[i] = conn
+			return nil
+		}
+	}
+	s.list = append(s.list, conn)
 	return nil
 }
 
-func TestLoadConnectionsFallsBackToLegacySettings(t *testing.T) {
-	store := connectionStore{
-		SettingProvider: string(OpenAI),
-		SettingModel:    "gpt-test",
-		SettingBaseURL:  "https://gateway.example/v1",
-		SettingAPIKey:   "sk-legacy",
+func (s *connStore) DeleteConnection(_ context.Context, id string) error {
+	for i := range s.list {
+		if s.list[i].ID == id {
+			s.list = append(s.list[:i], s.list[i+1:]...)
+			return nil
+		}
 	}
-	conns, active, stored, err := LoadConnections(context.Background(), store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stored {
-		t.Error("只有旧版设置时不应报告已保存连接列表")
-	}
-	if len(conns) != 1 || active != DefaultConnectionID {
-		t.Fatalf("迁移后的连接 = %+v，当前 = %q", conns, active)
-	}
-	want := Connection{
-		ID:       DefaultConnectionID,
-		Provider: OpenAI,
-		Model:    "gpt-test",
-		BaseURL:  "https://gateway.example/v1",
-		APIKey:   "sk-legacy",
-	}
-	if !reflect.DeepEqual(conns[0], want) {
-		t.Errorf("迁移后的连接 = %+v，期望 %+v", conns[0], want)
-	}
+	return nil
 }
 
-func TestLegacyConnectionUsesProviderDefaults(t *testing.T) {
-	store := connectionStore{SettingProvider: string(Ollama)}
-	conns, _, _, err := LoadConnections(context.Background(), store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(conns) != 1 {
-		t.Fatalf("应合成一条连接，实际 %+v", conns)
-	}
-	if conns[0].Provider != Ollama || conns[0].Model != "" || conns[0].BaseURL != "http://localhost:11434/v1" {
-		t.Errorf("Ollama 旧设置应回退到自己的默认值：%+v", conns[0])
-	}
+func (s *connStore) ActiveConnectionID(_ context.Context) (string, error) {
+	return s.active, nil
 }
 
-func TestLegacyConnectionWithoutSettingsUsesDeepSeek(t *testing.T) {
-	conns, active, stored, err := LoadConnections(context.Background(), connectionStore{})
+func (s *connStore) SetActiveConnectionID(_ context.Context, id string) error {
+	s.active = id
+	return nil
+}
+
+func (s *connStore) DeleteAndActivateConnection(ctx context.Context, deleteID, activeID string) error {
+	if err := s.DeleteConnection(ctx, deleteID); err != nil {
+		return err
+	}
+	return s.SetActiveConnectionID(ctx, activeID)
+}
+
+func TestLoadConnectionsWithoutStoredRowsUsesDefault(t *testing.T) {
+	conns, active, stored, err := LoadConnections(context.Background(), &connStore{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stored || active != DefaultConnectionID || len(conns) != 1 {
-		t.Fatalf("没有设置时应得到默认连接：%+v / %q / %v", conns, active, stored)
+		t.Fatalf("没有保存过连接时应得到默认连接：%+v / %q / %v", conns, active, stored)
 	}
 	if conns[0].Provider != DeepSeek || conns[0].Model != "deepseek-flash" {
 		t.Errorf("默认连接 = %+v", conns[0])
 	}
 }
 
-func TestSaveConnectionsRoundTrip(t *testing.T) {
+func TestSaveConnectionRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	store := connectionStore{}
+	s := &connStore{}
 	list := []Connection{
 		{
 			ID: "a", Name: "DeepSeek", Provider: DeepSeek,
 			Model: "deepseek-flash", BaseURL: "https://api.deepseek.com", APIKey: "sk-a",
+			ContextWindow: 65536,
 		},
 		{
 			ID: "b", Name: "方舟", Provider: OpenAI,
 			Model: "deepseek-v4-1-flash", BaseURL: "https://ark.example/api/v3", APIKey: "sk-b",
 		},
 	}
-	if err := SaveConnections(ctx, store, list, "b"); err != nil {
+	for _, conn := range list {
+		if err := SaveConnection(ctx, s, conn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SetActiveConnection(ctx, s, "b"); err != nil {
 		t.Fatal(err)
 	}
-	got, active, stored, err := LoadConnections(ctx, store)
+	got, active, stored, err := LoadConnections(ctx, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,59 +107,71 @@ func TestSaveConnectionsRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(got, list) {
 		t.Errorf("读回的连接 = %+v，期望 %+v", got, list)
 	}
-}
-
-func TestSaveActiveSettingsMirrorsLegacyKeys(t *testing.T) {
-	ctx := context.Background()
-	store := connectionStore{}
-	conn := Connection{
-		ID: "a", Provider: OpenAI, Model: "model-x",
-		BaseURL: "https://gateway.example/v1", APIKey: "sk-x",
-	}
-	if err := SaveActiveSettings(ctx, store, conn); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{
-		SettingProvider: "openai",
-		SettingModel:    "model-x",
-		SettingBaseURL:  "https://gateway.example/v1",
-		SettingAPIKey:   "sk-x",
-	}
-	for key, value := range want {
-		if got := store[key]; got != value {
-			t.Errorf("%s = %q，期望 %q", key, got, value)
-		}
+	activeConn, err := ActiveConnection(ctx, s)
+	if err != nil || activeConn.ID != "b" {
+		t.Errorf("当前连接 = %+v / %v", activeConn, err)
 	}
 }
 
-func TestLoadConnectionsNormalizesMissingIDs(t *testing.T) {
+func TestLoadConnectionsCanonicalizesSingleRow(t *testing.T) {
 	ctx := context.Background()
-	store := connectionStore{}
-	list := []Connection{
-		{Provider: "", Model: " m "},
-		{ID: "dup", Provider: DeepSeek, Model: "a"},
-		{ID: "dup", Provider: OpenAI, Model: " b "},
+	s := &connStore{
+		list: []Connection{
+			{ID: "a", Provider: DeepSeek, Model: "deepseek-v4-flash", APIKey: "sk-a"},
+			{ID: "b", Provider: OpenAI, Model: "custom-model", APIKey: "sk-b"},
+		},
+		active: "a",
 	}
-	data, err := json.Marshal(list)
+	got, active, stored, err := LoadConnections(ctx, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store[SettingConnections] = string(data)
-	store[SettingActiveConnection] = "dup"
-	got, _, stored, err := LoadConnections(ctx, store)
-	if err != nil {
+	if !stored || active != "a" {
+		t.Fatalf("stored=%v active=%q", stored, active)
+	}
+	if got[0].Model != "deepseek-flash" || s.list[0].Model != "deepseek-flash" {
+		t.Errorf("旧默认模型应升级并写回：%q / %q", got[0].Model, s.list[0].Model)
+	}
+	if got[1].Model != "custom-model" || s.list[1].Model != "custom-model" {
+		t.Errorf("自定义模型名不应改写：%q", got[1].Model)
+	}
+}
+
+func TestDeleteConnection(t *testing.T) {
+	ctx := context.Background()
+	s := &connStore{
+		list: []Connection{
+			{ID: "a", Provider: DeepSeek, Model: "deepseek-flash"},
+			{ID: "b", Provider: OpenAI, Model: "gpt-test"},
+		},
+		active: "b",
+	}
+	if err := DeleteConnection(ctx, s, "b", "a"); err != nil {
 		t.Fatal(err)
 	}
-	if !stored || len(got) != 3 {
-		t.Fatalf("stored=%v 连接 = %+v", stored, got)
+	got, active, stored, err := LoadConnections(ctx, s)
+	if err != nil || !stored || active != "a" || len(got) != 1 || got[0].ID != "a" {
+		t.Fatalf("删除并切换后 = %+v / %q / %v / %v", got, active, stored, err)
 	}
-	if got[0].ID == "" || got[0].Provider != DeepSeek || got[0].Model != "m" {
+}
+
+func TestSaveConnectionNormalizesMissingID(t *testing.T) {
+	ctx := context.Background()
+	s := &connStore{}
+	if err := SaveConnection(ctx, s, Connection{Provider: "", Model: " m "}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveConnection(ctx, s, Connection{Provider: OpenAI, Model: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _, err := LoadConnections(ctx, s)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("连接 = %+v / %v", got, err)
+	}
+	if got[0].ID != "conn-1" || got[0].Provider != DeepSeek || got[0].Model != "m" {
 		t.Errorf("缺失 ID 与供应商应被补齐并去空白：%+v", got[0])
 	}
-	if got[1].ID != "dup" || got[2].ID == "" || got[2].ID == "dup" {
-		t.Errorf("重复 ID 应重新分配：%q / %q", got[1].ID, got[2].ID)
-	}
-	if got[2].Model != "b" {
-		t.Errorf("模型名应去除首尾空白：%q", got[2].Model)
+	if got[1].ID != "conn-2" || got[1].Model != "b" {
+		t.Errorf("自动分配 ID 应避开已用值：%+v", got[1])
 	}
 }

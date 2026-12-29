@@ -28,10 +28,12 @@ func newSettingsServiceForTest(t *testing.T) *service.SettingsService {
 func TestNewModelUpgradesSavedLegacyDeepSeekDefault(t *testing.T) {
 	ctx := context.Background()
 	svc := newSettingsServiceForTest(t)
-	if err := svc.SetSetting(ctx, llm.SettingProvider, string(llm.DeepSeek)); err != nil {
+	if err := llm.SaveConnection(ctx, svc, llm.Connection{
+		ID: llm.DefaultConnectionID, Provider: llm.DeepSeek, Model: "deepseek-v4-flash",
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetSetting(ctx, llm.SettingModel, "deepseek-v4-flash"); err != nil {
+	if err := llm.SetActiveConnection(ctx, svc, llm.DefaultConnectionID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -39,9 +41,9 @@ func TestNewModelUpgradesSavedLegacyDeepSeekDefault(t *testing.T) {
 	if got := m.Model.Peek(); got != "deepseek-flash" {
 		t.Errorf("旧默认模型应显示为 deepseek-flash，实际 %q", got)
 	}
-	got, err := svc.GetSetting(ctx, llm.SettingModel)
-	if err != nil || got != "deepseek-flash" {
-		t.Errorf("旧默认模型应写回本机设置：%q / %v", got, err)
+	conn, ok, err := svc.GetConnection(ctx, llm.DefaultConnectionID)
+	if err != nil || !ok || conn.Model != "deepseek-flash" {
+		t.Errorf("旧默认模型应写回连接表：%+v / %v / %v", conn, ok, err)
 	}
 	// 已升级的配置在旧界面逻辑里不应被标成“有未保存的更改”。
 	if m.conversationDraftKey() != m.ConvSaved.Get() {
@@ -52,18 +54,20 @@ func TestNewModelUpgradesSavedLegacyDeepSeekDefault(t *testing.T) {
 func TestNewModelKeepsCustomModelName(t *testing.T) {
 	ctx := context.Background()
 	svc := newSettingsServiceForTest(t)
-	if err := svc.SetSetting(ctx, llm.SettingProvider, string(llm.DeepSeek)); err != nil {
+	if err := llm.SaveConnection(ctx, svc, llm.Connection{
+		ID: llm.DefaultConnectionID, Provider: llm.DeepSeek, Model: "deepseek-v4-pro",
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetSetting(ctx, llm.SettingModel, "deepseek-v4-pro"); err != nil {
+	if err := llm.SetActiveConnection(ctx, svc, llm.DefaultConnectionID); err != nil {
 		t.Fatal(err)
 	}
 	m := NewModel(svc, nil, nil, ui.NewSignal(false))
 	if got := m.Model.Peek(); got != "deepseek-v4-pro" {
 		t.Errorf("用户选定的模型不应被改写，实际 %q", got)
 	}
-	got, _ := svc.GetSetting(ctx, llm.SettingModel)
-	if got != "deepseek-v4-pro" {
-		t.Errorf("保存的模型名 = %q", got)
+	conn, _, _ := svc.GetConnection(ctx, llm.DefaultConnectionID)
+	if conn.Model != "deepseek-v4-pro" {
+		t.Errorf("保存的模型名 = %q", conn.Model)
 	}
 }
