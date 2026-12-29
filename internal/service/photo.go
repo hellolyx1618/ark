@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/hellolyx1618/ark/internal/model"
-	"github.com/hellolyx1618/ark/internal/originals"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -75,16 +74,16 @@ func (s *PhotoService) SetOriginalsDir(dir string) {
 
 // PrepareOrigin 把临时来源复制到持久原件目录；稳定来源原样返回。
 func (s *PhotoService) PrepareOrigin(path string) (string, error) {
-	if s == nil || strings.TrimSpace(path) == "" || !originals.IsEphemeral(path) {
+	if s == nil || strings.TrimSpace(path) == "" || !isEphemeral(path) {
 		return path, nil
 	}
 	if s.originalsDir == "" {
 		return "", fmt.Errorf("%w：%s", ErrOriginalsDirMissing, path)
 	}
-	if originals.Within(path, s.originalsDir) {
+	if within(path, s.originalsDir) {
 		return path, nil
 	}
-	copied, err := originals.Stash(path, s.originalsDir)
+	copied, err := stash(path, s.originalsDir)
 	if err != nil {
 		return "", fmt.Errorf("ark/service: 复制临时照片原件：%w", err)
 	}

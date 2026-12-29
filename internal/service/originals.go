@@ -1,6 +1,4 @@
-// Package originals 把来自临时目录或 Apple Photos 提供器的照片复制到
-// Ark 自己的持久目录，原文件路径随后写入媒体库。
-package originals
+package service
 
 import (
 	"crypto/sha256"
@@ -13,9 +11,9 @@ import (
 	"strings"
 )
 
-// IsEphemeral 报告路径是否位于系统临时目录，或来自 macOS Photos 的临时提供器。
+// isEphemeral 报告路径是否位于系统临时目录，或来自 macOS Photos 的临时提供器。
 // 这类路径随时可能被系统清理，不适合直接写进媒体库。
-func IsEphemeral(path string) bool {
+func isEphemeral(path string) bool {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return false
@@ -26,7 +24,7 @@ func IsEphemeral(path string) bool {
 		return true
 	}
 	for _, root := range tempRoots() {
-		if Within(cleaned, root) {
+		if within(cleaned, root) {
 			return true
 		}
 	}
@@ -57,8 +55,8 @@ func tempRoots() []string {
 	return roots
 }
 
-// Within 报告 path 是否在 dir 之下（不含 dir 本身）。
-func Within(path, dir string) bool {
+// within 报告 path 是否在 dir 之下（不含 dir 本身）。
+func within(path, dir string) bool {
 	path, dir = filepath.Clean(path), filepath.Clean(dir)
 	if path == "" || dir == "" || path == "." || dir == "." {
 		return false
@@ -70,19 +68,19 @@ func Within(path, dir string) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// Stash 把 src 复制到 dir，并返回复制后的稳定路径。
+// stash 把 src 复制到 dir，并返回复制后的稳定路径。
 // 优先保留原文件名；同名但内容不同时追加内容哈希。重复复制同一内容会复用已有文件。
-func Stash(src, dir string) (string, error) {
+func stash(src, dir string) (string, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return "", errors.New("ark/originals: 目标目录为空")
+		return "", errors.New("ark/service: 目标目录为空")
 	}
 	info, err := os.Stat(src)
 	if err != nil {
 		return "", err
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("ark/originals: 不是普通文件：%s", src)
+		return "", fmt.Errorf("ark/service: 不是普通文件：%s", src)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -135,7 +133,7 @@ func Stash(src, dir string) (string, error) {
 	// 用硬链接原子地占住目标名，避免并发导入时覆盖已有文件。
 	if err := os.Link(tmpPath, target); err != nil {
 		if _, statErr := os.Stat(target); statErr == nil {
-			return "", fmt.Errorf("ark/originals: 目标文件已存在：%s", target)
+			return "", fmt.Errorf("ark/service: 目标文件已存在：%s", target)
 		}
 		if err := os.Rename(tmpPath, target); err != nil {
 			return "", err
@@ -174,7 +172,7 @@ func chooseTarget(dir, base, sum string) (path string, same bool, err error) {
 			return target, true, nil
 		}
 	}
-	return "", false, fmt.Errorf("ark/originals: 找不到可用的目标文件名：%s", base)
+	return "", false, fmt.Errorf("ark/service: 找不到可用的目标文件名：%s", base)
 }
 
 func fileMatches(path, sum string) bool {

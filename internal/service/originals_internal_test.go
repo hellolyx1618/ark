@@ -1,4 +1,4 @@
-package originals
+package service
 
 import (
 	"os"
@@ -20,8 +20,8 @@ func TestIsEphemeral(t *testing.T) {
 		{"/Users/example/MyArk/originals/IMG_0001.jpg", false},
 	}
 	for _, tc := range cases {
-		if got := IsEphemeral(tc.path); got != tc.want {
-			t.Errorf("IsEphemeral(%q) = %v，期望 %v", tc.path, got, tc.want)
+		if got := isEphemeral(tc.path); got != tc.want {
+			t.Errorf("isEphemeral(%q) = %v，期望 %v", tc.path, got, tc.want)
 		}
 	}
 }
@@ -33,12 +33,12 @@ func TestStashCopiesAndReusesSameContent(t *testing.T) {
 	if err := os.WriteFile(src, []byte("first image"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stable, err := Stash(src, dstDir)
+	stable, err := stash(src, dstDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := filepath.Join(dstDir, "IMG_0001.jpeg"); stable != want {
-		t.Fatalf("Stash 返回 %q，期望 %q", stable, want)
+		t.Fatalf("stash 返回 %q，期望 %q", stable, want)
 	}
 	data, err := os.ReadFile(stable)
 	if err != nil {
@@ -51,7 +51,7 @@ func TestStashCopiesAndReusesSameContent(t *testing.T) {
 		t.Fatalf("原件应保持不变：%v", err)
 	}
 
-	again, err := Stash(src, dstDir)
+	again, err := stash(src, dstDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,11 +71,11 @@ func TestStashKeepsBothSameNamedDifferentFiles(t *testing.T) {
 	if err := os.WriteFile(src2, []byte("two"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	first, err := Stash(src1, dstDir)
+	first, err := stash(src1, dstDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := Stash(src2, dstDir)
+	second, err := stash(src2, dstDir)
 	if err != nil {
 		t.Fatal(err)
 	}
