@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image/color"
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -158,6 +159,60 @@ func TestSidebarSelectionVisualStates(t *testing.T) {
 			uitest.CheckClean(t, tt)
 		})
 	}
+}
+
+// 侧栏各分组之间统一 12 像素，「最近」标签与会话列表之间留 4 像素。
+func TestSidebarGroupSpacing(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	svc := service.NewSessionService(st)
+	created, err := svc.Create(ctx, &session.CreateRequest{
+		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: "s1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Sessions.SetConversationTitle(ctx, created.Session.ID(), "会话 A"); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &sidecartest.Fake{}
+	a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+	tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	mustFind := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("找不到 %q", label)
+		}
+		return r
+	}
+	ark := mustFind("Ark")
+	newChat := mustFind("新对话")
+	firstNav := mustFind("对话")
+	lastNav := mustFind("设置")
+	recent := mustFind("最近")
+	row := mustFind("会话行：会话 A")
+
+	assertGap := func(what string, got, want float32) {
+		t.Helper()
+		if math.Abs(float64(got-want)) > 1.5 {
+			t.Errorf("%s 间距应为 %.0f，实际 %.1f", what, want, got)
+		}
+	}
+	assertGap("Ark → 新对话", newChat.Y-(ark.Y+ark.H), 12)
+	assertGap("新对话 → 导航", firstNav.Y-(newChat.Y+newChat.H), 12)
+	assertGap("导航 → 最近", recent.Y-(lastNav.Y+lastNav.H), 12)
+	// 「最近」的 4 像素下内边距已包含在标签框内，会话行紧贴标签框下缘。
+	assertGap("最近 → 会话行", row.Y-(recent.Y+recent.H), 0)
+	uitest.CheckClean(t, tt)
 }
 
 func nearRGB(got, want color.RGBA) bool {

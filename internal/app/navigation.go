@@ -83,9 +83,10 @@ func root(a *App) {
 // sidebar 画侧栏：导航、会话列表（由对话模块自己画）与底部的运行状态。
 func sidebar(a *App) {
 	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Height(s.Fill), s.Padding(s.Pad(14, 10, 10)), s.Gap(2)).Children(func() {
-		ui.Text("Ark").Style(s.FontSize(17), s.FontWeight(s.Bold), s.Padding(s.Pad(0, 10)), s.Margin(s.Pad(0, 0, 12)))
+		// 根列 Gap(2) 会在相邻子项间各加 2 像素：10+2、8+2+2、8+2+2 均为 12 像素组间距。
+		ui.Text("Ark").Style(s.FontSize(17), s.FontWeight(s.Bold), s.Padding(s.Pad(0, 10)), s.Margin(s.Pad(0, 0, 10)))
 		chat.SidebarNewChat(a.Chat)
-		ui.Spacer().Style(s.Height(10))
+		ui.Spacer().Style(s.Height(8))
 		for _, n := range nav {
 			n := n
 			selected := func() bool { return a.Page.Get() == n.ID }
@@ -106,7 +107,7 @@ func sidebar(a *App) {
 				ui.Text(n.Label).Style(s.SingleLine(true), s.MinWidth(0))
 			})
 		}
-		ui.Spacer().Style(s.Height(12))
+		ui.Spacer().Style(s.Height(8))
 		chat.SidebarThreads(a.Chat)
 		// 状态点与文字从运行中的导入任务派生；没有任务时才显示本地服务状态。
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10, 2)), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Gap(7)).Children(func() {

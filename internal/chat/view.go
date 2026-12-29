@@ -147,7 +147,7 @@ func SidebarNewChat(m *Model) {
 func SidebarThreads(m *Model) {
 	now := sidebarClock()
 	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-		ui.Text("最近").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
+		ui.Text("最近").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 4)))
 		list := ui.List(m.visible, func(sess *Session) string { return sess.ID }, func(sess *Session, _ ui.ListRow) {
 			ui.Row().Group().Key("session-row-"+sess.ID).Label(func() string { return "会话行：" + sess.Title.Get() }).
 				Style(sessionItem, s.BorderColor(func() s.Color {
