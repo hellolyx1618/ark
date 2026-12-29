@@ -280,7 +280,8 @@ func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
 	s.Turns.Set([]*Turn{turn})
 	m.Sessions.Set([]*Session{s})
 
-	tt := ui.NewTesterWith(mountChat(m), 1100, 800, ui.TesterOptions{})
+	// 正文左留白加宽到 48 像素后，用 1136 像素窗口保持「放得下 7 张、放不下 8 张」的边界。
+	tt := ui.NewTesterWith(mountChat(m), 1136, 800, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
 	card, ok := tt.Find("主对话照片：照片描述 1")

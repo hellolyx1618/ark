@@ -25,7 +25,7 @@ const chatHeaderHeight float32 = 56
 
 // 对话正文与输入框共用中间栏：不再限制为 800 像素居中列，而是随中间栏伸缩，
 // 两侧只留 chatColumnGutter。列表仍铺满主面板，滚动条落在主面板右缘。
-const chatColumnGutter float32 = 32
+const chatColumnGutter float32 = 48
 
 // 空白新会话的欢迎区和输入框单独收窄居中，并比已有对话的输入框更高。
 const (
@@ -45,7 +45,7 @@ const sessionTimeSlotWidth float32 = 60
 // View 画对话页：标题栏、轮次流、可收起的右侧内容栏与输入框。
 // 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
-	feed := &chatFeed{}
+	feed := &chatFeed{scroll: ui.NewScrollState()}
 	m.feed = feed
 	if m.ModelSwitcher != nil && m.modelPick != nil {
 		if current := m.ModelSwitcher.CurrentConnection(); current != nil {
@@ -58,30 +58,36 @@ func View(m *Model) {
 		}
 	}
 	mainPanel := func() {
-		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			// 右上角留给固定在整页右上角的侧栏开关，标题过长时截断并保留完整提示。
-			ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 48, 0, 20)), s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text(func() string {
-					if c := m.Current(); c != nil {
-						return c.Title.Get()
-					}
-					return "新对话"
-				}).TooltipTruncated().Style(s.FontSize(20), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1))
-			})
-			ui.Show(func() bool {
-				c := m.Current()
-				return c != nil && len(c.Turns.Get()) > 0
-			}, func() {
-				ui.Dynamic(func() { chatView(m, feed) })
-				composerSlot(m, feed, false)
-			}, func() {
-				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-					s.Justify(s.Center), s.Padding(s.Pad(20, 0))).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.MaxWidth(emptyChatColumnWidth+2*chatColumnGutter),
-						s.Margin(s.Pad(0, s.AutoMargin))).Children(func() {
-						emptyChatWelcome()
-						composerSlot(m, feed, true)
+		ui.Box().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill), s.Position(s.Relative)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				// 右上角留给固定在整页右上角的侧栏开关，标题过长时截断并保留完整提示。
+				ui.Row().Label("对话标题栏").Style(s.Width(s.Fill), s.Height(chatHeaderHeight), s.Padding(s.Pad(0, 48, 0, 20)), s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(func() string {
+						if c := m.Current(); c != nil {
+							return c.Title.Get()
+						}
+						return "新对话"
+					}).TooltipTruncated().Style(s.FontSize(20), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1))
+				})
+				ui.Show(func() bool {
+					c := m.Current()
+					return c != nil && len(c.Turns.Get()) > 0
+				}, func() {
+					// 消息区单独套一层相对定位盒子，让轮次刻度只在标题栏与输入框之间居中。
+					ui.Box().Style(s.Position(s.Relative), s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Width(s.Fill)).Children(func() {
+						ui.Dynamic(func() { chatView(m, feed) })
+						turnRail(m, feed)
+					})
+					composerSlot(m, feed, false)
+				}, func() {
+					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+						s.Justify(s.Center), s.Padding(s.Pad(20, 0))).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(emptyChatColumnWidth+2*chatColumnGutter),
+							s.Margin(s.Pad(0, s.AutoMargin))).Children(func() {
+							emptyChatWelcome()
+							composerSlot(m, feed, true)
+						})
 					})
 				})
 			})
@@ -144,12 +150,7 @@ func SidebarThreads(m *Model) {
 		ui.Text("最近").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(s.Pad(8, 10, 2)))
 		list := ui.List(m.visible, func(sess *Session) string { return sess.ID }, func(sess *Session, _ ui.ListRow) {
 			ui.Row().Group().Key("session-row-"+sess.ID).Label(func() string { return "会话行：" + sess.Title.Get() }).
-				Style(sessionItem, s.Background(func() s.Color {
-					if m.onChatPage() && m.ActiveID.Get() == sess.ID {
-						return uikit.NavOn
-					}
-					return s.Transparent
-				}), s.BorderColor(func() s.Color {
+				Style(sessionItem, s.BorderColor(func() s.Color {
 					if m.onChatPage() && m.ActiveID.Get() == sess.ID {
 						return s.Palette.Accent
 					}
@@ -258,17 +259,19 @@ func SidebarThreads(m *Model) {
 }
 
 var (
+	// 新对话用浅琥珀底和描边，与导航选中的灰底、会话选中的细橙条区分开。
 	sideBtn = s.Of(
 		s.Width(s.Fill), s.Justify(s.Start), s.Gap(8),
 		s.Padding(s.Pad(8, 10)), s.Radius(8),
-		s.Background(uikit.NavHover), s.TextColor(s.Palette.Text), s.FontWeight(s.Medium),
+		s.Background(uikit.SoftBg), s.BorderWidth(1), s.BorderColor(uikit.WarnBorder),
+		s.TextColor(s.Palette.Accent), s.FontWeight(s.Medium),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.LightDark(s.Hex("#d7dce4"), s.Hex("#303641")))),
-		s.Pressed(s.Background(s.LightDark(s.Hex("#ccd2dc"), s.Hex("#383f4a")))),
+		s.Hover(s.Background(uikit.SoftHover)),
+		s.Pressed(s.Background(uikit.SoftPressed)),
 	)
 	sessionItem = s.Of(
 		s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start),
-		s.Padding(s.Pad(5, 10, 5, 7)), s.Radius(8), s.BorderWidth(0, 0, 0, 3),
+		s.Padding(s.Pad(5, 10, 5, 8)), s.Radius(8), s.BorderWidth(0, 0, 0, 2),
 		s.Cursor(s.CursorPointer), s.Hover(s.Background(uikit.NavHover)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed)),
 	)
@@ -296,7 +299,8 @@ func emptyChatWelcome() {
 
 // chatFeed 指向当前轮次列表。
 type chatFeed struct {
-	list *ui.ListElement[*Turn, string]
+	list   *ui.ListElement[*Turn, string]
+	scroll *ui.ScrollState
 }
 
 func (f *chatFeed) scrollToEnd() {
@@ -335,6 +339,9 @@ func chatView(m *Model, feed *chatFeed) {
 	// 内容自身的 32 像素留白不受影响。
 	list.ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 10}).
 		ScrollbarInsets(s.Pad(10, 0, 10, 0))
+	if feed != nil && feed.scroll != nil {
+		list.TrackScroll(feed.scroll)
+	}
 	// 正文区可以获得焦点；发送后焦点会落到这里，键盘可以滚动阅读。
 	list.Label("对话正文").Focusable()
 	list.OnKey(func(k ui.KeyEvent) bool {
@@ -389,7 +396,8 @@ func promptView(turn *Turn) {
 	ui.Column().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(4)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
 			ui.Text(turn.Prompt).Style(s.FontSize(16), s.LineHeight(1.5), s.MaxWidth(s.Percent(78)), s.Padding(s.Pad(8, 12)),
-				s.Radius(14, 14, 4, 14), s.Background(s.Palette.Accent), s.TextColor(uikit.UserText), s.SelectionColor(s.LightDark(s.Hex("#ffffff66"), s.Hex("#00000055")))).Selectable()
+				s.Radius(14, 14, 4, 14), s.Background(uikit.SoftBg), s.BorderWidth(1), s.BorderColor(uikit.WarnBorder),
+				s.TextColor(s.Palette.Text)).Selectable()
 		})
 		ui.Show(func() bool { return !turn.Started.IsZero() }, func() {
 			copied := ui.NewSignal(false)

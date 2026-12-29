@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"image/color"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -12,6 +13,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/uikit"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -76,4 +78,97 @@ func TestSidebarSessionListScrollsWhenExpanded(t *testing.T) {
 		t.Fatalf("点击滚动出的最早会话后应切换过去：实际 %q，期望 %q", got, want)
 	}
 	uitest.CheckClean(t, tt)
+}
+
+// 导航选中用灰底+字重、会话选中只留细橙条、新对话用浅琥珀底描边：
+// 三种语义不再共用同一套灰底+橙条，避免侧栏看起来同时有两个选中项。
+func TestSidebarSelectionVisualStates(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, err := store.InitAt(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			ctx := context.Background()
+			svc := service.NewSessionService(st)
+			for _, title := range []string{"会话 A", "会话 B"} {
+				created, err := svc.Create(ctx, &session.CreateRequest{
+					AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: title,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.Sessions.SetConversationTitle(ctx, created.Session.ID(), title); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			fake := &sidecartest.Fake{}
+			a := newTestApp(newTestService(t, st, fake.Start(t)), nil)
+			tt := ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{Dark: dark})
+			defer tt.Close()
+			tt.Frame()
+
+			if err := tt.Click("会话 A"); err != nil {
+				t.Fatal(err)
+			}
+			// 移开指针，避免悬停底色盖住选中行的透明底色。
+			tt.MoveTo(ui.Point{X: 600, Y: 400})
+			tt.Frame()
+			img := tt.Image()
+			theme := uikit.Theme(dark)
+			wantNavOn := uitest.RGBOf(uikit.NavOn, dark)
+			wantSoft := uitest.RGBOf(uikit.SoftBg, dark)
+			wantAccent := uitest.RGBOf(theme.Accent, dark)
+			wantSidebar := uitest.RGBOf(theme.Background, dark)
+
+			assertSidebarPixel := func(what string, x, y int, want color.RGBA) {
+				t.Helper()
+				got := uitest.ColorAt(img, x, y)
+				if nearRGB(got, want) {
+					return
+				}
+				t.Errorf("%s 的颜色应为 %v，实际 %v", what, want, got)
+			}
+
+			nav, ok := tt.Find("对话")
+			if !ok {
+				t.Fatal("找不到对话导航项")
+			}
+			assertSidebarPixel("导航选中底色", int(nav.X+nav.W/2), int(nav.Y+4), wantNavOn)
+			assertSidebarPixel("导航选中左缘不应有橙条", int(nav.X+1), int(nav.Y+nav.H/2), wantNavOn)
+
+			newChat, ok := tt.Find("新对话")
+			if !ok {
+				t.Fatal("找不到新对话按钮")
+			}
+			assertSidebarPixel("新对话底色", int(newChat.X+newChat.W/2), int(newChat.Y+4), wantSoft)
+
+			row, ok := tt.Find("会话行：会话 A")
+			if !ok {
+				t.Fatal("找不到选中的会话行")
+			}
+			assertSidebarPixel("会话选中底色应保持透明", int(row.X+row.W/2), int(row.Y+row.H/2), wantSidebar)
+			assertSidebarPixel("会话选中细橙条", int(row.X+1), int(row.Y+row.H/2), wantAccent)
+			uitest.CheckClean(t, tt)
+		})
+	}
+}
+
+func nearRGB(got, want color.RGBA) bool {
+	return got.A == want.A &&
+		abs8(got.R, want.R) <= 2 && abs8(got.G, want.G) <= 2 && abs8(got.B, want.B) <= 2
+}
+
+func abs8(a, b uint8) int {
+	d := int(a) - int(b)
+	if d < 0 {
+		return -d
+	}
+	return d
 }

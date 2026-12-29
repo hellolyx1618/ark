@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -64,6 +65,23 @@ func WriteJPEG(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// ColorAt 返回一帧在窗口坐标 (x, y) 处的像素颜色。
+func ColorAt(img *image.RGBA, x, y int) color.RGBA {
+	return img.RGBAAt(x, y)
+}
+
+// RGBOf 返回样式颜色在指定外观下应显示的 RGBA；LightDark 按 dark 取对应一侧，
+// 主题色由 theme 解析后传入。
+func RGBOf(c s.Color, dark bool) color.RGBA {
+	if light, d, ok := c.Pair(); ok {
+		c = d
+		if !dark {
+			c = light
+		}
+	}
+	return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
 }
 
 // Save 把一帧画面存成 PNG，供人工查看。

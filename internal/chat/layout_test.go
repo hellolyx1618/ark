@@ -2,12 +2,14 @@ package chat
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/uikit"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -201,4 +203,63 @@ func TestEmptyChatComposerIsCenteredAndTaller(t *testing.T) {
 		t.Fatalf("新对话输入框高度应至少为 %v，实际 %v", emptyChatComposerMinHeight, composer.H)
 	}
 	uitest.CheckClean(t, tt)
+}
+
+// 用户提问气泡用浅琥珀底 + 正文色文字，不用实心强调色，避免长对话里出现大面积色块。
+func TestUserBubbleUsesSoftAccentAndTextColor(t *testing.T) {
+	prompt := "这是一条用户提问"
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			m := NewModel(nil, nil, nil, nil, testPaths(t))
+			turn := NewTurn("bubble-1", prompt)
+			turn.Final.Set("回答")
+			turn.Status.Set(TurnCompleted)
+			m.Current().Turns.Set([]*Turn{turn})
+
+			tt := ui.NewTesterWith(mountChat(m), 1000, 800, ui.TesterOptions{Dark: dark})
+			defer tt.Close()
+			tt.Frame()
+
+			bubble, ok := tt.Find(prompt)
+			if !ok {
+				t.Fatal("找不到用户提问气泡")
+			}
+			img := tt.Image()
+			wantBg := uitest.RGBOf(uikit.SoftBg, dark)
+			wantText := uitest.RGBOf(uikit.Theme(dark).Text, dark)
+			gotBg := uitest.ColorAt(img, int(bubble.X+20), int(bubble.Y+4))
+			if !nearChatRGB(gotBg, wantBg) {
+				t.Fatalf("提问气泡底色应为 %v，实际 %v", wantBg, gotBg)
+			}
+			// 气泡内应能取到正文色文字像素，而不是实心琥珀底上的反白文字。
+			foundText := false
+			for y := int(bubble.Y) + 8; y < int(bubble.Y+bubble.H)-8 && !foundText; y++ {
+				for x := int(bubble.X) + 12; x < int(bubble.X+bubble.W)-12; x++ {
+					if nearChatRGB(uitest.ColorAt(img, x, y), wantText) {
+						foundText = true
+						break
+					}
+				}
+			}
+			if !foundText {
+				t.Fatalf("提问气泡内应使用正文色文字 %v", wantText)
+			}
+			uitest.CheckClean(t, tt)
+		})
+	}
+}
+
+func nearChatRGB(got, want color.RGBA) bool {
+	d := func(a, b uint8) int {
+		v := int(a) - int(b)
+		if v < 0 {
+			return -v
+		}
+		return v
+	}
+	return got.A == want.A && d(got.R, want.R) <= 2 && d(got.G, want.G) <= 2 && d(got.B, want.B) <= 2
 }

@@ -35,7 +35,7 @@ var nav = []struct {
 
 var navItem = s.Of(
 	s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start), s.Gap(8),
-	s.Padding(s.Pad(6, 10, 6, 7)), s.Radius(8), s.BorderWidth(0, 0, 0, 3),
+	s.Padding(s.Pad(6, 10, 6, 10)), s.Radius(8),
 	s.Cursor(s.CursorPointer), s.Hover(s.Background(uikit.NavHover)),
 	s.Pressed(s.Background(s.Palette.SurfacePressed)),
 )
@@ -92,11 +92,6 @@ func sidebar(a *App) {
 			ui.ButtonBase().Label(n.Label).Key("nav-"+n.ID).Style(navItem, s.Background(func() s.Color {
 				if selected() {
 					return uikit.NavOn
-				}
-				return s.Transparent
-			}), s.BorderColor(func() s.Color {
-				if selected() {
-					return s.Palette.Accent
 				}
 				return s.Transparent
 			}), s.FontWeight(func() s.Weight {
