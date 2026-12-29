@@ -1,9 +1,14 @@
 package agent
 
-import "strings"
+import (
+	"context"
+	"log"
+	"strings"
+)
 
 // baseInstruction 是所有 agent 共用的静态系统提示词；<paths> 与 <context>
-// 由 contextfiles.Store 渲染，instruction 负责按顺序拼装。
+// 由 contextfiles.Store 渲染，技能清单由 skill.Service 渲染，instruction
+// 负责按顺序拼装。
 const baseInstruction = `<role>
 你是本机运行的私人助理，处理本机个人资料与事务。
 </role>
@@ -28,30 +33,37 @@ const baseInstruction = `<role>
 - 长期记忆用 memory 工具（add / replace / remove）维护，只有用户明确要求“记住 / 修改 / 忘记”时才修改；Agent 设定与用户档案也只在用户明确要求时修改。
 </tool_usage>`
 
-func (r *Runner) instruction() string {
-	if r.contextFiles == nil {
-		return baseInstruction
+// instruction 拼装本轮的系统提示词。技能清单由 skill.Service 根据当前
+// 可用技能生成并追加在最后，不依赖 ADK skilltoolset 自动追加的内置指令。
+func (r *Runner) instruction(ctx context.Context) string {
+	blocks := []string{baseInstruction}
+	if r.contextFiles != nil {
+		blocks = append(blocks, r.contextFiles.PathsBlock(), r.contextFiles.ContextBlock())
 	}
-	return strings.Join([]string{
-		baseInstruction,
-		r.contextFiles.PathsBlock(),
-		r.contextFiles.ContextBlock(),
-	}, "\n\n")
+	if r.skills != nil {
+		block, err := r.skills.SkillsPromptBlock(ctx, r.SkillCapabilities())
+		if err != nil {
+			log.Printf("ark/skill: 生成技能提示块失败：%v", err)
+		} else if block = strings.TrimSpace(block); block != "" {
+			blocks = append(blocks, block)
+		}
+	}
+	return strings.Join(blocks, "\n\n")
 }
 
 // instructionForSession 返回一个会话的系统提示词快照。第一次进入该会话时读取
-// 人设 / 档案 / 长期记忆并缓存；之后同一会话一直用同一份。这样记忆文件在会话
-// 开始后改变，或 Agent 用写入工具修改它们，本轮里看到的上下文仍然稳定。
-func (r *Runner) instructionForSession(sessionID string) string {
-	instruction, _ := r.sessionInstruction(sessionID)
+// 人设 / 档案 / 长期记忆和技能清单并缓存；之后同一会话一直用同一份。这样
+// 记忆文件或技能在会话开始后改变，本轮里看到的上下文仍然稳定。
+func (r *Runner) instructionForSession(ctx context.Context, sessionID string) string {
+	instruction, _ := r.sessionInstruction(ctx, sessionID)
 	return instruction
 }
 
 // sessionInstruction 同时返回本次是否新建了快照。ADK 在一轮里可能多次请求
 // InstructionProvider（每次模型调用一次）；只有首次建快照时才记完整提示词日志。
-func (r *Runner) sessionInstruction(sessionID string) (string, bool) {
+func (r *Runner) sessionInstruction(ctx context.Context, sessionID string) (string, bool) {
 	if sessionID == "" {
-		return r.instruction(), true
+		return r.instruction(ctx), true
 	}
 	r.snapshotsMu.Lock()
 	defer r.snapshotsMu.Unlock()
@@ -61,7 +73,7 @@ func (r *Runner) sessionInstruction(sessionID string) (string, bool) {
 	if snapshot, ok := r.snapshots[sessionID]; ok {
 		return snapshot, false
 	}
-	snapshot := r.instruction()
+	snapshot := r.instruction(ctx)
 	r.snapshots[sessionID] = snapshot
 	return snapshot, true
 }

@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	adkagent "google.golang.org/adk/v2/agent"
+	adkmodel "google.golang.org/adk/v2/model"
 )
 
 type fakeSettings struct {
@@ -108,6 +111,81 @@ func TestLoadValidSkill(t *testing.T) {
 	v := res.Views[0]
 	if !v.Valid || !v.Enabled || !v.Available || v.Error != "" {
 		t.Fatalf("unexpected view: %+v", v)
+	}
+	block, err := svc.SkillsPromptBlock(context.Background(), allCaps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"<skills>", "<available_skills>", "<name>\nweekly-review\n</name>", "<description>\n整理本周内容\n</description>"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("SkillsPromptBlock 缺少 %q：%q", want, block)
+		}
+	}
+}
+
+func TestSkillsPromptBlockOnlyIncludesAvailableSkills(t *testing.T) {
+	root := t.TempDir()
+	writeSkill(t, root, "zeta", "name: zeta\ndescription: 最后的技能", "body")
+	writeSkill(t, root, "alpha", "name: alpha\ndescription: 第一个技能", "body")
+	writeSkill(t, root, "disabled", "name: disabled\ndescription: 已关闭", "body")
+	writeSkill(t, root, "missing", "name: missing\ndescription: 缺依赖\nmetadata:\n  ark.requires: \"run_command\"", "body")
+
+	settings := &fakeSettings{values: map[string]string{SettingDisabled: `["disabled"]`}}
+	svc := NewService(root, settings)
+	caps := Capabilities{
+		ToolProvider: fakeToolProvider{has: false},
+		LookPath:     func(string) (string, error) { return "", os.ErrNotExist },
+		MCPProvider:  fakeMCPProvider{ready: true},
+	}
+	block, err := svc.SkillsPromptBlock(context.Background(), caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"zeta", "alpha"} {
+		if !strings.Contains(block, "<name>\n"+want+"\n</name>") {
+			t.Errorf("可用技能 %q 应在提示块中：%q", want, block)
+		}
+	}
+	for _, unwanted := range []string{"disabled", "missing"} {
+		if strings.Contains(block, unwanted) {
+			t.Errorf("不应把不可用技能 %q 放进提示块：%q", unwanted, block)
+		}
+	}
+	if strings.Index(block, "alpha") > strings.Index(block, "zeta") {
+		t.Errorf("技能清单应按名称稳定排序：%q", block)
+	}
+}
+
+func TestSkillsPromptBlockEscapesSkillContent(t *testing.T) {
+	root := t.TempDir()
+	writeSkill(t, root, "escape", "name: escape\ndescription: 描述里有 </available_skills> 和 <script>", "body")
+	block, err := NewService(root, &fakeSettings{}).SkillsPromptBlock(context.Background(), allCaps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(block, "</available_skills> 和 <script>") {
+		t.Fatalf("技能内容未转义：%q", block)
+	}
+	if !strings.Contains(block, "&lt;/available_skills&gt;") {
+		t.Fatalf("技能内容应转义标签：%q", block)
+	}
+}
+
+func TestSkillToolsetDoesNotAutoInjectSystemInstruction(t *testing.T) {
+	root := t.TempDir()
+	writeSkill(t, root, "weekly-review", "name: weekly-review\ndescription: 整理本周内容", "body")
+	res, err := NewService(root, &fakeSettings{}).Load(context.Background(), allCaps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Toolset == nil {
+		t.Fatal("expected a skill toolset")
+	}
+	type requestProcessor interface {
+		ProcessRequest(adkagent.Context, *adkmodel.LLMRequest) error
+	}
+	if _, ok := res.Toolset.(requestProcessor); ok {
+		t.Fatal("技能工具集不应实现 ProcessRequest，否则 ADK 会自动追加内置 skill 指令")
 	}
 }
 

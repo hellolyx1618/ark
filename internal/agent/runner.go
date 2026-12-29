@@ -206,8 +206,8 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		Description: "",
 		Model:       mdl,
 		// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
-		InstructionProvider: func(_ agent.ReadonlyContext) (string, error) {
-			instruction, fresh := r.sessionInstruction(sessionID)
+		InstructionProvider: func(ctx agent.ReadonlyContext) (string, error) {
+			instruction, fresh := r.sessionInstruction(ctx, sessionID)
 			if fresh {
 				log.Printf("ark/agent: 系统提示词（session=%s）：\n%s", sessionID, instruction)
 			}

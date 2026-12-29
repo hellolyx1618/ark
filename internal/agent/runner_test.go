@@ -35,6 +35,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/skill"
 	"github.com/hellolyx1618/ark/internal/store"
 )
 
@@ -125,7 +126,8 @@ func (m *streamingModel) GenerateContent(_ context.Context, _ *adkmodel.LLMReque
 }
 
 type recordingModel struct {
-	seen [][]string
+	seen         [][]string
+	instructions []string
 }
 
 func (m *recordingModel) Name() string { return "fake-recording" }
@@ -142,6 +144,15 @@ func (m *recordingModel) GenerateContent(ctx context.Context, req *adkmodel.LLMR
 		}
 	}
 	m.seen = append(m.seen, texts)
+	if req.Config != nil && req.Config.SystemInstruction != nil {
+		var instruction strings.Builder
+		for _, part := range req.Config.SystemInstruction.Parts {
+			if part != nil {
+				instruction.WriteString(part.Text)
+			}
+		}
+		m.instructions = append(m.instructions, instruction.String())
+	}
 	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		for _, chunk := range []string{"好", "的"} {
 			if !yield(&adkmodel.LLMResponse{
@@ -851,7 +862,7 @@ func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Runner{contextFiles: ps}
-	instruction := r.instruction()
+	instruction := r.instruction(context.Background())
 	if !strings.Contains(instruction, baseInstruction) {
 		t.Fatal("硬规则应完整保留")
 	}
@@ -907,28 +918,114 @@ func TestInstructionIncludesPersonalContextAfterRules(t *testing.T) {
 	}
 }
 
+func TestInstructionAppendsSkillsPromptBlock(t *testing.T) {
+	skillsRoot := t.TempDir()
+	skillDir := filepath.Join(skillsRoot, "weekly-review")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: weekly-review\ndescription: 整理本周内容\n---\n# 步骤\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skills := skill.NewService(skillsRoot, nil)
+	ps := newTestPersonal(t)
+	r := &Runner{contextFiles: ps, skills: skills}
+	ctx := context.Background()
+	block, err := skills.SkillsPromptBlock(ctx, r.SkillCapabilities())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block == "" {
+		t.Fatal("测试技能没有生成提示块")
+	}
+	instruction := r.instruction(ctx)
+	if !strings.HasSuffix(instruction, "\n\n"+block) {
+		t.Fatalf("技能提示块应追加在最后：%q", instruction)
+	}
+	if strings.Index(instruction, "</context>") > strings.Index(instruction, block) {
+		t.Error("技能提示块应位于背景上下文之后")
+	}
+	if got := (&Runner{skills: skills}).instruction(ctx); !strings.HasSuffix(got, block) {
+		t.Errorf("没有 contextFiles 时也应追加技能提示块：%q", got)
+	}
+}
+
 func TestInstructionFreezesMemorySnapshotPerSession(t *testing.T) {
 	ps := newTestPersonal(t)
 	if err := ps.Write(contextfiles.Memory, "- 旧记忆"); err != nil {
 		t.Fatal(err)
 	}
 	r := &Runner{contextFiles: ps}
-	first := r.instructionForSession("s1")
+	ctx := context.Background()
+	first := r.instructionForSession(ctx, "s1")
 	if !strings.Contains(first, "- 旧记忆") {
 		t.Fatal("会话开始时快照应包含当时的 MEMORY.md 内容")
 	}
 	if err := ps.Write(contextfiles.Memory, "- 新记忆"); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.instructionForSession("s1"); !strings.Contains(got, "- 旧记忆") || strings.Contains(got, "- 新记忆") {
+	if got := r.instructionForSession(ctx, "s1"); !strings.Contains(got, "- 旧记忆") || strings.Contains(got, "- 新记忆") {
 		t.Error("同一会话的第二次调用应继续使用会话开始时的冻结快照")
 	}
-	if got := r.instructionForSession("s2"); !strings.Contains(got, "- 新记忆") || strings.Contains(got, "- 旧记忆") {
+	if got := r.instructionForSession(ctx, "s2"); !strings.Contains(got, "- 新记忆") || strings.Contains(got, "- 旧记忆") {
 		t.Error("新会话应读取当前的 MEMORY.md")
 	}
 	r.ForgetSessionSnapshot("s1")
-	if got := r.instructionForSession("s1"); !strings.Contains(got, "- 新记忆") {
+	if got := r.instructionForSession(ctx, "s1"); !strings.Contains(got, "- 新记忆") {
 		t.Error("删除会话释放快照后，同 ID 再次进入应重新读取当前文件")
+	}
+}
+
+func TestRunUsesArkSkillsPromptInsteadOfADKInstruction(t *testing.T) {
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
+	root := t.TempDir()
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	skillsRoot := t.TempDir()
+	skillDir := filepath.Join(skillsRoot, "weekly-review")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: weekly-review\ndescription: 整理本周内容\n---\n# 步骤\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	svc := newTestService(t, st, nil)
+	ps := newTestPersonal(t)
+	deps := svc.runnerDeps(nil, ps)
+	deps.Skills = skill.NewService(skillsRoot, svc.SettingsService)
+	r := NewRunner(deps)
+	mdl := &recordingModel{}
+	r.model = mdl
+
+	convID, err := r.createSession(ctx, "技能")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := streamError(runStream(t, r, ctx, convID, "你好")); msg != "" {
+		t.Fatalf("运行失败：%s", msg)
+	}
+
+	var instruction string
+	for _, got := range mdl.instructions {
+		if strings.Contains(got, "<available_skills>") {
+			instruction = got
+			break
+		}
+	}
+	if instruction == "" {
+		t.Fatal("发送给模型的系统提示词里没有技能提示块")
+	}
+	if !strings.Contains(instruction, "<name>\nweekly-review\n</name>") || !strings.Contains(instruction, "整理本周内容") {
+		t.Fatalf("技能提示块缺少技能信息：%q", instruction)
+	}
+	if strings.Contains(instruction, "You can use specialized 'skills'") {
+		t.Fatal("不应再注入 ADK skilltoolset 的内置 skill 指令")
 	}
 }
 

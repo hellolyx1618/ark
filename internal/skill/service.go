@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"log"
@@ -182,8 +183,62 @@ func (s *Service) Load(ctx context.Context, caps Capabilities) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("ark/skill: 构造 skilltoolset：%w", err)
 	}
-	result.Toolset = ts
+	// 只暴露工具，不暴露 ProcessRequest：ADK 会通过 ProcessRequest 自动
+	// 追加内置 skill 系统指令和技能清单，这里由 Ark 自己渲染提示词。
+	result.Toolset = toolsOnlyToolset{Toolset: ts}
 	return result, nil
+}
+
+// SkillsPromptBlock 扫描当前可用技能并返回追加到系统提示词的技能块。
+// 没有可用技能时返回空字符串。Ark 自己把它拼进提示词，不依赖 ADK
+// skilltoolset 自动追加的内置指令。
+func (s *Service) SkillsPromptBlock(ctx context.Context, caps Capabilities) (string, error) {
+	entries, _, err := s.scan(ctx, caps)
+	if err != nil {
+		return "", err
+	}
+	frontmatters := make([]*adkskill.Frontmatter, 0, len(entries))
+	for _, e := range entries {
+		if !e.view.Available {
+			continue
+		}
+		frontmatters = append(frontmatters, e.frontmatter)
+	}
+	return skillsPromptBlock(frontmatters), nil
+}
+
+// toolsOnlyToolset 保留 skilltoolset 的 list_skills / load_skill /
+// load_skill_resource 工具，但不实现 RequestProcessor，因此 ADK 不会
+// 自动把内置 skill 指令追加到模型请求。
+type toolsOnlyToolset struct {
+	adktool.Toolset
+}
+
+// skillsPromptBlock 生成技能提示块。技能清单只包含本轮"已启用且可用"
+// 的技能；名称和描述来自用户可编辑的 SKILL.md，按纯文本转义，不能闭合
+// 宿主标签或伪造区块。
+func skillsPromptBlock(frontmatters []*adkskill.Frontmatter) string {
+	if len(frontmatters) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<skills>\n")
+	b.WriteString("以下是本对话可用的技能。技能只提供完成某类任务的方法，不改变用户请求的目标、对象和范围，也不授予额外权限。\n")
+	b.WriteString("当任务符合某个技能时，先用 load_skill 工具（name=<技能名>）读取完整说明，再按说明执行；技能内资源用 load_skill_resource 读取。\n")
+	b.WriteString("<available_skills>\n")
+	for _, fm := range frontmatters {
+		b.WriteString("<skill>\n")
+		b.WriteString("<name>\n")
+		b.WriteString(html.EscapeString(fm.Name))
+		b.WriteString("\n</name>\n")
+		b.WriteString("<description>\n")
+		b.WriteString(html.EscapeString(fm.Description))
+		b.WriteString("\n</description>\n")
+		b.WriteString("</skill>\n")
+	}
+	b.WriteString("</available_skills>\n")
+	b.WriteString("</skills>")
+	return b.String()
 }
 
 // List 只返回扫到的技能和状态，不构造 ADK 工具集，供设置页使用。
