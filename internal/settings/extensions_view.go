@@ -31,17 +31,17 @@ var (
 
 var (
 	extCard = s.Of(
-		s.Width(s.Fill), s.Padding(s.Pad(14, 16)), s.Radius(12), s.Gap(14),
+		s.Width(s.Fill), s.Padding(s.Pad(12, 16)), s.Radius(12), s.Gap(12),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Align(s.Start),
 	)
 	extIconBox = s.Of(
-		s.Width(40), s.Height(40), s.Radius(11), s.Background(extSoftBg),
+		s.Width(36), s.Height(36), s.Radius(10), s.Background(extSoftBg),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	)
-	extIcon  = s.Of(s.Width(19), s.Height(19), s.TextColor(s.Palette.Accent))
+	extIcon  = s.Of(s.Width(18), s.Height(18), s.TextColor(s.Palette.Accent))
 	extTitle = s.Of(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-	extDesc  = s.Of(s.FontSize(13), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
+	extDesc  = s.Of(s.FontSize(13), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
 	extMeta  = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	extBody  = s.Of(s.FontSize(12), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 	extCode  = s.Of(
@@ -51,11 +51,11 @@ var (
 	)
 	extPage    = s.Of(s.Width(s.Fill), s.Gap(12), s.Padding(s.Pad(14, 0, 0, 0)))
 	extToolbar = s.Of(
-		s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Gap(22),
+		s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Gap(4),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	)
 	extTab = s.Of(
-		s.Height(42), s.Padding(s.Pad(0, 0, 8, 0)), s.Radius(0),
+		s.Height(44), s.Padding(s.Pad(0, 12)), s.Margin(s.Pad(0, 10, 0, 0)), s.Radius(0),
 		s.Background(s.Transparent), s.BorderWidth(0, 0, 2, 0), s.FontSize(14),
 		s.Cursor(s.CursorPointer), s.NoShrink(true),
 		s.Hover(s.Background(s.Transparent), s.TextColor(s.Palette.Text)),
@@ -212,10 +212,24 @@ func extensionSwitch(on *ui.Signal[bool], key, label string, disabled func() boo
 	return el
 }
 
-func extensionStat(label string, value func() int, tone func() s.Color) ui.Element {
+func extensionStat(label string, value func() int) ui.Element {
 	return ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-		ui.Text(func() string { return strconv.Itoa(value()) }).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tone()))
+		ui.Text(func() string { return strconv.Itoa(value()) }).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
 		ui.Text(label).Style(extMeta)
+	})
+}
+
+func extensionProblemStat(label string, value func() int, tone func() s.Color) ui.Element {
+	return ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+		ui.Text(func() string { return strconv.Itoa(value()) }).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tone))
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(tone))
+	})
+}
+
+func extensionReadyStat() ui.Element {
+	return ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(5), s.Height(5), s.Radius(999), s.Background(extGoodFg), s.NoShrink(true))
+		ui.Text("全部就绪").Style(extMeta)
 	})
 }
 
@@ -246,7 +260,9 @@ func extensionStatsRow(left []func(), right func()) {
 			part()
 		}
 		ui.Box().Style(s.Grow(1), s.MinWidth(0))
-		right()
+		if right != nil {
+			right()
+		}
 	})
 }
 
@@ -256,30 +272,27 @@ func extensionSkillsPage(m *Model) func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(func() {
 				ui.Text("技能来自").Style(extBody)
 				ui.Text("~/.myark/skills").Style(extCode)
-				ui.Text("。SKILL.md 的").Style(extBody)
-				ui.Text("metadata.ark.requires").Style(extCode)
-				ui.Text("声明所需能力；已启用且依赖满足的技能会在下一轮对话提供给模型。").Style(extBody)
+				ui.Text("；启用且依赖满足的技能会在下一轮对话提供给模型。").Style(extBody)
 			})
 			extensionStatsRow([]func(){
 				func() {
-					extensionStat("个技能", func() int { total, _, _, _ := skillCounts(m.Skills.Get()); return total }, func() s.Color { return s.Palette.Text })
+					extensionStat("个技能", func() int { total, _, _, _ := skillCounts(m.Skills.Get()); return total })
 				},
 				func() {
-					extensionStat("个已启用", func() int { _, enabled, _, _ := skillCounts(m.Skills.Get()); return enabled }, func() s.Color { return s.Palette.Text })
+					extensionStat("个已启用", func() int { _, enabled, _, _ := skillCounts(m.Skills.Get()); return enabled })
 				},
 				func() {
-					extensionStat("个缺少依赖", func() int { _, _, unavailable, _ := skillCounts(m.Skills.Get()); return unavailable }, func() s.Color {
-						if _, _, unavailable, _ := skillCounts(m.Skills.Get()); unavailable > 0 {
-							return extWarnFg
-						}
-						return s.Palette.TextMuted
+					ui.Show(func() bool { _, _, _, invalid := skillCounts(m.Skills.Get()); return invalid > 0 }, func() {
+						extensionProblemStat("个校验失败", func() int { _, _, _, n := skillCounts(m.Skills.Get()); return n }, func() s.Color { return extBadFg })
+					})
+					ui.Show(func() bool { _, _, unavailable, invalid := skillCounts(m.Skills.Get()); return invalid == 0 && unavailable > 0 }, func() {
+						extensionProblemStat("个缺少依赖", func() int { _, _, n, _ := skillCounts(m.Skills.Get()); return n }, func() s.Color { return extWarnFg })
+					})
+					ui.Show(func() bool { _, _, unavailable, invalid := skillCounts(m.Skills.Get()); return unavailable+invalid == 0 }, func() {
+						extensionReadyStat()
 					})
 				},
-			}, func() { extensionHint() })
-			ui.Show(func() bool { _, _, _, invalid := skillCounts(m.Skills.Get()); return invalid > 0 }, func() {
-				_, _, _, invalid := skillCounts(m.Skills.Get())
-				ui.Text(strconv.Itoa(invalid)+" 个技能校验失败，已保留在列表中。").Style(s.FontSize(12), s.TextColor(extBadFg))
-			})
+			}, nil)
 			ui.Show(func() bool { return m.SkillsErr.Get() != "" }, func() {
 				ui.Text(m.SkillsErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 			})
@@ -328,30 +341,30 @@ func extensionSkillCard(m *Model, v skill.View) {
 		ui.Column().Style(extIconBox, dim).Children(func() {
 			ui.Icon(extensionSkillIcon(v)).Style(extIcon)
 		})
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4), dim).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				ui.Text(v.Name).Style(extTitle)
-				extensionStatusBadge(v)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center), s.Wrap(true), dim).Children(func() {
+					ui.Text(v.Name).Style(extTitle)
+					extensionStatusBadge(v)
+				})
+				if v.Valid {
+					on := ui.NewSignal(v.Enabled)
+					extensionSwitch(on, "ext-skill-toggle-"+v.Name, "启用技能 "+v.Name, nil).OnChange(func() {
+						if err := m.ToggleSkill(v.Name, on.Get()); err != nil {
+							on.Set(v.Enabled)
+						}
+					})
+				}
 			})
 			if v.Description != "" {
-				ui.Text(v.Description).Style(extDesc)
+				ui.Text(v.Description).Style(extDesc, dim)
 			}
 			if invalid {
 				if v.Error != "" {
 					ui.Text(v.Error).Style(s.FontSize(12), s.TextColor(extBadFg))
 				}
 			} else {
-				extensionSkillDependencies(m, v)
-			}
-		})
-		ui.Column().Style(s.NoShrink(true), s.Align(s.End)).Children(func() {
-			if v.Valid {
-				on := ui.NewSignal(v.Enabled)
-				extensionSwitch(on, "ext-skill-toggle-"+v.Name, "启用技能 "+v.Name, nil).OnChange(func() {
-					if err := m.ToggleSkill(v.Name, on.Get()); err != nil {
-						on.Set(v.Enabled)
-					}
-				})
+				extensionSkillDependencies(m, v, dim)
 			}
 		})
 	})
@@ -370,15 +383,27 @@ func extensionStatusBadge(v skill.View) ui.Element {
 	}
 }
 
-func extensionSkillDependencies(m *Model, v skill.View) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ui.Text("依赖").Style(extMeta)
-		if len(v.Requirements) == 0 {
-			ui.Text("无特殊依赖").Style(extMeta)
-			return
+func extensionSkillDependencies(m *Model, v skill.View, dim s.Attr) {
+	if len(v.Requirements) == 0 {
+		ui.Text("无特殊依赖").Style(extMeta, dim)
+		return
+	}
+	missing := 0
+	for _, req := range v.Requirements {
+		if !req.OK {
+			missing++
 		}
+	}
+	if missing == 0 {
+		ui.Text(fmt.Sprintf("依赖 %d 项 · 全部可用", len(v.Requirements))).Style(extMeta, dim)
+		return
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true), dim).Children(func() {
+		ui.Text(fmt.Sprintf("依赖 %d 项，缺少：", len(v.Requirements))).Style(extMeta)
 		for _, req := range v.Requirements {
-			extensionRequirementChip(req)
+			if !req.OK {
+				extensionRequirementChip(req)
+			}
 		}
 		if extensionHasMissingMCP(v) {
 			extensionLinkButton("查看 MCP 服务 →", "ext-skill-open-mcp-"+v.Name, func() { m.ExtTab.Set(1) })
@@ -388,21 +413,12 @@ func extensionSkillDependencies(m *Model, v skill.View) {
 
 func extensionRequirementChip(req skill.Requirement) ui.Element {
 	label := req.Token
-	status := "可用"
-	fg, bg := extGoodFg, extGoodBg
+	status := "缺失"
 	if strings.HasPrefix(req.Token, "mcp:") {
 		label = strings.TrimPrefix(req.Token, "mcp:")
-		status = "已连接"
-		if !req.OK {
-			status = "未连接"
-		}
-	} else if !req.OK {
-		status = "缺失"
+		status = "未连接"
 	}
-	if !req.OK {
-		fg, bg = extWarnFg, extWarnBg
-	}
-	return extensionBadge(label+" · "+status, fg, bg, true)
+	return extensionBadge(label+" · "+status, extWarnFg, extWarnBg, true)
 }
 
 func extensionHasMissingMCP(v skill.View) bool {
@@ -436,21 +452,21 @@ func extensionMCPPage(m *Model) func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(func() {
 				ui.Text("MCP 配置来自").Style(extBody)
 				ui.Text("~/.myark/mcp.json").Style(extCode)
-				ui.Text("。启用的工具会在下一轮对话直接提供给模型，工具的具体用法由技能正文说明。").Style(extBody)
+				ui.Text("。启用的工具直接提供给模型，工具的具体用法由技能正文说明。").Style(extBody)
 			})
 			extensionStatsRow([]func(){
 				func() {
-					extensionStat("个服务", func() int { total, _, _ := mcpCounts(m.MCP.Get()); return total }, func() s.Color { return s.Palette.Text })
+					extensionStat("个服务", func() int { total, _, _ := mcpCounts(m.MCP.Get()); return total })
 				},
 				func() {
-					extensionStat("个已启用", func() int { _, enabled, _ := mcpCounts(m.MCP.Get()); return enabled }, func() s.Color { return s.Palette.Text })
+					extensionStat("个已启用", func() int { _, enabled, _ := mcpCounts(m.MCP.Get()); return enabled })
 				},
 				func() {
-					extensionStat("个连接失败", func() int { _, _, failed := mcpCounts(m.MCP.Get()); return failed }, func() s.Color {
-						if _, _, failed := mcpCounts(m.MCP.Get()); failed > 0 {
-							return extBadFg
-						}
-						return s.Palette.TextMuted
+					ui.Show(func() bool { _, _, failed := mcpCounts(m.MCP.Get()); return failed > 0 }, func() {
+						extensionProblemStat("个连接失败", func() int { _, _, n := mcpCounts(m.MCP.Get()); return n }, func() s.Color { return extBadFg })
+					})
+					ui.Show(func() bool { _, _, failed := mcpCounts(m.MCP.Get()); return failed == 0 }, func() {
+						extensionReadyStat()
 					})
 				},
 			}, func() { extensionHint() })
@@ -548,7 +564,7 @@ func extensionMCPStatusBadge(v mcp.ServerView) ui.Element {
 }
 
 func extensionMCPDependents(m *Model, v mcp.ServerView) {
-	skills := extensionSkillsUsingServer(m.Skills.Get(), v.ID)
+	skills := extensionSkillsUsingServer(m.Skills.Peek(), v.ID)
 	if len(skills) == 0 {
 		return
 	}
