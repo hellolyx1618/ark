@@ -119,7 +119,7 @@ func TestWallClockTimeoutProducesRunErrorCode(t *testing.T) {
 	ctx := context.Background()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{partial: true})
-	r.policy.WallClock = 30 * time.Millisecond
+	mutateTestPolicy(r, func(p *RunPolicy) { p.WallClock = 30 * time.Millisecond })
 	convID, err := r.createSession(ctx, "超时")
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestWallClockTimeoutBeforeRunStartedReturnsCodedError(t *testing.T) {
 	ctx := context.Background()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{})
-	r.policy.WallClock = 20 * time.Millisecond
+	mutateTestPolicy(r, func(p *RunPolicy) { p.WallClock = 20 * time.Millisecond })
 	convID, err := r.createSession(ctx, "超时")
 	if err != nil {
 		t.Fatal(err)
@@ -229,10 +229,10 @@ func TestMaxLLMCallsStopsEndlessToolLoop(t *testing.T) {
 
 	mdl := &budgetToolLoopModel{}
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
-	r.policy.MaxLLMCalls = 3
-	r.policy.ToolBudget.MaxToolCalls = 0
-	r.policy.ToolBudget.MaxSameToolCall = 0
-	r.policy.ToolBudget.MaxToolErrorStreak = 0
+	mutateTestPolicy(r, func(p *RunPolicy) { p.MaxLLMCalls = 3 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxToolCalls = 0 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxSameToolCall = 0 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxToolErrorStreak = 0 })
 	convID, err := r.createSession(ctx, "循环")
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestUserStopIsNotClassifiedAsWallClockTimeout(t *testing.T) {
 	defer st.Close()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{partial: true})
-	r.policy.WallClock = 5 * time.Second
+	mutateTestPolicy(r, func(p *RunPolicy) { p.WallClock = 5 * time.Second })
 	convID, err := r.createSession(context.Background(), "停止")
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +318,7 @@ func TestFollowUpTurnAfterPersistedBudgetError(t *testing.T) {
 	ctx := context.Background()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetHangingModel{partial: true})
-	r.policy.WallClock = 30 * time.Millisecond
+	mutateTestPolicy(r, func(p *RunPolicy) { p.WallClock = 30 * time.Millisecond })
 	convID, err := r.createSession(ctx, "继续聊")
 	if err != nil {
 		t.Fatal(err)
@@ -328,7 +328,7 @@ func TestFollowUpTurnAfterPersistedBudgetError(t *testing.T) {
 	}
 
 	// 补写的错误事件没有正文，ADK 组装下一轮请求时应跳过它。
-	r.policy.WallClock = 5 * time.Second
+	mutateTestPolicy(r, func(p *RunPolicy) { p.WallClock = 5 * time.Second })
 	r.model = &streamingModel{chunks: []string{"好"}}
 	evs := runStream(t, r, ctx, convID, "继续聊")
 	if runErr := runErrorEventOf(evs); runErr != nil {
@@ -339,16 +339,12 @@ func TestFollowUpTurnAfterPersistedBudgetError(t *testing.T) {
 func TestParseRunPolicy(t *testing.T) {
 	defaults := defaultRunPolicy()
 	data := []byte(`{
-		"run": {
-			"wall_clock": "2m30s",
-			"max_llm_calls": 12
-		},
-		"tool": {
-			"max_calls": 20,
-			"max_same_call": 2,
-			"max_error_streak": 4,
-			"max_output_bytes": 65536
-		}
+		"wall_clock": "2m30s",
+		"max_llm_calls": 12,
+		"tool_max_calls": 20,
+		"tool_max_same_call": 2,
+		"tool_max_error_streak": 4,
+		"tool_max_output_bytes": 65536
 	}`)
 	got, err := parseRunPolicy(data, defaults)
 	if err != nil {
@@ -356,18 +352,18 @@ func TestParseRunPolicy(t *testing.T) {
 	}
 	if got.WallClock != 2*time.Minute+30*time.Second || got.MaxLLMCalls != 12 ||
 		got.ToolBudget.MaxToolCalls != 20 || got.ToolBudget.MaxSameToolCall != 2 ||
-		got.ToolBudget.MaxToolErrorStreak != 4 || got.MaxToolOutputBytes != 65536 {
+		got.ToolBudget.MaxToolErrorStreak != 4 || got.ToolBudget.MaxOutputBytes != 65536 {
 		t.Fatalf("解析结果不正确：%+v", got)
 	}
 }
 
 func TestParseRunPolicyZeroDisablesLimit(t *testing.T) {
 	defaults := defaultRunPolicy()
-	got, err := parseRunPolicy([]byte(`{"run":{"max_llm_calls":0},"tool":{"max_calls":0,"max_output_bytes":0}}`), defaults)
+	got, err := parseRunPolicy([]byte(`{"max_llm_calls":0,"tool_max_calls":0,"tool_max_output_bytes":0}`), defaults)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.MaxLLMCalls != 0 || got.ToolBudget.MaxToolCalls != 0 || got.MaxToolOutputBytes != 0 {
+	if got.MaxLLMCalls != 0 || got.ToolBudget.MaxToolCalls != 0 || got.ToolBudget.MaxOutputBytes != 0 {
 		t.Fatalf("显式配置的 0 应覆盖默认值：%+v", got)
 	}
 	if got.ToolBudget.MaxSameToolCall != defaults.ToolBudget.MaxSameToolCall {
@@ -375,14 +371,48 @@ func TestParseRunPolicyZeroDisablesLimit(t *testing.T) {
 	}
 }
 
+func TestParseRunPolicyToolOutputBytesUnits(t *testing.T) {
+	defaults := defaultRunPolicy()
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{
+		{`131072`, 131072},
+		{`"64kb"`, 65536},
+		{`"256 KB"`, 262144},
+		{`"128KiB"`, 131072},
+		{`"1mb"`, 1048576},
+		{`"2 MiB"`, 2 * 1024 * 1024},
+		{`0`, 0},
+		{`"0"`, 0},
+	} {
+		got, err := parseRunPolicy([]byte(`{"tool_max_output_bytes":`+tc.raw+`}`), defaults)
+		if err != nil {
+			t.Errorf("tool_max_output_bytes=%s 解析失败：%v", tc.raw, err)
+			continue
+		}
+		if got.ToolBudget.MaxOutputBytes != tc.want {
+			t.Errorf("tool_max_output_bytes=%s 得到 %d，期望 %d", tc.raw, got.ToolBudget.MaxOutputBytes, tc.want)
+		}
+	}
+	got, err := parseRunPolicy([]byte(`{}`), defaults)
+	if err != nil || got.ToolBudget.MaxOutputBytes != defaults.ToolBudget.MaxOutputBytes {
+		t.Fatalf("省略字段应沿用默认值：%+v / %v", got, err)
+	}
+}
+
 func TestParseRunPolicyRejectsInvalidValues(t *testing.T) {
 	for _, data := range []string{
-		`{"run":{"wall_clock":"bad"}}`,
-		`{"run":{"wall_clock":"-1s"}}`,
-		`{"tool":{"max_calls":-1}}`,
-		`{"tool":{"max_output_bytes":-1}}`,
+		`{"wall_clock":"bad"}`,
+		`{"wall_clock":"-1s"}`,
+		`{"tool_max_calls":-1}`,
+		`{"tool_max_output_bytes":-1}`,
+		`{"tool_max_output_bytes":"-1kb"}`,
+		`{"tool_max_output_bytes":"1.5mb"}`,
+		`{"tool_max_output_bytes":"128gb"}`,
+		`{"tool_max_output_bytes":""}`,
 		`{"unknown_field":1}`,
-		`{"run":{"max_llm_calls":1}}{"run":{"max_llm_calls":2}}`,
+		`{"max_llm_calls":1}{"max_llm_calls":2}`,
 	} {
 		if _, err := parseRunPolicy([]byte(data), defaultRunPolicy()); err == nil {
 			t.Errorf("非法配置应返回错误：%s", data)
@@ -393,7 +423,7 @@ func TestParseRunPolicyRejectsInvalidValues(t *testing.T) {
 func TestLoadRunPolicyFallsBackToDefaults(t *testing.T) {
 	defaults := defaultRunPolicy()
 	path := filepath.Join(t.TempDir(), "policy.json")
-	if got := loadRunPolicy(path, defaults); got != defaults {
+	if got := NewPolicyService(path, defaults).Snapshot(); got != defaults {
 		t.Fatalf("文件不存在时应使用默认值：%+v", got)
 	}
 	data, err := os.ReadFile(path)
@@ -403,10 +433,10 @@ func TestLoadRunPolicyFallsBackToDefaults(t *testing.T) {
 	if got, err := parseRunPolicy(data, defaults); err != nil || got != defaults {
 		t.Fatalf("默认策略文件内容不正确：%+v / %v", got, err)
 	}
-	if err := os.WriteFile(path, []byte(`{"run":{"max_llm_calls":5}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"max_llm_calls":5}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := loadRunPolicy(path, defaults); got.MaxLLMCalls != 5 {
+	if got := NewPolicyService(path, defaults).Snapshot(); got.MaxLLMCalls != 5 {
 		t.Fatalf("文件中的值没有生效：%+v", got)
 	}
 }
@@ -420,9 +450,9 @@ func TestToolGuardStopsRepeatedSameCall(t *testing.T) {
 
 	mdl := &budgetToolLoopModel{}
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
-	r.policy.ToolBudget.MaxToolCalls = 0
-	r.policy.ToolBudget.MaxToolErrorStreak = 0
-	r.policy.ToolBudget.MaxSameToolCall = 2
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxToolCalls = 0 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxToolErrorStreak = 0 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxSameToolCall = 2 })
 	convID, err := r.createSession(context.Background(), "重复")
 	if err != nil {
 		t.Fatal(err)
@@ -445,9 +475,9 @@ func TestToolGuardStopsConsecutiveErrors(t *testing.T) {
 	defer st.Close()
 
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &budgetToolLoopModel{})
-	r.policy.ToolBudget.MaxToolCalls = 0
-	r.policy.ToolBudget.MaxSameToolCall = 0
-	r.policy.ToolBudget.MaxToolErrorStreak = 2
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxToolCalls = 0 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxSameToolCall = 0 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxToolErrorStreak = 2 })
 	convID, err := r.createSession(context.Background(), "失败")
 	if err != nil {
 		t.Fatal(err)
@@ -495,9 +525,9 @@ func TestToolGuardStopsTotalToolCalls(t *testing.T) {
 
 	mdl := &varyingToolCallModel{}
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
-	r.policy.ToolBudget.MaxToolCalls = 2
-	r.policy.ToolBudget.MaxSameToolCall = 0
-	r.policy.ToolBudget.MaxToolErrorStreak = 0
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxToolCalls = 2 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxSameToolCall = 0 })
+	mutateTestPolicy(r, func(p *RunPolicy) { p.ToolBudget.MaxToolErrorStreak = 0 })
 	convID, err := r.createSession(context.Background(), "工具预算")
 	if err != nil {
 		t.Fatal(err)

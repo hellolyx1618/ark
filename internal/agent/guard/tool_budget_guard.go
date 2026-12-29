@@ -21,6 +21,9 @@ type ToolBudgetPolicy struct {
 	MaxSameToolCall int
 	// MaxToolErrorStreak 是工具连续失败的上限。
 	MaxToolErrorStreak int
+	// MaxOutputBytes 是一轮所有工具结果累计的序列化字节上限；为 0 时关闭。
+	// 由 NewToolOutputGuards 执行，不参与 ToolBudgetGuard 的计数检查。
+	MaxOutputBytes int
 }
 
 const (
@@ -35,6 +38,7 @@ func DefaultToolBudgetPolicy() ToolBudgetPolicy {
 		MaxToolCalls:       DefaultMaxToolCalls,
 		MaxSameToolCall:    DefaultMaxSameToolCall,
 		MaxToolErrorStreak: DefaultMaxToolErrorStreak,
+		MaxOutputBytes:     DefaultToolOutputBudgetBytes,
 	}
 }
 

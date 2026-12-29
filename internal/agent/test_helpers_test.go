@@ -87,6 +87,13 @@ func newTestRunnerWithModel(t *testing.T, st *store.Store, emb service.Embedder,
 	return r
 }
 
+// mutateTestPolicy 在测试里基于当前快照改写策略并写回 PolicyService。
+func mutateTestPolicy(r *Runner, mutate func(*RunPolicy)) {
+	policy := r.policy.Snapshot()
+	mutate(&policy)
+	r.policy.Set(policy)
+}
+
 func newTestPersonal(t *testing.T) *contextfiles.Store {
 	t.Helper()
 	return newTestPersonalAt(t, t.TempDir())

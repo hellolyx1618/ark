@@ -73,6 +73,7 @@ type runtime struct {
 	mcp            *mcp.Manager
 	skills         *skill.Service
 	approval       *approval.Guard
+	policy         *agent.PolicyService
 }
 
 // initRuntime 按顺序完成初始化：解析路径、打开数据库、创建服务与 Runner。
@@ -129,6 +130,10 @@ func initRuntime() (*runtime, error) {
 	if err := approvalGuard.Watch(); err != nil {
 		log.Printf("ark/approval: 启动白名单监听失败：%v", err)
 	}
+	policyService := agent.NewPolicyService(paths.PolicyFile(), agent.DefaultRunPolicy())
+	if err := policyService.Watch(); err != nil {
+		log.Printf("ark/agent: 启动策略文件监听失败：%v", err)
+	}
 	mcpManager := mcp.NewManager(paths.MCPFile(), approvalGuard)
 	skills := skill.NewService(paths.SkillsDir(), settings)
 	runner := agent.NewRunner(agent.RunnerDeps{
@@ -145,6 +150,7 @@ func initRuntime() (*runtime, error) {
 		MCP:            mcpManager,
 		Skills:         skills,
 		Approval:       approvalGuard,
+		Policy:         policyService,
 	})
 	if err := mcpManager.Start(context.Background()); err != nil {
 		log.Printf("ark/mcp: 启动失败：%v", err)
@@ -163,6 +169,7 @@ func initRuntime() (*runtime, error) {
 		mcp:            mcpManager,
 		skills:         skills,
 		approval:       approvalGuard,
+		policy:         policyService,
 	}, nil
 }
 
@@ -180,6 +187,11 @@ func (rt *runtime) shutdown() {
 	}
 	if rt.approval != nil {
 		rt.approval.Close()
+	}
+	if rt.policy != nil {
+		if err := rt.policy.Close(); err != nil {
+			log.Printf("关闭策略文件监听失败：%v", err)
+		}
 	}
 	rt.imports.Close()
 	if err := rt.local.StopLocalService(); err != nil {

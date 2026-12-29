@@ -58,22 +58,26 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-f
 
 ## Agent 单轮策略
 
-首次启动会生成 `~/.myark/policy.json`，可调整单轮时长、模型调用次数、工具调用次数、重复调用次数、连续失败次数和工具输出总量。默认值示例：
+首次启动会生成 `~/.myark/policy.json`，可调整单轮时长、模型调用次数、工具调用次数、重复调用次数、连续失败次数、工具输出总量和上下文压缩参数。文件采用与 `RunPolicy` 字段对齐的平铺键，省略字段沿用代码默认值；修改后自动热加载，下一轮对话生效。默认值示例：
 
 ```json
 {
-  "run": {
-    "wall_clock": "1h0m0s",
-    "max_llm_calls": 30
-  },
-  "tool": {
-    "max_calls": 40,
-    "max_same_call": 3,
-    "max_error_streak": 3,
-    "max_output_bytes": 131072
-  }
+  "wall_clock": "1h0m0s",
+  "max_llm_calls": 30,
+  "tool_max_calls": 40,
+  "tool_max_same_call": 3,
+  "tool_max_error_streak": 3,
+  "tool_max_output_bytes": 131072,
+  "compaction_threshold_ratio": 0.75,
+  "compaction_min_threshold": 4096,
+  "compaction_event_retention_size": 10,
+  "compaction_summary_timeout": "1m0s"
 }
 ```
+
+`tool_max_output_bytes` 也接受带单位字符串，如 `"256kb"`、`"1mb"`（按 1024 进制，大小写不敏感），`0` 表示不限制工具输出总量。
+
+旧版分组格式（`run` / `tool` / `compaction`）读取时会自动迁移为平铺格式，回写时统一保存为整数字节。
 
 ## 环境变量
 

@@ -60,6 +60,7 @@ type RunnerDeps struct {
 	MCP            *mcp.Manager
 	Skills         *skill.Service
 	Approval       *approval.Guard
+	Policy         *PolicyService
 }
 
 type Runner struct {
@@ -75,7 +76,7 @@ type Runner struct {
 	paths          config.Paths
 	mcp            *mcp.Manager
 	skills         *skill.Service
-	policy         RunPolicy
+	policy         *PolicyService
 	snapshotsMu    sync.Mutex
 	snapshots      map[string]string // 会话 → 会话开始时的系统提示词快照
 
@@ -95,6 +96,11 @@ func NewRunner(deps RunnerDeps) *Runner {
 	if skills == nil {
 		skills = skill.NewService(deps.Paths.SkillsDir(), deps.Settings)
 	}
+	policy := deps.Policy
+	if policy == nil {
+		// 没有注入策略服务时只保留内存默认值，不读写 policy.json。
+		policy = NewPolicyService("", DefaultRunPolicy())
+	}
 	r := &Runner{
 		conversations:  deps.Conversations,
 		sessions:       deps.Sessions,
@@ -111,7 +117,7 @@ func NewRunner(deps RunnerDeps) *Runner {
 		registry:     deps.Registry,
 		contextFiles: deps.ContextFiles,
 		paths:        deps.Paths,
-		policy:       loadRunPolicy(deps.Paths.PolicyFile(), defaultRunPolicy()),
+		policy:       policy,
 	}
 	// ~/.myark/langfuse.json 提供凭据时接入追踪；未配置时为空操作。
 	// 接入失败不影响运行器构造，追踪只是可选能力。
@@ -204,8 +210,9 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 		return nil, fmt.Errorf("构造工具失败：%w", err)
 	}
 	toolsets := r.buildToolsets(ctx)
-	toolGuard := guard.NewToolBudgetGuard(r.policy.ToolBudget)
-	outputGuards := guard.NewToolOutputGuards(r.policy.MaxToolOutputBytes)
+	policy := r.policy.Snapshot() // 本轮各预算与压缩配置共用同一份快照
+	toolGuard := guard.NewToolBudgetGuard(policy.ToolBudget)
+	outputGuards := guard.NewToolOutputGuards(policy.ToolBudget.MaxOutputBytes)
 	a, err := llmagent.New(llmagent.Config{
 		Name:        agentName,
 		Description: agentDescription,
@@ -293,7 +300,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 		}
 		cfg := agent.RunConfig{
 			StreamingMode: agent.StreamingModeSSE,
-			MaxLLMCalls:   r.policy.MaxLLMCalls,
+			MaxLLMCalls:   r.policy.Snapshot().MaxLLMCalls,
 		}
 		for ev, err := range ar.Run(ctx, model.AgentUserID, sessionID, msg, cfg) {
 			// context 结束优先于框架随后返回的错误。
@@ -401,9 +408,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 		// 墙钟只作用于本轮；它是 streamTurn 传入 context 的子 context。
 		// 用户停止仍由父 context 的 cancel 触发，两者不能混成一个来源。
 		runCtx := ctx
-		if r.policy.WallClock > 0 {
+		if wallClock := r.policy.Snapshot().WallClock; wallClock > 0 {
 			var cancel context.CancelFunc
-			runCtx, cancel = context.WithTimeoutCause(ctx, r.policy.WallClock, errWallClockExceeded)
+			runCtx, cancel = context.WithTimeoutCause(ctx, wallClock, errWallClockExceeded)
 			defer cancel()
 		}
 		if err := r.validateRunInput(runCtx, input); err != nil {
