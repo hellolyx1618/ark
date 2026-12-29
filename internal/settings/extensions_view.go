@@ -11,44 +11,23 @@ import (
 	"github.com/hellolyx1618/ark/internal/icons"
 	"github.com/hellolyx1618/ark/internal/mcp"
 	"github.com/hellolyx1618/ark/internal/skill"
-)
-
-var (
-	extGoodFg    = s.LightDark(s.Hex("#166534"), s.Hex("#86efac"))
-	extGoodBg    = s.LightDark(s.Hex("#edf9f1"), s.Hex("#173322"))
-	extWarnFg    = s.LightDark(s.Hex("#a16207"), s.Hex("#fbbf24"))
-	extWarnBg    = s.LightDark(s.Hex("#fff6e6"), s.Hex("#33291d"))
-	extWarnLn    = s.LightDark(s.Hex("#f0d8b4"), s.Hex("#5a4a2a"))
-	extBadFg     = s.LightDark(s.Hex("#b42318"), s.Hex("#fca5a5"))
-	extBadBg     = s.LightDark(s.Hex("#fdeeee"), s.Hex("#331d1d"))
-	extBadLn     = s.LightDark(s.Hex("#f4c7c3"), s.Hex("#5a2a2a"))
-	extSoftBg    = s.LightDark(s.Hex("#fdf3e3"), s.Hex("#33291d"))
-	extOffBg     = s.LightDark(s.Hex("#f3f4f6"), s.Hex("#22262e"))
-	extToolsBg   = s.LightDark(s.Hex("#f8f9fb"), s.Hex("#1f232a"))
-	extSwitchOff = s.LightDark(s.Hex("#d8dce3"), s.Hex("#3a414c"))
-	extWhite     = s.Hex("#ffffff")
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 var (
 	extCard = s.Of(
-		s.Width(s.Fill), s.Padding(s.Pad(12, 16)), s.Radius(12), s.Gap(12),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		s.Align(s.Start),
+		uikit.Card, s.Width(s.Fill), s.Padding(s.Pad(12, 16)), s.Gap(12), s.Align(s.Start),
 	)
 	extIconBox = s.Of(
-		s.Width(36), s.Height(36), s.Radius(10), s.Background(extSoftBg),
+		s.Width(36), s.Height(36), s.Radius(10), s.Background(uikit.SoftBg),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	)
-	extIcon  = s.Of(s.Width(18), s.Height(18), s.TextColor(s.Palette.Accent))
-	extTitle = s.Of(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-	extDesc  = s.Of(s.FontSize(13), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
-	extMeta  = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	extBody  = s.Of(s.FontSize(12), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
-	extCode  = s.Of(
-		s.Padding(s.Pad(1, 5)), s.Radius(5), s.Background(s.Palette.SurfaceHover),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12),
-		s.TextColor(s.Palette.Text),
-	)
+	extIcon    = s.Of(s.Width(18), s.Height(18), s.TextColor(s.Palette.Accent))
+	extTitle   = uikit.TitleText
+	extDesc    = s.Of(uikit.DescText, s.MaxLines(2))
+	extMeta    = uikit.MetaText
+	extBody    = uikit.BodyText
+	extCode    = uikit.CodeChip
 	extPage    = s.Of(s.Width(s.Fill), s.Gap(12), s.Padding(s.Pad(14, 0, 0, 0)))
 	extToolbar = s.Of(
 		s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Gap(4),
@@ -62,36 +41,21 @@ var (
 		s.Pressed(s.Background(s.Transparent)),
 	)
 	extGhostBtn = s.Of(
-		s.Height(30), s.Padding(s.Pad(0, 11)), s.Radius(8), s.Gap(6),
-		s.Background(s.Transparent), s.BorderWidth(0), s.TextColor(s.Palette.TextMuted),
-		s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		uikit.GhostButton, s.Height(30), s.Padding(s.Pad(0, 11)), s.Gap(6), s.FontWeight(s.Medium),
 	)
 	extPrimaryBtn = s.Of(
-		s.Height(30), s.Padding(s.Pad(0, 11)), s.Radius(8), s.Gap(6),
-		s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
-		s.FontSize(12), s.FontWeight(s.Semibold), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
-		s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
+		uikit.PrimaryButton, s.Height(30), s.Padding(s.Pad(0, 11)), s.Gap(6),
 	)
 	extSmallBtn = s.Of(
-		s.Height(26), s.Padding(s.Pad(0, 10)), s.Radius(7),
-		s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(extBadLn),
-		s.TextColor(extBadFg), s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(extBadBg), s.TextColor(extBadFg)),
-		s.Pressed(s.Background(extBadBg), s.TextColor(extBadFg)),
+		uikit.DangerOutlineButton, s.Height(26), s.Padding(s.Pad(0, 10)), s.FontWeight(s.Medium),
 	)
 	extLink = s.Of(
-		s.Height(24), s.Padding(s.Pad(0, 4)), s.Radius(6), s.Background(s.Transparent),
-		s.BorderWidth(0), s.TextColor(s.Palette.Accent), s.FontSize(12),
-		s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Accent)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.AccentPressed)),
+		uikit.LinkButton, s.Height(24), s.Padding(s.Pad(0, 4)), s.Radius(6),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Accent)),
 	)
 	extToolRow = s.Of(
 		s.Width(s.Fill), s.MinHeight(30), s.Padding(s.Pad(4, 8)), s.Radius(7),
-		s.Background(extToolsBg), s.Gap(10), s.Align(s.Center),
+		s.Background(uikit.SubtleBg), s.Gap(10), s.Align(s.Center),
 	)
 	extSummary = s.Of(
 		s.Padding(s.Pad(1, 6)), s.Radius(5), s.Background(s.Palette.SurfaceHover),
@@ -100,12 +64,7 @@ var (
 	)
 	extErrorBox = s.Of(
 		s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(s.Pad(9, 11)),
-		s.Radius(8), s.Background(extBadBg), s.BorderWidth(1), s.BorderColor(extBadLn),
-	)
-	extSwitchTrack = s.Of(
-		s.Width(38), s.Height(22), s.Radius(999), s.Padding(3),
-		s.Direction(s.Horizontal), s.Align(s.Center), s.BorderWidth(0),
-		s.Cursor(s.CursorPointer), s.Disabled(s.Opacity(0.45)),
+		s.Radius(8), s.Background(uikit.BadBg), s.BorderWidth(1), s.BorderColor(uikit.BadBorder),
 	)
 )
 
@@ -190,7 +149,7 @@ func extensionBadge(label string, fg, bg s.Color, dot bool) ui.Element {
 
 func extensionSwitch(on *ui.Signal[bool], key, label string, disabled func() bool) ui.Element {
 	el := ui.ToggleBase(on).Key(key).Label(label).Style(
-		extSwitchTrack,
+		uikit.SwitchTrack,
 		s.Justify(func() s.Alignment {
 			if on.Get() {
 				return s.End
@@ -201,10 +160,10 @@ func extensionSwitch(on *ui.Signal[bool], key, label string, disabled func() boo
 			if on.Get() {
 				return s.Palette.Accent
 			}
-			return extSwitchOff
+			return uikit.SwitchOff
 		}),
 	).Children(func() {
-		ui.Box().Style(s.Width(16), s.Height(16), s.Radius(999), s.Background(extWhite), s.NoShrink(true))
+		ui.Box().Style(uikit.SwitchThumb)
 	})
 	if disabled != nil {
 		el = el.Disabled(disabled)
@@ -228,7 +187,7 @@ func extensionProblemStat(label string, value func() int, tone func() s.Color) u
 
 func extensionReadyStat() ui.Element {
 	return ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
-		ui.Box().Style(s.Width(5), s.Height(5), s.Radius(999), s.Background(extGoodFg), s.NoShrink(true))
+		ui.Box().Style(s.Width(5), s.Height(5), s.Radius(999), s.Background(uikit.GoodFg), s.NoShrink(true))
 		ui.Text("全部就绪").Style(extMeta)
 	})
 }
@@ -283,12 +242,18 @@ func extensionSkillsPage(m *Model) func() {
 				},
 				func() {
 					ui.Show(func() bool { _, _, _, invalid := skillCounts(m.Skills.Get()); return invalid > 0 }, func() {
-						extensionProblemStat("个校验失败", func() int { _, _, _, n := skillCounts(m.Skills.Get()); return n }, func() s.Color { return extBadFg })
+						extensionProblemStat("个校验失败", func() int { _, _, _, n := skillCounts(m.Skills.Get()); return n }, func() s.Color { return uikit.BadFg })
 					})
-					ui.Show(func() bool { _, _, unavailable, invalid := skillCounts(m.Skills.Get()); return invalid == 0 && unavailable > 0 }, func() {
-						extensionProblemStat("个缺少依赖", func() int { _, _, n, _ := skillCounts(m.Skills.Get()); return n }, func() s.Color { return extWarnFg })
+					ui.Show(func() bool {
+						_, _, unavailable, invalid := skillCounts(m.Skills.Get())
+						return invalid == 0 && unavailable > 0
+					}, func() {
+						extensionProblemStat("个缺少依赖", func() int { _, _, n, _ := skillCounts(m.Skills.Get()); return n }, func() s.Color { return uikit.WarnFg })
 					})
-					ui.Show(func() bool { _, _, unavailable, invalid := skillCounts(m.Skills.Get()); return unavailable+invalid == 0 }, func() {
+					ui.Show(func() bool {
+						_, _, unavailable, invalid := skillCounts(m.Skills.Get())
+						return unavailable+invalid == 0
+					}, func() {
 						extensionReadyStat()
 					})
 				},
@@ -331,10 +296,10 @@ func extensionSkillCard(m *Model, v skill.View) {
 	invalid := !v.Valid
 	cardStyle := extCard
 	if blocked {
-		cardStyle = s.Of(extCard, s.BorderColor(extWarnLn))
+		cardStyle = s.Of(extCard, s.BorderColor(uikit.WarnBorder))
 	}
 	if invalid {
-		cardStyle = s.Of(extCard, s.BorderColor(extBadLn))
+		cardStyle = s.Of(extCard, s.BorderColor(uikit.BadBorder))
 	}
 	dim := s.When(!v.Enabled, s.Opacity(0.58))
 	ui.Row().Style(cardStyle).Children(func() {
@@ -361,7 +326,7 @@ func extensionSkillCard(m *Model, v skill.View) {
 			}
 			if invalid {
 				if v.Error != "" {
-					ui.Text(v.Error).Style(s.FontSize(12), s.TextColor(extBadFg))
+					ui.Text(v.Error).Style(s.FontSize(12), s.TextColor(uikit.BadFg))
 				}
 			} else {
 				extensionSkillDependencies(m, v, dim)
@@ -373,13 +338,13 @@ func extensionSkillCard(m *Model, v skill.View) {
 func extensionStatusBadge(v skill.View) ui.Element {
 	switch {
 	case !v.Valid:
-		return extensionBadge("校验失败", extBadFg, extBadBg, true)
+		return extensionBadge("校验失败", uikit.BadFg, uikit.BadBg, true)
 	case !v.Enabled:
-		return extensionBadge("已关闭", s.Palette.TextMuted, extOffBg, true)
+		return extensionBadge("已关闭", s.Palette.TextMuted, uikit.OffBg, true)
 	case !v.Available:
-		return extensionBadge("缺少依赖", extWarnFg, extWarnBg, true)
+		return extensionBadge("缺少依赖", uikit.WarnFg, uikit.WarnBg, true)
 	default:
-		return extensionBadge("已启用", extGoodFg, extGoodBg, true)
+		return extensionBadge("已启用", uikit.GoodFg, uikit.GoodBg, true)
 	}
 }
 
@@ -418,7 +383,7 @@ func extensionRequirementChip(req skill.Requirement) ui.Element {
 		label = strings.TrimPrefix(req.Token, "mcp:")
 		status = "未连接"
 	}
-	return extensionBadge(label+" · "+status, extWarnFg, extWarnBg, true)
+	return extensionBadge(label+" · "+status, uikit.WarnFg, uikit.WarnBg, true)
 }
 
 func extensionHasMissingMCP(v skill.View) bool {
@@ -463,7 +428,7 @@ func extensionMCPPage(m *Model) func() {
 				},
 				func() {
 					ui.Show(func() bool { _, _, failed := mcpCounts(m.MCP.Get()); return failed > 0 }, func() {
-						extensionProblemStat("个连接失败", func() int { _, _, n := mcpCounts(m.MCP.Get()); return n }, func() s.Color { return extBadFg })
+						extensionProblemStat("个连接失败", func() int { _, _, n := mcpCounts(m.MCP.Get()); return n }, func() s.Color { return uikit.BadFg })
 					})
 					ui.Show(func() bool { _, _, failed := mcpCounts(m.MCP.Get()); return failed == 0 }, func() {
 						extensionReadyStat()
@@ -503,7 +468,7 @@ func extensionMCPCard(m *Model, v mcp.ServerView) {
 	errored := v.Enabled && v.Status == mcp.StatusError
 	cardStyle := extCard
 	if errored {
-		cardStyle = s.Of(extCard, s.BorderColor(extBadLn))
+		cardStyle = s.Of(extCard, s.BorderColor(uikit.BadBorder))
 	}
 	dim := s.When(!v.Enabled, s.Opacity(0.58))
 	ui.Row().Style(cardStyle).Children(func() {
@@ -516,7 +481,7 @@ func extensionMCPCard(m *Model, v mcp.ServerView) {
 				if v.Name != "" && v.Name != v.ID {
 					ui.Text(v.Name).Style(extMeta)
 				}
-				extensionBadge(v.Transport, s.Palette.TextMuted, extOffBg, false)
+				extensionBadge(v.Transport, s.Palette.TextMuted, uikit.OffBg, false)
 				extensionMCPStatusBadge(v)
 			})
 			if v.Summary != "" {
@@ -526,8 +491,8 @@ func extensionMCPCard(m *Model, v mcp.ServerView) {
 			}
 			if v.Err != "" && v.Enabled {
 				ui.Row().Style(extErrorBox).Children(func() {
-					ui.Icon(icons.CircleAlert()).Style(s.Width(15), s.Height(15), s.TextColor(extBadFg), s.NoShrink(true))
-					ui.Text("无法连接："+v.Err).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(extBadFg))
+					ui.Icon(icons.CircleAlert()).Style(s.Width(15), s.Height(15), s.TextColor(uikit.BadFg), s.NoShrink(true))
+					ui.Text("无法连接："+v.Err).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(uikit.BadFg))
 					ui.Button("重试").Key("ext-mcp-retry-" + v.ID).Label("重试连接 MCP " + v.ID).Style(extSmallBtn).
 						OnClick(func() { _ = m.ReconnectMCPServer(v.ID) })
 				})
@@ -551,15 +516,15 @@ func extensionMCPCard(m *Model, v mcp.ServerView) {
 func extensionMCPStatusBadge(v mcp.ServerView) ui.Element {
 	switch {
 	case !v.Enabled:
-		return extensionBadge("已停用", s.Palette.TextMuted, extOffBg, true)
+		return extensionBadge("已停用", s.Palette.TextMuted, uikit.OffBg, true)
 	case v.Status == mcp.StatusConnected:
-		return extensionBadge("已连接", extGoodFg, extGoodBg, true)
+		return extensionBadge("已连接", uikit.GoodFg, uikit.GoodBg, true)
 	case v.Status == mcp.StatusConnecting:
-		return extensionBadge("连接中", extWarnFg, extWarnBg, true)
+		return extensionBadge("连接中", uikit.WarnFg, uikit.WarnBg, true)
 	case v.Status == mcp.StatusError:
-		return extensionBadge("连接失败", extBadFg, extBadBg, true)
+		return extensionBadge("连接失败", uikit.BadFg, uikit.BadBg, true)
 	default:
-		return extensionBadge("未连接", s.Palette.TextMuted, extOffBg, true)
+		return extensionBadge("未连接", s.Palette.TextMuted, uikit.OffBg, true)
 	}
 }
 
@@ -571,7 +536,7 @@ func extensionMCPDependents(m *Model, v mcp.ServerView) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 		ui.Text(fmt.Sprintf("被 %d 个技能依赖", len(skills))).Style(extMeta)
 		for _, name := range skills {
-			ui.Text(name).Style(s.Padding(s.Pad(1, 7)), s.Radius(999), s.Background(extOffBg), s.FontSize(12), s.TextColor(s.Palette.Text))
+			ui.Text(name).Style(s.Padding(s.Pad(1, 7)), s.Radius(999), s.Background(uikit.OffBg), s.FontSize(12), s.TextColor(s.Palette.Text))
 		}
 		extensionLinkButton("查看技能 →", "ext-mcp-open-skills-"+v.ID, func() { m.ExtTab.Set(0) })
 	})

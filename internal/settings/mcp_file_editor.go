@@ -5,17 +5,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/mcp"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 var (
-	mcpFileDialogStyle = s.Of(
-		s.Width(780), s.Padding(s.Pad(22)), s.Radius(18),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-	)
-	mcpFileTextArea = s.Of(
-		s.Width(s.Fill), s.Height(380), s.Padding(s.Pad(12)),
-		s.Background(s.Palette.Surface), s.Radius(10),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	mcpFileDialogStyle = s.Of(uikit.DialogCard, s.Width(780))
+	mcpFileTextArea    = s.Of(
+		settingsInput, s.Width(s.Fill), s.Height(380), s.Padding(12),
 		s.FontSize(12), s.LineHeight(1.55),
 	)
 )

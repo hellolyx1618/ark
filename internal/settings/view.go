@@ -39,13 +39,7 @@ var settingsSections = [...]struct {
 }
 
 var (
-	localCard = s.Of(
-		s.Padding(16),
-		s.Background(s.Palette.Surface),
-		s.Radius(12),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-	)
+	localCard       = s.Of(uikit.Card, s.Padding(16))
 	localStatusPill = s.Of(
 		s.Gap(6),
 		s.Align(s.Center),
@@ -53,15 +47,7 @@ var (
 		s.Radius(999),
 		s.Background(s.Palette.SurfaceHover),
 	)
-	settingsInput = s.Of(
-		s.Height(40),
-		s.Padding(s.Pad(9, 12)),
-		s.Background(s.Palette.Surface),
-		s.Radius(10),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-		s.FontSize(14),
-	)
+	settingsInput      = uikit.Input
 	settingsSecretWrap = s.Of(settingsInput, s.Padding(0), s.Align(s.Center))
 	personalTextArea   = s.Of(settingsInput, s.Padding(s.Pad(12, 14)), s.LineHeight(1.6))
 	settingsSecretText = s.Of(
@@ -70,18 +56,10 @@ var (
 		s.FontSize(14),
 	)
 	settingsRevealBtn = s.Of(
-		s.Width(36), s.Height(36), s.NoShrink(true), s.Padding(0), s.Radius(8),
-		s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		uikit.GhostButton, s.Width(36), s.Height(36), s.NoShrink(true), s.Padding(0), s.Radius(8),
 	)
 	settingsSaveBtn = s.Of(
-		s.Height(34),
-		s.MinWidth(76),
-		s.Padding(s.Pad(0, 18)),
-		s.Radius(8),
-		s.FontSize(13),
-		s.FontWeight(s.Semibold),
+		uikit.PrimaryButton, s.Height(34), s.MinWidth(76), s.Padding(s.Pad(0, 18)), s.FontSize(13),
 	)
 	settingsTestBtn = s.Of(
 		settingsSaveBtn,
@@ -93,81 +71,26 @@ var (
 		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
 		s.Disabled(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted)),
 	)
-	settingsQuietBtn = s.Of(
-		s.Padding(s.Pad(2, 4)),
-		s.Radius(6),
-		s.Background(s.Transparent),
-		s.BorderWidth(0),
-		s.TextColor(s.Palette.TextMuted),
-		s.FontSize(12),
-		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
-	)
+	settingsQuietBtn     = s.Of(uikit.GhostButton, s.Padding(s.Pad(2, 4)), s.Radius(6))
 	settingsAdvancedBtn  = s.Of(settingsQuietBtn, s.Padding(s.Pad(4, 0)))
 	settingsRowActionBtn = s.Of(
-		s.Height(30), s.Padding(s.Pad(0, 12)), s.Radius(8),
-		s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
-		s.Disabled(s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted)),
+		uikit.OutlineButton, s.Height(30), s.Padding(s.Pad(0, 12)),
+		s.Background(s.Palette.Surface), s.FontWeight(s.Medium),
 	)
-	settingsRowActivateBtn = s.Of(
-		s.Height(30), s.Padding(s.Pad(0, 8)), s.Radius(8),
-		s.Background(s.Transparent), s.TextColor(s.Palette.Accent),
-		s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Accent)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Accent)),
-		s.Disabled(s.TextColor(s.Palette.TextMuted)),
-	)
-	settingsRowDeleteBtn = s.Of(
-		s.Height(30), s.Padding(s.Pad(0, 10)), s.Radius(8),
-		s.Background(s.Transparent), s.TextColor(s.Palette.Danger),
-		s.FontSize(12), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Danger)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Danger)),
-		s.Disabled(s.TextColor(s.Palette.TextMuted)),
-	)
+	settingsRowActivateBtn = s.Of(uikit.LinkButton, s.Height(30), s.Padding(s.Pad(0, 8)))
+	settingsRowDeleteBtn   = s.Of(uikit.DangerGhostButton, s.Height(30), s.Padding(s.Pad(0, 10)))
 	settingsAddProviderBtn = s.Of(
-		s.Width(s.Fill), s.Height(46), s.Radius(12),
-		s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.BorderStyle(s.Dashed),
-		s.FontSize(14), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		uikit.OutlineButton, s.Width(s.Fill), s.Height(46), s.Radius(12),
+		s.Background(s.Palette.Surface), s.BorderStyle(s.Dashed),
+		s.FontSize(14), s.FontWeight(s.Medium),
 		s.Disabled(s.TextColor(s.Palette.TextMuted)),
 	)
 	personalSaveBtn = s.Of(
-		s.Height(30),
-		s.Padding(s.Pad(3, 12)),
-		s.Radius(7),
-		s.FontSize(12),
+		uikit.PrimaryButton, s.Height(30), s.Padding(s.Pad(3, 12)), s.Radius(7),
 		s.FontWeight(s.Medium),
 	)
-	localSecondaryBtn = s.Of(
-		s.Padding(s.Pad(5, 11)),
-		s.Radius(8),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-		s.TextColor(s.Palette.Text),
-		s.FontSize(12),
-		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
-		s.Disabled(s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted)),
-	)
-	localPrimaryBtn = s.Of(
-		s.Padding(s.Pad(5, 11)),
-		s.Radius(8),
-		s.Background(s.Palette.Accent),
-		s.TextColor(s.Palette.AccentText),
-		s.FontSize(12),
-		s.FontWeight(s.Semibold),
-		s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
-		s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
-		s.Disabled(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted)),
-	)
+	localSecondaryBtn    = s.Of(uikit.OutlineButton, s.Padding(s.Pad(5, 11)))
+	localPrimaryBtn      = s.Of(uikit.PrimaryButton, s.Padding(s.Pad(5, 11)))
 	localModelPrimaryBtn = s.Of(
 		localPrimaryBtn,
 		s.Height(32),
@@ -175,7 +98,7 @@ var (
 		s.Padding(s.Pad(0, 16)),
 		s.FontSize(13),
 	)
-	localMutedText    = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	localMutedText    = uikit.MetaText
 	localDetailPrefix = s.Of(localMutedText, s.NoShrink(true), s.SingleLine(true))
 	localDetailLink   = s.Of(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 	settingsNavList   = s.Of(

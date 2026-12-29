@@ -75,19 +75,107 @@ var (
 	NavOn    = s.LightDark(s.Hex("#e4e7ec"), s.Hex("#22262e"))
 	NavHover = s.LightDark(s.Hex("#dfe3e9"), s.Hex("#292e37"))
 	UserText = s.LightDark(s.Hex("#ffffff"), s.Hex("#1a1d23"))
+
+	// 状态语义色：正常静默、异常高亮，各模块统一取用。
+	GoodFg     = s.LightDark(s.Hex("#166534"), s.Hex("#86efac"))
+	GoodBg     = s.LightDark(s.Hex("#edf9f1"), s.Hex("#173322"))
+	WarnFg     = s.LightDark(s.Hex("#a16207"), s.Hex("#fbbf24"))
+	WarnBg     = s.LightDark(s.Hex("#fff6e6"), s.Hex("#33291d"))
+	WarnBorder = s.LightDark(s.Hex("#f0d8b4"), s.Hex("#5a4a2a"))
+	BadFg      = s.LightDark(s.Hex("#b42318"), s.Hex("#fca5a5"))
+	BadBg      = s.LightDark(s.Hex("#fdeeee"), s.Hex("#331d1d"))
+	BadBorder  = s.LightDark(s.Hex("#f4c7c3"), s.Hex("#5a2a2a"))
+	SoftBg     = s.LightDark(s.Hex("#fdf3e3"), s.Hex("#33291d"))
+	OffBg      = s.LightDark(s.Hex("#f3f4f6"), s.Hex("#22262e"))
+	SubtleBg   = s.LightDark(s.Hex("#f8f9fb"), s.Hex("#1f232a"))
+	SwitchOff  = s.LightDark(s.Hex("#d8dce3"), s.Hex("#3a414c"))
+	White      = s.Hex("#ffffff")
 )
 
 // ---------- 跨模块共用的样式 ----------
 
 var (
+	// 容器与输入底座。
+	Card = s.Of(
+		s.Radius(12), s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	)
+	DialogCard = s.Of(Card, s.Padding(22), s.Radius(18))
+	Input      = s.Of(
+		s.Height(40), s.Padding(s.Pad(9, 12)),
+		s.Background(s.Palette.Surface), s.Radius(10),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(14),
+	)
+
+	// 按钮底座：强调色只给主按钮，其余按描边/轻量/链接/危险分级。
+	PrimaryButton = s.Of(
+		s.Radius(8), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
+		s.FontSize(12), s.FontWeight(s.Semibold), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
+		s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
+		s.Disabled(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted)),
+	)
+	OutlineButton = s.Of(
+		s.Radius(8), s.Background(s.Transparent), s.TextColor(s.Palette.Text),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.FontSize(12), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+		s.Disabled(s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted)),
+	)
+	GhostButton = s.Of(
+		s.Radius(8), s.Background(s.Transparent), s.BorderWidth(0),
+		s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
+	)
+	LinkButton = s.Of(
+		GhostButton, s.TextColor(s.Palette.Accent), s.FontWeight(s.Medium),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Accent)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.AccentPressed)),
+		s.Disabled(s.TextColor(s.Palette.TextMuted)),
+	)
+	DangerGhostButton = s.Of(
+		GhostButton, s.TextColor(s.Palette.Danger), s.FontWeight(s.Medium),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Danger)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Danger)),
+		s.Disabled(s.TextColor(s.Palette.TextMuted)),
+	)
+	DangerOutlineButton = s.Of(
+		OutlineButton, s.BorderColor(BadBorder), s.TextColor(BadFg),
+		s.Hover(s.Background(BadBg), s.TextColor(BadFg)),
+		s.Pressed(s.Background(BadBg), s.TextColor(BadFg)),
+	)
+
+	// 文字层级：统一字号、字重与灰度，避免各页自行发挥。
+	TitleText = s.Of(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+	DescText  = s.Of(s.FontSize(13), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
+	BodyText  = s.Of(s.FontSize(12), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
+	MetaText  = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	LabelText = s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+	HintText  = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	CodeChip  = s.Of(
+		s.Padding(s.Pad(1, 5)), s.Radius(5), s.Background(s.Palette.SurfaceHover),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12),
+		s.TextColor(s.Palette.Text),
+	)
+
+	// 开关控件底座。
+	SwitchTrack = s.Of(
+		s.Width(38), s.Height(22), s.Radius(999), s.Padding(3),
+		s.Direction(s.Horizontal), s.Align(s.Center), s.BorderWidth(0),
+		s.Cursor(s.CursorPointer), s.Disabled(s.Opacity(0.45)),
+	)
+	SwitchThumb = s.Of(s.Width(16), s.Height(16), s.Radius(999), s.Background(White), s.NoShrink(true))
+
 	// FilterStyle 是筛选下拉框的胶囊样式。
 	FilterStyle = s.Of(s.Padding(s.Pad(5, 10)), s.Radius(999), s.Background(NavOn), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	// FilterInputStyle 是列表页顶部的搜索框样式。
 	FilterInputStyle = s.Of(s.Width(240), s.Padding(s.Pad(6, 12)), s.Radius(999), s.Background(NavOn),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	// DayCardStyle 是媒体库日卡片与人物卡共用的卡片底座。
-	DayCardStyle = s.Of(s.Width(s.Fill), s.Padding(s.Pad(14, 16)), s.Radius(12), s.Gap(10),
-		s.Background(NavOn), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Margin(s.Pad(0, 0, 12)))
+	DayCardStyle = s.Of(Card, s.Width(s.Fill), s.Padding(s.Pad(14, 16)), s.Gap(10),
+		s.Background(NavOn), s.Margin(s.Pad(0, 0, 12)))
 	// AddBtn 是列表页顶部次要按钮的样式。
 	AddBtn = s.Of(s.Padding(s.Pad(5, 12)), s.Radius(8))
 )

@@ -10,17 +10,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/mcp"
+	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
 var (
-	mcpFormLabelStyle  = s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
-	mcpFormHintStyle   = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	mcpFormLabelStyle  = uikit.LabelText
+	mcpFormHintStyle   = uikit.HintText
 	mcpFormInput       = s.Of(settingsInput, s.Height(38), s.Padding(s.Pad(8, 10)), s.FontSize(13))
 	mcpFormTextArea    = s.Of(settingsInput, s.Height(78), s.Padding(s.Pad(9, 10)), s.FontSize(13), s.LineHeight(1.5))
-	mcpFormDialogStyle = s.Of(
-		s.Width(620), s.Padding(s.Pad(22)), s.Radius(18),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-	)
+	mcpFormDialogStyle = s.Of(uikit.DialogCard, s.Width(620))
 )
 
 // OpenAddMCPDialog 打开新增 MCP 服务表单。
