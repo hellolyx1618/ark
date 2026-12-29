@@ -1982,6 +1982,67 @@ func TestInjectHostContextPrependsLatestUserText(t *testing.T) {
 	}
 }
 
+func TestStripAgentIdentityRemovesFrameworkPrompt(t *testing.T) {
+	identity := `You are an agent. Your internal name is "ark_agent".`
+	req := &adkmodel.LLMRequest{
+		Config: &genai.GenerateContentConfig{
+			SystemInstruction: genai.NewContentFromText("Ark 规则\n\n"+identity, genai.RoleUser),
+		},
+	}
+	stripAgentIdentity(req, identity)
+	parts := req.Config.SystemInstruction.Parts
+	if len(parts) != 1 || parts[0].Text != "Ark 规则" {
+		t.Fatalf("系统提示词应只移除 ADK 身份提示：%#v", parts)
+	}
+
+	single := &adkmodel.LLMRequest{
+		Config: &genai.GenerateContentConfig{
+			SystemInstruction: genai.NewContentFromText(identity, genai.RoleUser),
+		},
+	}
+	stripAgentIdentity(single, identity)
+	if len(single.Config.SystemInstruction.Parts) != 0 {
+		t.Fatalf("只有身份提示时整个部分应移除：%#v", single.Config.SystemInstruction.Parts)
+	}
+}
+
+func TestRunDropsADKAgentIdentityFromSystemInstruction(t *testing.T) {
+	t.Setenv("ARK_ROOT_DIR", t.TempDir())
+	root := t.TempDir()
+	st, err := store.InitWithWorkspaceRoot(filepath.Join(root, "ark.db"), filepath.Join(root, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	svc := newTestService(t, st, nil)
+	r := NewRunner(svc.runnerDeps(nil, newTestPersonal(t)))
+	mdl := &recordingModel{}
+	r.model = mdl
+
+	convID, err := r.createSession(ctx, "身份提示")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := streamError(runStream(t, r, ctx, convID, "你好")); msg != "" {
+		t.Fatalf("运行失败：%s", msg)
+	}
+	var instruction string
+	for _, got := range mdl.instructions {
+		if strings.Contains(got, baseInstruction) {
+			instruction = got
+			break
+		}
+	}
+	if instruction == "" {
+		t.Fatal("没有捕获到发送给模型的系统提示词")
+	}
+	if strings.Contains(instruction, `You are an agent. Your internal name is`) {
+		t.Fatalf("不应发送 ADK 身份提示：%q", instruction)
+	}
+}
+
 func TestHostContextInjectedIntoModelRequestOnly(t *testing.T) {
 	t.Setenv("ARK_ROOT_DIR", t.TempDir())
 	root := t.TempDir()

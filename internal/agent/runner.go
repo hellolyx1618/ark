@@ -83,6 +83,11 @@ type Runner struct {
 	langfuseShutdown func(context.Context) error
 }
 
+const (
+	agentName        = "ark_agent"
+	agentDescription = ""
+)
+
 // NewRunner 用显式依赖创建对话运行器。提供方与密钥从本机设置读取，默认 DeepSeek。
 // 工具集由 NewRunner 构造，调用方无需直接创建 Tools。
 func NewRunner(deps RunnerDeps) *Runner {
@@ -202,8 +207,8 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	toolGuard := guard.NewToolBudgetGuard(r.policy.ToolBudget)
 	outputGuards := guard.NewToolOutputGuards(r.policy.MaxToolOutputBytes)
 	a, err := llmagent.New(llmagent.Config{
-		Name:        "ark_agent",
-		Description: "",
+		Name:        agentName,
+		Description: agentDescription,
 		Model:       mdl,
 		// Instruction 会按模板解析 {...}；个人文件内容可能包含花括号，改用 Provider 保留原文。
 		InstructionProvider: func(ctx agent.ReadonlyContext) (string, error) {
@@ -236,11 +241,15 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput) (*adkrunner.Runn
 	if err != nil {
 		return nil, fmt.Errorf("构造宿主上下文插件失败：%w", err)
 	}
+	stripIdentityPlugin, err := newStripAgentIdentityPlugin(agentName, agentDescription)
+	if err != nil {
+		return nil, fmt.Errorf("构造身份提示清理插件失败：%w", err)
+	}
 	loggingPlugin, err := loggingplugin.New("ark")
 	if err != nil {
 		return nil, fmt.Errorf("构造日志插件失败：%w", err)
 	}
-	plugins := []*plugin.Plugin{hostContextPlugin, loggingPlugin}
+	plugins := []*plugin.Plugin{stripIdentityPlugin, hostContextPlugin, loggingPlugin}
 	plugins = append(plugins, r.langfusePlugins...)
 	ar, err := adkrunner.New(adkrunner.Config{
 		AppName:         model.AgentAppName,
