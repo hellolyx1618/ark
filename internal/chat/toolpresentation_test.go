@@ -51,6 +51,35 @@ func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 	}
 }
 
+func TestFileSearchToolPresentation(t *testing.T) {
+	for tool, want := range map[string]string{
+		"list_directory": "查看目录",
+		"glob":     "按文件名查找",
+		"grep":     "按内容检索",
+	} {
+		if got := toolDisplayName(tool); got != want {
+			t.Errorf("%s 展示名 = %q，期望 %q", tool, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		name, tool, raw, want string
+	}{
+		{"list", "list_directory", `{"path":"/x/docs","entries":[{"name":"a","path":"/x/docs/a","is_dir":false},{"name":"sub","path":"/x/docs/sub","is_dir":true}],"count":2}`, "2 项 · 1 个目录"},
+		{"list truncated", "list_directory", `{"path":"/x/docs","entries":[],"count":200,"truncated":true}`, "200 项（已截断）"},
+		{"glob", "glob", `{"path":"/x","pattern":"*.md","paths":["/x/a.md"],"count":1}`, "找到 1 个文件"},
+		{"glob empty", "glob", `{"path":"/x","pattern":"*.md","paths":[],"count":0}`, "找到 0 个文件"},
+		{"grep", "grep", `{"path":"/x","pattern":"TODO","matches":[],"count":3,"files_searched":5}`, "3 处匹配"},
+		{"grep empty", "grep", `{"path":"/x","pattern":"TODO","matches":[],"count":0,"files_searched":5}`, "没有匹配"},
+		{"grep truncated", "grep", `{"path":"/x","pattern":"TODO","matches":[],"count":50,"files_searched":5,"truncated":true}`, "50 处匹配（结果已截断）"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := summarizeToolResult(tc.tool, tc.raw); got != tc.want {
+				t.Errorf("result summary = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPlacePhotoToolPresentation(t *testing.T) {
 	if got := toolDisplayName("query_photos_by_place"); got != "按地点找照片" {
 		t.Errorf("query_photos_by_place 展示名 = %q，想要 %q", got, "按地点找照片")

@@ -76,6 +76,7 @@ Ark 的技术栈：
 | `query_photos_by_people` | 按人物查照片 |
 | `query_photos_by_place` | 按离线行政区划地名查照片，可同时按时间、人物筛选 |
 | `read_file` / `write_file` / `edit_file` | 读写会话目录或用户主目录内的文本文件；敏感、凭据路径拒绝访问；修改人设、记忆文件或会话目录外的文件前先请求批准 |
+| `list_directory` / `glob` / `grep` | 列出目录、按文件名模式递归查找文件、按正则或字面量逐行检索文本内容；默认从当前会话目录起，跳过敏感、隐藏与二进制文件，结果有条数与遍历上限 |
 | `memory` | 以 `add` / `replace` / `remove` 维护长期记忆和用户档案 |
 | `run_command` | 以当前用户权限执行 shell 命令，**不经过沙箱**；默认在会话目录运行且无需审批，目录外先请求批准；超时默认 120 秒、最长 10 分钟，超时会终止进程组 |
 | `create_import_task` / `get_import_task` / `list_import_tasks` / `cancel_import_task` / `retry_import_task` | 管理照片导入任务 |

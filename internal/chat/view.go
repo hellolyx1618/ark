@@ -1294,6 +1294,12 @@ func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
 		return icons.SquarePen(), "编辑文件图标"
 	case agenttools.ToolWriteFile:
 		return icons.FilePen(), "写文件图标"
+	case agenttools.ToolListDirectory:
+		return icons.FolderTree(), "目录图标"
+	case agenttools.ToolGlob:
+		return icons.FolderSearch(), "文件检索图标"
+	case agenttools.ToolGrep:
+		return icons.SearchCode(), "内容检索图标"
 	case agenttools.ToolGenerateImage:
 		return icons.Image(), "生成图片图标"
 	case agenttools.ToolCreateImportTask:

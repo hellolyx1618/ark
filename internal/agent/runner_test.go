@@ -649,9 +649,10 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 			t.Errorf("baseInstruction 不应包含整体标签、旧工具或重复工具声明：%q", unwanted)
 		}
 	}
-	// 固定系统提示会随每轮请求重复发送；保持紧凑，避免继续堆叠重复规则。
-	if got := len([]rune(baseInstruction)); got > 1100 {
-		t.Errorf("baseInstruction 过长：%d 字符，预算 1100 字符以内", got)
+	// 固定系统提示会随每轮请求重复发送；保持紧凑。2026-12 增加一行文件检索工具引导，
+	// 预算同步从 1100 放宽到 1200，避免继续堆叠重复规则。
+	if got := len([]rune(baseInstruction)); got > 1200 {
+		t.Errorf("baseInstruction 过长：%d 字符，预算 1200 字符以内", got)
 	}
 }
 
@@ -674,7 +675,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		descriptions[tl.Name()] = tl.Description()
 	}
 	wantOrder := []string{
-		"query_photos_by_content", "query_photos_by_time", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "run_command", "memory",
+		"query_photos_by_content", "query_photos_by_time", "query_photos_by_people", "query_photos_by_place", "read_file", "edit_file", "write_file", "list_directory", "glob", "grep", "run_command", "memory",
 	}
 	if imagegen.Enabled {
 		wantOrder = append(wantOrder, "generate_image")

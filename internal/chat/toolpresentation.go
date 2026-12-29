@@ -43,6 +43,12 @@ func toolDisplayName(name string) string {
 		return "编辑文件"
 	case agenttools.ToolWriteFile:
 		return "写文件"
+	case agenttools.ToolListDirectory:
+		return "查看目录"
+	case agenttools.ToolGlob:
+		return "按文件名查找"
+	case agenttools.ToolGrep:
+		return "按内容检索"
 	case agenttools.ToolRunCommand:
 		return "运行命令"
 	case agenttools.ToolGenerateImage:
@@ -116,6 +122,12 @@ func summarizeToolResult(name, raw string) string {
 		return summarizeEditFileResult(b)
 	case agenttools.ToolWriteFile:
 		return summarizeWriteFileResult(b)
+	case agenttools.ToolListDirectory:
+		return summarizeListDirectoryResult(b)
+	case agenttools.ToolGlob:
+		return summarizeGlobFilesResult(b)
+	case agenttools.ToolGrep:
+		return summarizeGrepFilesResult(b)
 	case agenttools.ToolRunCommand:
 		return summarizeRunCommandResult(b)
 	case agenttools.ToolGenerateImage:
@@ -284,6 +296,63 @@ func summarizeWriteFileResult(raw []byte) string {
 		return summarizeResult(raw)
 	}
 	return filepath.Base(result.Path) + " · 已保存"
+}
+
+func summarizeListDirectoryResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var result agenttools.ListDirectoryResult
+	if !decodePayload(raw, &result) || result.Path == "" {
+		return summarizeResult(raw)
+	}
+	dirs := 0
+	for _, entry := range result.Entries {
+		if entry.IsDir {
+			dirs++
+		}
+	}
+	text := strconv.Itoa(result.Count) + " 项"
+	if dirs > 0 {
+		text += " · " + strconv.Itoa(dirs) + " 个目录"
+	}
+	if result.Truncated {
+		text += "（已截断）"
+	}
+	return text
+}
+
+func summarizeGlobFilesResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var result agenttools.GlobFilesResult
+	if !decodePayload(raw, &result) || result.Path == "" {
+		return summarizeResult(raw)
+	}
+	text := "找到 " + strconv.Itoa(result.Count) + " 个文件"
+	if result.Truncated {
+		text += "（结果已截断）"
+	}
+	return text
+}
+
+func summarizeGrepFilesResult(raw []byte) string {
+	if errText := errorText(raw); errText != "" {
+		return "错误：" + errText
+	}
+	var result agenttools.GrepFilesResult
+	if !decodePayload(raw, &result) || result.Path == "" {
+		return summarizeResult(raw)
+	}
+	text := strconv.Itoa(result.Count) + " 处匹配"
+	if result.Count == 0 {
+		text = "没有匹配"
+	}
+	if result.Truncated {
+		text += "（结果已截断）"
+	}
+	return text
 }
 
 func summarizeGenerateImageResult(raw []byte) string {

@@ -37,6 +37,15 @@ func toolPrimaryArg(name, raw string) string {
 		return briefText(argText(args, "place"), 24)
 	case agenttools.ToolReadFile, agenttools.ToolEditFile, agenttools.ToolWriteFile:
 		return fileArgName(argText(args, "path"))
+	case agenttools.ToolListDirectory:
+		if dir := argText(args, "path"); dir != "" {
+			return fileArgName(dir)
+		}
+		return "当前会话目录"
+	case agenttools.ToolGlob, agenttools.ToolGrep:
+		if pattern := argText(args, "pattern"); pattern != "" {
+			return "“" + briefText(pattern, 40) + "”"
+		}
 	case agenttools.ToolRunCommand:
 		return briefText(argText(args, "command"), 40)
 	case agenttools.ToolGenerateImage:

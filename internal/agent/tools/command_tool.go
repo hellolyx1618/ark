@@ -415,6 +415,6 @@ func (t *Tools) registerCommandTool() {
 			"非零退出码仍正常返回结果而非工具错误，必须检查 exit_code、stdout、stderr 并如实说明。" +
 			"stdout、stderr 各最多约 16KB，超长只保留首尾，用 stdout_truncated、stderr_truncated 标记；" +
 			"完整长输出重定向到当前会话目录文件，再用 read_file 读取。" +
-			"优先用 read_file / write_file / edit_file 处理文件，不要用 run_command 绕过路径限制或审批。",
+			"优先用 read_file / write_file / edit_file / list_directory / glob / grep 处理文件，不要用 run_command 绕过路径限制或审批。",
 	}, t.RunCommand, writeOption(), WithTimeout(MaxCommandTimeout+30*time.Second))
 }

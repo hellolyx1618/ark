@@ -535,6 +535,18 @@ func (t *Tools) registerFileTools() {
 		Name:        ToolWriteFile,
 		Description: "写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，写入前展示 diff 并请求用户批准，批准前不会写入；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请使用 memory 工具。",
 	}, t.WriteFile, writeOption())
+	t.registerFunc(functiontool.Config{
+		Name:        ToolListDirectory,
+		Description: "列出目录直接子项（目录在前、按名称排序），返回 name、path、is_dir、size。path 省略默认当前会话目录，显式给出须为会话目录或主目录内绝对路径；敏感路径拒绝。默认跳过隐藏项和符号链接，include_hidden=true 可含隐藏项（敏感仍拒绝）。按名找文件用 glob，按内容找用 grep。",
+	}, t.ListDirectory, readOnlyOption())
+	t.registerFunc(functiontool.Config{
+		Name:        ToolGlob,
+		Description: "按文件名模式递归找文件。path 省略默认当前会话目录，显式给出须为会话目录或主目录内绝对路径；默认跳过敏感、隐藏项、依赖目录（node_modules/vendor）和符号链接（include_hidden=true 可含隐藏项，敏感与依赖目录仍拒绝）。pattern 必填：不含 / 匹配文件名（*.md），含 / 匹配相对路径且支持 **（**/*.go）；max_results 默认 100、上限 200，truncated 表示还有更多。命中后用 read_file 核对。",
+	}, t.GlobFiles, readOnlyOption())
+	t.registerFunc(functiontool.Config{
+		Name:        ToolGrep,
+		Description: "按正则或字面量逐行检索文本。path 规则同 glob，也可直接指向单个文件；跳过敏感/隐藏/依赖目录、符号链接与二进制文件。pattern 必填（Go 正则；literal=true 按纯文本，ignore_case=true 忽略大小写）；glob 可选，过滤文件名或相对路径。返回 path、从 1 起的行号 line 与行文本 text（长行截断）；max_results 默认 50、上限 100，truncated 表示还有更多，files_searched 为实际检索文件数。命中后用 read_file 看上下文。",
+	}, t.GrepFiles, readOnlyOption())
 }
 
 // ReadFileResult 是 read_file 的返回结构。
