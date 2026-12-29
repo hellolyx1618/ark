@@ -5,6 +5,8 @@ import (
 	"math"
 	"sort"
 	"strconv"
+
+	"github.com/hellolyx1618/ark/internal/regions"
 )
 
 // mapClusterMeters 是地图上把照片坐标合为同一个地点簇的距离阈值。
@@ -33,7 +35,7 @@ func AnnotateRegionLabels(items []Item) {
 		key := fmt.Sprintf("%.4f,%.4f", *items[i].Latitude, *items[i].Longitude)
 		label, ok := labels[key]
 		if !ok {
-			if info, found := LookupRegion(*items[i].Latitude, *items[i].Longitude); found {
+			if info, found := regions.LookupRegion(*items[i].Latitude, *items[i].Longitude); found {
 				label = info.Label()
 			}
 			labels[key] = label
@@ -143,7 +145,7 @@ func buildMapPlaces(items []Item) []MapPlace {
 		}
 		centerLat := latSum / float64(len(idx))
 		centerLng := lngSum / float64(len(idx))
-		info, ok := LookupRegion(centerLat, centerLng)
+		info, ok := regions.LookupRegion(centerLat, centerLng)
 		place := MapPlace{
 			Key:       "place-" + strconv.FormatInt(ids[0], 10),
 			CenterLat: centerLat, CenterLng: centerLng, PhotoIDs: ids,
@@ -154,7 +156,7 @@ func buildMapPlaces(items []Item) []MapPlace {
 		if place.Region == "" {
 			// 直接取第一个成员的位置兜底：簇中心可能恰在边界外的海里或境外。
 			for _, i := range idx {
-				if member, found := LookupRegion(points[i].lat, points[i].lng); found {
+				if member, found := regions.LookupRegion(points[i].lat, points[i].lng); found {
 					place.Region, place.RegionLevel = member.Label(), member.Level
 					break
 				}

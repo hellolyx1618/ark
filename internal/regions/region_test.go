@@ -1,4 +1,4 @@
-package media
+package regions
 
 import (
 	"errors"
@@ -29,7 +29,7 @@ func TestLookupRegionOffline(t *testing.T) {
 }
 
 func TestLookupRegionLoading(t *testing.T) {
-	features := loadRegions()
+	features := Features()
 	if len(features) < 20 {
 		t.Fatalf("离线行政区划应包含测试用的市区，实际只有 %d 条", len(features))
 	}

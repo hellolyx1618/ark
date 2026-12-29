@@ -4,8 +4,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/hellolyx1618/ark/internal/media"
-	"github.com/hellolyx1618/ark/internal/media/regionstest"
+	"github.com/hellolyx1618/ark/internal/regions"
+	"github.com/hellolyx1618/ark/internal/regions/regionstest"
 )
 
 func TestMain(m *testing.M) {
@@ -13,7 +13,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	media.SetRegionDataFile(regionstest.Write(dir))
+	regions.SetRegionDataFile(regionstest.Write(dir))
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

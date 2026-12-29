@@ -1,4 +1,4 @@
-package media
+package regions
 
 import (
 	"errors"
@@ -9,18 +9,18 @@ import (
 
 var (
 	// ErrPlaceNotFound 表示离线行政区划里没有这个地名。
-	ErrPlaceNotFound = errors.New("media: 没有匹配的离线行政区划")
+	ErrPlaceNotFound = errors.New("regions: 没有匹配的离线行政区划")
 	// ErrPlaceAmbiguous 表示地名匹配到不止一个行政区，例如「朝阳」。
-	ErrPlaceAmbiguous = errors.New("media: 地名匹配到多个离线行政区划")
+	ErrPlaceAmbiguous = errors.New("regions: 地名匹配到多个离线行政区划")
 	// ErrRegionDataMissing 表示离线行政区划数据还没有下载或导入。
-	ErrRegionDataMissing = errors.New("media: 离线行政区划数据尚未下载")
+	ErrRegionDataMissing = errors.New("regions: 离线行政区划数据尚未下载")
 )
 
 // RegionArea 是按地名解析出的一个离线行政区，可以判断点是否落在它里面。
 // 省级地名会解析成该省 / 直辖市下的多个 RegionArea。
 type RegionArea struct {
 	RegionInfo
-	feature *regionFeature
+	feature *Feature
 }
 
 // Contains 报告经纬度点是否在该行政区内（外接矩形粗筛后再做点在多边形内）。
@@ -35,14 +35,14 @@ func (a RegionArea) Contains(lat, lng float64) bool {
 	return regionContains(f, lng, lat)
 }
 
-func regionAreaFromFeature(f *regionFeature) RegionArea {
+func regionAreaFromFeature(f *Feature) RegionArea {
 	return RegionArea{
 		RegionInfo: RegionInfo{Province: f.Province, Name: f.Name, Level: f.Level, Adcode: f.Adcode},
 		feature:    f,
 	}
 }
 
-func regionAreas(features []regionFeature, indexes []int) []RegionArea {
+func regionAreas(features []Feature, indexes []int) []RegionArea {
 	areas := make([]RegionArea, 0, len(indexes))
 	for _, i := range indexes {
 		areas = append(areas, regionAreaFromFeature(&features[i]))
@@ -56,7 +56,7 @@ func regionAreas(features []regionFeature, indexes []int) []RegionArea {
 	return areas
 }
 
-func regionCandidateNames(features []regionFeature, indexes []int) string {
+func regionCandidateNames(features []Feature, indexes []int) string {
 	names := make([]string, 0, len(indexes))
 	for _, i := range indexes {
 		names = append(names, features[i].Province+" · "+features[i].Name)
@@ -99,7 +99,7 @@ func ResolvePlaceAreas(query string) ([]RegionArea, error) {
 	if raw == "" {
 		return nil, fmt.Errorf("%w：地名不能为空", ErrPlaceNotFound)
 	}
-	features := loadRegions()
+	features := Features()
 	if len(features) == 0 {
 		return nil, ErrRegionDataMissing
 	}

@@ -69,6 +69,10 @@ type App struct {
 	lastProcSample cpuSample
 }
 
+// 接口一致性断言放在装配层：settings 实现 chat 需要的连接状态与切换动作，
+// 但两个模块都不互相引用。
+var _ chat.ModelSwitcher = (*settings.Model)(nil)
+
 // New 接收 main 已组装好的模块与共享设施，创建外壳状态并接上跨模块协作。
 func New(deps Deps) *App {
 	sidecarReady := deps.Sidecar
@@ -89,17 +93,10 @@ func New(deps Deps) *App {
 		ProcessUsage: ui.NewSignalFunc(processUsage{}, sameProcessUsage),
 	}
 
-	// 对话模块：切页与高亮都问外壳；用量明细卡片的模型/提供方取设置页的信号。
+	// 对话模块：切页与高亮都问外壳；模型/连接状态由设置模块实现，一次注入。
 	a.Chat.Navigate = func() { a.Page.Set("chat") }
 	a.Chat.OnChatPage = func() bool { return a.Page.Get() == "chat" }
-	// 用量卡片展示当前生效的连接；设置页里的编辑草稿不改变它。
-	a.Chat.ModelLabel = a.Settings.ActiveModel
-	a.Chat.ProviderLabel = a.Settings.ActiveProvider
-	// 对话输入框里的模型切换直接复用设置模块的连接列表与「设为当前」。
-	a.Chat.Connections = a.Settings.Connections
-	a.Chat.ActiveConnection = a.Settings.ActiveConnection
-	a.Chat.ModelSwitching = a.Settings.ConvSaving
-	a.Chat.SwitchModel = a.Settings.SetActiveConnection
+	a.Chat.ModelSwitcher = a.Settings
 
 	// 人物 → 媒体库：点开人物时带上人物筛选并切到媒体页。
 	a.People.OpenMedia = func(name string) {

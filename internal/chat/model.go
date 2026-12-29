@@ -40,6 +40,18 @@ const (
 	sidebarTabPhotos
 )
 
+// ModelSwitcher 是对话输入框获取模型/连接状态与切换连接的唯一入口。
+// 由设置模块实现，app 装配时注入一次；chat 因此不依赖设置模块的内部信号布局。
+// 编译期一致性断言放在 app 包（装配层），避免模块间互相引用。
+type ModelSwitcher interface {
+	ActiveModelLabel() *ui.Signal[string]
+	ActiveProviderLabel() *ui.Signal[string]
+	ConnectionList() *ui.Signal[[]llm.Connection]
+	CurrentConnection() *ui.Signal[string]
+	ConnectionSaving() *ui.Signal[bool]
+	SetActiveConnection(connectionID string)
+}
+
 // Model 是 chat 模块对外的模型：它嵌入纯状态 State 保存会话/轮次/步骤，
 // 外部依赖（服务、Runner、缩略图）和纯界面状态放在这里，不污染 State。
 type Model struct {
@@ -53,15 +65,9 @@ type Model struct {
 	// 由 app 注入的跨模块协作。
 	Navigate   func()
 	OnChatPage func() bool
-	ModelLabel *ui.Signal[string]
-	// ProviderLabel 是当前设置的提供方 ID，仅供用量明细卡片展示；历史轮次
-	// 的用量记录里没有持久化提供方和模型，拿不到逐轮值时用它兜底。
-	ProviderLabel *ui.Signal[string]
-	// 输入框底部的模型切换，由 app 注入设置模块的连接列表与切换动作。
-	Connections      *ui.Signal[[]llm.Connection]
-	ActiveConnection *ui.Signal[string]
-	ModelSwitching   *ui.Signal[bool]
-	SwitchModel      func(connectionID string)
+	// ModelSwitcher 提供当前模型/提供方标签、连接列表与切换动作；
+	// 标签仅供用量明细卡片在历史轮次缺少逐轮值时兜底展示。
+	ModelSwitcher ModelSwitcher
 	// modelPick 是模型选择器的选中值。它跟随真正生效的连接，选择新连接
 	// 时等待设置保存成功后才更新。
 	modelPick *ui.Signal[string]

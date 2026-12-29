@@ -11,8 +11,8 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"github.com/hellolyx1618/ark/internal/media"
 	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 )
 
@@ -229,9 +229,9 @@ func (t *Tools) QueryPhotosByPlace(ctx agent.Context, args QueryPhotosByPlaceArg
 	if place == "" {
 		return nil, fmt.Errorf("%w：place 不能为空", ErrInvalidArgs)
 	}
-	areas, err := media.ResolvePlaceAreas(place)
+	areas, err := regions.ResolvePlaceAreas(place)
 	if err != nil {
-		if errors.Is(err, media.ErrRegionDataMissing) {
+		if errors.Is(err, regions.ErrRegionDataMissing) {
 			return nil, newToolError(
 				CodeUnavailable,
 				true,
@@ -240,7 +240,7 @@ func (t *Tools) QueryPhotosByPlace(ctx agent.Context, args QueryPhotosByPlaceArg
 				err,
 			)
 		}
-		if errors.Is(err, media.ErrPlaceAmbiguous) {
+		if errors.Is(err, regions.ErrPlaceAmbiguous) {
 			return nil, newToolError(
 				CodeAmbiguous,
 				false,

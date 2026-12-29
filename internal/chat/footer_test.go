@@ -8,8 +8,22 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
+
+// testModelSwitcher 为只需要模型/提供方标签的测试提供最小 ModelSwitcher 实现。
+type testModelSwitcher struct {
+	modelLabel    *ui.Signal[string]
+	providerLabel *ui.Signal[string]
+}
+
+func (s *testModelSwitcher) ActiveModelLabel() *ui.Signal[string]         { return s.modelLabel }
+func (s *testModelSwitcher) ActiveProviderLabel() *ui.Signal[string]      { return s.providerLabel }
+func (s *testModelSwitcher) ConnectionList() *ui.Signal[[]llm.Connection] { return nil }
+func (s *testModelSwitcher) CurrentConnection() *ui.Signal[string]        { return nil }
+func (s *testModelSwitcher) ConnectionSaving() *ui.Signal[bool]           { return nil }
+func (s *testModelSwitcher) SetActiveConnection(string)                   {}
 
 func replyFooterTestTurn() *Turn {
 	turn := NewTurn("reply-1", "帮我找出去年在海边的照片")
@@ -36,7 +50,7 @@ func usageDetailTestTurn() *Turn {
 // 回答操作栏排成一行：复制、赞、踩、用量和时间；分享暂不提供，也不再展示模型名和完整 token 文案。
 func TestReplyFooterUsesCompactActionBar(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
-	m.ModelLabel = ui.NewSignal("deepseek-v4-flash")
+	m.ModelSwitcher = &testModelSwitcher{modelLabel: ui.NewSignal("deepseek-v4-flash")}
 	turn := replyFooterTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 
@@ -202,8 +216,10 @@ func TestFormatTokenCount(t *testing.T) {
 
 func TestReplyFooterUsageDetailCard(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
-	m.ModelLabel = ui.NewSignal("deepseek-flash")
-	m.ProviderLabel = ui.NewSignal("deepseek")
+	m.ModelSwitcher = &testModelSwitcher{
+		modelLabel:    ui.NewSignal("deepseek-flash"),
+		providerLabel: ui.NewSignal("deepseek"),
+	}
 	turn := usageDetailTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 

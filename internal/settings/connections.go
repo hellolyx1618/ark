@@ -227,3 +227,16 @@ func (m *Model) deleteConnection(id string) {
 		})
 	}()
 }
+
+// 以下方法让 settings.Model 结构性满足 chat.ModelSwitcher；
+// 设置模块不引用 chat，编译期一致性断言放在 app 装配层。
+
+func (m *Model) ActiveModelLabel() *ui.Signal[string] { return m.ActiveModel }
+
+func (m *Model) ActiveProviderLabel() *ui.Signal[string] { return m.ActiveProvider }
+
+func (m *Model) ConnectionList() *ui.Signal[[]llm.Connection] { return m.Connections }
+
+func (m *Model) CurrentConnection() *ui.Signal[string] { return m.ActiveConnection }
+
+func (m *Model) ConnectionSaving() *ui.Signal[bool] { return m.ConvSaving }

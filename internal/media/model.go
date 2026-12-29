@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/thumbs"
 )
@@ -85,7 +86,7 @@ type Model struct {
 // NewModel 创建媒体库模块。photos 可以为 nil：此时没有可读的媒体库，页面显示空态。
 func NewModel(photos *service.PhotoService, cache *thumbs.Cache) *Model {
 	regionState := RegionDataState{Status: regionStatusMissing}
-	if RegionDataFileExists() {
+	if regions.RegionDataFileExists() {
 		regionState.Status = regionStatusReady
 	}
 	return &Model{

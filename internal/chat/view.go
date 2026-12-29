@@ -46,13 +46,15 @@ const sessionTimeSlotWidth float32 = 60
 // 右侧栏与主内容并排、从页面顶部开始，左侧分割线延伸到页面顶端。
 func View(m *Model) {
 	feed := &chatFeed{}
-	if m.ActiveConnection != nil && m.modelPick != nil {
-		// 设置页或输入框切换成功后，选择器跟随真正生效的连接。
-		ui.Watch(m.ActiveConnection.Get, func(id, prev string) {
-			if m.modelPick.Peek() != id {
-				m.modelPick.Set(id)
-			}
-		})
+	if m.ModelSwitcher != nil && m.modelPick != nil {
+		if current := m.ModelSwitcher.CurrentConnection(); current != nil {
+			// 设置页或输入框切换成功后，选择器跟随真正生效的连接。
+			ui.Watch(current.Get, func(id, prev string) {
+				if m.modelPick.Peek() != id {
+					m.modelPick.Set(id)
+				}
+			})
+		}
 	}
 	mainPanel := func() {
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -1500,14 +1502,20 @@ func usageProviderModel(m *Model, usage []events.TokenUsage) string {
 			models = append(models, u.Model)
 		}
 	}
-	if len(providers) == 0 && m != nil && m.ProviderLabel != nil {
-		if v := strings.TrimSpace(m.ProviderLabel.Peek()); v != "" {
-			providers = []string{v}
+	if m != nil && m.ModelSwitcher != nil {
+		if len(providers) == 0 {
+			if sig := m.ModelSwitcher.ActiveProviderLabel(); sig != nil {
+				if v := strings.TrimSpace(sig.Peek()); v != "" {
+					providers = []string{v}
+				}
+			}
 		}
-	}
-	if len(models) == 0 && m != nil && m.ModelLabel != nil {
-		if v := strings.TrimSpace(m.ModelLabel.Peek()); v != "" {
-			models = []string{v}
+		if len(models) == 0 {
+			if sig := m.ModelSwitcher.ActiveModelLabel(); sig != nil {
+				if v := strings.TrimSpace(sig.Peek()); v != "" {
+					models = []string{v}
+				}
+			}
 		}
 	}
 	provider := strings.Join(providers, " / ")
@@ -1592,15 +1600,22 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 }
 
 // modelSelector 是输入框底部的模型切换。它列出设置里保存的连接，选择后
-// 复用「设为当前」的逻辑；真正生效的连接由 ActiveConnection 信号驱动。
+// 复用「设为当前」的逻辑；真正生效的连接由 ModelSwitcher 的当前连接信号驱动。
 func modelSelector(m *Model) {
-	if m.Connections == nil || m.ActiveConnection == nil || m.modelPick == nil {
+	sw := m.ModelSwitcher
+	if sw == nil || m.modelPick == nil {
 		return
 	}
-	ui.Show(func() bool { return len(m.Connections.Get()) > 0 }, func() {
+	connections := sw.ConnectionList()
+	current := sw.CurrentConnection()
+	if connections == nil || current == nil {
+		return
+	}
+	saving := sw.ConnectionSaving()
+	ui.Show(func() bool { return len(connections.Get()) > 0 }, func() {
 		sel := ui.SelectBase(m.modelPick)
 		sel.Trigger.Label("切换模型").Style(composerModelBtn).
-			Disabled(func() bool { return m.ModelSwitching != nil && m.ModelSwitching.Get() }).
+			Disabled(func() bool { return saving != nil && saving.Get() }).
 			Children(func() {
 				ui.Text(func() string {
 					if conn, ok := m.activeModelConnection(); ok {
@@ -1612,15 +1627,15 @@ func modelSelector(m *Model) {
 			})
 		sel.Popup(func(panel ui.Element) {
 			panel.Style(composerModelMenu)
-			for _, conn := range m.Connections.Peek() {
+			for _, conn := range connections.Peek() {
 				conn := conn
 				sel.Item(conn.ID).Label(conn.Title()).Style(composerModelItem).
 					OnClick(func() {
 						// 选择器内部先写入了选中值；先恢复为当前生效的连接，
-						// 等设置保存成功后由 ActiveConnection 的监听更新。
-						m.modelPick.Set(m.ActiveConnection.Peek())
-						if m.SwitchModel != nil && conn.ID != m.ActiveConnection.Peek() {
-							m.SwitchModel(conn.ID)
+						// 等设置保存成功后由当前连接信号的监听更新。
+						m.modelPick.Set(current.Peek())
+						if conn.ID != current.Peek() {
+							sw.SetActiveConnection(conn.ID)
 						}
 					}).
 					Children(func() {
@@ -1628,7 +1643,7 @@ func modelSelector(m *Model) {
 							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 								ui.Text(conn.Title()).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 									s.FontSize(13), s.FontWeight(s.Medium))
-								ui.Show(func() bool { return m.ActiveConnection.Get() == conn.ID }, func() {
+								ui.Show(func() bool { return current.Get() == conn.ID }, func() {
 									ui.Icon(icons.Check()).Style(s.Width(14), s.Height(14), s.NoShrink(true),
 										s.TextColor(s.Palette.Accent))
 								})
@@ -1644,11 +1659,16 @@ func modelSelector(m *Model) {
 
 // activeModelConnection 返回当前生效的连接；选择器的触发按钮用它显示名称。
 func (m *Model) activeModelConnection() (llm.Connection, bool) {
-	if m.Connections == nil || m.ActiveConnection == nil {
+	if m.ModelSwitcher == nil {
 		return llm.Connection{}, false
 	}
-	id := m.ActiveConnection.Get()
-	for _, conn := range m.Connections.Get() {
+	connections := m.ModelSwitcher.ConnectionList()
+	current := m.ModelSwitcher.CurrentConnection()
+	if connections == nil || current == nil {
+		return llm.Connection{}, false
+	}
+	id := current.Get()
+	for _, conn := range connections.Get() {
 		if conn.ID == id {
 			return conn, true
 		}

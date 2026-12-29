@@ -56,7 +56,7 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 	if err != nil {
 		t.Fatal(err)
 	}
-	imports, err := service.NewImportService(st, client, photos)
+	imports, err := service.NewImportService(st.ImportTasks, st.Photos, client, photos)
 	if err != nil {
 		t.Fatal(err)
 	}

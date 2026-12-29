@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/media"
 	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -281,7 +281,7 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "新城区"}); err != nil {
 		t.Errorf("去掉后缀的区县名应能查询，实际 %v", err)
 	}
-	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安"}); !errors.Is(err, media.ErrPlaceAmbiguous) {
+	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安"}); !errors.Is(err, regions.ErrPlaceAmbiguous) {
 		t.Errorf("西安应提示歧义，实际 %v", err)
 	}
 	beijing, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "北京"})
@@ -370,10 +370,10 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 			t.Errorf("地名 %q 应报 ErrInvalidArgs，实际 %v", place, err)
 		}
 	}
-	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "朝阳"}); !errors.Is(err, media.ErrPlaceAmbiguous) {
+	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "朝阳"}); !errors.Is(err, regions.ErrPlaceAmbiguous) {
 		t.Errorf("朝阳应保留离线区划的歧义错误：%v", err)
 	}
-	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "不存在的地名"}); !errors.Is(err, media.ErrPlaceNotFound) {
+	if _, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "不存在的地名"}); !errors.Is(err, regions.ErrPlaceNotFound) {
 		t.Errorf("未知地名应保留离线区划的未找到错误：%v", err)
 	}
 	for _, args := range []QueryPhotosByPlaceArgs{

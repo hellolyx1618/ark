@@ -10,7 +10,7 @@ import (
 	adktool "google.golang.org/adk/v2/tool"
 
 	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -61,10 +61,10 @@ func ClassifyError(err error) *ToolError {
 	}
 	var classified *ToolError
 	switch {
-	case errors.Is(err, media.ErrPlaceAmbiguous):
+	case errors.Is(err, regions.ErrPlaceAmbiguous):
 		classified = newToolError(CodeAmbiguous, false, message,
 			"向用户确认完整的省/市/区县名称后再调用。", err)
-	case errors.Is(err, media.ErrPlaceNotFound):
+	case errors.Is(err, regions.ErrPlaceNotFound):
 		classified = newToolError(CodeNotFound, false, message,
 			"让用户确认地名，或换用更完整的行政区名称。", err)
 	case errors.Is(err, ErrInvalidArgs), errors.Is(err, service.ErrInvalidSearchArgs):

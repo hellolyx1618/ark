@@ -13,7 +13,7 @@ import (
 	adktool "google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"github.com/hellolyx1618/ark/internal/media"
+	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
@@ -32,12 +32,12 @@ func TestClassifyError(t *testing.T) {
 		},
 		{
 			name: "ambiguous place even when wrapped as invalid argument",
-			err:  fmt.Errorf("%w：%w", ErrInvalidArgs, media.ErrPlaceAmbiguous),
+			err:  fmt.Errorf("%w：%w", ErrInvalidArgs, regions.ErrPlaceAmbiguous),
 			code: CodeAmbiguous,
 		},
 		{
 			name: "not found place",
-			err:  fmt.Errorf("%w：%w", ErrInvalidArgs, media.ErrPlaceNotFound),
+			err:  fmt.Errorf("%w：%w", ErrInvalidArgs, regions.ErrPlaceNotFound),
 			code: CodeNotFound,
 		},
 		{

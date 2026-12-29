@@ -1,4 +1,4 @@
-package media
+package regions
 
 import (
 	"context"
@@ -170,19 +170,19 @@ func datavPolygons(geometry *datavGeometry) ([][][][2]float64, bool) {
 	return polygons, true
 }
 
-func convertDatavFeature(f datavFeature, province string) (regionFeature, bool) {
+func convertDatavFeature(f datavFeature, province string) (Feature, bool) {
 	properties := f.Properties
 	name := strings.TrimSpace(properties.Name)
 	if name == "" {
-		return regionFeature{}, false
+		return Feature{}, false
 	}
 	adcode, ok := datavAdcode(properties.Adcode)
 	if !ok {
-		return regionFeature{}, false
+		return Feature{}, false
 	}
 	polygons, ok := datavPolygons(f.Geometry)
 	if !ok {
-		return regionFeature{}, false
+		return Feature{}, false
 	}
 	bbox := regionPolygonsBBox(polygons)
 	center := properties.Center
@@ -192,7 +192,7 @@ func convertDatavFeature(f datavFeature, province string) (regionFeature, bool) 
 	if len(center) < 2 || (center[0] == 0 && center[1] == 0) {
 		center = []float64{(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2}
 	}
-	return regionFeature{
+	return Feature{
 		Name:     name,
 		Province: province,
 		Level:    properties.Level,
@@ -217,12 +217,12 @@ type regionCity struct {
 // parseProvinceFeatures 解析一个省的 *_full.json：地级市和区县都会保存边界，
 // 有下辖区县的地级市再记下来展开区县；没有下辖区县的地级市 / 县级市保留原边界；
 // 直辖市、香港、澳门返回的区县直接保存。
-func parseProvinceFeatures(data []byte, province string) ([]regionFeature, []regionCity, error) {
+func parseProvinceFeatures(data []byte, province string) ([]Feature, []regionCity, error) {
 	features, err := decodeDatav(data)
 	if err != nil {
 		return nil, nil, err
 	}
-	var out []regionFeature
+	var out []Feature
 	var cities []regionCity
 	for _, feature := range features {
 		properties := feature.Properties
@@ -253,12 +253,12 @@ func parseProvinceFeatures(data []byte, province string) ([]regionFeature, []reg
 	return out, cities, nil
 }
 
-func parseCityFeatures(data []byte, province, city string) ([]regionFeature, error) {
+func parseCityFeatures(data []byte, province, city string) ([]Feature, error) {
 	features, err := decodeDatav(data)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]regionFeature, 0, len(features))
+	out := make([]Feature, 0, len(features))
 	for _, feature := range features {
 		if converted, ok := convertDatavFeature(feature, province); ok {
 			out = append(out, converted)
@@ -314,7 +314,7 @@ func DownloadRegionData(ctx context.Context, dest string, progress func(done, to
 	baseTotal := 1 + len(provinces)
 	progress(int(done.Load()), baseTotal)
 
-	provinceFeatures := make([][]regionFeature, len(provinces))
+	provinceFeatures := make([][]Feature, len(provinces))
 	provinceCities := make([][]regionCity, len(provinces))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(4)
@@ -340,7 +340,7 @@ func DownloadRegionData(ctx context.Context, dest string, progress func(done, to
 		return err
 	}
 
-	var all []regionFeature
+	var all []Feature
 	var cities []regionCity
 	for i := range provinces {
 		all = append(all, provinceFeatures[i]...)
@@ -349,7 +349,7 @@ func DownloadRegionData(ctx context.Context, dest string, progress func(done, to
 	total := baseTotal + len(cities)
 	progress(int(done.Load()), total)
 
-	cityFeatures := make([][]regionFeature, len(cities))
+	cityFeatures := make([][]Feature, len(cities))
 	cityGroup, cityCtx := errgroup.WithContext(ctx)
 	cityGroup.SetLimit(4)
 	for i := range cities {

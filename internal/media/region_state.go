@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/hellolyx1618/ark/internal/regions"
 )
 
 const (
@@ -63,7 +65,7 @@ func (m *Model) DownloadRegions(c *ui.Context) {
 	if c == nil || m.regionDownloading {
 		return
 	}
-	path := RegionDataPath()
+	path := regions.RegionDataPath()
 	if path == "" {
 		m.RegionData.Set(RegionDataState{Status: regionStatusFailed, Error: "未配置离线行政区划数据文件"})
 		return
@@ -73,7 +75,7 @@ func (m *Model) DownloadRegions(c *ui.Context) {
 	m.regionCancel = cancel
 	m.RegionData.Set(RegionDataState{Status: regionStatusDownloading})
 	go func() {
-		err := DownloadRegionData(ctx, path, func(done, total int) {
+		err := regions.DownloadRegionData(ctx, path, func(done, total int) {
 			c.Post(func() {
 				state := m.RegionData.Peek()
 				if state.Status != regionStatusDownloading {
@@ -101,7 +103,7 @@ func (m *Model) DownloadRegions(c *ui.Context) {
 				m.RegionData.Set(RegionDataState{Status: regionStatusFailed, Error: err.Error()})
 				return
 			}
-			if err := ReloadRegionData(); err != nil {
+			if err := regions.ReloadRegionData(); err != nil {
 				m.RegionData.Set(RegionDataState{Status: regionStatusFailed, Error: err.Error()})
 				return
 			}
@@ -127,7 +129,7 @@ func (m *Model) ImportRegionFile(c *ui.Context) {
 	if pick == nil {
 		return
 	}
-	path := RegionDataPath()
+	path := regions.RegionDataPath()
 	if path == "" {
 		m.RegionData.Set(RegionDataState{Status: regionStatusFailed, Error: "未配置离线行政区划数据文件"})
 		return
@@ -146,10 +148,10 @@ func (m *Model) ImportRegionFile(c *ui.Context) {
 			c.Post(func() { m.regionPicking = false })
 			return
 		}
-		_, impErr := ImportRegionData(src, path)
+		_, impErr := regions.ImportRegionData(src, path)
 		var reloadErr error
 		if impErr == nil {
-			reloadErr = ReloadRegionData()
+			reloadErr = regions.ReloadRegionData()
 		}
 		c.Post(func() {
 			m.regionPicking = false

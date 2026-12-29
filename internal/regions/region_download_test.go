@@ -1,4 +1,4 @@
-package media
+package regions
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/hellolyx1618/ark/internal/media/regionstest"
+	"github.com/hellolyx1618/ark/internal/regions/regionstest"
 )
 
 const datavTestRoot = `{"features":[
@@ -94,11 +94,11 @@ func TestDownloadRegionDataBuildsDistrictDataset(t *testing.T) {
 		t.Fatalf("进度应完成 4 / 4（全国 + 2 省 + 1 个地级市），实际 %d / %d", lastDone.Load(), lastTotal.Load())
 	}
 	SetRegionDataFile(dest)
-	features := loadRegions()
+	features := Features()
 	if len(features) != 5 {
 		t.Fatalf("应保存 5 个城市 / 区县要素，实际 %d：%+v", len(features), features)
 	}
-	byName := map[string]regionFeature{}
+	byName := map[string]Feature{}
 	for _, f := range features {
 		byName[f.Name] = f
 	}
@@ -165,11 +165,6 @@ func TestRegionDataMissingDegrades(t *testing.T) {
 	}
 	if _, err := ResolvePlaceAreas("北京"); !errors.Is(err, ErrRegionDataMissing) {
 		t.Fatalf("没有区划数据时应返回 ErrRegionDataMissing，实际 %v", err)
-	}
-	items := []Item{{ID: 1, Latitude: floatPtr(39.9816), Longitude: floatPtr(116.3781)}}
-	AnnotateRegionLabels(items)
-	if items[0].PlaceName != "" {
-		t.Fatalf("没有区划数据时不应编造地名：%q", items[0].PlaceName)
 	}
 }
 

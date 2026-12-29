@@ -1,8 +1,11 @@
 package media
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/hellolyx1618/ark/internal/regions"
 )
 
 func floatPtr(v float64) *float64 { return &v }
@@ -61,6 +64,18 @@ func TestAnnotateRegionLabels(t *testing.T) {
 	}
 	if items[2].PlaceName != "" || items[3].PlaceName != "青岛" || items[4].PlaceName != "" {
 		t.Fatalf("找不到 / 已有 / 无坐标记录不应被覆盖：%q %q %q", items[2].PlaceName, items[3].PlaceName, items[4].PlaceName)
+	}
+}
+
+func TestAnnotateRegionLabelsWithoutRegionData(t *testing.T) {
+	oldPath := regions.RegionDataPath()
+	t.Cleanup(func() { regions.SetRegionDataFile(oldPath) })
+	regions.SetRegionDataFile(filepath.Join(t.TempDir(), "missing.json"))
+
+	items := []Item{{ID: 1, Latitude: floatPtr(39.9816), Longitude: floatPtr(116.3781)}}
+	AnnotateRegionLabels(items)
+	if items[0].PlaceName != "" {
+		t.Fatalf("没有区划数据时不应编造地名：%q", items[0].PlaceName)
 	}
 }
 

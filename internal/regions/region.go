@@ -1,4 +1,4 @@
-package media
+package regions
 
 import (
 	"encoding/json"
@@ -37,7 +37,7 @@ func (r RegionInfo) Label() string {
 	return r.Province + " · " + r.Name
 }
 
-type regionFeature struct {
+type Feature struct {
 	Name     string           `json:"name"`
 	Province string           `json:"province"`
 	Level    string           `json:"level"`
@@ -49,8 +49,8 @@ type regionFeature struct {
 
 // regionDataset 是 region_boundaries.json 的结构；Source 只用于展示数据来源。
 type regionDataset struct {
-	Source   string          `json:"source,omitempty"`
-	Features []regionFeature `json:"features"`
+	Source   string    `json:"source,omitempty"`
+	Features []Feature `json:"features"`
 }
 
 // regionStorage 持有当前行政区划数据文件及其内存中的解析结果。
@@ -59,7 +59,7 @@ type regionStorage struct {
 	mu       sync.RWMutex
 	path     string
 	loaded   bool
-	features []regionFeature
+	features []Feature
 	version  uint64 // 数据变化时递增，供地图路径缓存失效
 }
 
@@ -116,8 +116,8 @@ func ReloadRegionData() error {
 	return nil
 }
 
-// regionDataVersion 返回当前行政区划数据的版本号。
-func regionDataVersion() uint64 {
+// DataVersion 返回当前行政区划数据的版本号，供地图绘制缓存判断是否需要重建。
+func DataVersion() uint64 {
 	regionStore.mu.RLock()
 	defer regionStore.mu.RUnlock()
 	return regionStore.version
@@ -141,7 +141,9 @@ func (s *regionStorage) loadLocked() {
 	s.version++
 }
 
-func loadRegions() []regionFeature {
+// Features 返回当前已加载的行政区划要素，首次调用时按需读取本机数据文件。
+// 调用方只读，不修改返回的切片。
+func Features() []Feature {
 	regionStore.mu.RLock()
 	if regionStore.loaded {
 		features := regionStore.features
@@ -159,7 +161,7 @@ func loadRegions() []regionFeature {
 
 // parseRegionFeatures 校验并解析数据文件。手工导入的文件也走同一套校验，
 // 避免把结构不完整的 JSON 保存下来替换掉可用数据。
-func parseRegionFeatures(data []byte) ([]regionFeature, error) {
+func parseRegionFeatures(data []byte) ([]Feature, error) {
 	var raw regionDataset
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("离线行政区划数据不是有效的 JSON：%w", err)
@@ -229,7 +231,7 @@ func LookupRegion(lat, lng float64) (RegionInfo, bool) {
 	if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
 		return RegionInfo{}, false
 	}
-	features := loadRegions()
+	features := Features()
 	var best RegionInfo
 	bestArea := 0.0
 	for i := range features {
@@ -249,7 +251,7 @@ func LookupRegion(lat, lng float64) (RegionInfo, bool) {
 	return best, bestArea > 0
 }
 
-func regionContains(f *regionFeature, lng, lat float64) bool {
+func regionContains(f *Feature, lng, lat float64) bool {
 	for _, polygon := range f.Polygons {
 		if len(polygon) == 0 || !ringContains(polygon[0], lng, lat) {
 			continue

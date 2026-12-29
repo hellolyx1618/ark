@@ -180,7 +180,7 @@ func NewEnv(ctx context.Context, caseID string, fixture Fixture, opts ModelOptio
 	if err != nil {
 		return nil, err
 	}
-	env.Imports, err = service.NewImportService(env.Store, nil, env.Photos)
+	env.Imports, err = service.NewImportService(env.Store.ImportTasks, env.Store.Photos, nil, env.Photos)
 	if err != nil {
 		return nil, fmt.Errorf("初始化导入服务：%w", err)
 	}

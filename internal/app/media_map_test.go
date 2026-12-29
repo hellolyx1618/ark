@@ -9,8 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/media"
 	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/uitest"
@@ -188,9 +188,9 @@ func TestMediaMapDarkSnapshot(t *testing.T) {
 }
 
 func TestMediaMapRegionDataMissingShowsDownloadEntry(t *testing.T) {
-	oldPath := media.RegionDataPath()
-	t.Cleanup(func() { media.SetRegionDataFile(oldPath) })
-	media.SetRegionDataFile(filepath.Join(t.TempDir(), "regions", "region_boundaries.json"))
+	oldPath := regions.RegionDataPath()
+	t.Cleanup(func() { regions.SetRegionDataFile(oldPath) })
+	regions.SetRegionDataFile(filepath.Join(t.TempDir(), "regions", "region_boundaries.json"))
 
 	st := seedMediaMapStore(t)
 	t.Cleanup(func() { st.Close() })

@@ -395,7 +395,7 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingProvider); got != "deepseek" {
 		t.Errorf("添加后旧版供应商设置 = %q，不应被新连接改写", got)
 	}
-	if got := a.Chat.ModelLabel.Peek(); got != "deepseek-flash" {
+	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-flash" {
 		t.Errorf("对话用量卡片的模型 = %q，期望仍是当前连接", got)
 	}
 	if _, ok := tt.Find("设为当前 火山方舟"); !ok {
@@ -420,10 +420,10 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 			t.Errorf("切换后镜像 %s = %q，期望 %q", key, got, want)
 		}
 	}
-	if got := a.Chat.ModelLabel.Peek(); got != "deepseek-v4-1-flash-261214" {
+	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-v4-1-flash-261214" {
 		t.Errorf("切换后对话用量卡片的模型 = %q", got)
 	}
-	if got := a.Chat.ProviderLabel.Peek(); got != "openai" {
+	if got := a.Chat.ModelSwitcher.ActiveProviderLabel().Peek(); got != "openai" {
 		t.Errorf("切换后对话用量卡片的供应商 = %q", got)
 	}
 	if !tt.HasText("当前使用") {
@@ -484,7 +484,7 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 	if got, _ := svc.SettingsService.GetSetting(context.Background(), llm.SettingModel); got != "deepseek-flash" {
 		t.Errorf("删除当前连接后旧版模型设置 = %q", got)
 	}
-	if got := a.Chat.ModelLabel.Peek(); got != "deepseek-flash" {
+	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-flash" {
 		t.Errorf("删除后对话用量卡片的模型 = %q", got)
 	}
 	uitest.CheckClean(t, tt)
