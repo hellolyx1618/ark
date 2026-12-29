@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/hellolyx1618/ark/internal/agent"
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/service"
@@ -71,6 +72,14 @@ type Model struct {
 	// modelPick 是模型选择器的选中值。它跟随真正生效的连接，选择新连接
 	// 时等待设置保存成功后才更新。
 	modelPick *ui.Signal[string]
+	// contextWindow 是当前生效连接配置的上下文窗口（token）；0 表示未知。
+	contextWindow *ui.Memo[int]
+	// ContextUsed 是最近一次模型请求上报的输入 token，用于计算上下文窗口占比。
+	ContextUsed *ui.Signal[int64]
+	// SessionInputTokens 是当前会话所有轮次累计的输入 token，仅作展示，不参与窗口占比。
+	SessionInputTokens *ui.Signal[int64]
+	// ContextBreakdown 是最近一次模型请求的三部分上下文估算；nil 表示无分项。
+	ContextBreakdown *ui.Signal[*agentagui.ContextUsageBreakdown]
 
 	Draft *ui.Signal[string]
 
@@ -111,17 +120,20 @@ type Model struct {
 // NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
 func NewModel(photos *service.PhotoService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache, paths config.Paths) *Model {
 	m := &Model{
-		State:         NewState(),
-		photos:        photos,
-		conversations: conversations,
-		runner:        runner,
-		thumbs:        cache,
-		paths:         paths,
-		Draft:         ui.NewSignal(""),
-		modelPick:     ui.NewSignal(""),
-		showAll:       ui.NewSignal(false),
-		renamingID:    ui.NewSignal(""),
-		renameDraft:   ui.NewSignal(""),
+		State:              NewState(),
+		photos:             photos,
+		conversations:      conversations,
+		runner:             runner,
+		thumbs:             cache,
+		paths:              paths,
+		Draft:              ui.NewSignal(""),
+		modelPick:          ui.NewSignal(""),
+		ContextUsed:        ui.NewSignal(int64(0)),
+		SessionInputTokens: ui.NewSignal(int64(0)),
+		ContextBreakdown:   ui.NewSignal[*agentagui.ContextUsageBreakdown](nil),
+		showAll:            ui.NewSignal(false),
+		renamingID:         ui.NewSignal(""),
+		renameDraft:        ui.NewSignal(""),
 		md: markdown.Options{
 			Theme: markdown.DefaultTheme(uikit.Theme(false)),
 			Reveal: &markdown.Reveal{
@@ -165,6 +177,13 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		}
 		return files[0]
 	}, nil)
+	m.contextWindow = ui.NewMemoFunc(func() int {
+		conn, ok := m.activeModelConnection()
+		if !ok {
+			return 0
+		}
+		return conn.ContextWindow
+	}, nil)
 	m.loadSessions()
 	return m
 }
@@ -206,6 +225,30 @@ func (m *Model) current() *Session {
 		return nil
 	}
 	return m.sessionsByID[m.ActiveID.Peek()]
+}
+
+// syncContextUsage 同步当前会话的上下文占用：ContextUsed 与 ContextBreakdown
+// 取最近一次模型请求，SessionInputTokens 累加当前会话所有轮次的输入。
+func (m *Model) syncContextUsage(s *Session) {
+	if s == nil || s != m.current() {
+		return
+	}
+	var sessionInput, lastPrompt int64
+	for _, turn := range s.Turns.Peek() {
+		if turn == nil {
+			continue
+		}
+		b := usageBreakdownOf(turn.Usage.Peek())
+		if b.HasInput {
+			sessionInput += b.Input
+		}
+		if turn.LastPromptTokens > 0 {
+			lastPrompt = turn.LastPromptTokens
+		}
+	}
+	m.SessionInputTokens.Set(sessionInput)
+	m.ContextUsed.Set(lastPrompt)
+	m.ContextBreakdown.Set(s.ContextBreakdown)
 }
 
 func (m *Model) navigate() {
@@ -258,6 +301,7 @@ func (m *Model) openSession(id string) {
 	}
 	m.loadSessionTurns(m.sessionsByID[id])
 	if s := m.sessionsByID[id]; s != nil {
+		m.syncContextUsage(s)
 		m.loadSessionFiles(s)
 	}
 }
@@ -291,6 +335,7 @@ func (m *Model) startNewChat() {
 	if s := m.sessionsByID[draftSessionID]; s != nil {
 		m.resetSession(s)
 		m.ActiveID.Set(draftSessionID)
+		m.syncContextUsage(s)
 		return
 	}
 	s := NewSession(draftSessionID, "新对话")
@@ -298,12 +343,14 @@ func (m *Model) startNewChat() {
 	m.sessionRt[s.ID] = newSessionRuntime(s)
 	m.Sessions.Set(append([]*Session{s}, m.Sessions.Peek()...))
 	m.ActiveID.Set(draftSessionID)
+	m.syncContextUsage(s)
 }
 
 func (m *Model) resetSession(s *Session) {
 	m.stopSession(s)
 	s.Turns.Set(nil)
 	s.Files.Set(nil)
+	s.ContextBreakdown = nil
 	s.Title.Set("新对话")
 	s.Running.Set(false)
 	s.UpdatedAt.Set(time.Time{})
@@ -312,6 +359,7 @@ func (m *Model) resetSession(s *Session) {
 	m.resetPhotoSidebarForSessionChange()
 	m.sessionRt[s.ID] = newSessionRuntime(s)
 	delete(m.loaded, s.ID)
+	m.syncContextUsage(s)
 }
 
 // adoptSession 处理 agent 回传的 session_meta。只有发出这轮运行的会话本身
@@ -401,6 +449,7 @@ func (m *Model) removeSession(id string) {
 	if m.ActiveID.Peek() == id {
 		m.ActiveID.Set(remaining[0].ID)
 		m.resetPhotoSidebarForSessionChange()
+		m.syncContextUsage(m.sessionsByID[remaining[0].ID])
 	}
 }
 

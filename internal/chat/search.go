@@ -122,6 +122,13 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 		trt = rt.addTurn(turn)
 	}
 	applyTurnEvent(turn, trt, ev)
+	// 终态事件携带本轮最近一次模型请求的输入与分项；分项取最近一次而非累加，
+	// 它对应当前上下文窗口里的构成，随后统一刷新输入框的上下文提示。
+	switch ev.(type) {
+	case *events.RunFinishedEvent, *events.RunErrorEvent:
+		s.ContextBreakdown = terminalContextBreakdown(ev)
+		m.syncContextUsage(s)
+	}
 }
 
 func (m *Model) applyGUIEvents(s *Session, turn *Turn, evs []events.Event) {

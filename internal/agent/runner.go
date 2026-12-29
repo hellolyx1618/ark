@@ -196,12 +196,12 @@ func (r *Runner) buildToolsets(ctx context.Context) []adktool.Toolset {
 }
 
 // newADKRunner 为当前轮构造 ADK runner；只在 ADK 事件流内部调用，不对外暴露 runner 对象。
-// policy 是本轮各预算与压缩配置共用的同一份快照；tokenGuard 由事件流 owner 创建并
-// 统一累计用量，这里只把它接到 BeforeModel / BeforeTool 拦截回调上。
+// policy 是本轮各预算与压缩配置共用的同一份快照；tokenGuard 与 usageTracker 由
+// 事件流 owner 创建，分别负责预算拦截与上下文分项采集，这里只把它们接到回调上。
 //
 // 这里的错误都属于 RUN_STARTED 之前的失败，由上层以 error 产出；
 // 进入运行期后的失败由 ADK 事件流透出并由 streamAGUI 转成 RUN_ERROR。
-func (r *Runner) newADKRunner(ctx context.Context, in RunInput, policy RunPolicy, tokenGuard *guard.TokenBudgetGuard) (*adkrunner.Runner, error) {
+func (r *Runner) newADKRunner(ctx context.Context, in RunInput, policy RunPolicy, tokenGuard *guard.TokenBudgetGuard, usageTracker *contextUsageTracker) (*adkrunner.Runner, error) {
 	sessionID := strings.TrimSpace(in.SessionID)
 
 	mdl, err := r.buildModel(ctx)
@@ -229,7 +229,8 @@ func (r *Runner) newADKRunner(ctx context.Context, in RunInput, policy RunPolicy
 		},
 		Tools:                builtTools,
 		Toolsets:             toolsets,
-		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel, tokenGuard.BeforeModel},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{toolGuard.BeforeModel, tokenGuard.BeforeModel, usageTracker.BeforeModel},
+		AfterModelCallbacks:  []llmagent.AfterModelCallback{usageTracker.AfterModel},
 		BeforeToolCallbacks:  []llmagent.BeforeToolCallback{toolGuard.BeforeTool, tokenGuard.BeforeTool},
 		AfterToolCallbacks:   []llmagent.AfterToolCallback{toolGuard.AfterTool, outputGuards.AfterTool},
 		OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{tools.NewToolErrorCallback().OnToolError},
@@ -289,12 +290,13 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput) iter.Seq2[*session.
 		sessionID := strings.TrimSpace(in.SessionID)
 		policy := r.policy.Snapshot() // 本轮各预算与压缩配置共用同一份快照
 		tokenGuard := guard.NewTokenBudgetGuard(policy.MaxTotalTokens)
+		usageTracker := newContextUsageTracker()
 		if len(in.Resume) > 0 {
 			// 预算覆盖整个逻辑轮次：把审批暂停前已落库的用量先计入，
 			// 若已超限则在恢复轮的第一个模型调用前直接拦截。
 			tokenGuard.Seed(r.priorTurnTokens(ctx, sessionID, in.Resume))
 		}
-		ar, err := r.newADKRunner(ctx, in, policy, tokenGuard)
+		ar, err := r.newADKRunner(ctx, in, policy, tokenGuard, usageTracker)
 		if err != nil {
 			yield(nil, err)
 			return
@@ -384,9 +386,9 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 				continue
 			}
 			// 压缩摘要事件不带正文，也不应该开启一轮新的 AG-UI run；
-			// 仅把摘要模型调用的花费计入本轮用量。
+			// ObserveContext 对压缩事件只累计用量，不记录上下文快照。
 			if ev.Actions.Compaction != nil {
-				c.AddUsage(ev)
+				c.ObserveContext(ev)
 				continue
 			}
 			if !c.RunStarted() {
@@ -400,7 +402,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 
 			// 错误事件优先于同事件的正文：事件带错时这一轮已经结束，剩下的半截正文不该再出去。
 			if ev.ErrorMessage != "" || ev.ErrorCode != "" {
-				c.AddUsage(ev)
+				c.ObserveContext(ev)
 				finish(runErrorFromEvent(ev), false) // ADK 已把这个事件存进会话
 				return
 			}

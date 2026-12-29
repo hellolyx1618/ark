@@ -7,6 +7,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/approval"
 )
@@ -180,6 +181,8 @@ type Turn struct {
 	Steps   *ui.Signal[[]*StepState]
 	Status  *ui.Signal[TurnStatus]
 	Usage   *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
+	// LastPromptTokens 是本轮最近一次模型请求上报的 PromptTokenCount（0 表示未上报）。
+	LastPromptTokens int64
 	// Feedback 是当前运行内对回答的赞 / 踩标记；不写库。
 	Feedback *ui.Signal[ReplyFeedback]
 	// PendingInterrupts 是当前等待用户决定的 interrupt ID，按请求顺序保存。
@@ -253,8 +256,10 @@ type Session struct {
 	// UpdatedAt 是最近一次活动时间，侧栏“最近”列表按它显示相对时间；零值表示还没有时间可显示。
 	UpdatedAt *ui.Signal[time.Time]
 	// Files 是 agent_session_files 索引的当前生成物，每个文件一行，无版本。
-	Files  *ui.Signal[[]*GeneratedFile]
-	cancel context.CancelFunc
+	Files *ui.Signal[[]*GeneratedFile]
+	// ContextBreakdown 是最近一次模型请求的三部分上下文估算；nil 表示无分项。
+	ContextBreakdown *agentagui.ContextUsageBreakdown
+	cancel           context.CancelFunc
 }
 
 func NewSession(id, title string) *Session {

@@ -97,7 +97,18 @@ func (m *Model) applyHistory(s *Session, history []*session.Event) {
 		}
 	}
 	s.Turns.Set(turns)
+	// 历史里最近一次带分项的事件即当前上下文构成；旧会话没有分项时保持 nil，
+	// 卡片对应显示 —，不额外说明。
+	for _, ev := range history {
+		if ev == nil {
+			continue
+		}
+		if bd, ok := agui.ContextBreakdownFromCustomMetadata(ev.CustomMetadata); ok {
+			s.ContextBreakdown = &bd
+		}
+	}
 	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.syncContextUsage(s)
 	m.loadSessionFiles(s)
 }
 
@@ -140,6 +151,10 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 			continue
 		}
 		usage = agui.AddUsage(usage, ev)
+		// 分片事件与完整响应带同一份总量，只记最近一次完整模型请求的输入。
+		if !ev.Partial && ev.UsageMetadata != nil && ev.UsageMetadata.PromptTokenCount > 0 {
+			turn.LastPromptTokens = int64(ev.UsageMetadata.PromptTokenCount)
+		}
 		if ev.Author == "user" {
 			// 审批恢复消息里的 FunctionResponse 会结束等待中的 interrupt。
 			restoreResolvedApprovals(turn, rt, conv, ev)

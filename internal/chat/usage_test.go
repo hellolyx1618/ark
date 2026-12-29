@@ -9,8 +9,12 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/session"
+	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/agent"
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -139,5 +143,108 @@ func TestFormatTokenCountExact(t *testing.T) {
 		if got := formatTokenCountExact(n); got != want {
 			t.Errorf("formatTokenCountExact(%d) = %q，期望 %q", n, got, want)
 		}
+	}
+}
+
+func TestContextUsageMetrics(t *testing.T) {
+	bd := &agentagui.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500}
+	m := contextUsageMetricsOf(190_000, 1_000_000, 480_000, bd)
+	if !m.HasRatio || m.Ratio != 0.19 || contextUsagePercent(m) != "19%" {
+		t.Fatalf("最近一次请求占窗口比例不对：%+v %q", m, contextUsagePercent(m))
+	}
+	if got := contextUsageApproxText(bd.System, bd != nil); got != "~1.7K" {
+		t.Fatalf("估算文本 = %q，期望 ~1.7K", got)
+	}
+	if got := contextUsageApproxText(0, false); got != "—" {
+		t.Fatalf("没有分项时应显示 —，实际 %q", got)
+	}
+	for _, tc := range []struct{ used, window int64 }{{0, 1_000_000}, {190_000, 0}, {0, 0}} {
+		if got := contextUsageMetricsOf(tc.used, tc.window, 0, nil); got.HasRatio || contextUsagePercent(got) != "" {
+			t.Fatalf("used=%d window=%d 时不应显示占比：%+v", tc.used, tc.window, got)
+		}
+	}
+}
+
+func TestSyncContextUsageUsesLastRequestAndSessionInput(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	s := m.Current()
+	first := NewTurn("t1", "第一问")
+	first.LastPromptTokens = 1000
+	first.Usage.Set([]events.TokenUsage{{InputTokens: events.TokenCount(1000), OutputTokens: events.TokenCount(50)}})
+	second := NewTurn("t2", "第二问")
+	second.LastPromptTokens = 190_000
+	second.Usage.Set([]events.TokenUsage{
+		{InputTokens: events.TokenCount(40_000), OutputTokens: events.TokenCount(100)},
+		{InputTokens: events.TokenCount(50_000), OutputTokens: events.TokenCount(200)},
+	})
+	s.Turns.Set([]*Turn{first, second})
+	bd := &agentagui.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500}
+	s.ContextBreakdown = bd
+
+	m.syncContextUsage(s)
+	if got := m.ContextUsed.Peek(); got != 190_000 {
+		t.Fatalf("ContextUsed = %d，期望最近一次请求的 190000", got)
+	}
+	if got := m.SessionInputTokens.Peek(); got != 91_000 {
+		t.Fatalf("SessionInputTokens = %d，期望各轮输入之和 91000", got)
+	}
+	if m.ContextBreakdown.Peek() != bd {
+		t.Fatalf("ContextBreakdown 应为最近一次请求的分项")
+	}
+}
+
+func TestApplyGUIEventUpdatesContextBreakdown(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	s := m.Current()
+	turn := NewTurn("t1", "你好")
+	s.Turns.Set([]*Turn{turn})
+	fin := events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome(),
+		events.WithUsage([]events.TokenUsage{{InputTokens: events.TokenCount(190_000), TotalTokens: events.TokenCount(190_500)}}))
+	fin.BaseEvent.Metadata = types.Metadata{
+		agentagui.LastPromptTokensMetadataKey: int64(190_000),
+		agentagui.ContextBreakdownMetadataKey: agentagui.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500},
+	}
+	m.applyGUIEvent(s, turn, fin)
+	if bd := s.ContextBreakdown; bd == nil || bd.System != 1700 || bd.Tools != 11800 || bd.Messages != 176500 {
+		t.Fatalf("终态事件应写入最近一次分项：%+v", bd)
+	}
+	if got := m.ContextUsed.Peek(); got != 190_000 {
+		t.Fatalf("ContextUsed = %d，期望 190000", got)
+	}
+	if got := m.SessionInputTokens.Peek(); got != 190_000 {
+		t.Fatalf("SessionInputTokens = %d，期望 190000", got)
+	}
+}
+
+func TestApplyHistoryRestoresLastContextBreakdown(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	s := m.Current()
+	first := &session.Event{
+		ID: "ev-1", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Now(),
+		LLMResponse: model.LLMResponse{
+			UsageMetadata:  &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 1000, CandidatesTokenCount: 10, TotalTokenCount: 1010},
+			CustomMetadata: map[string]any{agentagui.ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700}},
+		},
+	}
+	second := &session.Event{
+		ID: "ev-2", InvocationID: "inv-2", Author: "ark_agent", Timestamp: time.Now().Add(time.Second),
+		LLMResponse: model.LLMResponse{
+			UsageMetadata:  &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 190_000, CandidatesTokenCount: 500, TotalTokenCount: 190_500},
+			CustomMetadata: map[string]any{agentagui.ContextBreakdownCustomMetadataKey: map[string]any{"system": 1700, "tools": 11800, "messages": 176500}},
+		},
+	}
+	m.applyHistory(s, []*session.Event{first, second})
+	if bd := s.ContextBreakdown; bd == nil || bd.System != 1700 || bd.Tools != 11800 || bd.Messages != 176500 {
+		t.Fatalf("历史回放应取最近一次分项：%+v", bd)
+	}
+	turns := s.Turns.Peek()
+	if len(turns) != 2 || turns[1].LastPromptTokens != 190_000 {
+		t.Fatalf("历史轮次应保留最近一次模型请求输入：%+v", turns)
+	}
+	if got := m.ContextUsed.Peek(); got != 190_000 {
+		t.Fatalf("ContextUsed = %d，期望 190000", got)
+	}
+	if got := m.SessionInputTokens.Peek(); got != 191_000 {
+		t.Fatalf("SessionInputTokens = %d，期望两轮输入之和 191000", got)
 	}
 }

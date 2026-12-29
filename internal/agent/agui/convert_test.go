@@ -139,7 +139,7 @@ func run(t *testing.T, evs ...*session.Event) (*collector, *Converter) {
 			started = true
 		}
 		if ev.ErrorMessage != "" || ev.ErrorCode != "" {
-			conv.AddUsage(ev)
+			conv.ObserveContext(ev)
 			message := ev.ErrorMessage
 			if message == "" {
 				message = ev.ErrorCode
@@ -259,7 +259,7 @@ func TestFinishRunStoppedProducesUserStopInterrupt(t *testing.T) {
 	conv.SetRunID("run-1")
 	e.Emit(conv.StartRun("inv-1"))
 	e.Emit(conv.Convert(textEvent("ev-1", "inv-1", "ark_agent", "半截正文", false))...)
-	conv.AddUsage(usageEvent("ev-2", "inv-1", "半截正文", &genai.GenerateContentResponseUsageMetadata{
+	conv.ObserveContext(usageEvent("ev-2", "inv-1", "半截正文", &genai.GenerateContentResponseUsageMetadata{
 		PromptTokenCount: 12, CandidatesTokenCount: 3, TotalTokenCount: 15,
 	}))
 	e.Emit(conv.FinishRunStopped()...)
@@ -725,4 +725,67 @@ func TestConvertIgnoresCompactionEventButCountsUsage(t *testing.T) {
 	if len(usage) != 1 || usage[0].TotalTokens == nil || int64(*usage[0].TotalTokens) != 1050 {
 		t.Fatalf("摘要模型调用用量应被累计：%+v", usage)
 	}
+}
+
+func TestConvertTerminalCarriesLastRequestContextOnly(t *testing.T) {
+	conv := NewConverter("sess-1")
+	conv.SetRunID("run-1")
+	conv.StartRun("inv-1")
+
+	// 压缩摘要与分片事件带 PromptTokenCount，但不代表当前对话上下文。
+	compaction := &session.Event{
+		ID:     "ev-compact",
+		Author: "user",
+		Actions: session.EventActions{
+			Compaction: &session.EventCompaction{CompactedContent: genai.NewContentFromText("摘要", genai.RoleModel)},
+		},
+		LLMResponse: model.LLMResponse{
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 900},
+		},
+	}
+	conv.Convert(compaction)
+	conv.Convert(textEvent("ev-partial", "inv-1", "ark_agent", "hi", true))
+	if conv.lastPromptTokens != 0 {
+		t.Fatalf("压缩与分片不应影响最近一次请求输入：%d", conv.lastPromptTokens)
+	}
+
+	// 两次完整模型请求只保留最近一次的输入与分项，不做跨请求累加。
+	first := textEvent("ev-1", "inv-1", "ark_agent", "first", false)
+	first.UsageMetadata = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 1000}
+	first.CustomMetadata = map[string]any{
+		ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700},
+	}
+	conv.Convert(first)
+	if bd, ok := ContextBreakdownFromCustomMetadata(first.CustomMetadata); !ok || !conv.hasBreakdown(bd) {
+		t.Fatalf("第一次分项未被记录：%+v", conv.lastBreakdown)
+	}
+
+	second := textEvent("ev-2", "inv-1", "ark_agent", "second", false)
+	second.UsageMetadata = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 1500}
+	second.CustomMetadata = map[string]any{
+		ContextBreakdownCustomMetadataKey: map[string]any{"system": 150, "tools": 250, "messages": 1100},
+	}
+	conv.Convert(second)
+
+	fin := conv.Finish()
+	var terminal events.Event
+	for _, ev := range fin {
+		if ev.Type() == events.EventTypeRunFinished {
+			terminal = ev
+		}
+	}
+	if terminal == nil {
+		t.Fatalf("缺少 RUN_FINISHED：%+v", fin)
+	}
+	if got, ok := terminal.GetBaseEvent().Metadata[LastPromptTokensMetadataKey].(int64); !ok || got != 1500 {
+		t.Fatalf("终态 lastPromptTokens = %v，期望最近一次请求 1500", terminal.GetBaseEvent().Metadata[LastPromptTokensMetadataKey])
+	}
+	bd, ok := terminal.GetBaseEvent().Metadata[ContextBreakdownMetadataKey].(ContextUsageBreakdown)
+	if !ok || bd.System != 150 || bd.Tools != 250 || bd.Messages != 1100 {
+		t.Fatalf("终态 contextBreakdown 应只取最近一次请求：%+v %v", bd, ok)
+	}
+}
+
+func (c *Converter) hasBreakdown(bd ContextUsageBreakdown) bool {
+	return c.lastBreakdown != nil && *c.lastBreakdown == bd
 }

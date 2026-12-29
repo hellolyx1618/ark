@@ -1,11 +1,52 @@
 package chat
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 )
+
+// contextUsageMetrics 是输入框右下角上下文提示的展示口径。
+// Used 取最近一次模型请求上报的 PromptTokenCount，对应当前上下文窗口占用；
+// Window 是当前生效连接的上下文窗口；SessionInput 是当前会话所有轮次累计
+// 输入 token，只作展示，不参与窗口占比，也不代表单次请求的上下文大小。
+type contextUsageMetrics struct {
+	Used         int64
+	Window       int64
+	Ratio        float64
+	HasRatio     bool
+	SessionInput int64
+	Breakdown    *agentagui.ContextUsageBreakdown
+}
+
+func contextUsageMetricsOf(used, window, sessionInput int64, bd *agentagui.ContextUsageBreakdown) contextUsageMetrics {
+	m := contextUsageMetrics{Used: used, Window: window, SessionInput: sessionInput, Breakdown: bd}
+	if used > 0 && window > 0 {
+		m.Ratio = float64(used) / float64(window)
+		m.HasRatio = true
+	}
+	return m
+}
+
+// contextUsagePercent 返回徽标显示的百分比文本；没有窗口或没有请求用量时为空。
+func contextUsagePercent(m contextUsageMetrics) string {
+	if !m.HasRatio {
+		return ""
+	}
+	return strconv.Itoa(int(math.Round(m.Ratio*100))) + "%"
+}
+
+// contextUsageApproxText 把估算值写成 ~12.3K 这种紧凑形式；没有数据时显示 —。
+func contextUsageApproxText(n int64, present bool) string {
+	if !present {
+		return "—"
+	}
+	return "~" + formatTokenCount(n)
+}
 
 // usageTotal 汇总一轮的 token 用量。
 func usageTotal(usage []events.TokenUsage) int64 {

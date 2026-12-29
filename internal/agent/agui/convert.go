@@ -25,6 +25,86 @@ const InvocationIDMetadataKey = "invocationId"
 // JSON，也不进入模型上下文。
 const FileDiffMetadataKey = "fileDiff"
 
+// LastPromptTokensMetadataKey 是终态事件元数据里携带的「最近一次模型请求
+// 上报的 PromptTokenCount」，用于计算当前上下文占窗口的比例。
+const LastPromptTokensMetadataKey = "lastPromptTokens"
+
+// ContextBreakdownMetadataKey 是终态事件元数据里携带的最近一次请求三部分估算。
+const ContextBreakdownMetadataKey = "contextBreakdown"
+
+// ContextBreakdownCustomMetadataKey 是 ADK 事件 CustomMetadata 里保存的一次
+// 模型请求分项，随 agent_events 落库，供界面取最近一次请求还原上下文构成。
+const ContextBreakdownCustomMetadataKey = "arkContextBreakdown"
+
+// ContextUsageBreakdown 是一次模型请求的上下文构成（token）：系统提示词、
+// 工具定义与对话消息。按请求文本估算并按该次上报的 PromptTokenCount 校准，
+// 三项之和等于该次请求的实际输入 token。
+type ContextUsageBreakdown struct {
+	System   int64 `json:"system"`
+	Tools    int64 `json:"tools"`
+	Messages int64 `json:"messages"`
+}
+
+// Total 返回三部分之和。
+func (b ContextUsageBreakdown) Total() int64 {
+	return b.System + b.Tools + b.Messages
+}
+
+// ContextBreakdownFromCustomMetadata 从持久化事件元数据里解析一次模型请求的分项。
+func ContextBreakdownFromCustomMetadata(meta map[string]any) (ContextUsageBreakdown, bool) {
+	if meta == nil {
+		return ContextUsageBreakdown{}, false
+	}
+	return decodeContextBreakdown(meta[ContextBreakdownCustomMetadataKey])
+}
+
+// ContextBreakdownFromTerminalMetadata 从 AG-UI 终态事件元数据里解析一次模型请求的分项。
+func ContextBreakdownFromTerminalMetadata(meta map[string]any) (ContextUsageBreakdown, bool) {
+	if meta == nil {
+		return ContextUsageBreakdown{}, false
+	}
+	return decodeContextBreakdown(meta[ContextBreakdownMetadataKey])
+}
+
+func decodeContextBreakdown(raw any) (ContextUsageBreakdown, bool) {
+	switch v := raw.(type) {
+	case ContextUsageBreakdown:
+		return v, v.Total() > 0
+	case *ContextUsageBreakdown:
+		if v == nil {
+			return ContextUsageBreakdown{}, false
+		}
+		return *v, v.Total() > 0
+	case map[string]any:
+		bd := ContextUsageBreakdown{
+			System:   int64(numberOf(v["system"])),
+			Tools:    int64(numberOf(v["tools"])),
+			Messages: int64(numberOf(v["messages"])),
+		}
+		return bd, bd.Total() > 0
+	default:
+		return ContextUsageBreakdown{}, false
+	}
+}
+
+func numberOf(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case json.Number:
+		f, _ := n.Float64()
+		return f
+	default:
+		return 0
+	}
+}
+
 // AG-UI 的 Interrupt.Reason 是协议定义的分类路由，核心值见官方 Interrupts 文档。
 // 它不是状态机本身：Turn 是否进入等待由 RUN_FINISHED 的 outcome 决定，reason
 // 只用来分派这一项中断该走哪种交互（工具审批、表单输入等）。
@@ -65,8 +145,13 @@ type Converter struct {
 	pendingIndex map[string]int
 
 	// usage：本轮用量累计器。
-	usage       []events.TokenUsage
-	partialSeen map[string]partialFlags
+	usage []events.TokenUsage
+	// lastPromptTokens 是最近一次模型请求上报的 PromptTokenCount；与 usage
+	// 的逐调用求和不同，它对应当前上下文窗口里装着的 token。
+	lastPromptTokens int64
+	// lastBreakdown 是最近一次请求的三部分上下文估算，随终态事件交给界面。
+	lastBreakdown *ContextUsageBreakdown
+	partialSeen   map[string]partialFlags
 
 	currentMessageID string // 当前打开的正文消息
 	messageStarted   bool
@@ -97,15 +182,12 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 	if ev == nil {
 		return nil
 	}
-	// 压缩摘要事件以 user 身份携带 CompactedContent，但它不是用户消息，
-	// 也不是助手回复；只累计摘要模型调用实际花费的用量，不产出正文事件。
+	// 用量累计与最近一次请求的上下文数据统一由 ObserveContext 处理；
+	// 压缩摘要事件只累计用量，不记录上下文快照，也不会产出正文事件。
+	c.ObserveContext(ev)
 	if ev.Actions.Compaction != nil {
-		c.AddUsage(ev)
 		return nil
 	}
-
-	// 用量累计：错误事件也可能带用量，那部分 token 已经花掉了。
-	c.AddUsage(ev)
 
 	var out []events.Event
 
@@ -200,9 +282,34 @@ func (c *Converter) handleFileDiff(delta map[string]any, out []events.Event) []e
 // SetRunID 设置本轮 AG-UI runId。每次 Run 应由调用方生成独立的 ID。
 func (c *Converter) SetRunID(runID string) { c.runID = runID }
 
-// AddUsage 累计一条 ADK 事件的用量。
-func (c *Converter) AddUsage(ev *session.Event) {
+// addUsage 累计一条 ADK 事件的用量。
+func (c *Converter) addUsage(ev *session.Event) {
 	c.usage = AddUsage(c.usage, ev)
+}
+
+// ObserveContext 是 Converter 记录 token 与上下文数据的唯一入口：累计一条
+// ADK 事件的用量，并保留最近一次完整模型请求的输入 token 与三部分分项。
+// 压缩摘要器的 PromptTokenCount 不是对话上下文，分片事件与完整响应带同一份
+// 总量，因此两者都跳过上下文数据，只累计用量。
+func (c *Converter) ObserveContext(ev *session.Event) {
+	if ev == nil {
+		return
+	}
+	c.addUsage(ev)
+	if ev.Actions.Compaction != nil || ev.Partial {
+		return
+	}
+	if ev.UsageMetadata != nil && ev.UsageMetadata.PromptTokenCount > 0 {
+		c.lastPromptTokens = int64(ev.UsageMetadata.PromptTokenCount)
+	}
+	if bd, ok := ContextBreakdownFromCustomMetadata(ev.CustomMetadata); ok {
+		c.lastBreakdown = &bd
+	}
+}
+
+// SetContextBreakdown 记录最近一次模型请求的三部分上下文估算，随终态事件输出。
+func (c *Converter) SetContextBreakdown(bd ContextUsageBreakdown) {
+	c.lastBreakdown = &bd
 }
 
 // StartRun 生成 RUN_STARTED；invocationID 写进 metadata。
@@ -270,8 +377,8 @@ func (c *Converter) Finish() []events.Event {
 
 func (c *Converter) finishSuccess() []events.Event {
 	result := c.closeOpenMessages()
-	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
-		events.WithSuccessOutcome(), events.WithUsage(c.usage)))
+	result = append(result, c.withContextMeta(events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
+		events.WithSuccessOutcome(), events.WithUsage(c.usage))))
 	return result
 }
 
@@ -280,8 +387,8 @@ func (c *Converter) finishSuccess() []events.Event {
 func (c *Converter) finishInterrupted() []events.Event {
 	interrupts := c.PendingInterrupts()
 	result := c.closeOpenMessages()
-	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
-		events.WithInterruptOutcome(interrupts), events.WithUsage(c.usage)))
+	result = append(result, c.withContextMeta(events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
+		events.WithInterruptOutcome(interrupts), events.WithUsage(c.usage))))
 	return result
 }
 
@@ -292,12 +399,12 @@ func (c *Converter) FinishRunStopped() []events.Event {
 		return nil
 	}
 	result := c.closeOpenMessages()
-	result = append(result, events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
+	result = append(result, c.withContextMeta(events.NewRunFinishedEventWithOptions(c.threadID, c.runID,
 		events.WithInterruptOutcome([]types.Interrupt{{
 			ID:      c.runID,
 			Reason:  InterruptReasonUserStop,
 			Message: "用户停止了这一轮",
-		}}), events.WithUsage(c.usage)))
+		}}), events.WithUsage(c.usage))))
 	return result
 }
 
@@ -319,8 +426,30 @@ func (c *Converter) ErrorRun(message, code string) []events.Event {
 	if code != "" {
 		opts = append(opts, events.WithErrorCode(code))
 	}
-	result = append(result, events.NewRunErrorEvent(message, opts...))
+	result = append(result, c.withContextMeta(events.NewRunErrorEvent(message, opts...)))
 	return result
+}
+
+// withContextMeta 把最近一次模型请求的输入 token 与三部分估算放进终态事件
+// 元数据，供界面显示当前上下文占用；没有数据时保持元数据不变。
+func (c *Converter) withContextMeta(ev events.Event) events.Event {
+	if c.lastPromptTokens <= 0 && c.lastBreakdown == nil {
+		return ev
+	}
+	base := ev.GetBaseEvent()
+	if base == nil {
+		return ev
+	}
+	if base.Metadata == nil {
+		base.Metadata = types.Metadata{}
+	}
+	if c.lastPromptTokens > 0 {
+		base.Metadata[LastPromptTokensMetadataKey] = c.lastPromptTokens
+	}
+	if c.lastBreakdown != nil {
+		base.Metadata[ContextBreakdownMetadataKey] = *c.lastBreakdown
+	}
+	return ev
 }
 
 // RunID 返回本轮的 runID。

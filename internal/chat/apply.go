@@ -260,10 +260,12 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		if e.Usage != nil {
 			t.Usage.Set(agentagui.MergeUsage(t.Usage.Peek(), e.Usage))
 		}
+		t.LastPromptTokens = terminalLastPromptTokens(e)
 	case *events.RunErrorEvent:
 		if e.Usage != nil {
 			t.Usage.Set(agentagui.MergeUsage(t.Usage.Peek(), e.Usage))
 		}
+		t.LastPromptTokens = terminalLastPromptTokens(e)
 	}
 	if terminalStatus(t.Status.Peek()) {
 		return
@@ -361,4 +363,35 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		}
 		failTurn(t, rt, e.Message, code)
 	}
+}
+
+// terminalLastPromptTokens 从终态事件元数据里取最近一次模型请求的输入 token。
+func terminalLastPromptTokens(ev events.Event) int64 {
+	base := ev.GetBaseEvent()
+	if base == nil || base.Metadata == nil {
+		return 0
+	}
+	switch v := base.Metadata[agentagui.LastPromptTokensMetadataKey].(type) {
+	case int64:
+		return v
+	case float64:
+		return int64(v)
+	case int:
+		return int64(v)
+	default:
+		return 0
+	}
+}
+
+// terminalContextBreakdown 从终态事件元数据里取最近一次请求的三部分估算。
+func terminalContextBreakdown(ev events.Event) *agentagui.ContextUsageBreakdown {
+	base := ev.GetBaseEvent()
+	if base == nil {
+		return nil
+	}
+	bd, ok := agentagui.ContextBreakdownFromTerminalMetadata(base.Metadata)
+	if !ok {
+		return nil
+	}
+	return &bd
 }

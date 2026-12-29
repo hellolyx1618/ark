@@ -8,6 +8,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
+	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
@@ -16,12 +17,14 @@ import (
 type testModelSwitcher struct {
 	modelLabel    *ui.Signal[string]
 	providerLabel *ui.Signal[string]
+	connections   *ui.Signal[[]llm.Connection]
+	current       *ui.Signal[string]
 }
 
 func (s *testModelSwitcher) ActiveModelLabel() *ui.Signal[string]         { return s.modelLabel }
 func (s *testModelSwitcher) ActiveProviderLabel() *ui.Signal[string]      { return s.providerLabel }
-func (s *testModelSwitcher) ConnectionList() *ui.Signal[[]llm.Connection] { return nil }
-func (s *testModelSwitcher) CurrentConnection() *ui.Signal[string]        { return nil }
+func (s *testModelSwitcher) ConnectionList() *ui.Signal[[]llm.Connection] { return s.connections }
+func (s *testModelSwitcher) CurrentConnection() *ui.Signal[string]        { return s.current }
 func (s *testModelSwitcher) ConnectionSaving() *ui.Signal[bool]           { return nil }
 func (s *testModelSwitcher) SetActiveConnection(string)                   {}
 
@@ -319,6 +322,109 @@ func TestMessageTimesUseLocalZoneAndReplyFinish(t *testing.T) {
 	tt.Advance(650 * time.Millisecond)
 	if !tt.HasExactText("2026-12-23 09:31") {
 		t.Fatalf("悬停时间应显示本地完整日期，当前文本：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func contextUsageTestModel(t *testing.T) *Model {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m.ModelSwitcher = &testModelSwitcher{
+		connections: ui.NewSignalFunc([]llm.Connection{{ID: "default", Name: "demo", ContextWindow: 1_000_000}}, nil),
+		current:     ui.NewSignal("default"),
+	}
+	m.ContextUsed.Set(190_000)
+	m.SessionInputTokens.Set(480_000)
+	m.ContextBreakdown.Set(&agentagui.ContextUsageBreakdown{System: 1_700, Tools: 11_800, Messages: 176_500})
+	return m
+}
+
+func exactTextCount(texts []string, want string) int {
+	n := 0
+	for _, text := range texts {
+		if text == want {
+			n++
+		}
+	}
+	return n
+}
+
+// 输入框右下角显示最近一次请求占上下文窗口的百分比，卡片列出三部分构成
+// 与会话累计输入；会话累计输入不参与百分比。
+func TestComposerContextUsageBadgeAndCard(t *testing.T) {
+	m := contextUsageTestModel(t)
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if !tt.HasExactText("19%") {
+		t.Fatalf("输入框右下角应显示 19%%：%v", tt.Texts())
+	}
+	if tt.HasExactText("上下文已用 19%") {
+		t.Fatal("上下文卡片不应在点击前出现")
+	}
+	if err := tt.Click("上下文占用"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"上下文已用 19%", "~190K / 1M",
+		"系统提示词", "~1.7K",
+		"工具定义", "~11.8K",
+		"对话消息", "~176.5K",
+		"会话累计输入", "480,000 tok",
+	} {
+		if !tt.HasExactText(want) {
+			t.Fatalf("上下文卡片缺少 %q：%v", want, tt.Texts())
+		}
+	}
+	for _, old := range []string{"模型输出"} {
+		if tt.HasExactText(old) {
+			t.Fatalf("上下文卡片不应再显示 %q：%v", old, tt.Texts())
+		}
+	}
+	if err := tt.Click("上下文占用"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasExactText("上下文已用 19%") {
+		t.Fatal("再次点击应收起上下文卡片")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// 旧会话没有分项元数据时，三项显示 —，不加说明文字。
+func TestComposerContextUsageCardWithoutBreakdown(t *testing.T) {
+	m := contextUsageTestModel(t)
+	m.ContextBreakdown.Set(nil)
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Click("上下文占用"); err != nil {
+		t.Fatal(err)
+	}
+	if got := exactTextCount(tt.Texts(), "—"); got != 3 {
+		t.Fatalf("无分项时三项应显示 —，实际出现 %d 次：%v", got, tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// 没有配置窗口或还没有模型请求用量时不显示徽标。
+func TestComposerContextUsageBadgeNeedsWindowAndUsage(t *testing.T) {
+	m := contextUsageTestModel(t)
+	m.ContextUsed.Set(0)
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if tt.HasExactText("19%") {
+		t.Fatalf("没有请求用量时不应显示上下文徽标：%v", tt.Texts())
+	}
+	m.ContextUsed.Set(190_000)
+	m.ModelSwitcher.(*testModelSwitcher).connections.Update(func([]llm.Connection) []llm.Connection {
+		return []llm.Connection{{ID: "default", Name: "demo", ContextWindow: 0}}
+	})
+	tt.Frame()
+	if tt.HasExactText("19%") {
+		t.Fatalf("没有配置上下文窗口时不应显示上下文徽标：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
 }

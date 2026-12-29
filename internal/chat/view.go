@@ -1595,6 +1595,103 @@ func turnText(turn *Turn) string {
 	return b.String()
 }
 
+// contextUsageBadge 是输入框底部的上下文占用入口：环形进度显示最近一次
+// 模型请求占当前上下文窗口的比例，悬停或点击展开三部分构成。
+func contextUsageBadge(m *Model) {
+	if m.ContextUsed == nil || m.SessionInputTokens == nil || m.ContextBreakdown == nil || m.contextWindow == nil {
+		return
+	}
+	metrics := func() contextUsageMetrics {
+		return contextUsageMetricsOf(m.ContextUsed.Get(), int64(m.contextWindow.Get()), m.SessionInputTokens.Get(), m.ContextBreakdown.Get())
+	}
+	// 卡片每次打开时重建，取一次快照即可，避免在绑定之外读取信号。
+	metricsPeek := func() contextUsageMetrics {
+		return contextUsageMetricsOf(m.ContextUsed.Peek(), int64(m.contextWindow.Peek()), m.SessionInputTokens.Peek(), m.ContextBreakdown.Peek())
+	}
+	open := ui.NewSignal(false)
+	ui.Show(func() bool { return metrics().HasRatio }, func() {
+		trigger := ui.ButtonBase().Key("context-usage").Label("上下文占用").
+			Style(s.Of(
+				s.Height(30), s.Padding(s.Pad(0, 8, 0, 5)), s.Gap(5), s.Radius(8), s.NoShrink(true),
+				s.Background(s.Palette.SurfaceHover), s.BorderWidth(0), s.Cursor(s.CursorPointer),
+				s.Align(s.Center),
+				s.Hover(s.Background(s.Palette.SurfacePressed)),
+			)).
+			OnClick(func() { open.Set(!open.Peek()) })
+		trigger.Children(func() {
+			ui.Box().Label("上下文占用环").Style(s.Width(18), s.Height(18), s.NoShrink(true)).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					ratio := metrics().Ratio
+					cx, cy := r.X+r.W/2, r.Y+r.H/2
+					rad := min(r.W, r.H)/2 - 2
+					p.StrokePath(contextRingPath(cx, cy, rad), 2, s.Palette.Border)
+					if ratio > 0 {
+						p.StrokePath(contextRingPath(cx, cy, rad).Trim(0, float32(min(ratio, 1))), 2, s.Palette.Accent)
+					}
+				})
+			ui.Text(func() string { return contextUsagePercent(metrics()) }).
+				Label("上下文占用百分比").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.PreviewCard(trigger, func(panel ui.Element) {
+			contextUsageDetailCard(panel, metricsPeek())
+		}, ui.PreviewCardOptions{
+			Open:      open,
+			Placement: ui.Placement{Side: ui.SideTop, Align: s.End},
+		})
+	})
+}
+
+// contextRingPath 从 12 点方向顺时针画一整圈，供环形进度 Trim 使用。
+func contextRingPath(cx, cy, r float32) *ui.Path {
+	const k = 0.5522847498
+	var p ui.Path
+	p.MoveTo(cx, cy-r)
+	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
+	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
+	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
+	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
+	p.Close()
+	return &p
+}
+
+// contextUsageDetailCard 是上下文占用卡片：最近一次请求占窗口的比例、
+// 系统提示词 / 工具定义 / 对话消息三项估算，底部另列会话累计输入。
+// 旧会话没有分项时三项显示 —，不加说明。
+func contextUsageDetailCard(panel ui.Element, m contextUsageMetrics) {
+	panel.Style(s.Width(300), s.Padding(s.Pad(14, 16)), s.Gap(9))
+
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text("上下文已用 "+contextUsagePercent(m)).Style(s.FontSize(15), s.FontWeight(s.Medium)).Label("上下文占用标题")
+		ui.Spacer().Style(s.Grow(1))
+		ui.Text("~"+formatTokenCount(m.Used)+" / "+formatTokenCount(m.Window)).
+			Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)).Label("上下文占用与窗口")
+	})
+	ui.ProgressBar(m.Ratio).Style(s.Width(s.Fill), s.Height(6), s.TextColor(s.Palette.Accent))
+	ui.Divider()
+
+	bd := m.Breakdown
+	system, tools, messages := "—", "—", "—"
+	if bd != nil {
+		system = contextUsageApproxText(bd.System, true)
+		tools = contextUsageApproxText(bd.Tools, true)
+		messages = contextUsageApproxText(bd.Messages, true)
+	}
+	contextUsageRow("系统提示词", s.Palette.TextMuted, system)
+	contextUsageRow("工具定义", s.Palette.Warning, tools)
+	contextUsageRow("对话消息", s.Palette.Accent, messages)
+	ui.Divider()
+	usageDetailRow("会话累计输入", usageTokenText(m.SessionInput, m.SessionInput > 0))
+}
+
+func contextUsageRow(label string, color s.Color, value string) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(10), s.Height(10), s.Radius(3), s.NoShrink(true), s.Background(color))
+		ui.Text(label).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label("上下文分项-" + label)
+		ui.Spacer().Style(s.Grow(1))
+		ui.Text(value).Style(s.FontSize(13), s.TextColor(s.Palette.Text)).Label("上下文分项值-" + label)
+	})
+}
+
 // ---------- 输入区 ----------
 
 // composerSlot 给输入框套上与正文相同的左右留白，保证两者左右边缘对齐。
@@ -1623,9 +1720,10 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 				return false
 			}).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, 0)),
 			s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17))
-		// 底部工具行：右端依次是模型切换和发送（或停止）按钮。
+		// 底部工具行：右端依次是上下文占用、模型切换和发送（或停止）按钮。
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Spacer().Style(s.Grow(1))
+			contextUsageBadge(m)
 			modelSelector(m)
 			ui.Show(func() bool {
 				sess := m.Current()
