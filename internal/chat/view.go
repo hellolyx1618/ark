@@ -87,19 +87,18 @@ func View(m *Model) {
 		})
 	}
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Position(s.Relative)).Children(func() {
-		ui.Show(func() bool {
-			return m.sidebarVisible()
-		}, func() {
-			ui.Split(m.sidebarWidth, mainPanel, func() { sidebarPanel(m) }).
-				Second().
-				Limits(ui.SplitLimits{
-					FirstMin:  minChatPaneWidth,
-					SecondMin: minSidebarWidth,
-					SecondMax: maxSidebarWidth,
-				}).
-				Reset(defaultSidebarWidth).
-				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
-		}, mainPanel)
+		// 用 Collapsed 收起/展开侧栏，而不是在 Show 分支里重建主面板：
+		// 重建会新建对话列表并重新 FollowEnd 滚到底部，把正在查看的链接拽走。
+		ui.Split(m.sidebarWidth, mainPanel, func() { sidebarPanel(m) }).
+			Second().
+			Collapsed(func() bool { return !m.sidebarVisible() }).
+			Limits(ui.SplitLimits{
+				FirstMin:  minChatPaneWidth,
+				SecondMin: minSidebarWidth,
+				SecondMax: maxSidebarWidth,
+			}).
+			Reset(defaultSidebarWidth).
+			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 		// 侧栏开关始终挂在整页右上角，中间栏伸缩或右侧栏展开时都不会跟着移动。
 		ui.Box().Style(s.Position(s.Absolute), s.Top((chatHeaderHeight-28)/2), s.Right(10)).Children(func() {
 			sidebarToggle(m)
@@ -306,6 +305,13 @@ func (f *chatFeed) scrollToEnd() {
 	f.list.ScrollToEnd()
 }
 
+func (f *chatFeed) holdPlace() {
+	if f == nil || f.list == nil || !f.list.Valid() {
+		return
+	}
+	f.list.HoldPlace()
+}
+
 // chatView 画当前会话的轮次列表。
 func chatView(m *Model, feed *chatFeed) {
 	c := m.Current()
@@ -443,6 +449,17 @@ func copyButton(copied *ui.Signal[bool], key, label, iconLabel, text string) ui.
 
 func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 	column := ui.Column().Style(s.Gap(6)).Label("回答正文").Focusable()
+	m.turnBodies[turn] = column
+	ui.OnCleanup(func() { delete(m.turnBodies, turn) })
+	column.OnFocus(func(on bool) {
+		if on {
+			m.focusedTurn = turn
+		}
+	})
+	if m.pendingRestoreFocus == turn {
+		m.pendingRestoreFocus = nil
+		column.AutoFocus(ui.FocusOptions{NoRing: true, PreventScroll: true})
+	}
 	if m.pendingFocusBody == turn {
 		// 发送后焦点落到这一轮的回答正文区，而不是整段对话列表。
 		m.pendingFocusBody = nil

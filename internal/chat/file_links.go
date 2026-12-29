@@ -548,7 +548,45 @@ func (m *Model) selectGeneratedFile(f *GeneratedFile) {
 	}
 	m.reopenFileSidebarTab(f.ID)
 	m.fileSelectedID.Set(f.ID)
+	// 侧栏展开会压缩中间栏宽度，让 HoldPlace 保持当前滚动位置，
+	// 避免对话列表跟着 FollowEnd 滚到底部、把刚点的链接拽走。
+	m.feed.holdPlace()
 	m.openSidebar(sidebarTabFiles)
+	// 文件链接不是可聚焦元素，点击后 MyGo 会清掉焦点，输入框容易重新接住
+	// 键盘焦点。把焦点绑回最近聚焦的回答正文，侧栏重建后也会留在原地。
+	m.restoreBodyFocus()
+}
+
+// restoreBodyFocus 将键盘焦点留在回答正文，避免打开文件后跳到输入框。
+// 侧栏展开会重建主面板，可能让旧正文元素失效，因此既用待恢复轮次让新挂载的
+// 正文自动接住焦点，也在下一帧尝试聚焦已经挂好的正文。
+func (m *Model) restoreBodyFocus() {
+	turn := m.focusedTurn
+	if turn == nil {
+		if s := m.Current(); s != nil {
+			turns := s.Turns.Peek()
+			for i := len(turns) - 1; i >= 0; i-- {
+				if t := turns[i]; t != nil && strings.TrimSpace(t.Final.Peek()) != "" {
+					turn = t
+					break
+				}
+			}
+		}
+	}
+	if turn == nil {
+		return
+	}
+	m.pendingRestoreFocus = turn
+	c := ui.Current()
+	c.Post(func() {
+		if m.pendingRestoreFocus != turn {
+			return // 新挂载的正文已经接住焦点
+		}
+		if el, ok := m.turnBodies[turn]; ok && el.Valid() {
+			m.pendingRestoreFocus = nil
+			el.Focus(ui.FocusOptions{NoRing: true, PreventScroll: true})
+		}
+	})
 }
 
 func generatedFilePath(path string) string {

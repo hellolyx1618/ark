@@ -84,6 +84,11 @@ type Model struct {
 	// pendingFocusBody 是发送后要把焦点移过去的回答正文对应的轮次；
 	// 该轮正文第一次挂载时消费。
 	pendingFocusBody *Turn
+	// focusedTurn 是最近获得键盘焦点的回答正文轮次；turnBodies 记录当前挂载
+	// 的各轮正文，pendingRestoreFocus 在点击文件链接展开侧栏后把焦点带回正文。
+	focusedTurn         *Turn
+	pendingRestoreFocus *Turn
+	turnBodies          map[*Turn]ui.Element
 
 	showAll     *ui.Signal[bool]
 	visible     *ui.Memo[[]*Session]
@@ -92,6 +97,9 @@ type Model struct {
 
 	md     markdown.Options
 	loaded map[string]bool
+
+	// feed 指向当前对话列表，点击文件链接展开侧栏时用它保持滚动位置。
+	feed *chatFeed
 
 	// 内容侧栏：生成物和照片结果共用同一套页签与内容区。
 	sidebarOpen    *ui.Signal[bool]
@@ -128,6 +136,7 @@ func NewModel(photos *service.PhotoService, conversations *service.ConversationS
 		modelPick:        ui.NewSignal(""),
 		ContextUsed:      ui.NewSignal(int64(0)),
 		ContextBreakdown: ui.NewSignal[*agentagui.ContextUsageBreakdown](nil),
+		turnBodies:       make(map[*Turn]ui.Element),
 		showAll:          ui.NewSignal(false),
 		renamingID:       ui.NewSignal(""),
 		renameDraft:      ui.NewSignal(""),
