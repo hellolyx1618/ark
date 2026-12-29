@@ -11,6 +11,7 @@ import (
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	adkmodel "google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/session/compaction"
 	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/agent/agui"
@@ -56,6 +57,27 @@ func TestCompactionConfigForWindow(t *testing.T) {
 	}
 }
 
+func TestSummaryPromptTemplate(t *testing.T) {
+	for _, want := range []string{
+		compaction.ConversationHistoryPlaceholder,
+		"对话语言",
+		"工具原名",
+		"Durable facts",
+		"逐字照抄",
+		"原样延续",
+	} {
+		if !strings.Contains(summaryPromptTemplate, want) {
+			t.Errorf("中文摘要提示词缺少关键约束 %q", want)
+		}
+	}
+	if _, err := compaction.NewLLMSummarizer(compaction.LLMSummarizerConfig{
+		Model:          &compactionModel{},
+		PromptTemplate: summaryPromptTemplate,
+	}); err != nil {
+		t.Fatalf("中文摘要提示词应能被 ADK 接受：%v", err)
+	}
+}
+
 func TestParseRunPolicyCompaction(t *testing.T) {
 	defaults := defaultRunPolicy()
 	data := []byte(`{
@@ -98,7 +120,7 @@ func TestParseRunPolicyCompaction(t *testing.T) {
 }
 
 // compactionModel 在普通回答里报告很大的 prompt token 数，在摘要调用
-// （非流式、提示词含 conversation history）时返回一段摘要正文。
+// （非流式）时返回一段摘要正文。
 type compactionModel struct {
 	summaries int
 	answers   int
@@ -107,17 +129,9 @@ type compactionModel struct {
 func (*compactionModel) Name() string                        { return "fake-compaction" }
 func (*compactionModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 
-func (m *compactionModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, stream bool) iter.Seq2[*adkmodel.LLMResponse, error] {
-	var prompt strings.Builder
-	for _, content := range req.Contents {
-		for _, part := range content.Parts {
-			if part != nil {
-				prompt.WriteString(part.Text)
-			}
-		}
-	}
+func (m *compactionModel) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, stream bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	return func(yield func(*adkmodel.LLMResponse, error) bool) {
-		if !stream || strings.Contains(prompt.String(), "conversation history") {
+		if !stream {
 			m.summaries++
 			yield(&adkmodel.LLMResponse{
 				Content: genai.NewContentFromText("摘要：用户问了问题", genai.RoleModel),

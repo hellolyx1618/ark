@@ -40,7 +40,9 @@
 // 4. 触发、落库与降级
 //
 // 超过阈值且尾部之外存在可压缩窗口时，用当前连接的模型（非流式）生成摘要。
-// 摘要作为一条 Actions.Compaction 事件写入会话历史，正文不在 ev.Content 上；
+// 摘要使用中文提示词（见 summaryPromptTemplate），保留 ADK 默认模板的语言标注、
+// 工具 grounding 与 Durable facts 逐字留存三条约束；摘要作为一条
+// Actions.Compaction 事件写入会话历史，正文不在 ev.Content 上；
 // AG-UI 转换层与历史回放都跳过它的正文，不把它显示成助手回复或空轮次，但把
 // 摘要调用的 token 用量并入本轮。摘要失败不会中断回答：ADK 对 tail-retention
 // 内部降级，Runner 对 post-invocation 的 compaction.ErrCompaction 记日志后
@@ -101,6 +103,24 @@ import (
 	"github.com/hellolyx1618/ark/internal/llm"
 )
 
+// summaryPromptTemplate 是压缩摘要的中文提示词，逐条对应 ADK 默认模板的三条关键约束：
+// 语言标注、工具名 grounding、Durable facts 逐字留存。必须保留
+// compaction.ConversationHistoryPlaceholder，ADK 会填入转义后的事件转录。
+const summaryPromptTemplate = "以下是一段用户与 AI 助手之间的对话历史，开头可能已经包含上一轮的压缩摘要。" +
+	"请复述用户诉求，总结当前上下文、已作出的关键决定与已获得的信息，以及尚未解决的问题或任务。" +
+	"用简洁的中文 Markdown 输出。\n\n" +
+	"转录标签说明：user: 为用户发言，model: 为助手回复（若内容是一段摘要则为上一轮压缩结果），" +
+	"Tool response from <工具名>: 为工具返回，<工具名> called tool: 为工具调用，(thought) 为模型思考。\n\n" +
+	"强制要求：\n" +
+	"1. 在摘要开头明确写出用户使用的主要语言，例如「对话语言：中文」。\n" +
+	"2. 如果助手调用过工具，准确列出使用过的工具原名，保持工具依据。\n" +
+	"3. 保留名为「Durable facts（持久事实）」的小节，逐条列出用户陈述过的每个具体细节：" +
+	"标识符、姓名、日期、数字、选定的选项及其理由，全部逐字照抄，不得改写或概括。" +
+	"这段历史可能已经是摘要的摘要，因此其中已有的持久事实即使年代久远、与最近话题无关，也必须原样延续；" +
+	"为节省空间只能删减叙述，绝不能丢弃或泛化任何持久事实。\n" +
+	"其余部分保持简洁，只保留交互要点。\n\n" +
+	compaction.ConversationHistoryPlaceholder
+
 // compactionConfigForWindow 把窗口与策略换算成 ADK 的 tail-retention 配置：
 // TokenThreshold = window × threshold_ratio，再校验是否达到 min_threshold 且
 // 严格小于 window；任一条件不满足就返回 nil（关闭压缩）。
@@ -117,8 +137,9 @@ func compactionConfigForWindow(window int, policy RunPolicy, mdl adkmodel.LLM) (
 	// （单段工具文本 2000 字符、整份转录 200000 字符），只影响摘要转录，
 	// 不改动会话中保留的原始 function response。
 	summarizer, err := compaction.NewLLMSummarizer(compaction.LLMSummarizerConfig{
-		Model:   mdl,
-		Timeout: policy.SummaryTimeout,
+		Model:          mdl,
+		PromptTemplate: summaryPromptTemplate,
+		Timeout:        policy.SummaryTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("构造上下文压缩摘要器失败：%w", err)
