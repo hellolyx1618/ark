@@ -3,6 +3,7 @@ package chat
 import (
 	"math"
 	"strconv"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -35,7 +36,21 @@ type railItem struct {
 // 整条刻度栏是一个连续的指针交互区，按点击的纵坐标落到最近一轮，
 // 避免一排细小按钮之间出现「点了没反应」的死区。
 func turnRail(m *Model, feed *chatFeed) {
+	c := ui.Current()
 	hovered := ui.NewSignal(-1)
+	// 点击选中的轮次：对话内容全部放得下、没有滚动空间时，
+	// 仍要让刻度明确落到所点的一轮；用户手动滚动后交回滚动位置驱动。
+	selected := ui.NewSignal(-1)
+	var jumpedAt time.Time
+	if feed != nil && feed.scroll != nil {
+		ui.Watch(func() float32 { return feed.scroll.Y() }, func(_, _ float32) {
+			if s := selected.Peek(); s >= 0 &&
+				c.Now().Sub(jumpedAt) > 150*time.Millisecond &&
+				railActiveIndex(m, feed) != s {
+				selected.Set(-1)
+			}
+		})
+	}
 	var rail ui.Element
 	rail = ui.Box().Label("对话轮次刻度").Style(
 		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0),
@@ -43,14 +58,18 @@ func turnRail(m *Model, feed *chatFeed) {
 	).OnPointer(func(ev ui.PointerEvent) {
 		idx := railNearestIndex(m.Current().Turns.Get(), ev.Y, rail.Bounds().H)
 		switch ev.Kind {
-		case ui.PointerMove, ui.PointerPress:
+		case ui.PointerMove:
 			hovered.Set(idx)
-		case ui.PointerRelease:
-			hovered.Set(-1)
+		case ui.PointerPress:
+			hovered.Set(idx)
+			// 按下即刻跳转，不被后续拖动、手势或抬起事件拦截；
+			// 与滚动条轨道一样，手按下就有反馈。
 			if ev.Button == 0 && idx >= 0 {
+				jumpedAt = c.Now()
+				selected.Set(idx)
 				feedScrollToTurn(feed, idx)
 			}
-		case ui.PointerCancel:
+		case ui.PointerRelease, ui.PointerCancel:
 			hovered.Set(-1)
 		}
 	}).OnHover(func(on bool) {
@@ -66,7 +85,7 @@ func turnRail(m *Model, feed *chatFeed) {
 				s.Align(s.Center)).Children(func() {
 				ui.For(func() []railItem { return turnRailItems(m.Current().Turns.Get()) },
 					func(item railItem) string { return item.ID }, func(item railItem) {
-						turnRailTick(m, feed, item, hovered)
+						turnRailTick(m, feed, item, hovered, selected)
 					})
 			})
 		})
@@ -86,8 +105,11 @@ func turnRailItems(turns []*Turn) []railItem {
 	return out
 }
 
-func turnRailTick(m *Model, feed *chatFeed, item railItem, hovered *ui.Signal[int]) {
+func turnRailTick(m *Model, feed *chatFeed, item railItem, hovered, selected *ui.Signal[int]) {
 	active := func() bool {
+		if s := selected.Get(); s >= 0 {
+			return s == item.Index
+		}
 		return railActiveIndex(m, feed) == item.Index
 	}
 	emphasized := func() bool {
@@ -136,7 +158,8 @@ func feedScrollToTurn(feed *chatFeed, index int) {
 	}
 }
 
-// railActiveIndex 把滚动位置映射到刻度序号（0 为最早一轮，n-1 为最新一轮）。
+// railActiveIndex 返回刻度高亮轮次（0 为最早一轮，n-1 为最新一轮）。
+// 直接取消息列表首个可见轮次：各轮高度不均时，按滚动比例线性估算会偏到相邻刻度。
 // 内容全部放得下时高亮最新一轮，与消息列停在末尾的状态一致。
 func railActiveIndex(m *Model, feed *chatFeed) int {
 	c := m.Current()
@@ -150,10 +173,15 @@ func railActiveIndex(m *Model, feed *chatFeed) int {
 	if feed == nil || feed.scroll == nil {
 		return n - 1
 	}
-	maxY := feed.scroll.MaxY()
-	if maxY <= 1 {
+	// 读取滚动位置建立绑定，使滚动时刻度高亮随之更新。
+	y, maxY := feed.scroll.Y(), feed.scroll.MaxY()
+	// 停在末尾时高亮最新一轮；其余位置以首个可见轮次为准。
+	if maxY <= 1 || y >= maxY-1 || feed.list == nil || !feed.list.Valid() {
 		return n - 1
 	}
-	ratio := min(max(feed.scroll.Y()/maxY, 0), 1)
-	return int(math.Round(float64(ratio) * float64(n-1)))
+	first, _ := feed.list.Visible()
+	if first < 0 || first >= n {
+		return n - 1
+	}
+	return first
 }

@@ -186,6 +186,103 @@ func TestTurnRailClickTolerance(t *testing.T) {
 	if got := m.feed.scroll.Y(); got > 2 {
 		t.Fatalf("按下后轻微移动抬起未跳转：y=%.1f", got)
 	}
+
+	// 按下瞬间就应跳转，即使随后的抬起事件被手势吞掉也不受影响。
+	clickRailTurn(t, tt, 6, 5, 0)
+	tt.Frame()
+	tt.PressButton(ui.Point{X: start.X, Y: oldest.Y + oldest.H/2}, 0, 1)
+	tt.Frame()
+	if got := m.feed.scroll.Y(); got > 2 {
+		t.Fatalf("按下时未立即跳转：y=%.1f", got)
+	}
+	tt.ReleaseButton(ui.Point{X: start.X, Y: oldest.Y + oldest.H/2}, 0)
+	tt.Frame()
+	uitest.CheckClean(t, tt)
+}
+
+// 只有两个刻度且对话内容全部放得下时没有滚动空间，
+// 点击第一条也应把高亮移到点击的刻度上。
+func TestTurnRailTwoShortTurns(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turns := []*Turn{NewTurn("t0", "第1轮提问"), NewTurn("t1", "第2轮提问")}
+	turns[0].Final.Set("短回答一")
+	turns[0].Status.Set(TurnCompleted)
+	turns[1].Final.Set("短回答二")
+	turns[1].Status.Set(TurnCompleted)
+	m.Current().Turns.Set(turns)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if maxY := m.feed.scroll.MaxY(); maxY > 1 {
+		t.Fatalf("此场景应无滚动空间，实际 maxY=%.1f", maxY)
+	}
+
+	first, ok := tt.Find("轮次 1：第1轮提问")
+	if !ok {
+		t.Fatal("找不到第一条刻度")
+	}
+	second, ok := tt.Find("轮次 2：第2轮提问")
+	if !ok {
+		t.Fatal("找不到第二条刻度")
+	}
+	wantDark := uitest.RGBOf(uikit.Theme(false).Text, false)
+	assertLine := func(what string, r ui.Rect, dark bool) {
+		t.Helper()
+		got := uitest.ColorAt(tt.Image(), int(r.X+r.W/2), int(r.Y+r.H/2))
+		if dark && !nearChatRGB(got, wantDark) {
+			t.Fatalf("%s 应为深色 %v，实际 %v", what, wantDark, got)
+		}
+		if !dark && nearChatRGB(got, wantDark) {
+			t.Fatalf("%s 不应为深色：%v", what, got)
+		}
+	}
+
+	assertLine("初始第二条刻度", second, true)
+	clickRailTurn(t, tt, 2, 0, 0)
+	tt.Frame()
+	assertLine("点击第一条刻度后第一条", first, true)
+	assertLine("点击第一条刻度后第二条", second, false)
+
+	clickRailTurn(t, tt, 2, 1, 0)
+	tt.Frame()
+	assertLine("点击第二条刻度后第一条", first, false)
+	assertLine("点击第二条刻度后第二条", second, true)
+	uitest.CheckClean(t, tt)
+}
+
+// 各轮高度差别很大时，高亮应跟着点击/滚动到的实际轮次走，
+// 而不是按滚动比例估算落到相邻刻度。
+func TestTurnRailActiveMatchesUnevenTurns(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	var turns []*Turn
+	for i := 0; i < 6; i++ {
+		turn := NewTurn(fmt.Sprintf("t%d", i), fmt.Sprintf("第%d轮提问", i+1))
+		count := 2
+		if i < 4 {
+			count = 12
+		}
+		turn.Final.Set(strings.Repeat("这是一段回答内容，用来把对话撑高以便滚动。", count))
+		turn.Status.Set(TurnCompleted)
+		turns = append(turns, turn)
+	}
+	m.Current().Turns.Set(turns)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	for i := 0; i < 4; i++ {
+		clickRailTurn(t, tt, 6, i, 0)
+		tt.Frame()
+		first, _ := m.feed.list.Visible()
+		if first != i {
+			t.Fatalf("点击第 %d 个刻度后首个可见轮次应为 %d，实际 %d", i, i, first)
+		}
+		if active := railActiveIndex(m, m.feed); active != i {
+			t.Fatalf("点击第 %d 个刻度后高亮应为 %d，实际 %d", i, i, active)
+		}
+	}
 	uitest.CheckClean(t, tt)
 }
 
