@@ -19,6 +19,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
@@ -567,5 +568,53 @@ func TestBuiltinToolsProtectAllowlistFile(t *testing.T) {
 	}
 	if data, err := os.ReadFile(allowlistPath); err != nil || string(data) != `{"version":1,"rules":[]}` {
 		t.Fatalf("策略文件不应被修改：%q / %v", data, err)
+	}
+}
+
+func TestBuiltinToolsProtectControlPlaneFiles(t *testing.T) {
+	root := t.TempDir()
+	paths := config.Paths{
+		RootDir:      filepath.Join(root, ".myark"),
+		WorkspaceDir: filepath.Join(root, "workspace"),
+	}
+	guard, err := approval.NewGuard(paths.AllowlistFile(), approval.WithProtectedPaths(paths.ControlFiles()...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, _, ps := newReadPolicyTestEnv(t)
+	tools := NewTools(ToolDeps{
+		WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
+		Paths: paths, Approval: guard,
+	})
+	ctx := alwaysApproveContext("s1") // 即使已批准也不得访问控制面文件
+
+	for _, name := range []string{
+		"allowlist.json", "policy.json", "mcp.json", "mcp-oauth.json",
+		"langfuse.json", "ark.db", "ark.db-wal", "ark.db-shm",
+	} {
+		target := filepath.Join(paths.RootDir, name)
+		writeReadPolicyFile(t, target, "original")
+		if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: target}); !errors.Is(err, errProtectedControlFile) {
+			t.Errorf("read_file 应拒绝读取 %s：%v", name, err)
+		}
+		if _, err := tools.WriteFile(ctx, WriteFileArgs{Path: target, Content: "tampered", Overwrite: true}); !errors.Is(err, errProtectedControlFile) {
+			t.Errorf("write_file 应拒绝改写 %s：%v", name, err)
+		}
+		if _, err := tools.EditFile(ctx, EditFileArgs{Path: target, Edits: []FileEdit{{Old: "original", New: "tampered"}}}); !errors.Is(err, errProtectedControlFile) {
+			t.Errorf("edit_file 应拒绝编辑 %s：%v", name, err)
+		}
+		if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo tampered > %q", target)}); !errors.Is(err, errProtectedControlFile) {
+			t.Errorf("run_command 应拒绝写入 %s：%v", name, err)
+		}
+		if data, err := os.ReadFile(target); err != nil || string(data) != "original" {
+			t.Fatalf("%s 不应被修改：%q / %v", name, data, err)
+		}
+	}
+
+	// 人设文件同样位于 RootDir 下，但不属于控制面清单，仍可经审批写入。
+	if _, err := tools.WriteFile(ctx, WriteFileArgs{
+		Path: ps.Path(contextfiles.Identity), Content: "更新后的身份", Overwrite: true,
+	}); err != nil {
+		t.Fatalf("人设文件不应被控制面保护误拦：%v", err)
 	}
 }

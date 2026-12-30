@@ -33,14 +33,15 @@ type ReadFileArgs struct {
 
 var (
 	errSensitiveRead        = errors.New("ark/tools: 敏感或凭据路径不可读取")
-	errProtectedControlFile = errors.New("ark/tools: 审批策略文件受保护，不可由工具修改")
+	errProtectedControlFile = errors.New("ark/tools: 控制面文件受保护，不可由工具访问")
 )
 
-// rejectProtectedTarget 阻止内置工具直接读写审批策略文件（allowlist.json）。
-// 策略只允许人工维护，避免 Agent 借文件工具给自己扩权或改写 deny 规则。
+// rejectProtectedTarget 阻止内置工具直接读写控制面文件（审批策略、运行策略、
+// MCP 配置与凭据、追踪凭据、主数据库）。这些文件只允许人工维护，避免 Agent
+// 借文件工具给自己扩权、改写凭据或绕过白名单。
 func (t *Tools) rejectProtectedTarget(raw string) error {
 	if t != nil && t.approval != nil && t.approval.IsProtectedPath(raw) {
-		return fmt.Errorf("%w：%s", errProtectedControlFile, t.approval.ProtectedFilePath())
+		return fmt.Errorf("%w：%s", errProtectedControlFile, strings.TrimSpace(raw))
 	}
 	return nil
 }
@@ -80,6 +81,9 @@ func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, 
 	}
 	if args.Offset < 0 || (args.MaxBytes > 0 && args.MaxBytes < utf8.UTFMax) {
 		return ReadFileResult{}, fmt.Errorf("%w：offset 不能为负，max_bytes 不能小于 %d", ErrInvalidArgs, utf8.UTFMax)
+	}
+	if err := t.rejectProtectedTarget(rawPath); err != nil {
+		return ReadFileResult{}, err
 	}
 	maxBytes := args.MaxBytes
 	if maxBytes == 0 {

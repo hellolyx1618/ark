@@ -98,6 +98,25 @@ func (p Paths) LangfuseConfigFile() string { return filepath.Join(p.RootDir, "la
 // PolicyFile 返回 Agent 运行策略文件：RootDir/policy.json。
 func (p Paths) PolicyFile() string { return filepath.Join(p.RootDir, "policy.json") }
 
+// ControlFiles 返回 RootDir 下只允许人工维护的控制面文件清单。
+// 包含审批规则、运行策略、MCP 配置与凭据、追踪凭据、主数据库及其 WAL/SHM 伴随文件；
+// 所有工具（含 MCP 与 shell 命令）均不得借入参访问这些文件。
+func (p Paths) ControlFiles() []string {
+	if strings.TrimSpace(p.RootDir) == "" {
+		return nil
+	}
+	files := []string{
+		p.AllowlistFile(),
+		p.PolicyFile(),
+		p.MCPFile(),
+		p.MCPOAuthFile(),
+		p.LangfuseConfigFile(),
+		p.DBFile(),
+	}
+	db := p.DBFile()
+	return append(files, db+"-wal", db+"-shm", db+"-journal")
+}
+
 // RegionsDir 返回离线行政区划数据目录：RootDir/regions。
 func (p Paths) RegionsDir() string { return filepath.Join(p.RootDir, "regions") }
 

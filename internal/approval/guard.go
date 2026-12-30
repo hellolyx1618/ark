@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,20 +18,42 @@ import (
 
 // Guard 管理工具调用的 Allow/Deny 权限决策与多层白名单/黑名单存储
 type Guard struct {
-	mu           sync.RWMutex
-	filePath     string
-	alwaysRules  []Rule            // 持久化规则（allowlist.json）
-	sessionRules map[string][]Rule // 内存会话级规则：sessionID -> []Rule
+	mu             sync.RWMutex
+	filePath       string
+	protectedPaths []string          // 除 allowlist.json 外的控制面保护文件
+	alwaysRules    []Rule            // 持久化规则（allowlist.json）
+	sessionRules   map[string][]Rule // 内存会话级规则：sessionID -> []Rule
 
 	watcher *fsnotify.Watcher // 文件变更监听器；未调用 Watch 时为空
 	done    chan struct{}     // 监听协程退出信号
 }
 
+// Option 配置 Guard 的附加行为。
+type Option func(*Guard)
+
+// WithProtectedPaths 追加受保护的控制面文件路径。
+// 调用方应传入 config.Paths.ControlFiles()，使策略、凭据与数据库文件在所有工具
+// （含 MCP 工具与 shell 命令）上都受到与 allowlist.json 同等的保护。
+func WithProtectedPaths(paths ...string) Option {
+	return func(g *Guard) {
+		for _, p := range paths {
+			if strings.TrimSpace(p) != "" {
+				g.protectedPaths = append(g.protectedPaths, p)
+			}
+		}
+	}
+}
+
 // NewGuard 初始化 Guard 并从 filePath 加载持久化规则（若文件不存在则正常初始化空列表）
-func NewGuard(filePath string) (*Guard, error) {
+func NewGuard(filePath string, opts ...Option) (*Guard, error) {
 	g := &Guard{
 		filePath:     filePath,
 		sessionRules: make(map[string][]Rule),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(g)
+		}
 	}
 	if err := g.load(); err != nil {
 		return nil, fmt.Errorf("load allowlist failed: %w", err)
@@ -134,7 +158,7 @@ func (g *Guard) RecordDecision(action Action, scope Scope, sessionID, toolName s
 	return nil
 }
 
-// --- 控制面保护：策略文件只允许人工维护 ---
+// --- 控制面保护：策略、凭据与数据库只允许人工维护 ---
 
 // ProtectedFilePath 返回本 Guard 的策略文件路径（规范化后）；空路径表示未启用文件持久化。
 func (g *Guard) ProtectedFilePath() string {
@@ -144,11 +168,43 @@ func (g *Guard) ProtectedFilePath() string {
 	return canonicalControlPath(g.filePath)
 }
 
-// IsProtectedPath 报告 raw 是否指向本 Guard 的策略文件（allowlist.json）。
-// 对 ~、相对路径与符号链接做规范化后再比较，防止通过等价路径改写策略。
-func (g *Guard) IsProtectedPath(raw string) bool {
+// ControlRootDir 返回受保护控制面文件所在目录（规范化后）。
+func (g *Guard) ControlRootDir() string {
+	if roots := g.controlRootVariants(); len(roots) > 0 {
+		return canonicalControlPath(roots[0])
+	}
+	return ""
+}
+
+// ProtectedPaths 返回所有受保护控制面文件的规范化路径。
+func (g *Guard) ProtectedPaths() []string {
 	variants := g.protectedPathVariants()
-	if len(variants) == 0 || strings.TrimSpace(raw) == "" {
+	seen := make(map[string]struct{}, len(variants))
+	var res []string
+	for _, want := range variants {
+		canonical := canonicalControlPath(want)
+		if canonical == "" {
+			continue
+		}
+		if _, ok := seen[canonical]; ok {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		res = append(res, canonical)
+	}
+	return res
+}
+
+// IsProtectedPath 报告 raw 是否指向受保护的控制面文件（allowlist.json 及
+// WithProtectedPaths 传入的清单）。对 ~、相对路径与符号链接做规范化后再比较，
+// 防止通过等价路径改写策略、凭据或数据库。
+func (g *Guard) IsProtectedPath(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	variants := g.protectedPathVariants()
+	if len(variants) == 0 {
 		return false
 	}
 	got := canonicalControlPath(raw)
@@ -157,103 +213,179 @@ func (g *Guard) IsProtectedPath(raw string) bool {
 			return true
 		}
 	}
-	return false
-}
-
-// CheckProtectedArgs 递归检查工具入参中是否出现策略文件引用（含 shell 命令片段）。
-// 供 ManagedTool 对所有工具做控制面兜底，避免 MCP 或手写工具绕过文件工具的路径校验。
-func (g *Guard) CheckProtectedArgs(args any) bool {
-	variants := g.protectedPathVariants()
-	if len(variants) == 0 {
-		return false
-	}
-	switch v := args.(type) {
-	case nil:
-		return false
-	case string:
-		return controlStringMentionsProtected(v, variants)
-	case map[string]any:
-		for _, value := range v {
-			if g.CheckProtectedArgs(value) {
-				return true
-			}
-		}
-	case []any:
-		for _, value := range v {
-			if g.CheckProtectedArgs(value) {
-				return true
-			}
-		}
-	default:
-		if m := ToArgsMap(args); m != nil {
-			for _, value := range m {
-				if g.CheckProtectedArgs(value) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-// CheckProtectedCommand 检查 shell 命令是否引用了策略文件；
-// 除完整路径与 ~ 形式外，还识别 cwd 恰好是策略文件所在目录时的相对文件名。
-func (g *Guard) CheckProtectedCommand(command, cwd string) bool {
-	variants := g.protectedPathVariants()
-	if len(variants) == 0 {
-		return false
-	}
-	if controlStringMentionsProtected(command, variants) {
-		return true
-	}
-	if cwd == "" {
-		return false
-	}
-	resolvedCwd := canonicalControlPath(cwd)
-	for _, want := range variants {
-		canonical := canonicalControlPath(want)
-		if resolvedCwd == filepath.Dir(canonical) && strings.Contains(command, filepath.Base(canonical)) {
+	// 相对路径可能以主目录为基准（如 .myark/policy.json），此时按文件名兜底；
+	// 绝对路径仍按精确路径比较，避免误伤用户工作区里的同名文件。
+	if !filepath.IsAbs(raw) && !strings.HasPrefix(raw, "~") {
+		if _, ok := g.protectedBaseNames()[filepath.Base(filepath.Clean(raw))]; ok {
 			return true
 		}
 	}
 	return false
 }
 
-// protectedPathVariants 收集策略文件的等价写法（符号链接解析前后、~ 形式），
+// CheckProtectedArgs 递归检查工具入参中是否出现受保护控制面文件引用（含 shell 命令片段）。
+// 供 ManagedTool 对所有工具做控制面兜底，避免 MCP 或手写工具绕过文件工具的路径校验。
+func (g *Guard) CheckProtectedArgs(args any) bool {
+	variants := g.protectedPathVariants()
+	if len(variants) == 0 {
+		return false
+	}
+	return g.checkProtectedArg(args, variants, g.protectedBaseNames(), false)
+}
+
+func (g *Guard) checkProtectedArg(args any, variants []string, baseNames map[string]struct{}, allowRelative bool) bool {
+	switch v := args.(type) {
+	case nil:
+		return false
+	case string:
+		return controlStringMentionsProtected(v, variants, baseNames, allowRelative)
+	case map[string]any:
+		for key, value := range v {
+			if g.checkProtectedArg(value, variants, baseNames, allowRelative || isControlPathArgKey(key)) {
+				return true
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if g.checkProtectedArg(value, variants, baseNames, allowRelative) {
+				return true
+			}
+		}
+	default:
+		if m := ToArgsMap(args); m != nil {
+			return g.checkProtectedArg(m, variants, baseNames, allowRelative)
+		}
+	}
+	return false
+}
+
+// isControlPathArgKey 区分路径/命令类参数与普通文本参数：
+// 只有路径与命令类参数才按受保护文件名做相对路径兜底，避免正文里出现同名词语被误拦。
+func isControlPathArgKey(key string) bool {
+	lower := strings.ToLower(key)
+	switch lower {
+	case "path", "file", "filepath", "filename", "target", "cwd", "dir", "directory",
+		"src", "dst", "source", "destination", "command", "cmd", "script", "pattern", "query":
+		return true
+	}
+	return strings.HasSuffix(lower, "_path") || strings.HasSuffix(lower, "_file")
+}
+
+// CheckProtectedCommand 检查 shell 命令是否触及受保护的控制面文件或其所在目录；
+// 除完整路径与 ~ 形式外，还识别相对文件名与 cd 到控制面目录后再操作的情况。
+func (g *Guard) CheckProtectedCommand(command, cwd string) bool {
+	variants := g.protectedPathVariants()
+	if len(variants) == 0 {
+		return false
+	}
+	if controlStringMentionsProtected(command, variants, g.protectedBaseNames(), true) {
+		return true
+	}
+	roots := g.controlRootVariants()
+	if len(roots) > 0 && controlStringMentionsProtected(command, roots, nil, false) {
+		return true
+	}
+	if cwd == "" {
+		return false
+	}
+	resolvedCwd := canonicalControlPath(cwd)
+	for _, root := range roots {
+		if resolvedCwd == canonicalControlPath(root) {
+			return true
+		}
+	}
+	return false
+}
+
+// protectedPathVariants 收集所有受保护文件的等价写法（符号链接解析前后、绝对路径、~ 形式），
 // 避免 /var 与 /private/var 这类路径别名导致字符串检查漏判。
 func (g *Guard) protectedPathVariants() []string {
-	if g == nil || g.filePath == "" {
+	if g == nil {
 		return nil
 	}
 	var variants []string
-	add := func(s string) {
-		if s == "" {
-			return
-		}
-		for _, existing := range variants {
-			if existing == s {
-				return
-			}
-		}
-		variants = append(variants, s)
-	}
-	canonical := canonicalControlPath(g.filePath)
-	add(canonical)
-	add(filepath.Clean(g.filePath))
-	if abs, err := filepath.Abs(g.filePath); err == nil {
-		add(abs)
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		for _, candidate := range []string{canonical, filepath.Clean(g.filePath)} {
-			if rel, err := filepath.Rel(home, candidate); err == nil && !strings.HasPrefix(rel, "..") {
-				add("~/" + filepath.ToSlash(rel))
-			}
-		}
+	for _, p := range append([]string{g.filePath}, g.protectedPaths...) {
+		variants = appendUnique(variants, pathVariants(p)...)
 	}
 	return variants
 }
 
-func controlStringMentionsProtected(s string, variants []string) bool {
+// controlRootVariants 收集受保护控制面文件所在目录的等价写法。
+func (g *Guard) controlRootVariants() []string {
+	if g == nil {
+		return nil
+	}
+	dirs := make(map[string]struct{})
+	for _, p := range append([]string{g.filePath}, g.protectedPaths...) {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		dirs[filepath.Dir(p)] = struct{}{}
+	}
+	sorted := slices.Sorted(maps.Keys(dirs))
+	var variants []string
+	for _, dir := range sorted {
+		variants = appendUnique(variants, pathVariants(dir)...)
+	}
+	return variants
+}
+
+// protectedBaseNames 返回受保护文件的文件名集合，用于识别相对写法。
+func (g *Guard) protectedBaseNames() map[string]struct{} {
+	names := make(map[string]struct{})
+	if g == nil {
+		return names
+	}
+	for _, p := range append([]string{g.filePath}, g.protectedPaths...) {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		names[filepath.Base(filepath.Clean(p))] = struct{}{}
+	}
+	return names
+}
+
+func pathVariants(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	canonical := canonicalControlPath(raw)
+	cleaned := filepath.Clean(raw)
+	out := []string{canonical, cleaned}
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		out = append(out, abs)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, candidate := range []string{canonical, cleaned} {
+			if rel, err := filepath.Rel(home, candidate); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+				out = append(out, "~/"+filepath.ToSlash(rel))
+			}
+		}
+	}
+	return appendUnique(nil, out...)
+}
+
+func appendUnique(dst []string, items ...string) []string {
+	for _, s := range items {
+		if s == "" {
+			continue
+		}
+		found := false
+		for _, existing := range dst {
+			if existing == s {
+				found = true
+				break
+			}
+		}
+		if !found {
+			dst = append(dst, s)
+		}
+	}
+	return dst
+}
+
+func controlStringMentionsProtected(s string, variants []string, baseNames map[string]struct{}, allowRelative bool) bool {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return false
@@ -261,6 +393,30 @@ func controlStringMentionsProtected(s string, variants []string) bool {
 	canonical := canonicalControlPath(s)
 	for _, want := range variants {
 		if canonical == canonicalControlPath(want) || strings.Contains(s, want) {
+			return true
+		}
+	}
+	return allowRelative && mentionsRelativeProtectedToken(s, baseNames)
+}
+
+var controlTokenSeparators = func(r rune) bool {
+	switch r {
+	case ' ', '\t', '\n', '\r', '"', '\'', ';', '|', '&', '>', '<', '(', ')', '`', '$':
+		return true
+	}
+	return false
+}
+
+func mentionsRelativeProtectedToken(s string, baseNames map[string]struct{}) bool {
+	if len(baseNames) == 0 {
+		return false
+	}
+	for _, token := range strings.FieldsFunc(s, controlTokenSeparators) {
+		token = strings.Trim(token, ".,:;")
+		if token == "" || strings.HasPrefix(token, "~") || filepath.IsAbs(token) {
+			continue
+		}
+		if _, ok := baseNames[filepath.Base(filepath.Clean(token))]; ok {
 			return true
 		}
 	}

@@ -64,3 +64,27 @@ func TestLoadOverridesAndEnsure(t *testing.T) {
 		t.Errorf("Ensure 不应提前创建工作区目录：%v", err)
 	}
 }
+
+func TestControlFiles(t *testing.T) {
+	paths := Paths{RootDir: filepath.Join(t.TempDir(), ".myark")}
+	got := make(map[string]bool)
+	for _, file := range paths.ControlFiles() {
+		got[file] = true
+	}
+	db := paths.DBFile()
+	for _, want := range []string{
+		paths.AllowlistFile(),
+		paths.PolicyFile(),
+		paths.MCPFile(),
+		paths.MCPOAuthFile(),
+		paths.LangfuseConfigFile(),
+		db, db + "-wal", db + "-shm", db + "-journal",
+	} {
+		if !got[want] {
+			t.Errorf("ControlFiles 缺少 %s", want)
+		}
+	}
+	if len((Paths{}).ControlFiles()) != 0 {
+		t.Fatal("空 RootDir 不应返回控制面文件")
+	}
+}

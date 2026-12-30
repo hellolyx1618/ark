@@ -196,10 +196,10 @@ func (w *ManagedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
 	}
 	// 1. 审批检查：挂起等待用户点击不消耗 Timeout；拒绝或挂起时直接返回，不触发 Retry
 	if w.guard != nil {
-		// 审批策略文件属于控制面：任何工具（含 MCP）都不能借入参读写它，
-		// 也不受 allow 规则或审批按钮豁免；deny 只能由人工维护。
+		// 审批策略、运行策略、凭据与数据库属于控制面：任何工具（含 MCP）都不能借入参读写，
+		// 也不受 allow 规则或审批按钮豁免；这些文件只允许人工维护。
 		if w.guard.CheckProtectedArgs(args) {
-			return nil, fmt.Errorf("tool %q cannot access protected approval policy file: %w", w.Name(), adktool.ErrConfirmationRejected)
+			return nil, fmt.Errorf("tool %q cannot access protected control-plane file: %w", w.Name(), adktool.ErrConfirmationRejected)
 		}
 		if w.meta.Approval == ApprovalDenyOnly {
 			// 内置工具的条件审批在 handler 内部按领域条件触发；这里保证全局/会话

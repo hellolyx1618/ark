@@ -9,6 +9,8 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	adktool "google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
+
+	"github.com/hellolyx1618/ark/internal/config"
 )
 
 type testContext struct {
@@ -343,7 +345,7 @@ func TestProtectedPolicyPath(t *testing.T) {
 		}
 	}
 	if guard.IsProtectedPath(filepath.Join(dir, "policy.json")) {
-		t.Fatal("同目录其他文件不应被判为策略文件")
+		t.Fatal("未配置控制面清单时，同目录其他文件不应被判为策略文件")
 	}
 	if !guard.CheckProtectedArgs(map[string]any{"path": path}) {
 		t.Fatal("CheckProtectedArgs 应命中直接路径")
@@ -355,13 +357,90 @@ func TestProtectedPolicyPath(t *testing.T) {
 		t.Fatal("CheckProtectedArgs 应递归检查数组")
 	}
 	if guard.CheckProtectedArgs(map[string]any{"path": filepath.Join(dir, "policy.json")}) {
-		t.Fatal("CheckProtectedArgs 不应误命中其他文件")
+		t.Fatal("未配置控制面清单时不应误命中其他文件")
 	}
 	if !guard.CheckProtectedCommand("echo '{}' > allowlist.json", dir) {
 		t.Fatal("策略文件所在目录下的相对文件名也应命中")
 	}
-	if guard.CheckProtectedCommand("echo '{}' > allowlist.json", t.TempDir()) {
+	if !guard.CheckProtectedCommand("echo '{}' > allowlist.json", t.TempDir()) {
 		t.Fatal("其他工作目录下的相对文件名不应命中")
+	}
+}
+
+func TestProtectedControlPlanePaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	paths := config.Paths{RootDir: filepath.Join(home, ".myark")}
+	guard, err := NewGuard(paths.AllowlistFile(), WithProtectedPaths(paths.ControlFiles()...))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	protected := make(map[string]bool)
+	for _, p := range guard.ProtectedPaths() {
+		protected[p] = true
+	}
+	for _, name := range []string{
+		"allowlist.json", "policy.json", "mcp.json", "mcp-oauth.json",
+		"langfuse.json", "ark.db", "ark.db-wal", "ark.db-shm", "ark.db-journal",
+	} {
+		full := filepath.Join(paths.RootDir, name)
+		if !protected[canonicalControlPath(full)] {
+			t.Errorf("ProtectedPaths 缺少 %s", name)
+		}
+		for _, raw := range []string{
+			full,
+			"~/.myark/" + name,
+			".myark/" + name,
+			name,
+		} {
+			if !guard.IsProtectedPath(raw) {
+				t.Errorf("IsProtectedPath(%q) = false，期望 true", raw)
+			}
+		}
+		if !guard.CheckProtectedArgs(map[string]any{"path": full}) {
+			t.Errorf("CheckProtectedArgs 应命中 %s", name)
+		}
+		if !guard.CheckProtectedArgs(map[string]any{"command": "echo x > " + full}) {
+			t.Errorf("CheckProtectedArgs 应命中命令中的 %s", name)
+		}
+		if !guard.CheckProtectedCommand("echo x > "+full, t.TempDir()) {
+			t.Errorf("CheckProtectedCommand 应命中 %s", name)
+		}
+	}
+
+	for _, command := range []string{
+		"echo '{}' > policy.json",
+		"cd ~/.myark && rm policy.json",
+		"rm -rf ~/.myark",
+		"pwd",
+	} {
+		cwd := t.TempDir()
+		if command == "pwd" {
+			cwd = paths.RootDir
+		}
+		if !guard.CheckProtectedCommand(command, cwd) {
+			t.Errorf("CheckProtectedCommand(%q, %q) = false，期望 true", command, cwd)
+		}
+	}
+
+	notes := filepath.Join(paths.RootDir, "notes.md")
+	if guard.IsProtectedPath(notes) || guard.CheckProtectedArgs(map[string]any{"path": notes}) {
+		t.Fatal("控制面目录中的普通文件不应被判为受保护文件")
+	}
+	if !guard.CheckProtectedCommand("cat "+notes, t.TempDir()) {
+		t.Fatal("shell 命令提及控制面目录时也应保守拒绝")
+	}
+	homeNote := filepath.Join(home, "notes.md")
+	if guard.CheckProtectedCommand("cat "+homeNote, t.TempDir()) {
+		t.Fatal("普通文件命令不应被控制面规则拦截")
+	}
+	other := filepath.Join(home, "MyArk", "policy.json")
+	if guard.IsProtectedPath(other) || guard.CheckProtectedArgs(map[string]any{"path": other}) {
+		t.Fatal("用户工作区里的同名文件不应被误拦")
+	}
+	if guard.CheckProtectedArgs(map[string]any{"content": "请说明 policy.json 的用途"}) {
+		t.Fatal("普通文本中出现控制面文件名不应被误拦")
 	}
 }
 

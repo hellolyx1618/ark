@@ -20,6 +20,7 @@ import (
 	"google.golang.org/adk/v2/tool/mcptoolset"
 
 	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/config"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
@@ -152,12 +153,13 @@ func NewManager(path string, guards ...*approval.Guard) *Manager {
 		}
 	}
 	if guard == nil {
-		// 未显式传入时，沿用与 mcp.json 同目录的 allowlist.json 持久化规则。
-		allowlistPath := ""
+		// 未显式传入时，沿用与 mcp.json 同目录的 allowlist.json 持久化规则，
+		// 并保护同目录下的全部控制面文件。
+		paths := config.Paths{}
 		if path != "" {
-			allowlistPath = filepath.Join(filepath.Dir(path), "allowlist.json")
+			paths.RootDir = filepath.Dir(path)
 		}
-		guard, _ = approval.NewGuard(allowlistPath)
+		guard, _ = approval.NewGuard(paths.AllowlistFile(), approval.WithProtectedPaths(paths.ControlFiles()...))
 	}
 	return &Manager{
 		path:    path,

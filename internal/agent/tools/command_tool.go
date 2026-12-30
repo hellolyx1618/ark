@@ -100,7 +100,7 @@ func (t *Tools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCommandRe
 		return RunCommandResult{}, err
 	}
 	if t.approval != nil && t.approval.CheckProtectedCommand(command, cwd) {
-		return RunCommandResult{}, fmt.Errorf("%w：%s", errProtectedControlFile, t.approval.ProtectedFilePath())
+		return RunCommandResult{}, fmt.Errorf("%w：%s", errProtectedControlFile, t.approval.ControlRootDir())
 	}
 
 	shell, shellArgs := commandShell()

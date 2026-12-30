@@ -104,7 +104,8 @@ func NewTools(deps ToolDeps) *Tools {
 	guard := deps.Approval
 	if guard == nil {
 		// 测试或未显式注入时使用临时守卫；生产环境由 main 注入共享的持久化 Guard。
-		guard, _ = approval.NewGuard("")
+		// 即使未读盘，也要按 Paths 保护控制面文件。
+		guard, _ = approval.NewGuard("", approval.WithProtectedPaths(deps.Paths.ControlFiles()...))
 	}
 	t := &Tools{
 		photos:         deps.Photos,

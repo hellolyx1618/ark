@@ -121,11 +121,12 @@ func initRuntime() (*runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	approvalGuard, err := approval.NewGuard(paths.AllowlistFile())
+	controlPaths := paths.ControlFiles()
+	approvalGuard, err := approval.NewGuard(paths.AllowlistFile(), approval.WithProtectedPaths(controlPaths...))
 	if err != nil {
-		// 白名单文件损坏时降级为空规则的内存守卫；工具依然需要逐次审批。
+		// 白名单文件损坏时降级为空规则的内存守卫；控制面保护与逐次审批依然生效。
 		log.Printf("ark/approval: 加载白名单失败：%v", err)
-		approvalGuard, _ = approval.NewGuard("")
+		approvalGuard, _ = approval.NewGuard("", approval.WithProtectedPaths(controlPaths...))
 	}
 	if err := approvalGuard.Watch(); err != nil {
 		log.Printf("ark/approval: 启动白名单监听失败：%v", err)
