@@ -216,14 +216,6 @@ func newApp(rt *runtime) *app.App {
 	settingsModel := settings.NewModel(rt.settings, rt.local, rt.contextFiles, sidecarReady)
 	settingsModel.SetExtensions(rt.skills, rt.mcp, rt.runner.SkillCapabilities)
 	settingsModel.SetExtensionPaths(rt.paths.MCPFile(), rt.paths.SkillsDir())
-	if rt.mcp != nil {
-		chat.SetMCPToolLabeler(func(name string) string {
-			if serverID, rawTool, ok := rt.mcp.DescribeTool(name); ok {
-				return "MCP · " + serverID + " / " + rawTool
-			}
-			return ""
-		})
-	}
 	return app.New(app.Deps{
 		LocalModels: rt.local,
 		Sidecar:     sidecarReady,

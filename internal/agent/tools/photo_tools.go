@@ -33,6 +33,7 @@ const (
 
 // SearchPhotosArgs 是 query_photos_by_content 的入参。
 type SearchPhotosArgs struct {
+	DisplayArgs
 	Query string `json:"query"`           // 用户的检索意图，自然语言
 	Limit int    `json:"limit,omitempty"` // 返回条数上限，缺省 10
 }
@@ -57,6 +58,7 @@ func (t *Tools) SearchPhotos(ctx agent.Context, args SearchPhotosArgs) ([]PhotoH
 
 // QueryTimelineArgs 是 query_photos_by_time 的入参（RFC 3339 时间）。
 type QueryTimelineArgs struct {
+	DisplayArgs
 	Start string `json:"start"`
 	End   string `json:"end"`
 }
@@ -98,6 +100,7 @@ func parsePhotoToolTime(field, value string) (time.Time, error) {
 // QueryPeopleArgs 是 query_photos_by_people 的入参。
 // Go 方法名 QueryPhotosByPerson 是历史命名；对模型暴露的工具名是 query_photos_by_people。
 type QueryPeopleArgs struct {
+	DisplayArgs
 	Name string `json:"name"` // 人物名称，如 "妈妈"
 }
 
@@ -205,6 +208,7 @@ func (t *Tools) resolveOwnerName(ctx agent.Context) (string, error) {
 // People 可选，是人物名列表（可含「我」）；PeopleMatch 是 any（默认，出现任一人）
 // 或 all（同框，需要所选人物都在同一张照片里）。所有条件都是 AND，筛选完后才应用 Limit。
 type QueryPhotosByPlaceArgs struct {
+	DisplayArgs
 	Place       string   `json:"place"`
 	Start       string   `json:"start,omitempty"`
 	End         string   `json:"end,omitempty"`

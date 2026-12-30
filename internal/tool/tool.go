@@ -25,6 +25,11 @@ import (
 	"google.golang.org/genai"
 )
 
+// DisplayArgName 是宿主给所有工具（内置与 MCP）约定的展示用入参名。
+// 下划线前缀避免与远端 MCP 工具自身的参数撞名；模型填一句简短用途，
+// 宿主只用它渲染工具行，不参与执行与审批，转发给 MCP 服务端前剥离。
+const DisplayArgName = "_description"
+
 // ErrorClassifier 判断错误是否适合自动重试。nil 表示使用默认分类器。
 type ErrorClassifier func(err error) bool
 
@@ -67,6 +72,12 @@ type runnableTool interface {
 // declarer 是能向模型声明函数签名的工具。
 type declarer interface {
 	Declaration() *genai.FunctionDeclaration
+}
+
+// displayArgSanitizer 由注入了展示字段的工具实现，审批与执行前移除这些字段，
+// 使它们不进入审批 payload，也不转发给底层工具。
+type displayArgSanitizer interface {
+	SanitizeDisplayArgs(args any) any
 }
 
 // ManagedTool 统一托管工具的：1.元数据(ToolMeta) 2.审批拦截(Guard) 3.超时与重试(ExecWithRetry)
@@ -180,6 +191,9 @@ func (w *ManagedTool) ProcessRequest(ctx agent.Context, req *model.LLMRequest) e
 // --- 核心执行入口：先审批，后超时/重试 ---
 
 func (w *ManagedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
+	if sanitizer, ok := w.inner.(displayArgSanitizer); ok {
+		args = sanitizer.SanitizeDisplayArgs(args)
+	}
 	// 1. 审批检查：挂起等待用户点击不消耗 Timeout；拒绝或挂起时直接返回，不触发 Retry
 	if w.guard != nil {
 		// 审批策略文件属于控制面：任何工具（含 MCP）都不能借入参读写它，

@@ -4,12 +4,30 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
+func TestMCPToolNamePresentation(t *testing.T) {
+	row := presentToolRow("mcp__github__get_me",
+		`{"_description":"查看个人信息","include":"email"}`,
+		`{"output":{"login":"hellolyx1618"}}`)
+	if row.Name != "MCP · github / get_me" || row.Arg != "查看个人信息" || row.Outcome != "" {
+		t.Errorf("MCP 工具行 = %+v，期望只有名称与用途描述", row)
+	}
+	for _, name := range []string{"", "read_file", "mcp__", "mcp__github__", "mcp_github_get_me"} {
+		if strings.HasPrefix(toolDisplayName(name), "MCP · ") {
+			t.Errorf("%q 不应显示成 MCP 工具：%q", name, toolDisplayName(name))
+		}
+	}
+}
+
 func TestSummarizeTruncatedReadFile(t *testing.T) {
-	raw := []byte(`{"path":"/Users/example/notes.md","content":"abc","size":40960,"total_size":1048576,"truncated":true,"next_offset":40960}`)
-	if got, want := summarizeReadFileResult(raw), "notes.md · 已读取 40.0 KB / 共 1.0 MB（已截断）"; got != want {
-		t.Errorf("truncated read summary = %q, want %q", got, want)
+	raw := `{"path":"/Users/example/notes.md","content":"abc","size":40960,"total_size":1048576,"truncated":true,"next_offset":40960}`
+	row := presentToolRow(agenttools.ToolReadFile, `{"path":"/Users/example/notes.md"}`, raw)
+	if got, want := row.Arg+" · "+row.Outcome, "notes.md · 已读取 40.0 KB / 共 1.0 MB（已截断）"; got != want {
+		t.Errorf("truncated read row = %q, want %q", got, want)
 	}
 }
 
@@ -22,30 +40,34 @@ func TestSummarizeStructuredToolError(t *testing.T) {
 
 func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 	for _, tc := range []struct {
-		name, tool, raw, want string
+		name, tool, args, raw, want string
 	}{
 		{
 			name: "read",
-			tool: "read_file",
+			tool: agenttools.ToolReadFile,
+			args: `{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`,
 			want: "2026-12-21-notes.md · 已读取 3 字符",
 		},
 		{
 			name: "edit",
-			tool: "edit_file",
+			tool: agenttools.ToolEditFile,
+			args: `{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`,
 			want: "2026-12-21-notes.md · 已编辑 1 处",
 		},
 		{
 			name: "write",
-			tool: "write_file",
+			tool: agenttools.ToolWriteFile,
+			args: `{"path":"/Users/example/MyArk/report.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/report.md","size":8}`,
 			want: "report.md · 已保存",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := summarizeToolResult(tc.tool, tc.raw); got != tc.want {
-				t.Errorf("result summary = %q, want %q", got, tc.want)
+			row := presentToolRow(tc.tool, tc.args, tc.raw)
+			if got := row.Arg + " · " + row.Outcome; got != tc.want {
+				t.Errorf("file row = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -54,8 +76,8 @@ func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 func TestFileSearchToolPresentation(t *testing.T) {
 	for tool, want := range map[string]string{
 		"list_directory": "查看目录",
-		"glob":     "按文件名查找",
-		"grep":     "按内容检索",
+		"glob":           "按文件名查找",
+		"grep":           "按内容检索",
 	} {
 		if got := toolDisplayName(tool); got != want {
 			t.Errorf("%s 展示名 = %q，期望 %q", tool, got, want)
@@ -113,23 +135,6 @@ func TestContentPhotoToolPresentation(t *testing.T) {
 	}
 }
 
-func TestLegacyPhotoToolResultSummary(t *testing.T) {
-	// 旧会话保存的是 search_photos。它必须走照片摘要，不能落到
-	// summarizeResult 把 map[caption:...] 整段塞进工具行。
-	raw := `{"result":[{"id":2,"caption":"一对新人在庭院里","tsStart":"2026-12-10 03:25","people":["人物 A"],"originPath":"/photos/2.jpg"}]}`
-	for _, name := range []string{"search_photos", "query_timeline", "query_people"} {
-		if got := summarizeToolResult(name, raw); got != "找到 1 张照片" {
-			t.Fatalf("旧照片工具 %s 的结果摘要 = %q，想要 %q", name, got, "找到 1 张照片")
-		}
-	}
-	if got := summarizeToolResult("search_photos", `{"result":[]}`); got != "没有找到照片" {
-		t.Fatalf("空照片结果摘要 = %q", got)
-	}
-	if got := summarizeToolResult("search_photos", `{"result":[{"id":"不是数字"}]}`); got != "已完成照片检索" {
-		t.Fatalf("无法解析的照片结果应使用固定短文案，实际 %q", got)
-	}
-}
-
 func TestProvenanceDoesNotPolluteResultSummary(t *testing.T) {
 	raw := `{"artifacts":[{"name":"a.md","versions":[1]}],"_provenance":{"source":"tool","tool":"list_artifacts","trust":"untrusted"}}`
 	got := summarizeToolResult("list_artifacts", raw)
@@ -173,7 +178,7 @@ escape
 		{"error", `{"error":{"message":"扫描失败"}}`, "错误：扫描失败"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := summarizeToolResult("list_skills", tc.raw); got != tc.want {
+			if got := summarizeToolResult(agenttools.ToolListSkills, tc.raw); got != tc.want {
 				t.Errorf("list_skills 摘要 = %q，想要 %q", got, tc.want)
 			}
 		})
@@ -183,12 +188,147 @@ escape
 		skills[1].Description != "描述里有 <script> 标签" {
 		t.Fatalf("技能清单解析结果 = %+v, ok=%v", skills, ok)
 	}
-	if got := summarizeToolResult("load_skill", `{"result":{"skill_name":"weekly-report","instructions":"..."}}`); got != "已加载 weekly-report" {
+	if got := summarizeToolResult(agenttools.ToolLoadSkill, `{"result":{"skill_name":"weekly-report","instructions":"..."}}`); got != "已加载 weekly-report" {
 		t.Errorf("load_skill 摘要 = %q", got)
 	}
-	if got := summarizeToolResult("load_skill_resource",
+	if got := summarizeToolResult(agenttools.ToolLoadSkillResource,
 		`{"result":{"skill_name":"weekly-report","path":"references/template.md","content":"..."}}`); got != "已读取 references/template.md" {
 		t.Errorf("load_skill_resource 摘要 = %q", got)
+	}
+}
+
+func TestMCPResultSummaryStaysShort(t *testing.T) {
+	// MCP 的结构化结果经 ADK 包在 {"output": ...} 里；大 map、长 URL
+	// 和整数 float64 都不应摊到工具行，也不应出现 Go 的 map[...] 或科学计数法。
+	raw := `{"output":{"avatar_url":"https://avatars.githubusercontent.com/u/3994437?v=4","details":{"created_at":"2013-03-28T10:03:05Z","followers":1,"following":3,"name":"flyme","owned_private_repos":0,"id":3994437},"id":3994437,"login":"flyme","name":"flyme","node_id":"MDQ6VXNlcjM5OTQ0Mzc=","public_repos":27,"type":"User"}}`
+	got := summarizeToolResult("mcp_github_get_me", raw)
+	if strings.Contains(got, "map[") || strings.Contains(got, "e+06") || strings.Contains(got, "http") {
+		t.Fatalf("MCP 摘要不应包含原始 map、科学计数法或长 URL：%q", got)
+	}
+	if utf8.RuneCountInString(got) > maxResultSummaryRunes {
+		t.Fatalf("MCP 摘要过长（%d 字）：%q", utf8.RuneCountInString(got), got)
+	}
+	if strings.Contains(got, "=") || strings.Contains(got, "个字段") {
+		t.Fatalf("MCP 摘要应是一句短语，不应罗列字段：%q", got)
+	}
+	if want := "flyme"; got != want {
+		t.Errorf("MCP 摘要 = %q，想要 %q", got, want)
+	}
+}
+
+func TestGenericResultSummaryShapes(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, raw, want string
+	}{
+		{
+			name: "message",
+			tool: "mcp_notify",
+			raw:  `{"output":{"message":"已发送通知","ok":true}}`,
+			want: "已发送通知",
+		},
+		{
+			name: "collection",
+			tool: "mcp_github_list_repos",
+			raw:  `{"output":{"repositories":[{"name":"ark"},{"name":"notes"}],"total_count":2}}`,
+			want: "返回 2 项",
+		},
+		{
+			name: "mcp content block",
+			tool: "mcp_fetch",
+			raw:  `{"output":{"content":[{"type":"text","text":"当前温度 21 度"}]}}`,
+			want: "当前温度 21 度",
+		},
+		{
+			name: "city",
+			tool: "mcp_weather_current",
+			raw:  `{"output":{"city":"西安","temp":21}}`,
+			want: "西安",
+		},
+		{
+			name: "json string output",
+			tool: "mcp_github_get_me",
+			raw:  `{"output":"{\"login\":\"flyme\",\"id\":3994437,\"avatar_url\":\"https://example.com/a\"}"}`,
+			want: "flyme",
+		},
+		{
+			name: "array of objects",
+			tool: "mcp_github_list_repos",
+			raw:  `{"output":[{"name":"ark","private":false},{"name":"notes","private":true}]}`,
+			want: "返回 2 项",
+		},
+		{
+			name: "array of short strings",
+			tool: "mcp_list_tags",
+			raw:  `{"result":["go","swift","rust","c"]}`,
+			want: "返回 4 项：go、swift",
+		},
+		{
+			name: "unknown shape",
+			tool: "mcp_custom",
+			raw:  `{"output":{"alpha":1,"beta":2,"gamma":3}}`,
+			want: "返回 3 项结果",
+		},
+		{
+			name: "long plain text",
+			tool: "mcp_fetch",
+			raw:  `{"output":"` + strings.Repeat("内容", 200) + `"}`,
+			want: "内容内容内容内容内容内容内容内容内容内容内容内容内容内容内容内…",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := summarizeToolResult(tc.tool, tc.raw); got != tc.want {
+				t.Errorf("结果摘要 = %q，想要 %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestToolRowDescriptionPriorityAndFileQuantification(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, args, raw, wantArg, wantFile, wantOutcome string
+	}{
+		{
+			name:    "time photo description",
+			tool:    agenttools.ToolQueryPhotosByTime,
+			args:    `{"_description":"找去年夏天的照片","start":"2024-06-01T00:00:00+08:00","end":"2024-08-31T23:59:00+08:00"}`,
+			raw:     `[{"id":1,"caption":"海边"}]`,
+			wantArg: "找去年夏天的照片", wantOutcome: "找到 1 张照片",
+		},
+		{
+			name:    "read file with description",
+			tool:    agenttools.ToolReadFile,
+			args:    `{"_description":"查看笔记内容","path":"/Users/example/notes.md"}`,
+			raw:     `{"path":"/Users/example/notes.md","content":"abc","size":3}`,
+			wantArg: "查看笔记内容", wantFile: "/Users/example/notes.md", wantOutcome: "已读取 3 字符",
+		},
+		{
+			name:    "edit file with description",
+			tool:    agenttools.ToolEditFile,
+			args:    `{"_description":"修正两处标题","path":"/Users/example/notes.md"}`,
+			raw:     `{"path":"/Users/example/notes.md","replacements":2,"size":8}`,
+			wantArg: "修正两处标题", wantFile: "/Users/example/notes.md", wantOutcome: "已编辑 2 处",
+		},
+		{
+			name:    "write file with description",
+			tool:    agenttools.ToolWriteFile,
+			args:    `{"_description":"写入周报","path":"/Users/example/report.md"}`,
+			raw:     `{"path":"/Users/example/report.md","size":8}`,
+			wantArg: "写入周报", wantFile: "/Users/example/report.md", wantOutcome: "已保存",
+		},
+		{
+			name:    "unknown tool with description",
+			tool:    "custom_tool",
+			args:    `{"_description":"同步数据"}`,
+			raw:     `{"output":{"message":"完成"}}`,
+			wantArg: "同步数据", wantOutcome: "完成",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := presentToolRow(tc.tool, tc.args, tc.raw)
+			if row.Arg != tc.wantArg || row.File != tc.wantFile || row.Outcome != tc.wantOutcome {
+				t.Errorf("工具行 = %+v，want Arg=%q File=%q Outcome=%q", row, tc.wantArg, tc.wantFile, tc.wantOutcome)
+			}
+		})
 	}
 }
 

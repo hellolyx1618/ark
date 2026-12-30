@@ -6,6 +6,8 @@ import (
 	adktool "google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/toolutils"
 	"google.golang.org/genai"
+
+	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
 // runnableMCPTool 是 ADK mcpTool 实现的本地接口。MCP 工具都能声明并 Run，
@@ -62,6 +64,11 @@ func (s *serverToolset) Tools(_ agent.ReadonlyContext) ([]adktool.Tool, error) {
 	return out, nil
 }
 
+// mcpDisplayArg 与内置工具共用宿主约定的私有展示字段名，避免与远端参数撞名。
+const mcpDisplayArg = arktool.DisplayArgName
+
+const mcpDisplayArgSchema = "一句话中文用途，仅界面展示"
+
 // exposedTool 让一个 MCP 工具以 <serverID>_<raw> 的名字暴露给模型。
 // 真正的执行治理（审批/超时/重试）由外层的 ManagedTool 负责。
 type exposedTool struct {
@@ -82,7 +89,35 @@ func (t *exposedTool) Declaration() *genai.FunctionDeclaration {
 	}
 	clone := *decl
 	clone.Name = t.exposedName
+	clone.ParametersJsonSchema = withDisplayArgSchema(decl.ParametersJsonSchema)
 	return &clone
+}
+
+// withDisplayArgSchema 在 MCP 工具的 JSON Schema 里补一个可选的展示字段，
+// 不改动缓存的原始 schema，也不把它加入 required；字段已存在时原样返回。
+func withDisplayArgSchema(schema any) any {
+	m, ok := schema.(map[string]any)
+	if !ok {
+		return schema
+	}
+	props, _ := m["properties"].(map[string]any)
+	if _, exists := props[mcpDisplayArg]; exists {
+		return schema
+	}
+	clone := make(map[string]any, len(m)+1)
+	for k, v := range m {
+		clone[k] = v
+	}
+	newProps := make(map[string]any, len(props)+1)
+	for k, v := range props {
+		newProps[k] = v
+	}
+	newProps[mcpDisplayArg] = map[string]any{
+		"type":        "string",
+		"description": mcpDisplayArgSchema,
+	}
+	clone["properties"] = newProps
+	return clone
 }
 
 // ProcessRequest 把改名后的自己放进 LLM 请求，否则 ADK 会用原名直接调用底层工具。
@@ -90,7 +125,29 @@ func (t *exposedTool) ProcessRequest(_ agent.Context, req *adkmodel.LLMRequest) 
 	return toolutils.PackTool(req, t)
 }
 
+// SanitizeDisplayArgs 交给外层 ManagedTool 在审批与执行前移除展示字段。
+func (t *exposedTool) SanitizeDisplayArgs(args any) any {
+	return stripDisplayArg(args)
+}
+
 // Run 直接调用底层 MCP 工具；审批等治理由外层 ManagedTool 完成。
 func (t *exposedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
-	return t.inner.Run(ctx, args)
+	return t.inner.Run(ctx, stripDisplayArg(args))
+}
+
+func stripDisplayArg(args any) any {
+	m, ok := args.(map[string]any)
+	if !ok {
+		return args
+	}
+	if _, exists := m[mcpDisplayArg]; !exists {
+		return args
+	}
+	clone := make(map[string]any, len(m)-1)
+	for k, v := range m {
+		if k != mcpDisplayArg {
+			clone[k] = v
+		}
+	}
+	return clone
 }

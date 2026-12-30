@@ -15,6 +15,7 @@ import (
 
 // MemoryArgs 是 memory 工具的入参。target 默认 memory；old_text 是定位条目的唯一原文片段。
 type MemoryArgs struct {
+	DisplayArgs
 	Action  string `json:"action"`
 	Target  string `json:"target,omitempty"`
 	OldText string `json:"old_text,omitempty"`

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	adktool "google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
+	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
@@ -311,6 +313,45 @@ func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
 	meta := toolMetaByName(t, photoTools, ToolQueryPhotosByContent)
 	if !meta.ReadOnly || meta.Retry.MaxAttempts != 2 || meta.Retry.Retryable == nil {
 		t.Fatalf("只读工具元数据没有正确登记：meta=%+v", meta)
+	}
+}
+
+func TestBuiltinToolsDeclareDisplayDescription(t *testing.T) {
+	ts := NewTools(ToolDeps{
+		Photos:         new(service.PhotoService),
+		WorkspaceFiles: new(service.WorkspaceFileService),
+		Imports:        new(service.ImportService),
+		ContextFiles:   new(contextfiles.Store),
+	})
+	built, err := ts.Tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(built) == 0 {
+		t.Fatal("没有注册任何工具")
+	}
+	for _, tl := range built {
+		decl, ok := tl.(interface {
+			Declaration() *genai.FunctionDeclaration
+		})
+		if !ok {
+			t.Fatalf("%s 未提供 FunctionDeclaration", tl.Name())
+		}
+		raw, err := json.Marshal(decl.Declaration().ParametersJsonSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if schema.Properties[arktool.DisplayArgName].Description == "" {
+			t.Errorf("%s 的入参 schema 缺少展示字段 %s：%s", tl.Name(), arktool.DisplayArgName, raw)
+		}
 	}
 }
 

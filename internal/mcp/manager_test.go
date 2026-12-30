@@ -11,6 +11,8 @@ import (
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/adk/v2/agent"
+	"google.golang.org/genai"
 )
 
 func boolPtr(v bool) *bool { return &v }
@@ -341,5 +343,82 @@ func TestManagerImplementsSkillMCPProvider(t *testing.T) {
 	var nilManager *Manager
 	if nilManager.IsServerReady("photos") || nilManager.RenderSkillCatalog("photos") != "" {
 		t.Fatal("nil manager should be a safe empty provider")
+	}
+}
+
+type fakeMCPTool struct {
+	decl    *genai.FunctionDeclaration
+	gotArgs any
+}
+
+func (f *fakeMCPTool) Name() string        { return "get_me" }
+func (f *fakeMCPTool) Description() string { return "get current user" }
+func (f *fakeMCPTool) IsLongRunning() bool { return false }
+func (f *fakeMCPTool) Declaration() *genai.FunctionDeclaration {
+	return f.decl
+}
+func (f *fakeMCPTool) Run(_ agent.Context, args any) (map[string]any, error) {
+	f.gotArgs = args
+	return map[string]any{"output": "ok"}, nil
+}
+
+func TestExposedToolInjectsAndStripsDisplayArg(t *testing.T) {
+	decl := &genai.FunctionDeclaration{
+		Name: "get_me",
+		ParametersJsonSchema: map[string]any{
+			"type":     "object",
+			"required": []any{"include"},
+			"properties": map[string]any{
+				"include": map[string]any{"type": "string"},
+			},
+		},
+	}
+	inner := &fakeMCPTool{decl: decl}
+	exposed := &exposedTool{
+		inner:       inner,
+		serverID:    "github",
+		rawName:     "get_me",
+		exposedName: "mcp__github__get_me",
+	}
+
+	got := exposed.Declaration()
+	if got.Name != "mcp__github__get_me" {
+		t.Errorf("Declaration().Name = %q", got.Name)
+	}
+	schema, ok := got.ParametersJsonSchema.(map[string]any)
+	if !ok {
+		t.Fatalf("ParametersJsonSchema type = %T", got.ParametersJsonSchema)
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok || props[mcpDisplayArg] == nil {
+		t.Fatalf("声明里应注入展示字段 %s：%#v", mcpDisplayArg, schema)
+	}
+	if desc, ok := props[mcpDisplayArg].(map[string]any); !ok || desc["type"] != "string" || desc["description"] == "" {
+		t.Fatalf("%s 字段 schema = %#v", mcpDisplayArg, props[mcpDisplayArg])
+	}
+	if required, ok := schema["required"].([]any); !ok || slices.Contains(required, mcpDisplayArg) {
+		t.Errorf("%s 不应加入 required：%#v", mcpDisplayArg, schema["required"])
+	}
+	if _, exists := decl.ParametersJsonSchema.(map[string]any)["properties"].(map[string]any)[mcpDisplayArg]; exists {
+		t.Error("不应改动缓存的原始 schema")
+	}
+
+	args := map[string]any{"include": "email", mcpDisplayArg: "查看个人信息", "description": "issue 正文"}
+	clean := exposed.SanitizeDisplayArgs(args).(map[string]any)
+	if _, exists := clean[mcpDisplayArg]; exists {
+		t.Errorf("审批与执行前应移除展示字段：%#v", clean)
+	}
+	if clean["include"] != "email" || clean["description"] != "issue 正文" || args[mcpDisplayArg] != "查看个人信息" {
+		t.Errorf("清理入参不应改动原有字段或调用方 map：clean=%#v args=%#v", clean, args)
+	}
+	if _, err := exposed.Run(nil, args); err != nil {
+		t.Fatal(err)
+	}
+	forwarded := inner.gotArgs.(map[string]any)
+	if _, exists := forwarded[mcpDisplayArg]; exists {
+		t.Errorf("转发给 MCP 服务端的入参不应带展示字段：%#v", forwarded)
+	}
+	if forwarded["description"] != "issue 正文" {
+		t.Errorf("转发时不应误删远端自身的 description 参数：%#v", forwarded)
 	}
 }

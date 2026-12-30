@@ -1,13 +1,14 @@
 package chat
 
 import (
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"encoding/json"
 	"strconv"
 	"testing"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -17,7 +18,11 @@ func addPhotoResultActivity(t *testing.T, turn *Turn, id string, hits []agenttoo
 	step := groupStep(turn, rt, StepTools, "tools-"+id, "执行过程")
 	act := NewActivity(id, agenttools.ToolQueryPhotosByContent)
 	act.Name = toolDisplayName(agenttools.ToolQueryPhotosByContent)
-	act.Detail.Set("找到 " + strconv.Itoa(len(hits)) + " 张照片")
+	encoded, err := json.Marshal(hits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	act.Result.Set(`{"result":` + string(encoded) + `}`)
 	act.Photos.Set(hits)
 	act.Status.Set(ActivityCompleted)
 	appendActivity(rt, step, act)
@@ -79,8 +84,8 @@ func TestToolResultStoresPhotoHits(t *testing.T) {
 		len(hits[0].People) != 1 || hits[0].People[0] != "人物甲" || hits[0].OriginPath != "/photos/7.jpg" {
 		t.Fatalf("照片命中未完整进入活动模型：%+v", hits)
 	}
-	if got := act.Detail.Peek(); got != "找到 2 张照片" {
-		t.Fatalf("模型可读的摘要应保持不变，实际 %q", got)
+	if got := presentToolRow(act.Action, act.Args.Peek(), act.Result.Peek()).Outcome; got != "找到 2 张照片" {
+		t.Fatalf("工具行摘要 = %q，期望 %q", got, "找到 2 张照片")
 	}
 }
 

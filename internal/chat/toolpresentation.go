@@ -12,81 +12,139 @@ import (
 
 	agentguard "github.com/hellolyx1618/ark/internal/agent/guard"
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/mcp"
+	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
-var mcpToolLabeler func(string) string
-
-// SetMCPToolLabeler 注入 MCP 工具名的展示解析；由应用组装方在启动时调用。
-func SetMCPToolLabeler(fn func(string) string) {
-	mcpToolLabeler = fn
+// toolRow 是工具行折叠态一次算出的展示文本：动作名、用途描述、文件路径、量化结果。
+type toolRow struct {
+	Name    string
+	Arg     string // 模型填的 _description 优先；缺省时回退到简短参数
+	File    string // 文件工具的完整路径，用于行内显示文件名并打开右侧栏
+	Outcome string // 结构化量化结果或错误；为空则不显示
 }
 
-// toolDisplayName 把内部工具方法名转换成界面上的中文动作名。
-func toolDisplayName(name string) string {
-	if mcpToolLabeler != nil {
-		if label := mcpToolLabeler(name); label != "" {
-			return label
+// toolPresenter 只需声明中文动作名、是否是文件工具、以及结果如何量化。
+// 用途描述走统一规则，不为每个工具维护一套参数解析。
+// 以 agenttools.Tool* 常量为键；MCP 与未知工具走 presenterFor 的兜底分支。
+type toolPresenter struct {
+	name    string
+	file    bool
+	outcome func([]byte) string // nil 表示不显示结果摘要（MCP）
+}
+
+var toolPresenters = map[string]toolPresenter{
+	agenttools.ToolQueryPhotosByContent: {name: "照片语义检索", outcome: summarizePhotoResult},
+	agenttools.ToolQueryPhotosByTime:    {name: "按时间查照片", outcome: summarizePhotoResult},
+	agenttools.ToolQueryPhotosByPeople:  {name: "按人物找照片", outcome: summarizePhotoResult},
+	agenttools.ToolQueryPhotosByPlace:   {name: "按地点找照片", outcome: summarizePhotoResult},
+	agenttools.ToolReadFile:             {name: "读文件", file: true, outcome: summarizeReadFileResult},
+	agenttools.ToolEditFile:             {name: "编辑文件", file: true, outcome: summarizeEditFileResult},
+	agenttools.ToolWriteFile:            {name: "写文件", file: true, outcome: summarizeWriteFileResult},
+	agenttools.ToolListDirectory:        {name: "查看目录", outcome: summarizeListDirectoryResult},
+	agenttools.ToolGlob:                 {name: "按文件名查找", outcome: summarizeGlobFilesResult},
+	agenttools.ToolGrep:                 {name: "按内容检索", outcome: summarizeGrepFilesResult},
+	agenttools.ToolRunCommand:           {name: "运行命令", outcome: summarizeRunCommandResult},
+	agenttools.ToolGenerateImage:        {name: "生成图片", outcome: summarizeGenerateImageResult},
+	agenttools.ToolCreateImportTask:     {name: "创建导入任务", outcome: summarizeTaskResult},
+	agenttools.ToolGetImportTask:        {name: "查询导入任务", outcome: summarizeTaskResult},
+	agenttools.ToolListImportTasks:      {name: "导入任务列表", outcome: summarizeTaskResult},
+	agenttools.ToolCancelImportTask:     {name: "取消导入任务", outcome: summarizeTaskResult},
+	agenttools.ToolRetryImportTask:      {name: "重试导入任务", outcome: summarizeTaskResult},
+	agenttools.ToolListArtifacts:        {name: "文件列表", outcome: summarizeResult},
+	agenttools.ToolLoadArtifacts:        {name: "读取文件", outcome: summarizeResult},
+	agenttools.ToolMemory:               {name: "记忆", outcome: summarizeResult},
+	agenttools.ToolListSkills:           {name: "查看可用技能", outcome: summarizeListSkillsResult},
+	agenttools.ToolLoadSkill:            {name: "加载技能", outcome: summarizeLoadSkillResult},
+	agenttools.ToolLoadSkillResource:    {name: "读取技能资源", outcome: summarizeLoadSkillResourceResult},
+}
+
+// displayArgKeys 是模型未填 _description 时的通用参数回退顺序，所有工具共用。
+var displayArgKeys = []string{
+	"query", "name", "place", "pattern", "prompt", "path", "resource_path",
+	"content", "old_text", "task_id", "command",
+}
+
+// fallbackArg 在缺少用途描述时从入参里挑一个最直观的值，避免行内留空。
+func fallbackArg(args map[string]any) string {
+	if start, end := argText(args, "start"), argText(args, "end"); start != "" || end != "" {
+		if text := photoTimeRange(start, end); text != "" {
+			return text
 		}
 	}
-	switch name {
-	case agenttools.ToolQueryPhotosByContent:
-		return "照片语义检索"
-	case agenttools.ToolQueryPhotosByTime:
-		return "按时间查照片"
-	case agenttools.ToolQueryPhotosByPeople:
-		return "按人物找照片"
-	case agenttools.ToolQueryPhotosByPlace:
-		return "按地点找照片"
-	case agenttools.ToolReadFile:
-		return "读文件"
-	case agenttools.ToolEditFile:
-		return "编辑文件"
-	case agenttools.ToolWriteFile:
-		return "写文件"
-	case agenttools.ToolListDirectory:
-		return "查看目录"
-	case agenttools.ToolGlob:
-		return "按文件名查找"
-	case agenttools.ToolGrep:
-		return "按内容检索"
-	case agenttools.ToolRunCommand:
-		return "运行命令"
-	case agenttools.ToolGenerateImage:
-		return "生成图片"
-	case agenttools.ToolCreateImportTask:
-		return "创建导入任务"
-	case agenttools.ToolGetImportTask:
-		return "查询导入任务"
-	case agenttools.ToolListImportTasks:
-		return "导入任务列表"
-	case agenttools.ToolCancelImportTask:
-		return "取消导入任务"
-	case agenttools.ToolRetryImportTask:
-		return "重试导入任务"
-	case agenttools.ToolListArtifacts:
-		return "文件列表"
-	case agenttools.ToolLoadArtifacts:
-		return "读取文件"
-	case agenttools.ToolMemory:
-		return "记忆"
-	case "list_skills":
-		return "查看可用技能"
-	case "load_skill":
-		return "加载技能"
-	case "load_skill_resource":
-		return "读取技能资源"
+	for _, key := range displayArgKeys {
+		text := argText(args, key)
+		if text == "" {
+			continue
+		}
+		switch key {
+		case "query", "pattern", "prompt", "content", "old_text":
+			return "“" + briefText(text, 40) + "”"
+		case "path":
+			return fileArgName(text)
+		default:
+			return briefText(text, 40)
+		}
 	}
-	return name
+	return ""
 }
 
-// isPhotoToolName 报告该动作是否属于照片检索工具。旧会话里的 search_photos、
-// query_timeline、query_people 也按照片工具处理，让恢复出来的历史同样能
-// 展示照片结果和简短摘要。
+func presenterFor(action string) toolPresenter {
+	if p, ok := toolPresenters[action]; ok {
+		return p
+	}
+	// MCP 导出名约定为 mcp__<server>__<tool>；行内只显示用途描述，不显示结果摘要。
+	if serverID, rawTool, ok := mcp.ParseMCPToolName(action); ok {
+		return toolPresenter{name: "MCP · " + serverID + " / " + rawTool}
+	}
+	return toolPresenter{name: action, outcome: summarizeResult}
+}
+
+// presentToolRow 一次求出工具行的展示文本：用途描述优先，文件工具另给路径与量化结果。
+func presentToolRow(action, argsRaw, resultRaw string) toolRow {
+	p := presenterFor(action)
+	row := toolRow{Name: p.name}
+	if p.file {
+		row.File = toolFileArgPath(action, argsRaw)
+	}
+	if strings.TrimSpace(argsRaw) != "" {
+		var args map[string]any
+		dec := json.NewDecoder(strings.NewReader(argsRaw))
+		dec.UseNumber()
+		if dec.Decode(&args) == nil {
+			row.Arg = briefText(argText(args, arktool.DisplayArgName), 40)
+			if row.Arg == "" {
+				row.Arg = fallbackArg(args)
+			}
+		}
+	}
+	if p.outcome != nil && strings.TrimSpace(resultRaw) != "" {
+		row.Outcome = p.outcome([]byte(resultRaw))
+	}
+	return row
+}
+
+func toolDisplayName(name string) string {
+	return presenterFor(name).name
+}
+
+func toolPrimaryArg(name, raw string) string {
+	row := presentToolRow(name, raw, "")
+	if row.Arg != "" {
+		return row.Arg
+	}
+	return fileArgName(row.File)
+}
+
+func summarizeToolResult(name, raw string) string {
+	return presentToolRow(name, "", raw).Outcome
+}
+
+// isPhotoToolName 报告该动作是否属于照片检索工具。
 func isPhotoToolName(name string) bool {
 	switch name {
 	case agenttools.ToolQueryPhotosByContent, agenttools.ToolQueryPhotosByTime,
-		agenttools.ToolQueryPhotosByPeople, agenttools.ToolQueryPhotosByPlace,
-		"search_photos", "query_timeline", "query_people":
+		agenttools.ToolQueryPhotosByPeople, agenttools.ToolQueryPhotosByPlace:
 		return true
 	}
 	return false
@@ -107,43 +165,6 @@ func toolResultFileRef(raw string) (toolFileRef, bool) {
 		return toolFileRef{}, false
 	}
 	return toolFileRef{ID: ref.FileID}, true
-}
-
-// summarizeToolResult 把工具结果 JSON 摘要成一行可读文本。
-func summarizeToolResult(name, raw string) string {
-	b := []byte(raw)
-	if isPhotoToolName(name) {
-		return summarizePhotoResult(b)
-	}
-	switch name {
-	case agenttools.ToolReadFile:
-		return summarizeReadFileResult(b)
-	case agenttools.ToolEditFile:
-		return summarizeEditFileResult(b)
-	case agenttools.ToolWriteFile:
-		return summarizeWriteFileResult(b)
-	case agenttools.ToolListDirectory:
-		return summarizeListDirectoryResult(b)
-	case agenttools.ToolGlob:
-		return summarizeGlobFilesResult(b)
-	case agenttools.ToolGrep:
-		return summarizeGrepFilesResult(b)
-	case agenttools.ToolRunCommand:
-		return summarizeRunCommandResult(b)
-	case agenttools.ToolGenerateImage:
-		return summarizeGenerateImageResult(b)
-	case agenttools.ToolCreateImportTask, agenttools.ToolGetImportTask, agenttools.ToolListImportTasks,
-		agenttools.ToolCancelImportTask, agenttools.ToolRetryImportTask:
-		return summarizeTaskResult(b)
-	case "list_skills":
-		return summarizeListSkillsResult(b)
-	case "load_skill":
-		return summarizeLoadSkillResult(b)
-	case "load_skill_resource":
-		return summarizeLoadSkillResourceResult(b)
-	default:
-		return summarizeResult(b)
-	}
 }
 
 // skillListItem 是 ADK list_skills 返回的 <available_skills> 清单里的单项。
@@ -253,12 +274,12 @@ func summarizeReadFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	name := filepath.Base(result.Path)
+	// 文件名由 toolPresenter 的主要参数显示，结果摘要只写读取结果，避免重复。
 	if result.Truncated {
-		return name + " · 已读取 " + formatReadBytes(result.Size) + " / 共 " +
+		return "已读取 " + formatReadBytes(result.Size) + " / 共 " +
 			formatReadBytes(result.TotalSize) + "（已截断）"
 	}
-	return name + " · 已读取 " + strconv.Itoa(utf8.RuneCountInString(result.Content)) + " 字符"
+	return "已读取 " + strconv.Itoa(utf8.RuneCountInString(result.Content)) + " 字符"
 }
 
 func formatReadBytes(n int64) string {
@@ -280,7 +301,7 @@ func summarizeEditFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	detail := filepath.Base(result.Path) + " · 已编辑"
+	detail := "已编辑"
 	if result.Replacements > 0 {
 		detail += " " + strconv.Itoa(result.Replacements) + " 处"
 	}
@@ -295,7 +316,7 @@ func summarizeWriteFileResult(raw []byte) string {
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
-	return filepath.Base(result.Path) + " · 已保存"
+	return "已保存"
 }
 
 func summarizeListDirectoryResult(raw []byte) string {
@@ -395,14 +416,18 @@ func summarizeTaskResult(raw []byte) string {
 	}
 	var summary agenttools.ImportTaskSummary
 	if decodePayload(raw, &summary) && summary.TaskID != "" {
-		text := "任务 " + briefText(summary.TaskID, 20)
+		// 任务 ID 由主要参数显示，这里只写数量与状态。
+		parts := make([]string, 0, 2)
 		if summary.Total > 0 {
-			text += " · " + strconv.Itoa(summary.Total) + " 个文件"
+			parts = append(parts, strconv.Itoa(summary.Total)+" 个文件")
 		}
 		if status := taskStatusText(summary.Status); status != "" {
-			text += " · " + status
+			parts = append(parts, status)
 		}
-		return text
+		if len(parts) == 0 {
+			return "任务 " + briefText(summary.TaskID, 20)
+		}
+		return strings.Join(parts, " · ")
 	}
 	var items []agenttools.ImportTaskSummary
 	if decodePayload(raw, &items) && len(items) > 0 {
@@ -470,82 +495,163 @@ func shortErrorValue(value any) string {
 	return shortValue(value)
 }
 
+// maxResultSummaryRunes 是工具行里通用结果的摘要上限。完整结果始终保留在
+// 展开详情里，行内只留一眼能看懂的长度，避免把工具行撑成一条长横幅、也避免
+// 截断提示气泡跟着变得巨大。
+const maxResultSummaryRunes = 56
+
+// summarizeResult 把未单独量化结果的工具概括成一句短语。
 func summarizeResult(raw []byte) string {
 	if len(raw) == 0 {
 		return ""
 	}
 	m, ok := decodeMap(raw)
 	if !ok {
-		return shortValue(string(raw))
+		return briefText(summarizeValue(string(raw), 0), maxResultSummaryRunes)
 	}
 	if errValue, exists := m["error"]; exists && errValue != nil {
 		return "错误：" + shortErrorValue(errValue)
 	}
 	if value, exists := m["result"]; exists {
-		return summarizeValue(value)
+		return briefText(summarizeValue(value, 0), maxResultSummaryRunes)
 	}
 	if value, exists := m["output"]; exists {
-		return summarizeValue(value)
+		return briefText(summarizeValue(value, 0), maxResultSummaryRunes)
 	}
-	return summarizeMap(m)
+	return briefText(summarizeValue(m, 0), maxResultSummaryRunes)
 }
 
-func summarizeValue(value any) string {
+// summarizeValue 按结果形态生成一段自然短语，不罗列字段名和键值。
+func summarizeValue(value any, depth int) string {
+	if depth > 2 {
+		return ""
+	}
 	switch v := value.(type) {
 	case map[string]any:
-		return summarizeMap(v)
+		return summarizeObject(v)
 	case []any:
 		if len(v) == 0 {
-			return "0 项"
+			return "返回 0 项"
 		}
-		parts := make([]string, 0, 3)
-		for i, item := range v {
-			if i >= 3 {
-				break
+		parts := make([]string, 0, 2)
+		if depth == 0 {
+			for _, item := range v {
+				if len(parts) >= 2 {
+					break
+				}
+				if !isSummaryScalar(item) {
+					continue
+				}
+				text := briefText(shortValue(item), 20)
+				if text != "" && !isSummaryURL(text) {
+					parts = append(parts, text)
+				}
 			}
-			parts = append(parts, shortValue(item))
 		}
-		return fmt.Sprintf("%d 项：%s", len(v), strings.Join(parts, "、"))
+		text := "返回 " + strconv.Itoa(len(v)) + " 项"
+		if len(parts) > 0 {
+			return text + "：" + strings.Join(parts, "、")
+		}
+		return text
+	case string:
+		// MCP 的无结构文本结果常常是序列化后的 JSON 字符串。
+		trimmed := strings.TrimSpace(v)
+		if (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && depth < 2 {
+			var nested any
+			if json.Unmarshal([]byte(trimmed), &nested) == nil {
+				return summarizeValue(nested, depth+1)
+			}
+		}
+		return briefText(shortValue(v), 32)
 	default:
-		return shortValue(v)
+		return briefText(shortValue(v), 32)
 	}
 }
 
-func summarizeMap(m map[string]any) string {
-	parts := make([]string, 0, 3)
-	preferred := []string{"message", "path", "filename", "task_id", "status", "ok", "size", "version"}
-	for _, key := range preferred {
-		if value, exists := m[key]; exists {
-			parts = append(parts, key+"="+shortValue(value))
+// summarizeObject 按结果形态挑一句最直观的话：消息/状态 → 成功标记 →
+// 内容文本块 → 数组项数 → 第一个简短字符串 → 字段数。
+// 不维护按字段名映射中文名词的表，避免每来一种 MCP 结果就加枚举。
+func summarizeObject(m map[string]any) string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		if key == agentguard.ToolOutputProvenanceKey {
+			continue // 宿主来源标注不参与工具行的结果摘要
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		return "返回 0 项"
+	}
+	for _, key := range []string{"message", "summary", "text", "status", "description", "detail"} {
+		if value, exists := m[key]; exists && isSummaryScalar(value) {
+			if text := briefText(shortValue(value), 40); text != "" && !isSummaryURL(text) {
+				return text
+			}
 		}
 	}
-	if len(parts) == 0 {
-		keys := make([]string, 0, len(m))
-		for key := range m {
-			if key == agentguard.ToolOutputProvenanceKey {
-				continue // 宿主来源标注不参与工具行的结果摘要
-			}
-			keys = append(keys, key)
+	if ok, isBool := m["ok"].(bool); isBool && !ok {
+		return "操作失败"
+	}
+	if success, isBool := m["success"].(bool); isBool && !success {
+		return "操作失败"
+	}
+	for _, key := range keys {
+		items, isArray := m[key].([]any)
+		if !isArray {
+			continue
 		}
-		sort.Strings(keys)
-		for i, key := range keys {
-			if i >= 3 {
-				break
+		if key == "content" && len(items) == 1 {
+			if block, ok := items[0].(map[string]any); ok {
+				if text, ok := block["text"].(string); ok && text != "" {
+					return briefText(shortValue(text), 40)
+				}
 			}
-			parts = append(parts, key+"="+shortValue(m[key]))
+		}
+		return "返回 " + strconv.Itoa(len(items)) + " 项"
+	}
+	for _, key := range keys {
+		text, ok := m[key].(string)
+		if !ok {
+			continue
+		}
+		if text = briefText(text, 32); text != "" && !isSummaryURL(text) {
+			return text
 		}
 	}
-	return strings.Join(parts, " ")
+	return "返回 " + strconv.Itoa(len(keys)) + " 项结果"
 }
 
+func isSummaryScalar(value any) bool {
+	switch value.(type) {
+	case nil, bool, float64, json.Number, string:
+		return true
+	}
+	return false
+}
+
+func isSummaryURL(text string) bool {
+	return strings.Contains(text, "://") || strings.HasPrefix(text, "www.")
+}
+
+// shortValue 把 JSON 值安全地转成单行文本，避免 Go 的 map[...] 结构与
+// 大整数的科学计数法（如 3.994437e+06）直接出现在界面上。
 func shortValue(value any) string {
-	s := strings.TrimSpace(fmt.Sprint(value))
-	s = strings.Join(strings.Fields(s), " ")
-	runes := []rune(s)
-	if len(runes) > 80 {
-		s = string(runes[:80]) + "…"
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return briefText(v, 80)
+	case json.Number:
+		return briefText(v.String(), 80)
+	case float64:
+		return briefText(strconv.FormatFloat(v, 'f', -1, 64), 80)
+	case map[string]any:
+		return strconv.Itoa(len(v)) + " 个字段"
+	case []any:
+		return strconv.Itoa(len(v)) + " 项"
 	}
-	return s
+	return briefText(fmt.Sprint(value), 80)
 }
 
 func taskStatusText(status string) string {

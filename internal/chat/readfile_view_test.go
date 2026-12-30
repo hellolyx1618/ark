@@ -15,7 +15,6 @@ func readFileToolTurn(raw string) *Turn {
 	act.Name = toolDisplayName(agenttools.ToolReadFile)
 	act.Args.Set(`{"path":"/tmp/note.md"}`)
 	act.Result.Set(raw)
-	act.Detail.Set(summarizeToolResult(agenttools.ToolReadFile, raw))
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})

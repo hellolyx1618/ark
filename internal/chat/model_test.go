@@ -351,8 +351,8 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	if acts[0].ID != "call-1" || acts[0].Action != "query_photos_by_content" || acts[0].Name != "照片语义检索" || acts[0].Status.Peek() != ActivityCompleted {
 		t.Fatalf("工具活动不正确：id=%q action=%q name=%q status=%v", acts[0].ID, acts[0].Action, acts[0].Name, acts[0].Status.Peek())
 	}
-	if acts[0].Detail.Peek() != "找到 1 张照片" {
-		t.Fatalf("工具详情应是工具结果摘要：%q", acts[0].Detail.Peek())
+	if got := presentToolRow(acts[0].Action, acts[0].Args.Peek(), acts[0].Result.Peek()).Outcome; got != "找到 1 张照片" {
+		t.Fatalf("工具结果摘要 = %q，期望 %q", got, "找到 1 张照片")
 	}
 }
 

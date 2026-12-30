@@ -42,6 +42,7 @@ var searchSkippedDirs = map[string]bool{
 }
 
 type ListDirectoryArgs struct {
+	DisplayArgs
 	Path          string `json:"path,omitempty"`
 	IncludeHidden bool   `json:"include_hidden,omitempty"`
 }
@@ -61,6 +62,7 @@ type ListDirectoryResult struct {
 }
 
 type GlobFilesArgs struct {
+	DisplayArgs
 	Path          string `json:"path,omitempty"`
 	Pattern       string `json:"pattern"`
 	IncludeHidden bool   `json:"include_hidden,omitempty"`
@@ -76,6 +78,7 @@ type GlobFilesResult struct {
 }
 
 type GrepFilesArgs struct {
+	DisplayArgs
 	Path          string `json:"path,omitempty"`
 	Pattern       string `json:"pattern"`
 	Glob          string `json:"glob,omitempty"`

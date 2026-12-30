@@ -33,14 +33,17 @@ func TestToolPrimaryArg(t *testing.T) {
 		{"people", agenttools.ToolQueryPhotosByPeople, `{"name":"妈妈"}`, "妈妈"},
 		{"place", agenttools.ToolQueryPhotosByPlace, `{"place":"西安","limit":20}`, "西安"},
 		{"read", agenttools.ToolReadFile, `{"path":"/x/notes.md","offset":20}`, "notes.md"},
-		{"list dir", agenttools.ToolListDirectory, `{}`, "当前会话目录"},
+		{"list dir", agenttools.ToolListDirectory, `{}`, ""},
 		{"list dir path", agenttools.ToolListDirectory, `{"path":"/x/docs"}`, "docs"},
 		{"glob", agenttools.ToolGlob, `{"pattern":"*.md"}`, "“*.md”"},
 		{"grep", agenttools.ToolGrep, `{"pattern":"TODO"}`, "“TODO”"},
 		{"command", agenttools.ToolRunCommand, `{"command":"git status --short","cwd":"/x"}`, "git status --short"},
+		{"command description", agenttools.ToolRunCommand, `{"command":"git status --short","_description":"查看工作区改动","cwd":"/x"}`, "查看工作区改动"},
+		{"command blank description", agenttools.ToolRunCommand, `{"command":"git status --short","_description":"  "}`, "git status --short"},
+		{"command long description", agenttools.ToolRunCommand, `{"command":"git status --short","_description":"` + strings.Repeat("说明", 30) + `"}`, strings.Repeat("说明", 19) + "说…"},
 		{"image", agenttools.ToolGenerateImage, `{"prompt":"一只橘猫"}`, "“一只橘猫”"},
-		{"load skill", "load_skill", `{"name":"weekly-report"}`, "weekly-report"},
-		{"load skill resource", "load_skill_resource", `{"skill_name":"weekly-report","resource_path":"references/template.md"}`, "references/template.md"},
+		{"load skill", agenttools.ToolLoadSkill, `{"name":"weekly-report"}`, "weekly-report"},
+		{"load skill resource", agenttools.ToolLoadSkillResource, `{"skill_name":"weekly-report","resource_path":"references/template.md"}`, "references/template.md"},
 		{"empty", agenttools.ToolQueryPhotosByTime, ``, ``},
 		{"invalid", agenttools.ToolQueryPhotosByTime, `{oops`, ``},
 	}
@@ -50,6 +53,15 @@ func TestToolPrimaryArg(t *testing.T) {
 				t.Errorf("toolPrimaryArg(%q) = %q, want %q", tc.tool, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMCPToolPrimaryArgUsesDescription(t *testing.T) {
+	if got, want := toolPrimaryArg("mcp__github__get_me", `{"_description":"查看个人信息","include":"email"}`), "查看个人信息"; got != want {
+		t.Errorf("MCP 主要参数 = %q，想要 %q", got, want)
+	}
+	if got := toolPrimaryArg("mcp__github__get_me", `{"include":"email"}`); got != "" {
+		t.Errorf("没有 description 时不应显示其他参数：%q", got)
 	}
 }
 
@@ -84,12 +96,12 @@ func TestToolCallArgsAndResultAreStored(t *testing.T) {
 	if got := act.Result.Peek(); got != raw {
 		t.Fatalf("工具结果原文 = %q，期望 %q", got, raw)
 	}
-	if got := act.Detail.Peek(); got != "没有找到照片" {
+	if got := presentToolRow(act.Action, act.Args.Peek(), act.Result.Peek()).Outcome; got != "没有找到照片" {
 		t.Fatalf("结果摘要 = %q，期望 %q", got, "没有找到照片")
 	}
 }
 
-func timePhotoTestTurn(args, result, detail string, status ActivityStatus) *Turn {
+func timePhotoTestTurn(args, result string, status ActivityStatus) *Turn {
 	turn := NewTurn("t1", "问题")
 	turn.Final.Set("最终回答")
 	step := NewStep("tools-1", StepTools, "执行过程")
@@ -97,7 +109,6 @@ func timePhotoTestTurn(args, result, detail string, status ActivityStatus) *Turn
 	act.Name = "按时间查照片"
 	act.Args.Set(args)
 	act.Result.Set(result)
-	act.Detail.Set(detail)
 	act.Status.Set(status)
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})
@@ -123,7 +134,7 @@ func showToolDetails(t *testing.T, turn *Turn) (*ui.Tester, func()) {
 func TestTimePhotoToolShowsMainArgAndExpandableJSON(t *testing.T) {
 	withCST(t)
 	args := `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`
-	turn := timePhotoTestTurn(args, `{"result":[]}`, "没有找到照片", ActivityCompleted)
+	turn := timePhotoTestTurn(args, `{"result":[]}`, ActivityCompleted)
 	tt, closeTester := showToolDetails(t, turn)
 	defer closeTester()
 
@@ -177,7 +188,7 @@ func TestFailedTimePhotoToolShowsErrorBadgeAndErrorOutput(t *testing.T) {
 	withCST(t)
 	args := `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`
 	raw := `{"error":{"code":"local_model_unavailable","message":"本地模型服务没有运行","hint":"启动本地服务后重试"}}`
-	turn := timePhotoTestTurn(args, raw, summarizeToolResult(agenttools.ToolQueryPhotosByTime, raw), ActivityFailed)
+	turn := timePhotoTestTurn(args, raw, ActivityFailed)
 	tt, closeTester := showToolDetails(t, turn)
 	defer closeTester()
 
@@ -209,7 +220,7 @@ func TestFailedTimePhotoToolShowsErrorBadgeAndErrorOutput(t *testing.T) {
 func TestLongToolJSONPanelHeightIsCapped(t *testing.T) {
 	args := `{"path":"/x/notes.md"}`
 	raw := `{"content":"` + strings.Repeat("line line line line\\n", 300) + `","size":100000}`
-	turn := timePhotoTestTurn(args, raw, "notes.md · 已读取 100000 字符", ActivityCompleted)
+	turn := timePhotoTestTurn(args, raw, ActivityCompleted)
 	tt, closeTester := showToolDetails(t, turn)
 	defer closeTester()
 	if err := tt.Click("按时间查照片"); err != nil {
@@ -229,7 +240,7 @@ func TestLongToolJSONPanelHeightIsCapped(t *testing.T) {
 func TestToolRowTextDoesNotMoveWhenToggling(t *testing.T) {
 	withCST(t)
 	args := `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`
-	turn := timePhotoTestTurn(args, `{"result":[]}`, "没有找到照片", ActivityCompleted)
+	turn := timePhotoTestTurn(args, `{"result":[]}`, ActivityCompleted)
 	tt, closeTester := showToolDetails(t, turn)
 	defer closeTester()
 	const line = "2024-01-01 00:00 → 2024-01-31 23:59 · 没有找到照片"
@@ -321,6 +332,27 @@ func TestActivityFileNameNotInGeneratedFilesIsSilent(t *testing.T) {
 	}
 	if m.sidebarOpen.Peek() {
 		t.Fatal("不在生成物索引里的文件不应打开右侧栏")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestFileToolRowShowsDescriptionFileNameAndOutcome(t *testing.T) {
+	turn := readFileToolTurn(`{"content":"文件内容","path":"/tmp/note.md","size":12,"total_size":12}`)
+	act := turn.Steps.Get()[0].Activities.Get()[0]
+	act.Args.Set(`{"_description":"查看人设内容","path":"/tmp/note.md"}`)
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	for _, want := range []string{"查看人设内容", "note.md", "已读取 4 字符"} {
+		if !tt.HasExactText(want) {
+			t.Fatalf("工具行应显示 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("note.md"); err != nil {
+		t.Fatalf("点击工具行里的文件名：%v", err)
+	}
+	tt.Frame()
+	if tt.HasText("工具调用详情") {
+		t.Fatal("点击文件名不应顺带展开工具详情")
 	}
 	uitest.CheckClean(t, tt)
 }
@@ -452,11 +484,10 @@ func TestListSkillsToolShowsReadableSummaryAndDetail(t *testing.T) {
 	raw := `{"result":"<available_skills>\n<skill>\n<name>\nweekly-report\n</name>\n<description>\n整理周报。当用户要求总结本周工作时使用\n</description>\n</skill>\n</available_skills>"}`
 	turn := NewTurn("t1", "有什么技能")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", "list_skills")
-	act.Name = toolDisplayName("list_skills")
+	act := NewActivity("call-1", agenttools.ToolListSkills)
+	act.Name = toolDisplayName(agenttools.ToolListSkills)
 	act.Args.Set("{}")
 	act.Result.Set(raw)
-	act.Detail.Set(summarizeToolResult("list_skills", raw))
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})
@@ -479,6 +510,38 @@ func TestListSkillsToolShowsReadableSummaryAndDetail(t *testing.T) {
 	}
 	if tt.HasText("<available_skills>") || tt.HasText(`\n`) {
 		t.Fatalf("详情面板不应显示转义后的 XML：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestMCPToolRowHidesResultSummary(t *testing.T) {
+	raw := `{"output":{"login":"hellolyx1618","id":3994437}}`
+	turn := NewTurn("t1", "我是谁")
+	turn.Final.Set("最终回答")
+	step := NewStep("tools-1", StepTools, "执行过程")
+	act := NewActivity("call-1", "mcp__github__get_me")
+	act.Name = toolDisplayName(act.Action)
+	act.Args.Set(`{"_description":"查看个人信息","include":"email"}`)
+	act.Result.Set(raw)
+	act.Status.Set(ActivityCompleted)
+	step.Activities.Set([]*ActivityState{act})
+	turn.Steps.Set([]*StepState{step})
+	turn.Status.Set(TurnCompleted)
+
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if !tt.HasExactText("MCP · github / get_me") || !tt.HasExactText("查看个人信息") {
+		t.Fatalf("MCP 工具行应显示动作名和用途描述：%v", tt.Texts())
+	}
+	if tt.HasText("用户 hellolyx1618") {
+		t.Fatalf("MCP 工具行不应显示结果摘要：%v", tt.Texts())
+	}
+	if err := tt.Click("MCP · github / get_me"); err != nil {
+		t.Fatalf("展开 MCP 工具详情：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(`"login": "hellolyx1618"`) {
+		t.Fatalf("展开后仍应能看到完整结果 JSON：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
 }

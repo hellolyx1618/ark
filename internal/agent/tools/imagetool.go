@@ -19,6 +19,7 @@ import (
 )
 
 type GenerateImageArgs struct {
+	DisplayArgs
 	Prompt    string `json:"prompt"`
 	Path      string `json:"path,omitempty"`
 	Size      string `json:"size,omitempty"`

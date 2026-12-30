@@ -18,12 +18,14 @@ import (
 )
 
 type WriteFileArgs struct {
+	DisplayArgs
 	Path      string `json:"path"`
 	Content   string `json:"content"`
 	Overwrite bool   `json:"overwrite,omitempty"`
 }
 
 type ReadFileArgs struct {
+	DisplayArgs
 	Path     string `json:"path"`
 	Offset   int64  `json:"offset,omitempty"`
 	MaxBytes int    `json:"max_bytes,omitempty"`
@@ -318,6 +320,7 @@ type FileEdit struct {
 }
 
 type EditFileArgs struct {
+	DisplayArgs
 	Path  string     `json:"path"`
 	Edits []FileEdit `json:"edits"`
 }

@@ -726,9 +726,35 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		t.Error("edit_memory 不应注册为专用工具")
 	}
 	commandDesc := descriptions["run_command"]
-	for _, want := range []string{"shell", "不需要审批", "先请求用户批准", "cwd", "timeout_seconds", "最大 600", "exit_code", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
+	for _, want := range []string{"shell", "不需要审批", "先请求用户批准", "cwd", "timeout_seconds", "_description", "最大 600", "exit_code", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
 		if !strings.Contains(commandDesc, want) {
 			t.Errorf("run_command 描述应包含 %q：%q", want, commandDesc)
+		}
+	}
+	for _, tl := range tools {
+		if tl.Name() != "run_command" {
+			continue
+		}
+		decl, ok := tl.(interface {
+			Declaration() *genai.FunctionDeclaration
+		})
+		if !ok {
+			t.Fatal("run_command 应提供 FunctionDeclaration")
+		}
+		raw, err := json.Marshal(decl.Declaration().ParametersJsonSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if schema.Properties["_description"].Description == "" {
+			t.Errorf("run_command 入参 schema 应包含展示字段说明：%s", raw)
 		}
 	}
 	d := descriptions["write_file"]

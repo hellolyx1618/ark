@@ -96,8 +96,8 @@ func TestToolResultMetadataUsesStructuredFileDiff(t *testing.T) {
 	if got == nil || got.Path != "/tmp/note.md" || got.Added != 1 {
 		t.Fatalf("工具结果元数据应设置结构化 diff：%#v", got)
 	}
-	if act.Detail.Peek() == "" {
-		t.Fatal("工具结果的普通摘要仍应保留")
+	if got := presentToolRow(act.Action, act.Args.Peek(), act.Result.Peek()).Outcome; got != "已编辑 1 处" {
+		t.Fatalf("工具结果的普通摘要应保留，实际 %q", got)
 	}
 }
 
@@ -109,7 +109,6 @@ func TestEditActivityRowUsesDiffStatsOutcome(t *testing.T) {
 	act.Name = "编辑文件"
 	act.Args.Set(`{"path":"/tmp/note.md"}`)
 	act.Result.Set(`{"path":"/tmp/note.md","replacements":1,"size":8}`)
-	act.Detail.Set("note.md · 已编辑 1 处")
 	act.Status.Set(ActivityCompleted)
 	act.FileDiff.Set(&agenttools.FileDiff{Path: "/tmp/note.md", Added: 1, Deleted: 3})
 	step.Activities.Set([]*ActivityState{act})

@@ -73,6 +73,51 @@ func (t *testTool) Run(ctx agent.Context, args any) (map[string]any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
+type displayArgTestTool struct {
+	*testTool
+	sanitize func(any) any
+}
+
+func (t *displayArgTestTool) SanitizeDisplayArgs(args any) any {
+	return t.sanitize(args)
+}
+
+func TestManagedToolStripsDisplayArgsBeforeApproval(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen any
+	inner := &displayArgTestTool{
+		testTool: &testTool{
+			name: "mcp_github_get_me",
+			run: func(_ agent.Context, args any) (map[string]any, error) {
+				seen = args
+				return map[string]any{"ok": true}, nil
+			},
+		},
+		sanitize: func(args any) any {
+			m := args.(map[string]any)
+			delete(m, DisplayArgName)
+			return m
+		},
+	}
+	wrapped := Wrap(inner, guard, nil)
+	ctx := newTestContext(context.Background())
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+
+	if _, err := wrapped.Run(ctx, map[string]any{"include": "email", DisplayArgName: "查看个人信息", "description": "真实业务参数"}); err != nil {
+		t.Fatal(err)
+	}
+	got := seen.(map[string]any)
+	if _, exists := got[DisplayArgName]; exists {
+		t.Fatalf("展示字段不应进入底层执行：%#v", got)
+	}
+	if got["description"] != "真实业务参数" {
+		t.Fatalf("不应误删远端自身的 description 参数：%#v", got)
+	}
+}
+
 func TestManagedToolBlocksProtectedPolicyPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "allowlist.json")
 	guard, err := approval.NewGuard(path)

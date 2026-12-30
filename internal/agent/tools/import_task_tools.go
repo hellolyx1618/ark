@@ -41,27 +41,32 @@ func (t *Tools) registerImportTaskTools() {
 
 // CreateImportTaskArgs 是 create_import_task 的入参。
 type CreateImportTaskArgs struct {
+	DisplayArgs
 	Paths []string `json:"paths"`
 	Title string   `json:"title,omitempty"`
 }
 
 // GetImportTaskArgs 是 get_import_task 的入参。
 type GetImportTaskArgs struct {
+	DisplayArgs
 	TaskID string `json:"task_id"`
 }
 
 // ListImportTasksArgs 是 list_import_tasks 的入参。
 type ListImportTasksArgs struct {
+	DisplayArgs
 	Limit int `json:"limit,omitempty"`
 }
 
 // CancelImportTaskArgs 是 cancel_import_task 的入参。
 type CancelImportTaskArgs struct {
+	DisplayArgs
 	TaskID string `json:"task_id"`
 }
 
 // RetryImportTaskArgs 是 retry_import_task 的入参。
 type RetryImportTaskArgs struct {
+	DisplayArgs
 	TaskID  string  `json:"task_id"`
 	ItemIDs []int64 `json:"item_ids,omitempty"`
 }

@@ -27,7 +27,7 @@ func newProcessTestTurn() *Turn {
 	toolsStep := NewStep("tools-1", StepTools, "执行过程")
 	tool := NewActivity("call-1", "query_photos_by_content")
 	tool.Name = "照片检索"
-	tool.Detail.Set("找到 1 张照片")
+	tool.Result.Set(`{"result":[{"id":1}]}`)
 	tool.Status.Set(ActivityCompleted)
 	toolsStep.Activities.Set([]*ActivityState{tool})
 
@@ -250,12 +250,12 @@ func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
 	read := NewActivity("read-1", "read_file")
 	read.Name = "读文件"
 	read.Args.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`)
-	read.Detail.Set(summarizeReadFileResult([]byte(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`)))
+	read.Result.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`)
 	read.Status.Set(ActivityCompleted)
 	edit := NewActivity("edit-1", "edit_file")
 	edit.Name = "编辑文件"
 	edit.Args.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`)
-	edit.Detail.Set(summarizeEditFileResult([]byte(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`)))
+	edit.Result.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`)
 	edit.Status.Set(ActivityCompleted)
 	toolsStep := NewStep("tools-1", StepTools, "执行过程")
 	toolsStep.Activities.Set([]*ActivityState{read, edit})
@@ -325,9 +325,6 @@ func TestActivityIconsAreDistinctByTool(t *testing.T) {
 			t.Errorf("%s 和 %s 使用了相同图标", tc.action, previous)
 		}
 		seen[icon] = tc.action
-	}
-	if icon, _ := activityIcon(ActivityCompleted, "search_photos"); icon != icons.Images() {
-		t.Error("旧 search_photos 应沿用照片检索图标")
 	}
 	if icon, _ := activityIcon(ActivityFailed, "read_file"); icon != icons.FileText() {
 		t.Error("失败状态仍应显示工具图标，由行内的“出错了”标志说明失败")

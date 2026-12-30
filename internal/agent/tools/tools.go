@@ -48,7 +48,17 @@ const (
 	ToolRetryImportTask      = "retry_import_task"
 	ToolListArtifacts        = "list_artifacts"
 	ToolLoadArtifacts        = "load_artifacts"
+	// ADK skilltoolset 暴露的技能工具名。
+	ToolListSkills        = "list_skills"
+	ToolLoadSkill         = "load_skill"
+	ToolLoadSkillResource = "load_skill_resource"
 )
+
+// DisplayArgs 是所有内置工具可选的展示字段。模型填写一句简短用途，
+// 宿主只用于工具行描述，不参与执行与审批；字段名与 arktool.DisplayArgName 一致。
+type DisplayArgs struct {
+	Description string `json:"_description,omitempty" jsonschema:"一句话中文用途，仅界面展示"`
+}
 
 // ErrNotImplemented 表示该能力在当前骨架阶段尚未实现。
 var ErrNotImplemented = errors.New("ark/tools: 尚未实现（当前为框架骨架）")

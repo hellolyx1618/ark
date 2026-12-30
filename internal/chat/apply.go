@@ -326,7 +326,6 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			name = key
 		}
 		act.Result.Set(e.Content)
-		act.Detail.Set(summarizeToolResult(name, e.Content))
 		if diff := toolResultFileDiff(e.Metadata); diff != nil {
 			act.FileDiff.Set(diff)
 		}

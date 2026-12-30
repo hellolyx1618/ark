@@ -105,8 +105,8 @@ type ActivityState struct {
 	Name       string             // 展示给用户的名称，如 "照片检索"；非工具活动可留空
 	Args       *ui.Signal[string] // 工具调用参数原文；展开详情时格式化成 JSON
 	Result     *ui.Signal[string] // 工具返回原文；展开详情时格式化成 JSON
-	Detail     *ui.Signal[string]
-	Status     *ui.Signal[ActivityStatus]        // 替代 Done
+	Detail     *ui.Signal[string] // 思考活动的推理文本或审批活动的说明；工具行展示由 toolPresenter 从 Args/Result 派生
+	Status     *ui.Signal[ActivityStatus]
 	Decision   *ui.Signal[ApprovalDecision]      // 仅审批 Activity 使用
 	FileIDs    *ui.Signal[[]string]              // 该活动产生的生成物文件 ID
 	Photos     *ui.Signal[[]agenttools.PhotoHit] // 照片检索命中的证据；只由结果事件写入

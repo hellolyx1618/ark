@@ -24,7 +24,6 @@ func runCommandToolTurn(raw string) *Turn {
 	act.Name = toolDisplayName(agenttools.ToolRunCommand)
 	act.Args.Set(`{"command":"printf ok","cwd":"/tmp/work"}`)
 	act.Result.Set(raw)
-	act.Detail.Set(summarizeToolResult(agenttools.ToolRunCommand, raw))
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})

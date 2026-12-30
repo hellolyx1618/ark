@@ -26,7 +26,9 @@ import (
 )
 
 // ListArtifactsArgs 是 list_artifacts 的入参（没有参数）。
-type ListArtifactsArgs struct{}
+type ListArtifactsArgs struct {
+	DisplayArgs
+}
 
 // ArtifactSummary 是 list_artifacts 返回的生成物摘要。
 type ArtifactSummary struct {

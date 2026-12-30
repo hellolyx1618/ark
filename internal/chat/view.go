@@ -954,47 +954,74 @@ func activityRow(m *Model, turn *Turn, act *ActivityState) {
 	hovered := ui.NewSignal(false)
 	co := ui.CollapsibleBase(open)
 
-	mainArg := func() string {
-		if act.Args == nil {
-			return ""
+	row := func() toolRow {
+		argsRaw, resultRaw := "", ""
+		if act.Args != nil {
+			argsRaw = act.Args.Get()
 		}
-		return toolPrimaryArg(act.Action, act.Args.Get())
+		if act.Result != nil {
+			resultRaw = act.Result.Get()
+		}
+		return presentToolRow(act.Action, argsRaw, resultRaw)
 	}
+	mainArg := func() string { return row().Arg }
 	outcome := func() string {
 		if act.FileDiff != nil {
 			if diff := act.FileDiff.Get(); diff != nil {
 				return fileDiffStatsText(diff)
 			}
 		}
-		if act.Detail == nil {
-			return ""
-		}
-		text := strings.TrimSpace(act.Detail.Get())
-		if main := mainArg(); main != "" {
-			// 文件路径、任务 ID 已经在 Detail 里当过前缀，行内只保留一次。
-			for _, prefix := range []string{main + " · ", "任务 " + main + " · "} {
-				if rest, ok := strings.CutPrefix(text, prefix); ok {
-					return rest
-				}
-			}
-		}
-		return text
+		return row().Outcome
 	}
-	filePath := func() string {
-		if act.Args == nil {
-			return ""
+	filePath := func() string { return row().File }
+	fileName := func() string { return fileArgName(filePath()) }
+	detail := func() []string {
+		parts := make([]string, 0, 2)
+		if arg := mainArg(); arg != "" && arg != fileName() {
+			parts = append(parts, arg)
 		}
-		return toolFileArgPath(act.Action, act.Args.Get())
+		if name := fileName(); name != "" {
+			parts = append(parts, name)
+		}
+		return parts
 	}
 	line := func() string {
-		main, rest := mainArg(), outcome()
-		switch {
-		case main == "":
-			return rest
-		case rest == "":
-			return main
-		default:
-			return main + " · " + rest
+		parts := detail()
+		if rest := outcome(); rest != "" {
+			parts = append(parts, rest)
+		}
+		return strings.Join(parts, " · ")
+	}
+	// rowText 输出用途描述、可点击文件名、量化结果；非文件工具保持单个文本元素。
+	rowText := func(label string, withOutcome bool) {
+		if withOutcome && filePath() == "" {
+			ui.Text(line()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+				s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label(label).TooltipTruncated()
+			return
+		}
+		parts := detail()
+		if withOutcome {
+			if rest := outcome(); rest != "" {
+				parts = append(parts, rest)
+			}
+		}
+		for i, part := range parts {
+			if i > 0 {
+				ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			}
+			path := filePath()
+			switch {
+			case part == fileName() && path != "":
+				ui.Text(part).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MinWidth(0),
+					s.SingleLine(true), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(s.Palette.Accent))).
+					Label(label).TooltipTruncated().OnClick(func() { m.openFileFromActivity(path) })
+			case withOutcome && i == len(parts)-1:
+				ui.Text(part).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+					s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label(label).TooltipTruncated()
+			default:
+				ui.Text(part).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MinWidth(0), s.SingleLine(true)).
+					Label(label).TooltipTruncated()
+			}
 		}
 	}
 
@@ -1025,18 +1052,9 @@ func activityRow(m *Model, turn *Turn, act *ActivityState) {
 			return act.Action
 		}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true)).Label("动作")
 		ui.Show(func() bool { return act.Status.Get() == ActivityFailed }, func() {
-			ui.Show(func() bool { return mainArg() != "" }, func() {
+			ui.Show(func() bool { return len(detail()) > 0 }, func() {
 				ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-				ui.Dynamic(func() {
-					if path := filePath(); path != "" {
-						ui.Text(mainArg).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MinWidth(0),
-							s.SingleLine(true), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(s.Palette.Accent))).
-							Label("主要参数").TooltipTruncated().OnClick(func() { m.openFileFromActivity(path) })
-					} else {
-						ui.Text(mainArg).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MinWidth(0), s.SingleLine(true)).
-							Label("主要参数").TooltipTruncated()
-					}
-				})
+				ui.Dynamic(func() { rowText("主要参数", false) })
 			})
 			ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 			ui.Text(func() string {
@@ -1049,22 +1067,7 @@ func activityRow(m *Model, turn *Turn, act *ActivityState) {
 		})
 		ui.Show(func() bool { return act.Status.Get() != ActivityFailed && line() != "" }, func() {
 			ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-			ui.Dynamic(func() {
-				if path := filePath(); path != "" && mainArg() != "" {
-					ui.Text(mainArg()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-						s.MinWidth(0), s.SingleLine(true), s.Cursor(s.CursorPointer),
-						s.Hover(s.TextColor(s.Palette.Accent))).Label("活动详情").TooltipTruncated().
-						OnClick(func() { m.openFileFromActivity(path) })
-					if rest := outcome(); rest != "" {
-						ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-						ui.Text(rest).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-							s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
-					}
-				} else {
-					ui.Text(line()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-						s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Label("活动详情").TooltipTruncated()
-				}
-			})
+			ui.Dynamic(func() { rowText("活动详情", true) })
 		})
 	})
 
@@ -1123,7 +1126,7 @@ func toolDetailPanel(turn *Turn, act *ActivityState) {
 		}, func() {
 			genericToolDetailPanel(turn, act)
 		})
-	case "list_skills":
+	case agenttools.ToolListSkills:
 		ui.Dynamic(func() {
 			if skills, ok := parseSkillsXML([]byte(toolResultText(act))); ok {
 				skillsDetailPanel(skills)
@@ -1266,11 +1269,11 @@ func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
 		return icons.Square(), "步骤中断图标"
 	}
 	switch action {
-	case agenttools.ToolQueryPhotosByContent, "search_photos":
+	case agenttools.ToolQueryPhotosByContent:
 		return icons.Images(), "照片检索图标"
-	case agenttools.ToolQueryPhotosByTime, "query_timeline":
+	case agenttools.ToolQueryPhotosByTime:
 		return icons.CalendarSearch(), "按时间查照片图标"
-	case agenttools.ToolQueryPhotosByPeople, "query_people":
+	case agenttools.ToolQueryPhotosByPeople:
 		return icons.UserSearch(), "按人物找照片图标"
 	case agenttools.ToolQueryPhotosByPlace:
 		return icons.MapPinSearch(), "按地点找照片图标"
