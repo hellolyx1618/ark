@@ -114,6 +114,8 @@ type ActivityState struct {
 	ToolCallID string                            // 审批 Activity 对应的原始工具调用 ID
 	// ApprovalScopes 是审批请求支持的授权范围；nil 表示旧式审批，仅支持单次批准。
 	ApprovalScopes []approval.Scope
+	// ApprovalConstraints 是本会话允许/始终允许将落盘的参数约束，仅用于卡片展示。
+	ApprovalConstraints *approval.Constraints
 	// ApprovalScope 是用户最终选择的授权范围，供恢复请求回传给审批守卫。
 	ApprovalScope approval.Scope
 }

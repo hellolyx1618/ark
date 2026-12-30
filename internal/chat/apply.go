@@ -210,6 +210,7 @@ func applyApprovalInterrupts(t *Turn, rt *turnRuntime, interrupts []types.Interr
 			if scopes := approvalScopesFromMetadata(intr.Metadata); len(scopes) > 0 {
 				act.ApprovalScopes = scopes
 			}
+			act.ApprovalConstraints = approvalConstraintsFromMetadata(intr.Metadata)
 			if diff, note := approvalFileDiff(intr.Metadata); diff != nil {
 				act.FileDiff.Set(diff)
 				if strings.TrimSpace(note) != "" {
@@ -225,6 +226,7 @@ func applyApprovalInterrupts(t *Turn, rt *turnRuntime, interrupts []types.Interr
 		act := NewActivity(intr.ID, toolName)
 		act.ToolCallID = intr.ToolCallID
 		act.ApprovalScopes = approvalScopesFromMetadata(intr.Metadata)
+		act.ApprovalConstraints = approvalConstraintsFromMetadata(intr.Metadata)
 		if toolName != "" {
 			act.Name = toolDisplayName(toolName)
 		} else {

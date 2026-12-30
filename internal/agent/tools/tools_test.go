@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +14,10 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	adktool "google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
+	"google.golang.org/adk/v2/tool/toolconfirmation"
 
+	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
@@ -320,5 +325,206 @@ func TestNewToolsExposesToolMeta(t *testing.T) {
 	}
 	if len(built) != 4 {
 		t.Fatalf("Tools 应取到 4 个照片工具，实际 %d 个", len(built))
+	}
+}
+
+// assertApprovalRequest 校验所有内置工具的条件审批都走 Guard，并向界面
+// 提供 once/session/always 选项与本次决策绑定的参数约束。
+func assertApprovalRequest(t *testing.T, ctx *testToolContext, toolName string) {
+	t.Helper()
+	if len(ctx.hints) != 1 || len(ctx.payloads) != 1 {
+		t.Fatalf("%s 应发出一次审批请求：hints=%v", toolName, ctx.hints)
+	}
+	payload := ctx.payloads[0]
+	if payload["tool_name"] != toolName {
+		t.Fatalf("%s 审批 payload 缺少 tool_name：%#v", toolName, payload)
+	}
+	options, ok := payload["options"].([]approval.Scope)
+	if !ok || len(options) != 3 {
+		t.Fatalf("%s 审批 payload 应带 once/session/always：%#v", toolName, payload)
+	}
+	if _, ok := payload["constraints"].(*approval.Constraints); !ok {
+		t.Fatalf("%s 审批 payload 应带参数约束：%#v", toolName, payload)
+	}
+}
+
+func alwaysApproveContext(sessionID string) *testToolContext {
+	ctx := newTestToolContext(sessionID)
+	ctx.confirmation = &toolconfirmation.ToolConfirmation{
+		Confirmed: true,
+		Payload:   map[string]any{"scope": string(approval.ScopeAlways)},
+	}
+	return ctx
+}
+
+func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
+	t.Run("run_command", func(t *testing.T) {
+		svc, root, ps := newReadPolicyTestEnv(t)
+		outside := filepath.Join(root, "outside")
+		if err := os.MkdirAll(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outsideCanonical, err := filepath.EvalSymlinks(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		allowlistPath := filepath.Join(t.TempDir(), "allowlist.json")
+		guard, err := approval.NewGuard(allowlistPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := NewTools(ToolDeps{
+			WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
+			Paths: testPaths(t), Approval: guard,
+		})
+		args := RunCommandArgs{Command: "pwd", Cwd: outside}
+		pending := newTestToolContext("s1")
+		if _, err := tools.RunCommand(pending, args); err != nil {
+			t.Fatal(err)
+		}
+		assertApprovalRequest(t, pending, ToolRunCommand)
+		if _, err := tools.RunCommand(alwaysApproveContext("s1"), args); err != nil {
+			t.Fatal(err)
+		}
+
+		evalArgs := map[string]any{"command": "pwd", "cwd": outsideCanonical}
+		if got := guard.Evaluate("s2", ToolRunCommand, evalArgs); got != approval.DecisionAllow {
+			t.Fatalf("同命令同目录 Evaluate = %v，期望 allow", got)
+		}
+		if got := guard.Evaluate("s2", ToolRunCommand, map[string]any{"command": "ls", "cwd": outsideCanonical}); got != approval.DecisionAsk {
+			t.Fatalf("不同命令 Evaluate = %v，期望 ask", got)
+		}
+		if got := guard.Evaluate("s2", ToolRunCommand, map[string]any{"command": "pwd", "cwd": root}); got != approval.DecisionAsk {
+			t.Fatalf("不同目录 Evaluate = %v，期望 ask", got)
+		}
+	})
+
+	t.Run("memory", func(t *testing.T) {
+		ps := newTestPersonal(t)
+		allowlistPath := filepath.Join(t.TempDir(), "allowlist.json")
+		guard, err := approval.NewGuard(allowlistPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := NewTools(ToolDeps{ContextFiles: ps, Approval: guard})
+		args := MemoryArgs{Action: "add", Content: "- 测试记忆"}
+		pending := newTestToolContext("s1")
+		if _, err := tools.Memory(pending, args); err != nil {
+			t.Fatal(err)
+		}
+		assertApprovalRequest(t, pending, ToolMemory)
+		if _, err := tools.Memory(alwaysApproveContext("s1"), args); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := guard.Evaluate("s2", ToolMemory, map[string]any{"target": "memory", "action": "add"}); got != approval.DecisionAllow {
+			t.Fatalf("同 target/action Evaluate = %v，期望 allow", got)
+		}
+		if got := guard.Evaluate("s2", ToolMemory, map[string]any{"target": "memory", "action": "replace"}); got != approval.DecisionAsk {
+			t.Fatalf("不同 action Evaluate = %v，期望 ask", got)
+		}
+		if got := guard.Evaluate("s2", ToolMemory, map[string]any{"target": "user", "action": "add"}); got != approval.DecisionAsk {
+			t.Fatalf("不同 target Evaluate = %v，期望 ask", got)
+		}
+	})
+
+	t.Run("write_file_persona", func(t *testing.T) {
+		svc, _, ps := newReadPolicyTestEnv(t)
+		allowlistPath := filepath.Join(t.TempDir(), "allowlist.json")
+		guard, err := approval.NewGuard(allowlistPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := NewTools(ToolDeps{
+			WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
+			Paths: testPaths(t), Approval: guard,
+		})
+		path := ps.Path(contextfiles.Soul)
+		args := WriteFileArgs{Path: path, Content: "# 表达风格\n- 简洁\n"}
+		pending := newTestToolContext("s1")
+		if _, err := tools.WriteFile(pending, args); err != nil {
+			t.Fatal(err)
+		}
+		assertApprovalRequest(t, pending, ToolWriteFile)
+		if _, err := tools.WriteFile(alwaysApproveContext("s1"), args); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := guard.Evaluate("s2", ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
+			t.Fatalf("同人设文件 Evaluate = %v，期望 allow", got)
+		}
+		if got := guard.Evaluate("s2", ToolWriteFile, map[string]any{"path": ps.Path(contextfiles.Identity), "overwrite": false}); got != approval.DecisionAsk {
+			t.Fatalf("其他人设文件 Evaluate = %v，期望 ask", got)
+		}
+	})
+
+	t.Run("write_file_outside_session", func(t *testing.T) {
+		svc, root, ps := newReadPolicyTestEnv(t)
+		allowlistPath := filepath.Join(t.TempDir(), "allowlist.json")
+		guard, err := approval.NewGuard(allowlistPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := NewTools(ToolDeps{
+			WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
+			Paths: testPaths(t), Approval: guard,
+		})
+		outside := filepath.Join(root, "outside")
+		if err := os.MkdirAll(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		canonical, err := filepath.EvalSymlinks(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(canonical, "outside.txt")
+		args := WriteFileArgs{Path: path, Content: "hello"}
+		pending := newTestToolContext("s1")
+		if _, err := tools.WriteFile(pending, args); err != nil {
+			t.Fatal(err)
+		}
+		assertApprovalRequest(t, pending, ToolWriteFile)
+		if _, err := tools.WriteFile(alwaysApproveContext("s1"), args); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := guard.Evaluate("s2", ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
+			t.Fatalf("同路径 Evaluate = %v，期望 allow", got)
+		}
+		if got := guard.Evaluate("s2", ToolWriteFile, map[string]any{"path": filepath.Join(canonical, "other.txt"), "overwrite": false}); got != approval.DecisionAsk {
+			t.Fatalf("其他路径 Evaluate = %v，期望 ask", got)
+		}
+	})
+}
+
+func TestBuiltinToolsProtectAllowlistFile(t *testing.T) {
+	allowlistPath := filepath.Join(t.TempDir(), "allowlist.json")
+	guard, err := approval.NewGuard(allowlistPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(allowlistPath, []byte(`{"version":1,"rules":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, ps := newReadPolicyTestEnv(t)
+	tools := NewTools(ToolDeps{
+		WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
+		Paths: testPaths(t), Approval: guard,
+	})
+	ctx := alwaysApproveContext("s1") // 即使已批准也不得改写策略文件
+	if _, err := tools.WriteFile(ctx, WriteFileArgs{Path: allowlistPath, Content: "{}", Overwrite: true}); !errors.Is(err, errProtectedControlFile) {
+		t.Errorf("write_file 应拒绝改写 allowlist.json：%v", err)
+	}
+	if _, err := tools.EditFile(ctx, EditFileArgs{Path: allowlistPath, Edits: []FileEdit{{Old: "a", New: "b"}}}); !errors.Is(err, errProtectedControlFile) {
+		t.Errorf("edit_file 应拒绝编辑 allowlist.json：%v", err)
+	}
+	if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo '{}' > %q", allowlistPath)}); !errors.Is(err, errProtectedControlFile) {
+		t.Errorf("run_command 应拒绝写入 allowlist.json：%v", err)
+	}
+	if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("rm -f %q", allowlistPath)}); !errors.Is(err, errProtectedControlFile) {
+		t.Errorf("run_command 应拒绝删除 allowlist.json：%v", err)
+	}
+	if data, err := os.ReadFile(allowlistPath); err != nil || string(data) != `{"version":1,"rules":[]}` {
+		t.Fatalf("策略文件不应被修改：%q / %v", data, err)
 	}
 }

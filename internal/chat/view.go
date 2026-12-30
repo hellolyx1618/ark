@@ -695,75 +695,61 @@ func approvalStepHasVisibleCard(step *StepState) bool {
 }
 
 func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(s.Pad(10, 12)), s.Radius(10),
-		s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(func() string {
-				if act.Name != "" {
-					return act.Name
-				}
-				if act.Action != "" {
-					return act.Action
-				}
-				return "人工审批"
-			}).Style(s.FontSize(13), s.FontWeight(s.Medium)).Label("审批动作")
-			ui.Spacer().Style(s.Grow(1))
-			ui.Text(func() string {
-				switch act.Decision.Get() {
-				case ApprovalApproved:
-					switch act.ApprovalScope {
-					case approval.ScopeSession:
-						return "已批准（本会话）"
-					case approval.ScopeAlways:
-						return "已批准（始终）"
-					default:
-						return "已批准"
-					}
-				case ApprovalRejected:
-					return "已拒绝"
-				default:
-					return "待处理"
-				}
-			}).Style(s.FontSize(12), s.TextColor(func() s.Color {
-				if act.Decision.Get() == ApprovalRejected {
-					return s.Palette.Danger
-				}
-				return s.Palette.TextMuted
-			})).Label("审批状态")
-		})
+	// 三层信息：需要你确认 → 一行确认内容（可选 file diff）→ 操作按钮。
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(16), s.Radius(12),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+		ui.Text("需要你确认").Style(s.FontSize(12), s.FontWeight(s.Semibold),
+			s.TextColor(s.Palette.Accent)).Label("审批提示")
 		ui.Dynamic(func() {
-			detail := strings.TrimSpace(act.Detail.Get())
-			if detail == "" {
-				return
-			}
-			if act.Action == agenttools.ToolRunCommand {
-				if info, ok := parseCommandApprovalDetail(detail); ok {
-					commandApprovalDetailView(info, act.Decision.Get() == ApprovalRejected)
-					return
+			if line := approvalConfirmLine(act); line != "" {
+				lineStyle := []s.Attr{s.Grow(1), s.MinWidth(0), s.FontSize(13), s.LineHeight(1.5),
+					s.BreakAll(true), s.TextColor(s.Palette.Text)}
+				if act.Action == agenttools.ToolRunCommand {
+					lineStyle = append(lineStyle, s.Font("monospace"))
 				}
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Text(line).Style(lineStyle...).Label("审批确认内容").Selectable()
+					ui.Show(func() bool { return act.Decision.Get() == ApprovalRejected }, func() {
+						ui.Text("已拒绝").Style(s.FontSize(11), s.FontWeight(s.Medium),
+							s.TextColor(s.Palette.Danger), s.Background(s.Palette.Danger.Alpha(0.12)),
+							s.Padding(s.Pad(1, 6)), s.Radius(999), s.NoShrink(true)).Label("审批拒绝状态")
+					})
+				})
 			}
-			ui.Text(detail).Style(s.FontSize(13), s.LineHeight(1.5)).
-				Label("审批说明").Selectable()
-		})
-		ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
-			ui.Dynamic(func() { fileDiffView(act.FileDiff.Get()) })
+			ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
+				ui.Dynamic(func() { fileDiffView(act.FileDiff.Get()) })
+			})
+			// 授权范围作为确认内容的浅色附注，不单独占一层；
+			// 明确「本会话允许 / 始终允许」落盘多大范围，避免误以为整工具放行。
+			ui.Show(func() bool { return len(act.ApprovalScopes) > 0 }, func() {
+				ui.Text(func() string { return "授权范围：" + approvalScopeDescription(act.ApprovalConstraints) }).
+					Style(s.FontSize(11), s.LineHeight(1.5), s.BreakAll(true),
+						s.TextColor(s.Palette.TextMuted)).Label("授权范围说明").Selectable()
+			})
 		})
 		ui.Show(func() bool {
 			return act.Decision.Get() == ApprovalPending && turn.Status.Get() == TurnWaitingApproval
 		}, func() {
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.PrimaryButton("批准").Key("approval-approve-"+act.ID).Label("批准").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
-					OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeOnce) })
-				ui.Show(func() bool { return activitySupportsApprovalScope(act, approval.ScopeSession) }, func() {
-					ui.Button("本会话允许").Key("approval-session-"+act.ID).Label("本会话允许").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
-						OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeSession) })
+			ui.Column().Style(s.Gap(10), s.Padding(s.Pad(12, 0, 0, 0)),
+				s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.PrimaryButton("批准").Key("approval-approve-"+act.ID).Label("批准").
+						Style(uikit.PrimaryButton, s.Padding(s.Pad(7, 14))).
+						OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeOnce) })
+					ui.Show(func() bool { return activitySupportsApprovalScope(act, approval.ScopeSession) }, func() {
+						ui.Button("本会话允许").Key("approval-session-"+act.ID).Label("本会话允许").
+							Style(uikit.OutlineButton, s.Padding(s.Pad(7, 14))).
+							OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeSession) })
+					})
+					ui.Show(func() bool { return activitySupportsApprovalScope(act, approval.ScopeAlways) }, func() {
+						ui.Button("始终允许").Key("approval-always-"+act.ID).Label("始终允许").
+							Style(uikit.OutlineButton, s.Padding(s.Pad(7, 14))).
+							OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeAlways) })
+					})
+					ui.Button("拒绝").Key("approval-reject-"+act.ID).Label("拒绝").
+						Style(uikit.OutlineButton, s.Padding(s.Pad(7, 14))).
+						OnClick(func() { m.decideApprovalWithScope(sess, turn, act, false, approval.ScopeOnce) })
 				})
-				ui.Show(func() bool { return activitySupportsApprovalScope(act, approval.ScopeAlways) }, func() {
-					ui.Button("始终允许").Key("approval-always-"+act.ID).Label("始终允许").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
-						OnClick(func() { m.decideApprovalWithScope(sess, turn, act, true, approval.ScopeAlways) })
-				})
-				ui.Button("拒绝").Key("approval-reject-"+act.ID).Label("拒绝").Style(s.Padding(s.Pad(6, 14)), s.Radius(8), s.FontSize(13)).
-					OnClick(func() { m.decideApprovalWithScope(sess, turn, act, false, approval.ScopeOnce) })
 			})
 		})
 	})

@@ -36,6 +36,18 @@ type RetryPolicy struct {
 	Retryable ErrorClassifier
 }
 
+// ApprovalMode 定义 ManagedTool 承担审批职责的范围。
+type ApprovalMode int
+
+const (
+	// ApprovalFull 由 ManagedTool 全权执行 Guard 审批（评估 + 请求确认 + 记录决策），
+	// 适用于 MCP 等“每次调用都需审批”的工具。零值即为此模式。
+	ApprovalFull ApprovalMode = iota
+	// ApprovalDenyOnly 前置执行 Deny 规则兜底；条件审批与决策记录由工具内部
+	// 按需调用 approval.CheckApproval 完成。
+	ApprovalDenyOnly
+)
+
 // ToolMeta 是 ADK tool.Tool 没有表达的执行治理元数据。
 type ToolMeta struct {
 	ReadOnly bool
@@ -43,6 +55,8 @@ type ToolMeta struct {
 	// Timeout 是单次工具调用的总时限（含内部重试与退避）；0 表示不限时。
 	// 等待用户审批的时间不计入此超时。
 	Timeout time.Duration
+	// Approval 决定 ManagedTool 的审批职责边界；零值为 ApprovalFull。
+	Approval ApprovalMode
 }
 
 // runnableTool 是 ADK 可执行工具的内部形状。
@@ -167,8 +181,21 @@ func (w *ManagedTool) ProcessRequest(ctx agent.Context, req *model.LLMRequest) e
 
 func (w *ManagedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
 	// 1. 审批检查：挂起等待用户点击不消耗 Timeout；拒绝或挂起时直接返回，不触发 Retry
-	if err := CheckApproval(ctx, w.guard, w.Name(), args, w.meta.ReadOnly); err != nil {
-		return nil, err
+	if w.guard != nil {
+		// 审批策略文件属于控制面：任何工具（含 MCP）都不能借入参读写它，
+		// 也不受 allow 规则或审批按钮豁免；deny 只能由人工维护。
+		if w.guard.CheckProtectedArgs(args) {
+			return nil, fmt.Errorf("tool %q cannot access protected approval policy file: %w", w.Name(), adktool.ErrConfirmationRejected)
+		}
+		if w.meta.Approval == ApprovalDenyOnly {
+			// 内置工具的条件审批在 handler 内部按领域条件触发；这里保证全局/会话
+			// Deny 规则覆盖所有调用（含工具原本免审的分支）。
+			if w.guard.CheckDeny(ctx.SessionID(), w.Name(), args) {
+				return nil, fmt.Errorf("tool %q execution denied by security policy: %w", w.Name(), adktool.ErrConfirmationRejected)
+			}
+		} else if err := approval.CheckApproval(ctx, w.guard, w.Name(), args, approval.WithUnconstrained()); err != nil {
+			return nil, err
+		}
 	}
 
 	runner, ok := w.inner.(runnableTool)

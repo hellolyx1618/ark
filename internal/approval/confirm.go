@@ -31,9 +31,11 @@ func (p *ConfirmPayload) Normalize() error {
 type CheckOption func(*checkOptions)
 
 type checkOptions struct {
-	Hint    string
-	Payload map[string]any
-	Scopes  []Scope
+	Hint          string
+	Payload       map[string]any
+	Scopes        []Scope
+	Constraints   *Constraints
+	Unconstrained bool
 }
 
 // WithHint 使用调用方提供的确认提示文案，例如内置工具的文件 diff 说明。
@@ -58,6 +60,25 @@ func WithScopes(scopes ...Scope) CheckOption {
 	}
 }
 
+// WithConstraints 绑定本次决策落盘时要覆盖的参数范围。
+// 未设置（或传入 nil 且未显式 WithUnconstrained）时，session/always 决策
+// 不会落成规则，避免把一次条件授权意外扩大为整工具放行。
+func WithConstraints(constraints *Constraints) CheckOption {
+	return func(o *checkOptions) {
+		o.Constraints = constraints
+		o.Unconstrained = false
+	}
+}
+
+// WithUnconstrained 显式允许把决策落成整工具规则，仅适用于 MCP 等
+// 以“每次调用都审批”为前提的工具；内置工具不应使用。
+func WithUnconstrained() CheckOption {
+	return func(o *checkOptions) {
+		o.Constraints = nil
+		o.Unconstrained = true
+	}
+}
+
 // CheckApproval 在工具真正执行前完成审批。返回 nil 表示允许执行；返回
 // ErrConfirmationRequired 表示已经发出审批请求、本次调用应立刻返回等待用户
 // 决定；返回 ErrConfirmationRejected 表示用户或策略拒绝。
@@ -69,7 +90,6 @@ func CheckApproval(
 	guard *Guard,
 	toolName string,
 	args any,
-	skipConfirm bool,
 	options ...CheckOption,
 ) error {
 	if guard == nil {
@@ -79,25 +99,26 @@ func CheckApproval(
 		return errors.New("approval: nil tool context")
 	}
 
+	opts := checkOptions{}
+	for _, option := range options {
+		if option != nil {
+			option(&opts)
+		}
+	}
+
 	// 1. 恢复阶段：ADK 用同样的参数重新调用工具，并带上用户决定。
 	if conf := ctx.ToolConfirmation(); conf != nil {
-		return applyConfirmation(ctx, guard, toolName, conf.Confirmed, conf.Payload)
+		return applyConfirmation(ctx, guard, toolName, opts, conf.Confirmed, conf.Payload)
 	}
 
 	// 2. 正常评估阶段（Allow / Deny / Ask）
-	argsMap := toArgsMap(args)
-	switch guard.Evaluate(ctx.SessionID(), toolName, argsMap, skipConfirm) {
+	argsMap := ToArgsMap(args)
+	switch guard.Evaluate(ctx.SessionID(), toolName, argsMap) {
 	case DecisionAllow:
 		return nil
 	case DecisionDeny:
 		return fmt.Errorf("tool %q execution denied by security policy: %w", toolName, adktool.ErrConfirmationRejected)
 	case DecisionAsk:
-		opts := checkOptions{}
-		for _, option := range options {
-			if option != nil {
-				option(&opts)
-			}
-		}
 		hint := opts.Hint
 		if hint == "" {
 			hint = approvalHint(toolName, args)
@@ -113,7 +134,14 @@ func CheckApproval(
 	}
 }
 
-func applyConfirmation(ctx adkagent.Context, guard *Guard, toolName string, confirmed bool, rawPayload any) error {
+func applyConfirmation(
+	ctx adkagent.Context,
+	guard *Guard,
+	toolName string,
+	opts checkOptions,
+	confirmed bool,
+	rawPayload any,
+) error {
 	scope := ScopeOnce
 	// ADK 回传的 payload 通常是审批请求的原始 payload，不一定包含决定字段；
 	// 只有显式带 scope 时才采用，避免误解普通工具参数。
@@ -129,15 +157,13 @@ func applyConfirmation(ctx adkagent.Context, guard *Guard, toolName string, conf
 		}
 	}
 
-	action := ActionDeny
-	if confirmed {
-		action = ActionAllow
-	}
-	if err := guard.RecordDecision(action, scope, ctx.SessionID(), toolName); err != nil {
-		return fmt.Errorf("failed to persist approval decision: %w", err)
-	}
 	if !confirmed {
+		// 拒绝不落盘为 deny 规则，只影响当前这次调用。
 		return fmt.Errorf("tool %q execution rejected by user: %w", toolName, adktool.ErrConfirmationRejected)
+	}
+	ruleScope := RuleScope{Constraints: opts.Constraints, Unconstrained: opts.Unconstrained}
+	if err := guard.RecordDecision(ActionAllow, scope, ctx.SessionID(), toolName, ruleScope); err != nil {
+		return fmt.Errorf("failed to persist approval decision: %w", err)
 	}
 	return nil
 }
@@ -179,26 +205,8 @@ func parsePayload(raw any, out *ConfirmPayload) error {
 	return nil
 }
 
-func toArgsMap(args any) map[string]any {
-	if args == nil {
-		return nil
-	}
-	if m, ok := args.(map[string]any); ok {
-		return m
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return nil
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil
-	}
-	return m
-}
-
 func approvalHint(toolName string, args any) string {
-	if detail := summarizeArgs(args); detail != "" {
+	if detail := summarizeArgs(args); detail != "" && detail != "{}" {
 		return fmt.Sprintf("允许调用工具 %s？\n\n参数：%s", toolName, detail)
 	}
 	return fmt.Sprintf("允许调用工具 %s？", toolName)
@@ -237,6 +245,11 @@ func approvalPayload(toolName string, args any, opts checkOptions) map[string]an
 	}
 	if _, ok := payload["options"]; !ok {
 		payload["options"] = approvalScopes(opts.Scopes)
+	}
+	if opts.Constraints != nil {
+		if _, ok := payload["constraints"]; !ok {
+			payload["constraints"] = opts.Constraints
+		}
 	}
 	return payload
 }

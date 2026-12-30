@@ -7,13 +7,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 )
 
-// Guard 管理工具调用的三态权限决策与多层白名单/黑名单存储
+// Guard 管理工具调用的 Allow/Deny 权限决策与多层白名单/黑名单存储
 type Guard struct {
 	mu           sync.RWMutex
 	filePath     string
@@ -36,60 +37,56 @@ func NewGuard(filePath string) (*Guard, error) {
 	return g, nil
 }
 
-// Evaluate 对工具调用进行三态权限评估：
-// 1. 全局 Deny 规则（最高优先级，Deny Overrides Allow）
-// 2. 会话级 Deny 规则
-// 3. 工具免审标记（如 ReadOnly 工具）
-// 4. 全局 Allow Always 规则
-// 5. 会话级 Allow Session 规则
-// 6. 默认返回 DecisionAsk 触发弹窗确认
-func (g *Guard) Evaluate(sessionID, toolName string, rawArgs any, skipConfirm bool) Decision {
+// Evaluate 对工具调用进行权限评估，只认规则，不接收 skipConfirm / 只读标志：
+// 1. 全局、会话 Deny 规则（最高优先级，Deny Overrides Allow）
+// 2. 全局、会话 Allow 规则（显式免审，含用户决策落盘的规则）
+// 3. 未命中任何规则时默认返回 DecisionAsk
+func (g *Guard) Evaluate(sessionID, toolName string, rawArgs any) Decision {
 	args := ToArgsMap(rawArgs)
 
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
-	// 1. 优先检查全局 Deny 规则
-	for _, r := range g.alwaysRules {
-		if r.Effect == ActionDeny && matchRule(r, toolName, args) {
-			return DecisionDeny
+	if g.checkDenyLocked(sessionID, toolName, args) {
+		return DecisionDeny
+	}
+	for _, rules := range [][]Rule{g.alwaysRules, g.sessionRules[sessionID]} {
+		for _, r := range rules {
+			if r.Effect == ActionAllow && matchRule(r, toolName, args) {
+				return DecisionAllow
+			}
 		}
 	}
-
-	// 2. 检查当前会话的 Deny 规则
-	for _, r := range g.sessionRules[sessionID] {
-		if r.Effect == ActionDeny && matchRule(r, toolName, args) {
-			return DecisionDeny
-		}
-	}
-
-	// 3. 免审工具直接放行（已通过上述 Deny 规则校验）
-	if skipConfirm {
-		return DecisionAllow
-	}
-
-	// 4. 检查全局 Allow Always
-	for _, r := range g.alwaysRules {
-		if r.Effect == ActionAllow && matchRule(r, toolName, args) {
-			return DecisionAllow
-		}
-	}
-
-	// 5. 检查当前会话 Allow Session
-	for _, r := range g.sessionRules[sessionID] {
-		if r.Effect == ActionAllow && matchRule(r, toolName, args) {
-			return DecisionAllow
-		}
-	}
-
-	// 6. 未命中任何规则，请求用户确认
 	return DecisionAsk
 }
 
-// RecordDecision 记录用户在桌面弹窗中的决策结果（支持 Allow/Deny × Once/Session/Always）
-func (g *Guard) RecordDecision(action Action, scope Scope, sessionID, toolName string) error {
-	if action != ActionAllow && action != ActionDeny {
-		return fmt.Errorf("invalid action: %q", action)
+// CheckDeny 只检查全局与会话 Deny 规则，用于内置工具的前置红线校验；
+// 它不会触发 Ask，也不受 Allow 规则影响。
+func (g *Guard) CheckDeny(sessionID, toolName string, rawArgs any) bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.checkDenyLocked(sessionID, toolName, ToArgsMap(rawArgs))
+}
+
+func (g *Guard) checkDenyLocked(sessionID, toolName string, args map[string]any) bool {
+	for _, rules := range [][]Rule{g.alwaysRules, g.sessionRules[sessionID]} {
+		for _, r := range rules {
+			if r.Effect == ActionDeny && matchRule(r, toolName, args) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RecordDecision 记录用户在审批卡片中的「允许」决策（支持 Once/Session/Always）。
+// 拒绝只影响当前调用，不落盘为 deny 规则：deny 属于人工维护的安全策略，
+// 只能由 allowlist.json 或 AddAlwaysRule 写入。
+// 持久化规则必须绑定 ruleScope：要么带参数级 Constraints，要么显式声明 Unconstrained，
+// 防止一次条件审批被落盘为整工具放行。
+func (g *Guard) RecordDecision(action Action, scope Scope, sessionID, toolName string, ruleScope RuleScope) error {
+	if action != ActionAllow {
+		return errors.New("approval: only allow decisions can be persisted; deny rules are operator-maintained")
 	}
 	if scope != ScopeOnce && scope != ScopeSession && scope != ScopeAlways {
 		return fmt.Errorf("invalid scope: %q", scope)
@@ -99,14 +96,18 @@ func (g *Guard) RecordDecision(action Action, scope Scope, sessionID, toolName s
 	if scope == ScopeOnce {
 		return nil
 	}
+	if ruleScope.Constraints == nil && !ruleScope.Unconstrained {
+		return errors.New("approval: persistent decision requires constraints or explicit unconstrained scope")
+	}
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
 	newRule := Rule{
-		Effect:    action,
-		ToolName:  toolName,
-		GrantedAt: time.Now(),
+		Effect:      action,
+		ToolName:    toolName,
+		Constraints: ruleScope.Constraints,
+		GrantedAt:   time.Now(),
 	}
 
 	switch scope {
@@ -114,15 +115,15 @@ func (g *Guard) RecordDecision(action Action, scope Scope, sessionID, toolName s
 		if sessionID == "" {
 			return errors.New("sessionID is required for session scope")
 		}
-		g.sessionRules[sessionID] = upsertToolRule(g.sessionRules[sessionID], newRule)
+		g.sessionRules[sessionID] = upsertRule(g.sessionRules[sessionID], newRule)
 
 	case ScopeAlways:
-		// 替换全局规则中该工具的旧无约束规则（例如从 allow 改为 deny，或从 deny 改为 allow）
-		g.alwaysRules = upsertToolRule(g.alwaysRules, newRule)
+		// 仅替换同工具、同参数范围的旧规则，不影响其他带约束规则或无约束工具级规则
+		g.alwaysRules = upsertRule(g.alwaysRules, newRule)
 
-		// 若设置为永久拒绝，同时清理当前会话中的临时规则，保证立即生效
+		// 若设置为永久拒绝，同时清理当前会话中同范围的临时规则，保证立即生效
 		if action == ActionDeny && sessionID != "" {
-			g.sessionRules[sessionID] = removeToolRule(g.sessionRules[sessionID], toolName)
+			g.sessionRules[sessionID] = removeRuleByScope(g.sessionRules[sessionID], newRule)
 		}
 
 		if err := g.saveLocked(); err != nil {
@@ -131,6 +132,162 @@ func (g *Guard) RecordDecision(action Action, scope Scope, sessionID, toolName s
 	}
 
 	return nil
+}
+
+// --- 控制面保护：策略文件只允许人工维护 ---
+
+// ProtectedFilePath 返回本 Guard 的策略文件路径（规范化后）；空路径表示未启用文件持久化。
+func (g *Guard) ProtectedFilePath() string {
+	if g == nil || g.filePath == "" {
+		return ""
+	}
+	return canonicalControlPath(g.filePath)
+}
+
+// IsProtectedPath 报告 raw 是否指向本 Guard 的策略文件（allowlist.json）。
+// 对 ~、相对路径与符号链接做规范化后再比较，防止通过等价路径改写策略。
+func (g *Guard) IsProtectedPath(raw string) bool {
+	variants := g.protectedPathVariants()
+	if len(variants) == 0 || strings.TrimSpace(raw) == "" {
+		return false
+	}
+	got := canonicalControlPath(raw)
+	for _, want := range variants {
+		if got == canonicalControlPath(want) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckProtectedArgs 递归检查工具入参中是否出现策略文件引用（含 shell 命令片段）。
+// 供 ManagedTool 对所有工具做控制面兜底，避免 MCP 或手写工具绕过文件工具的路径校验。
+func (g *Guard) CheckProtectedArgs(args any) bool {
+	variants := g.protectedPathVariants()
+	if len(variants) == 0 {
+		return false
+	}
+	switch v := args.(type) {
+	case nil:
+		return false
+	case string:
+		return controlStringMentionsProtected(v, variants)
+	case map[string]any:
+		for _, value := range v {
+			if g.CheckProtectedArgs(value) {
+				return true
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if g.CheckProtectedArgs(value) {
+				return true
+			}
+		}
+	default:
+		if m := ToArgsMap(args); m != nil {
+			for _, value := range m {
+				if g.CheckProtectedArgs(value) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// CheckProtectedCommand 检查 shell 命令是否引用了策略文件；
+// 除完整路径与 ~ 形式外，还识别 cwd 恰好是策略文件所在目录时的相对文件名。
+func (g *Guard) CheckProtectedCommand(command, cwd string) bool {
+	variants := g.protectedPathVariants()
+	if len(variants) == 0 {
+		return false
+	}
+	if controlStringMentionsProtected(command, variants) {
+		return true
+	}
+	if cwd == "" {
+		return false
+	}
+	resolvedCwd := canonicalControlPath(cwd)
+	for _, want := range variants {
+		canonical := canonicalControlPath(want)
+		if resolvedCwd == filepath.Dir(canonical) && strings.Contains(command, filepath.Base(canonical)) {
+			return true
+		}
+	}
+	return false
+}
+
+// protectedPathVariants 收集策略文件的等价写法（符号链接解析前后、~ 形式），
+// 避免 /var 与 /private/var 这类路径别名导致字符串检查漏判。
+func (g *Guard) protectedPathVariants() []string {
+	if g == nil || g.filePath == "" {
+		return nil
+	}
+	var variants []string
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		for _, existing := range variants {
+			if existing == s {
+				return
+			}
+		}
+		variants = append(variants, s)
+	}
+	canonical := canonicalControlPath(g.filePath)
+	add(canonical)
+	add(filepath.Clean(g.filePath))
+	if abs, err := filepath.Abs(g.filePath); err == nil {
+		add(abs)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, candidate := range []string{canonical, filepath.Clean(g.filePath)} {
+			if rel, err := filepath.Rel(home, candidate); err == nil && !strings.HasPrefix(rel, "..") {
+				add("~/" + filepath.ToSlash(rel))
+			}
+		}
+	}
+	return variants
+}
+
+func controlStringMentionsProtected(s string, variants []string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	canonical := canonicalControlPath(s)
+	for _, want := range variants {
+		if canonical == canonicalControlPath(want) || strings.Contains(s, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalControlPath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			raw = filepath.Join(home, strings.TrimPrefix(raw, "~/"))
+		}
+	}
+	abs, err := filepath.Abs(filepath.Clean(raw))
+	if err != nil {
+		return filepath.Clean(raw)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		return filepath.Join(parent, filepath.Base(abs))
+	}
+	return abs
 }
 
 // ClearSession 在桌面端关闭对话或重置会话时清理内存规则，防止内存泄漏
@@ -170,11 +327,7 @@ func (g *Guard) AddAlwaysRule(rule Rule) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	if rule.Constraints == nil {
-		g.alwaysRules = upsertToolRule(g.alwaysRules, rule)
-	} else {
-		g.alwaysRules = append(g.alwaysRules, rule)
-	}
+	g.alwaysRules = upsertRule(g.alwaysRules, rule)
 	return g.saveLocked()
 }
 
@@ -201,11 +354,38 @@ func (g *Guard) DeleteAlwaysRuleByIndex(index int) error {
 
 // --- 内部辅助方法 ---
 
-func upsertToolRule(rules []Rule, newRule Rule) []Rule {
-	filtered := removeToolRule(rules, newRule.ToolName)
+// constraintsKey 生成参数约束的规范签名，用于判断两条规则是否覆盖同一范围。
+func constraintsKey(c *Constraints) string {
+	if c == nil {
+		return "null"
+	}
+	// encoding/json 对 map key 排序，相同约束的序列化结果稳定。
+	data, err := json.Marshal(c)
+	if err != nil {
+		return fmt.Sprint(c)
+	}
+	return string(data)
+}
+
+// upsertRule 按工具名 + 参数范围替换旧规则，保留其他细粒度规则。
+func upsertRule(rules []Rule, newRule Rule) []Rule {
+	filtered := removeRuleByScope(rules, newRule)
 	return append(filtered, newRule)
 }
 
+func removeRuleByScope(rules []Rule, target Rule) []Rule {
+	key := constraintsKey(target.Constraints)
+	var filtered []Rule
+	for _, r := range rules {
+		if r.ToolName == target.ToolName && constraintsKey(r.Constraints) == key {
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	return filtered
+}
+
+// removeToolRule 仅移除指定工具的无约束工具级规则（供 RevokeAlwaysRule 使用）。
 func removeToolRule(rules []Rule, toolName string) []Rule {
 	var filtered []Rule
 	for _, r := range rules {

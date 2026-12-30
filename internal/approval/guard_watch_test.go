@@ -37,7 +37,7 @@ func waitForDecision(t *testing.T, guard *Guard, sessionID, toolName string, wan
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		got := guard.Evaluate(sessionID, toolName, map[string]any{}, false)
+		got := guard.Evaluate(sessionID, toolName, map[string]any{})
 		if got == want {
 			return
 		}
@@ -63,7 +63,7 @@ func TestGuardWatchReloadsAllowlist(t *testing.T) {
 	defer guard.Close()
 
 	// 旧会话里存在会话级 allow 规则，它不由 allowlist.json 管理。
-	if err := guard.RecordDecision(ActionAllow, ScopeSession, "old-session", "photos_search"); err != nil {
+	if err := guard.RecordDecision(ActionAllow, ScopeSession, "old-session", "photos_search", RuleScope{Unconstrained: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,7 +95,7 @@ func TestGuardWatchIgnoresInvalidFile(t *testing.T) {
 	}
 	// 等待一轮防抖和重载后，旧规则仍然有效。
 	time.Sleep(300 * time.Millisecond)
-	if got := guard.Evaluate("s1", "photos_search", map[string]any{}, false); got != DecisionAllow {
+	if got := guard.Evaluate("s1", "photos_search", map[string]any{}); got != DecisionAllow {
 		t.Fatalf("写入损坏文件后 Evaluate = %s, want allow（应保留旧规则）", got)
 	}
 

@@ -18,6 +18,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/functiontool"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/service"
 )
 
@@ -41,7 +42,7 @@ const (
 const ApprovalKindCommand = "command"
 
 // RunCommandArgs 是 run_command 的入参。Command 按用户本机 shell 语法解释；
-// Cwd 省略时使用当前会话目录，相对路径按当前会话目录解析。
+// Cwd 省略时使用当前会话目录，显式给出时必须是绝对路径。
 type RunCommandArgs struct {
 	Command        string `json:"command"`
 	Cwd            string `json:"cwd,omitempty"`
@@ -65,11 +66,12 @@ type RunCommandResult struct {
 
 // RunCommand 是 run_command 工具的执行逻辑。
 //
-// 工作目录在当前会话目录内时直接执行，不请求批准；cwd 在会话目录外（仍在
-// 用户主目录内）时才通过 ADK 的 RequestConfirmation 请求用户批准：第一次
-// 调用只登记审批并立刻返回，ADK 暂停本轮；用户批准后 ADK 用同样的参数再次
-// 调用本函数，此时 ToolConfirmation 为真才启动进程。命令在独立进程组中运行，
-// 超时或上下文取消会终止整组进程；stdin 为空，stdout/stderr 各自有界截断。
+// 工作目录在当前会话目录内、且命令不含高危删除操作时直接执行（仍受 Guard 的
+// Deny 规则约束）；删除类命令以及 cwd 在会话目录外（仍在用户主目录内）时均经
+// Guard 请求用户批准：第一次调用只登记审批并立刻返回，ADK 暂停本轮；用户批准
+// 后 ADK 用同样的参数再次调用本函数，此时 ToolConfirmation 为真才启动进程。
+// 命令在独立进程组中运行，超时或上下文取消会终止整组进程；stdin 为空，
+// stdout/stderr 各自有界截断。
 func (t *Tools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCommandResult, error) {
 	if t == nil || t.workspaceFiles == nil {
 		return RunCommandResult{}, service.ErrNotImplemented
@@ -96,19 +98,45 @@ func (t *Tools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCommandRe
 	if err != nil {
 		return RunCommandResult{}, err
 	}
+	if t.approval != nil && t.approval.CheckProtectedCommand(command, cwd) {
+		return RunCommandResult{}, fmt.Errorf("%w：%s", errProtectedControlFile, t.approval.ProtectedFilePath())
+	}
 
 	shell, shellArgs := commandShell()
-	if !inSession {
+	if !inSession || commandNeedsApproval(command) {
+		// 命令目标全是绝对路径时，工作目录不影响执行结果，提示与授权范围都不必带上它；
+		// 否则必须把 cwd 一起绑定，避免同一条相对路径命令在别的目录被放行。
+		cwdMatters := !CommandCwdIsIrrelevant(command)
 		hint := fmt.Sprintf(
-			"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n\n工作目录：%s\n超时：%d 秒",
-			command, cwd, int(timeout/time.Second),
+			"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n超时：%d 秒",
+			command, int(timeout/time.Second),
 		)
-		approved, pending, err := requestApproval(ctx, hint, map[string]any{
-			"kind":            ApprovalKindCommand,
-			"command":         command,
-			"cwd":             cwd,
-			"timeout_seconds": int(timeout / time.Second),
-		})
+		if cwdMatters {
+			hint = fmt.Sprintf(
+				"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n\n工作目录：%s\n超时：%d 秒",
+				command, cwd, int(timeout/time.Second),
+			)
+		}
+		constraints := &approval.Constraints{ArgExact: map[string]any{"command": command}}
+		if cwdMatters {
+			constraints.ArgExact["cwd"] = cwd
+		}
+		approved, pending, err := t.checkApproval(
+			ctx, ToolRunCommand,
+			map[string]any{
+				"command":         command,
+				"cwd":             cwd,
+				"timeout_seconds": int(timeout / time.Second),
+			},
+			hint,
+			map[string]any{
+				"kind":            ApprovalKindCommand,
+				"command":         command,
+				"cwd":             cwd,
+				"timeout_seconds": int(timeout / time.Second),
+			},
+			constraints,
+		)
 		if err != nil {
 			return RunCommandResult{}, err
 		}
@@ -141,10 +169,11 @@ func commandTimeout(seconds int) (time.Duration, error) {
 	return time.Duration(seconds) * time.Second, nil
 }
 
-// commandCwd 解析命令的工作目录：省略时用当前会话目录；相对路径按当前会话
-// 目录解析；其余路径遵循文件工具的相同边界（当前会话目录或用户主目录内）。
+// commandCwd 解析命令的工作目录：省略时用当前会话目录；显式给出时必须是
+// 绝对路径，并遵循文件工具的相同边界（当前会话目录或用户主目录内）。
 // 目标必须是已经存在的目录，不替用户创建目录。返回值还报告目录是否位于
-// 当前会话目录内：在会话目录内执行不需要审批，之外才需要用户批准。
+// 当前会话目录内：在会话目录内通常直接执行（高危删除命令除外），之外才需要
+// 用户批准。
 func (t *Tools) commandCwd(sessionID, raw string) (string, bool, error) {
 	dir, err := t.workspaceFiles.SessionDir(sessionID)
 	if err != nil {
@@ -158,11 +187,10 @@ func (t *Tools) commandCwd(sessionID, raw string) (string, bool, error) {
 	if strings.ContainsRune(raw, '\x00') {
 		return "", false, fmt.Errorf("%w：cwd 不能包含 NUL", ErrInvalidArgs)
 	}
-	target := raw
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(dir, target)
+	if !filepath.IsAbs(raw) {
+		return "", false, fmt.Errorf("%w：cwd 必须是绝对路径：%s", ErrInvalidArgs, raw)
 	}
-	target = filepath.Clean(target)
+	target := filepath.Clean(raw)
 	if target == dir {
 		return dir, true, nil
 	}
@@ -181,6 +209,234 @@ func (t *Tools) commandCwd(sessionID, raw string) (string, bool, error) {
 		return "", false, fmt.Errorf("%w：cwd 不是目录：%s", ErrInvalidArgs, resolved.Path)
 	}
 	return resolved.Path, resolved.InSession, nil
+}
+
+// commandNeedsApproval 报告命令是否包含高危删除操作。即使 cwd 位于会话目录内，
+// 这类命令也必须经 Guard 审批；审批仍走统一的 checkApproval，复用
+// once/session/always 与参数级约束。
+//
+// 这里做轻量 shell 分词而非子串匹配：操作符按引号与转义状态识别，因此
+// echo "rm -f x" 不会误报；遇到引号未闭合、命令替换等无法可靠解析的结构时
+// 保守返回 true（fail-closed）。
+func commandNeedsApproval(command string) bool {
+	segments, ok := splitShellSegments(command)
+	if !ok {
+		return true
+	}
+	for _, words := range segments {
+		if segmentNeedsApproval(words) {
+			return true
+		}
+	}
+	return false
+}
+
+// CommandCwdIsIrrelevant 报告命令的执行效果是否完全由命令字符串决定、与工作目录无关。
+// 仅在每段都是高危删除命令且所有目标参数都是显式绝对路径时返回 true；出现相对路径、
+// 变量、通配符或无法静态解析的 shell 结构时保守返回 false，让 cwd 继续参与授权约束。
+// GUI 也用它决定命令卡片是否需要展示工作目录。
+func CommandCwdIsIrrelevant(command string) bool {
+	segments, ok := splitShellSegments(command)
+	if !ok || len(segments) == 0 {
+		return false
+	}
+	for _, words := range segments {
+		i := commandWordIndex(words)
+		if i >= len(words) {
+			continue
+		}
+		if !isDestructiveCommandName(filepath.Base(words[i])) {
+			return false
+		}
+		hasAbsTarget := false
+		for _, arg := range words[i+1:] {
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+			if strings.ContainsAny(arg, "$*?[") || !filepath.IsAbs(arg) {
+				return false
+			}
+			hasAbsTarget = true
+		}
+		if !hasAbsTarget {
+			return false
+		}
+	}
+	return true
+}
+
+// splitShellSegments 按 shell 逻辑分隔符拆分命令，并按空白切出每条简单命令的词。
+// 第二返回值为 false 表示存在无法静态解析的结构。
+func splitShellSegments(command string) ([][]string, bool) {
+	var segments [][]string
+	var words []string
+	var word strings.Builder
+	hasWord := false
+	var quote byte
+	escaped := false
+
+	flushWord := func() {
+		if hasWord {
+			words = append(words, word.String())
+			word.Reset()
+			hasWord = false
+		}
+	}
+	flushSegment := func() {
+		flushWord()
+		if len(words) > 0 {
+			segments = append(segments, words)
+			words = nil
+		}
+	}
+
+	for i := 0; i < len(command); i++ {
+		ch := command[i]
+		if escaped {
+			word.WriteByte(ch)
+			hasWord = true
+			escaped = false
+			continue
+		}
+		if ch == '\\' && quote != '\'' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			} else {
+				word.WriteByte(ch)
+				hasWord = true
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			quote = ch
+			hasWord = true
+		case '\n', ';', '&', '|':
+			flushSegment()
+			if i+1 < len(command) && command[i+1] == ch {
+				i++
+			}
+		case '$':
+			if i+1 < len(command) && command[i+1] == '(' {
+				return nil, false
+			}
+			word.WriteByte(ch)
+			hasWord = true
+		case '`':
+			return nil, false
+		default:
+			if ch == ' ' || ch == '\t' || ch == '\r' {
+				flushWord()
+			} else {
+				word.WriteByte(ch)
+				hasWord = true
+			}
+		}
+	}
+	if quote != 0 || escaped {
+		return nil, false
+	}
+	flushSegment()
+	return segments, true
+}
+
+// commandWordIndex 跳过前置变量赋值与执行包装词，返回真正命令词的下标。
+func commandWordIndex(words []string) int {
+	i := 0
+	for i < len(words) {
+		w := words[i]
+		if name, _, ok := strings.Cut(w, "="); ok && isShellAssignmentName(name) {
+			i++
+			continue
+		}
+		switch w {
+		case "!", "time", "nohup", "command", "builtin", "sudo", "env":
+			i++
+			continue
+		}
+		break
+	}
+	return i
+}
+
+func segmentNeedsApproval(words []string) bool {
+	i := commandWordIndex(words)
+	if i >= len(words) {
+		return false
+	}
+	name := filepath.Base(words[i])
+	rest := words[i+1:]
+	switch {
+	case isDestructiveCommandName(name), name == "eval":
+		return true
+	case name == "sh" || name == "bash" || name == "zsh" || name == "dash" || name == "ksh" || name == "fish":
+		for _, arg := range rest {
+			if arg == "-c" {
+				return true
+			}
+		}
+	case name == "xargs":
+		for _, arg := range rest {
+			if isDestructiveCommandName(filepath.Base(arg)) {
+				return true
+			}
+		}
+	case name == "find":
+		for j, arg := range rest {
+			if arg == "-delete" {
+				return true
+			}
+			if (arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir") && j+1 < len(rest) {
+				if isDestructiveCommandName(filepath.Base(rest[j+1])) {
+					return true
+				}
+			}
+		}
+	case name == "git":
+		for j, arg := range rest {
+			if arg == "clean" || arg == "rm" {
+				return true
+			}
+			if arg == "reset" {
+				for _, opt := range rest[j+1:] {
+					if opt == "--hard" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isDestructiveCommandName(name string) bool {
+	switch name {
+	case "rm", "rmdir", "unlink", "shred", "srm", "truncate":
+		return true
+	}
+	return false
+}
+
+func isShellAssignmentName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		letter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_'
+		digit := r >= '0' && r <= '9'
+		if i == 0 {
+			if !letter {
+				return false
+			}
+		} else if !letter && !digit {
+			return false
+		}
+	}
+	return true
 }
 
 // commandShell 返回执行命令的用户 shell 与参数。macOS 的图形应用环境往往
@@ -408,13 +664,10 @@ func (t *Tools) registerCommandTool() {
 	}
 	t.registerFunc(functiontool.Config{
 		Name: ToolRunCommand,
-		Description: "在本机用用户 shell 执行一条命令并返回 exit_code、stdout 和 stderr；支持管道、重定向。" +
-			"command 必填；cwd 可选，默认当前会话目录，相对路径按会话目录解析，只允许会话目录或用户主目录内已存在的目录；" +
-			"会话目录内直接执行，不需要审批；会话目录外会先请求用户批准，批准前不会运行，也不要声称命令已经执行。" +
-			"无 stdin、不能交互；timeout_seconds 默认 120，最大 600；timed_out 表示超时且进程组被终止。" +
-			"非零退出码仍正常返回结果而非工具错误，必须检查 exit_code、stdout、stderr 并如实说明。" +
-			"stdout、stderr 各最多约 16KB，超长只保留首尾，用 stdout_truncated、stderr_truncated 标记；" +
-			"完整长输出重定向到当前会话目录文件，再用 read_file 读取。" +
-			"优先用 read_file / write_file / edit_file / list_directory / glob / grep 处理文件，不要用 run_command 绕过路径限制或审批。",
+		Description: "在本机 shell 执行命令，返回 exit_code、stdout、stderr；支持管道与重定向。" +
+			"command 必填；cwd 可选，默认会话目录，显式须为会话目录或主目录内的绝对路径。" +
+			"会话目录内普通命令不需要审批；删除类命令及目录外命令先请求用户批准，批准前不运行。" +
+			"无 stdin；timeout_seconds 默认 120、最大 600；stdout/stderr 各约 16KB，超出标记 stdout_truncated、stderr_truncated。" +
+			"文件操作优先用文件工具，不要用 run_command 绕过路径限制或审批。",
 	}, t.RunCommand, writeOption(), WithTimeout(MaxCommandTimeout+30*time.Second))
 }

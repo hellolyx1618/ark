@@ -3,6 +3,7 @@ package approval
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -61,7 +62,8 @@ func matchConstraints(c *Constraints, args map[string]any) bool {
 		}
 		cleanVal := filepath.Clean(strVal)
 		cleanPrefix := filepath.Clean(prefix)
-		if !strings.HasPrefix(cleanVal, cleanPrefix) {
+		// 按路径层级匹配，避免 /tmp/a 命中 /tmp/ab。
+		if cleanVal != cleanPrefix && !strings.HasPrefix(cleanVal, cleanPrefix+string(os.PathSeparator)) {
 			return false
 		}
 	}

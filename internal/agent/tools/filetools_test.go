@@ -423,6 +423,10 @@ func TestEditFileApprovalScopeAlwaysPersists(t *testing.T) {
 	if !ok || len(options) != 3 {
 		t.Fatalf("审批 payload 应带 once/session/always：%#v", pendingCtx.payloads[0]["options"])
 	}
+	constraints, ok := pendingCtx.payloads[0]["constraints"].(*approval.Constraints)
+	if !ok || constraints.ArgExact["path"] != path {
+		t.Fatalf("审批 payload 应带路径约束：%#v", pendingCtx.payloads[0])
+	}
 	if got, err := ps.Read(contextfiles.Soul); err != nil || got != before {
 		t.Fatalf("批准前不应修改 SOUL.md：%q / %v", got, err)
 	}
@@ -456,7 +460,13 @@ func TestEditFileApprovalScopeAlwaysPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reloaded.Evaluate("s3", ToolEditFile, map[string]any{}, false); got != approval.DecisionAllow {
-		t.Fatalf("重新加载 allowlist 后 Evaluate = %v，期望 allow", got)
+	if got := reloaded.Evaluate("s3", ToolEditFile, map[string]any{"path": path}); got != approval.DecisionAllow {
+		t.Fatalf("重新加载 allowlist 后同路径 Evaluate = %v，期望 allow", got)
+	}
+	if got := reloaded.Evaluate("s3", ToolEditFile, map[string]any{"path": "/tmp/other.md"}); got != approval.DecisionAsk {
+		t.Fatalf("重新加载 allowlist 后其他路径 Evaluate = %v，期望 ask", got)
+	}
+	if got := reloaded.Evaluate("s3", ToolEditFile, map[string]any{}); got != approval.DecisionAsk {
+		t.Fatalf("重新加载 allowlist 后无路径参数 Evaluate = %v，期望 ask", got)
 	}
 }

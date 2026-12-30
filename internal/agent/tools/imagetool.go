@@ -12,6 +12,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/functiontool"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/utils"
@@ -53,8 +54,14 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 		if !filepath.IsAbs(rawPath) {
 			return GenerateImageResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 		}
+		if err := t.rejectProtectedTarget(rawPath); err != nil {
+			return GenerateImageResult{}, err
+		}
 		resolved, err := workspaceFiles.ResolveUserFilePath(sessionID, rawPath)
 		if err != nil {
+			return GenerateImageResult{}, err
+		}
+		if err := t.rejectProtectedTarget(resolved.Path); err != nil {
 			return GenerateImageResult{}, err
 		}
 		if !resolved.InSession {
@@ -62,10 +69,18 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 			if args.Overwrite {
 				hint = fmt.Sprintf("覆盖会话目录外的图片：%s", resolved.Path)
 			}
-			approved, pending, err := requestApproval(ctx, hint, map[string]any{
-				"path":      resolved.Path,
-				"overwrite": args.Overwrite,
-			})
+			approved, pending, err := t.checkApproval(
+				ctx, ToolGenerateImage,
+				map[string]any{
+					"prompt":    prompt,
+					"path":      resolved.Path,
+					"size":      strings.TrimSpace(args.Size),
+					"overwrite": args.Overwrite,
+				},
+				hint,
+				map[string]any{"path": resolved.Path, "overwrite": args.Overwrite},
+				&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path, "overwrite": args.Overwrite}},
+			)
 			if err != nil {
 				return GenerateImageResult{}, err
 			}

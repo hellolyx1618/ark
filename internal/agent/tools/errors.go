@@ -85,7 +85,7 @@ func ClassifyError(err error) *ToolError {
 	case errors.Is(err, context.DeadlineExceeded):
 		classified = newToolError(CodeUnavailable, true, "工具调用超时，未完成。",
 			"稍后重试一次；若持续超时，请告诉用户本次操作没有完成。", err)
-	case errors.Is(err, errSensitiveRead), errors.Is(err, adktool.ErrConfirmationRejected):
+	case errors.Is(err, errSensitiveRead), errors.Is(err, errProtectedControlFile), errors.Is(err, adktool.ErrConfirmationRejected):
 		classified = newToolError(CodePermissionDenied, false, message,
 			"不要绕过权限；向用户说明需要授权，或请其换一个路径或操作。", err)
 	case errors.Is(err, fs.ErrPermission):

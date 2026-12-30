@@ -12,6 +12,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/functiontool"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
 )
@@ -28,7 +29,19 @@ type ReadFileArgs struct {
 	MaxBytes int    `json:"max_bytes,omitempty"`
 }
 
-var errSensitiveRead = errors.New("ark/tools: 敏感或凭据路径不可读取")
+var (
+	errSensitiveRead        = errors.New("ark/tools: 敏感或凭据路径不可读取")
+	errProtectedControlFile = errors.New("ark/tools: 审批策略文件受保护，不可由工具修改")
+)
+
+// rejectProtectedTarget 阻止内置工具直接读写审批策略文件（allowlist.json）。
+// 策略只允许人工维护，避免 Agent 借文件工具给自己扩权或改写 deny 规则。
+func (t *Tools) rejectProtectedTarget(raw string) error {
+	if t != nil && t.approval != nil && t.approval.IsProtectedPath(raw) {
+		return fmt.Errorf("%w：%s", errProtectedControlFile, t.approval.ProtectedFilePath())
+	}
+	return nil
+}
 
 func personalFileForPath(ps *contextfiles.Store, raw string) (contextfiles.File, string, bool) {
 	if ps == nil {
@@ -182,7 +195,7 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 //     路径、索引 ID 与字节数。
 //
 // 审批流程（Agent 设定文件和会话目录之外的普通文件）：
-//  1. 首次调用 requestApproval 调 RequestConfirmation 后立刻返回，不写盘；
+//  1. 首次调用 checkApproval 经 Guard 发出确认请求后立刻返回，不写盘；
 //  2. ADK 发出 adk_request_confirmation 并暂停本轮，适配层把它作为 interrupt 交给界面；
 //  3. 用户批准或拒绝，界面用 interrupt ID + {"confirmed": bool} 构造 Resume，在同一
 //     会话重新调用 Runner.Run；
@@ -195,6 +208,9 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || strings.TrimSpace(args.Content) == "" {
 		return WriteFileResult{}, ErrInvalidArgs
+	}
+	if err := t.rejectProtectedTarget(rawPath); err != nil {
+		return WriteFileResult{}, err
 	}
 
 	// 个人上下文是宿主状态，不是本轮交付物：只写真实文件，不留生成物快照。
@@ -217,13 +233,19 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 			return WriteFileResult{Path: path, Size: int64(len(args.Content))}, nil
 		}
 		diff := buildFileDiff(path, before, args.Content)
-		approved, pending, err := requestApproval(ctx, personaApprovalHint("写入", file, path, before, args.Content), map[string]any{
-			"kind": ApprovalKindFileDiff,
-			"path": path,
-			"file": string(file),
-			"note": personaApprovalNote("写入", file, path),
-			"diff": diff,
-		})
+		approved, pending, err := t.checkApproval(
+			ctx, ToolWriteFile,
+			map[string]any{"path": path, "content": args.Content, "overwrite": args.Overwrite},
+			personaApprovalHint("写入", file, path, before, args.Content),
+			map[string]any{
+				"kind": ApprovalKindFileDiff,
+				"path": path,
+				"file": string(file),
+				"note": personaApprovalNote("写入", file, path),
+				"diff": diff,
+			},
+			&approval.Constraints{ArgExact: map[string]any{"path": path, "overwrite": args.Overwrite}},
+		)
 		if err != nil {
 			return WriteFileResult{}, err
 		}
@@ -250,15 +272,21 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 	if err != nil {
 		return WriteFileResult{}, err
 	}
+	if err := t.rejectProtectedTarget(resolved.Path); err != nil {
+		return WriteFileResult{}, err
+	}
 	if !resolved.InSession {
 		hint := fmt.Sprintf("写入会话目录外的文件：%s", resolved.Path)
 		if args.Overwrite {
 			hint = fmt.Sprintf("覆盖会话目录外的文件：%s", resolved.Path)
 		}
-		approved, pending, err := requestApproval(ctx, hint, map[string]any{
-			"path":      resolved.Path,
-			"overwrite": args.Overwrite,
-		})
+		approved, pending, err := t.checkApproval(
+			ctx, ToolWriteFile,
+			map[string]any{"path": resolved.Path, "content": args.Content, "overwrite": args.Overwrite},
+			hint,
+			map[string]any{"path": resolved.Path, "overwrite": args.Overwrite},
+			&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path, "overwrite": args.Overwrite}},
+		)
 		if err != nil {
 			return WriteFileResult{}, err
 		}
@@ -345,7 +373,7 @@ func readPersonaFileSnapshot(file contextfiles.File, path string) (string, bool,
 
 // personaApprovalNote 是 Agent 设定文件审批的说明部分：明确目标文件和影响范围。
 func personaApprovalNote(verb string, file contextfiles.File, path string) string {
-	return fmt.Sprintf("将%s Agent 设定文件 %s（%s）。\n这会改变 Agent 之后会话中的行为。", verb, file, path)
+	return fmt.Sprintf("将%s Agent 设定文件 %s（%s）。这会改变 Agent 之后会话中的行为。", verb, file, path)
 }
 
 // personaApprovalHint 是 Agent 设定文件写入/编辑的纯文本审批文案。结构化
@@ -417,6 +445,9 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 	if rawPath == "" || len(args.Edits) == 0 {
 		return EditFileResult{}, ErrInvalidArgs
 	}
+	if err := t.rejectProtectedTarget(rawPath); err != nil {
+		return EditFileResult{}, err
+	}
 	if file, _, ok := personalFileForPath(ps, rawPath); ok && (file == contextfiles.User || file == contextfiles.Memory) {
 		return EditFileResult{}, memoryFileToolOnly(file)
 	}
@@ -435,14 +466,23 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 		if err != nil {
 			return EditFileResult{}, err
 		}
+		if err := t.rejectProtectedTarget(resolved.Path); err != nil {
+			return EditFileResult{}, err
+		}
 		if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
 			return EditFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
 		}
 		if !resolved.InSession {
-			approved, pending, err := t.checkApproval(ctx, ToolEditFile, args, fmt.Sprintf("编辑会话目录外的文件：%s（%d 处修改）", resolved.Path, len(args.Edits)), map[string]any{
-				"path":  resolved.Path,
-				"edits": len(args.Edits),
-			})
+			approved, pending, err := t.checkApproval(
+				ctx, ToolEditFile,
+				map[string]any{"path": resolved.Path, "edits": args.Edits},
+				fmt.Sprintf("编辑会话目录外的文件：%s（%d 处修改）", resolved.Path, len(args.Edits)),
+				map[string]any{
+					"path":  resolved.Path,
+					"edits": len(args.Edits),
+				},
+				&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path}},
+			)
 			if err != nil {
 				return EditFileResult{}, err
 			}
@@ -475,14 +515,20 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 			return EditFileResult{}, err
 		}
 		diff := buildFileDiff(path, current.Content, next)
-		approved, pending, err := t.checkApproval(ctx, ToolEditFile, args, personaApprovalHint("编辑", file, path, current.Content, next), map[string]any{
-			"kind":  ApprovalKindFileDiff,
-			"path":  path,
-			"file":  string(file),
-			"edits": len(args.Edits),
-			"note":  personaApprovalNote("编辑", file, path),
-			"diff":  diff,
-		})
+		approved, pending, err := t.checkApproval(
+			ctx, ToolEditFile,
+			map[string]any{"path": path, "edits": args.Edits},
+			personaApprovalHint("编辑", file, path, current.Content, next),
+			map[string]any{
+				"kind":  ApprovalKindFileDiff,
+				"path":  path,
+				"file":  string(file),
+				"edits": len(args.Edits),
+				"note":  personaApprovalNote("编辑", file, path),
+				"diff":  diff,
+			},
+			&approval.Constraints{ArgExact: map[string]any{"path": path}},
+		)
 		if err != nil {
 			return EditFileResult{}, err
 		}

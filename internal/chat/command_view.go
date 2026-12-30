@@ -63,10 +63,10 @@ type commandApprovalInfo struct {
 //
 //	<command>
 //
-//	工作目录：<cwd>
+//	[工作目录：<cwd>]
 //	超时：<N> 秒
 //
-// 格式对不上时返回 false，调用方继续按原始文本展示。
+// 工作目录只在命令与 cwd 有关时出现；格式对不上时返回 false，调用方继续按原始文本展示。
 func parseCommandApprovalDetail(detail string) (commandApprovalInfo, bool) {
 	const head = "运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n"
 	const cwdMarker = "\n\n工作目录："
@@ -76,19 +76,30 @@ func parseCommandApprovalDetail(detail string) (commandApprovalInfo, bool) {
 	if !ok {
 		return commandApprovalInfo{}, false
 	}
-	cut := strings.LastIndex(rest, cwdMarker)
-	if cut < 0 {
+	command, tail := rest, ""
+	cwd := ""
+	if cut := strings.LastIndex(rest, cwdMarker); cut >= 0 {
+		command = rest[:cut]
+		afterCwd := rest[cut+len(cwdMarker):]
+		cut = strings.LastIndex(afterCwd, timeoutMarker)
+		if cut < 0 {
+			return commandApprovalInfo{}, false
+		}
+		cwd = afterCwd[:cut]
+		tail = afterCwd[cut+len(timeoutMarker):]
+	} else {
+		cut := strings.LastIndex(rest, timeoutMarker)
+		if cut < 0 {
+			return commandApprovalInfo{}, false
+		}
+		command = rest[:cut]
+		tail = rest[cut+len(timeoutMarker):]
+	}
+	if command == "" || (cwd != "" && strings.ContainsRune(cwd, '\n')) {
 		return commandApprovalInfo{}, false
 	}
-	command := rest[:cut]
-	tail := rest[cut+len(cwdMarker):]
-	cut = strings.LastIndex(tail, timeoutMarker)
-	if cut < 0 || command == "" {
-		return commandApprovalInfo{}, false
-	}
-	cwd := tail[:cut]
-	timeoutText, ok := strings.CutSuffix(tail[cut+len(timeoutMarker):], " 秒")
-	if !ok || cwd == "" {
+	timeoutText, ok := strings.CutSuffix(tail, " 秒")
+	if !ok {
 		return commandApprovalInfo{}, false
 	}
 	seconds, err := strconv.Atoi(timeoutText)
@@ -98,15 +109,19 @@ func parseCommandApprovalDetail(detail string) (commandApprovalInfo, bool) {
 	return commandApprovalInfo{Command: command, Cwd: cwd, TimeoutSeconds: seconds}, true
 }
 
-// commandApprovalDetailView 把命令审批说明拆成两行：第一行是工作目录、超时
+// commandApprovalDetailView 把命令审批说明拆成两行：第一行是可选的 工作目录、超时
 // 和拒绝状态，第二行是独立展示的完整命令。待审批和已拒绝的工具详情共用。
 func commandApprovalDetailView(info commandApprovalInfo, rejected bool) {
+	// 命令目标全是绝对路径时 cwd 不影响执行结果，且授权范围已写明 cwd，不再重复展示。
+	showCwd := info.Cwd != "" && !agenttools.CommandCwdIsIrrelevant(info.Command)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text("工作目录").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-				s.NoShrink(true)).Label("命令审批字段")
-			ui.Text(info.Cwd).Style(s.MinWidth(0), s.Font("monospace"), s.FontSize(12),
-				s.SingleLine(true), s.TextColor(s.Palette.Text)).Label("命令工作目录").Selectable().TooltipTruncated()
+			if showCwd {
+				ui.Text("工作目录").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+					s.NoShrink(true)).Label("命令审批字段")
+				ui.Text(info.Cwd).Style(s.MinWidth(0), s.Font("monospace"), s.FontSize(12),
+					s.SingleLine(true), s.TextColor(s.Palette.Text)).Label("命令工作目录").Selectable().TooltipTruncated()
+			}
 			ui.Text("超时").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 				s.NoShrink(true)).Label("命令审批字段")
 			ui.Text(fmt.Sprintf("%d 秒", info.TimeoutSeconds)).Style(s.FontSize(12),
@@ -125,7 +140,9 @@ func commandApprovalDetailView(info commandApprovalInfo, rejected bool) {
 }
 
 // commandToolDetailPanel 是 run_command 展开后的终端式卡片：头部依次是状态点、
-// 工作目录名、完整命令和复制按钮，分隔线下直接显示可读的 stdout / stderr。
+// 完整命令、可选的工作目录标签和复制按钮，分隔线下直接显示可读的 stdout / stderr。
+// 命令目标全是绝对路径时工作目录与执行结果无关，不展示，避免时间戳形式的会话目录名
+// 被误读成命令的一部分。
 func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 	copied := ui.NewSignal(false)
 	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.SurfaceHover), s.BorderWidth(1),
@@ -145,6 +162,7 @@ func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 				raw = strings.TrimSpace(act.Result.Get())
 			}
 			cwdName, cwdFull := commandWorkingDir(args, argsOK, result, hasResult)
+			showCwd := !agenttools.CommandCwdIsIrrelevant(command)
 
 			dot := s.Palette.Danger
 			switch {
@@ -158,10 +176,17 @@ func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 				s.Padding(s.Pad(10, 14))).Children(func() {
 				ui.Box().Label("命令状态").Style(s.Width(8), s.Height(8), s.Radius(999),
 					s.Background(dot), s.NoShrink(true), s.Margin(s.Pad(6, 0, 0, 0)))
-				ui.Text(cwdName).Style(s.Font("monospace"), s.FontSize(12), s.LineHeight(1.6),
-					s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label("命令工作目录").Tooltip(cwdFull)
 				ui.Text(displayCommand).Style(s.Grow(1), s.MinWidth(0), s.Font("monospace"), s.FontSize(13),
 					s.LineHeight(1.6), s.BreakAll(true), s.TextColor(s.Palette.Text)).Label("运行命令输入")
+				if showCwd {
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true),
+						s.Margin(s.Pad(2, 0, 0, 0))).Children(func() {
+						ui.Text("工作目录：").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+							s.NoShrink(true)).Label("命令工作目录标签")
+						ui.Text(cwdName).Style(s.Font("monospace"), s.FontSize(11),
+							s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label("命令工作目录").Tooltip(cwdFull)
+					})
+				}
 				if hasCommand {
 					commandCopyButton(copied, act.ID, command)
 				}

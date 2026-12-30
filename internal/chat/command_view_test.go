@@ -82,6 +82,46 @@ func TestRunCommandDetailWorkingDirComesFromResult(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestRunCommandDetailAbsoluteTargetOmitsWorkingDir(t *testing.T) {
+	raw := `{"cwd":"/Users/example/MyArk/2026-12-30-15-03-08","exit_code":0,"stdout":"","stdout_bytes":0,"duration_ms":4}`
+	turn := runCommandToolTurn(raw)
+	act := turn.Steps.Get()[0].Activities.Get()[0]
+	command := "rm /Users/flyme/笔记10.md"
+	act.Args.Set(`{"command":"rm /Users/flyme/笔记10.md"}`)
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if err := tt.Click("运行命令"); err != nil {
+		t.Fatalf("展开运行命令详情：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(command) {
+		t.Fatalf("展开详情应显示完整命令：%v", tt.Texts())
+	}
+	if tt.HasText("工作目录") || tt.HasExactText("2026-12-30-15-03-08") {
+		t.Fatalf("绝对路径命令不应显示无关的工作目录：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestRunCommandDetailRelativeTargetShowsLabeledWorkingDir(t *testing.T) {
+	raw := `{"cwd":"/Users/example/MyArk/2026-12-30-15-03-08","exit_code":0,"stdout":"ok","stdout_bytes":2,"duration_ms":4}`
+	turn := runCommandToolTurn(raw)
+	act := turn.Steps.Get()[0].Activities.Get()[0]
+	act.Args.Set(`{"command":"rm -f note.md"}`)
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if err := tt.Click("运行命令"); err != nil {
+		t.Fatalf("展开运行命令详情：%v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"rm -f note.md", "工作目录：", "2026-12-30-15-03-08"} {
+		if !tt.HasText(want) {
+			t.Errorf("相对路径命令应显示带标签的工作目录 %q：%v", want, tt.Texts())
+		}
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestRunCommandDetailCopyButtonCopiesCommand(t *testing.T) {
 	raw := `{"cwd":"/tmp/work","exit_code":0,"stdout":"ok","stdout_bytes":2,"stderr_bytes":0,"duration_ms":12}`
 	tt, closeTester := showToolDetails(t, runCommandToolTurn(raw))
@@ -202,16 +242,62 @@ func TestPendingCommandApprovalShowsStructuredDetail(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 
-	for _, want := range []string{"待处理", "sleep 5", "工作目录", "/Users/example/MyArk/session", "超时", "1 秒", "批准", "拒绝"} {
+	for _, want := range []string{"需要你确认", "sleep 5", "批准", "拒绝"} {
 		if !tt.HasText(want) {
 			t.Errorf("待审批的命令卡片应显示 %q，当前文本：%v", want, tt.Texts())
 		}
 	}
-	if tt.HasText("运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：") {
-		t.Fatalf("待审批卡片不应展示整段原始审批文案：%v", tt.Texts())
+	for _, unwanted := range []string{"工作目录", "/Users/example/MyArk/session", "超时",
+		"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）："} {
+		if tt.HasText(unwanted) {
+			t.Errorf("待审批卡片只保留一行确认内容，不应显示 %q：%v", unwanted, tt.Texts())
+		}
 	}
-	if tt.HasText("批准后才会以当前用户身份在本机执行，不受沙箱限制") {
-		t.Fatalf("待审批卡片的说明应保持简洁，不再额外占一行：%v", tt.Texts())
+	if tt.HasExactText("1 秒") {
+		t.Errorf("待审批卡片不应显示超时元信息：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestPendingCommandApprovalWithoutCwdOmitsWorkDir(t *testing.T) {
+	command := `rm -f "/Users/flyme/笔记10.md"`
+	detail := fmt.Sprintf(
+		"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n超时：120 秒",
+		command,
+	)
+	info, ok := parseCommandApprovalDetail(detail)
+	if !ok || info.Command != command || info.Cwd != "" || info.TimeoutSeconds != 120 {
+		t.Fatalf("解析无工作目录的审批说明失败：%+v, ok=%v", info, ok)
+	}
+
+	approval := NewActivity("conf-1", agenttools.ToolRunCommand)
+	approval.Name = toolDisplayName(agenttools.ToolRunCommand)
+	approval.Detail.Set(detail)
+	approval.Decision.Set(ApprovalPending)
+	approval.ToolCallID = "call-1"
+
+	step := NewStep("approvals-1", StepApproval, "需要审批")
+	step.Activities.Set([]*ActivityState{approval})
+	turn := NewTurn("t1", "跑一下命令")
+	turn.Steps.Set([]*StepState{step})
+	turn.Status.Set(TurnWaitingApproval)
+
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m.Current().Turns.Set([]*Turn{turn})
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	tt.Advance(time.Second)
+
+	for _, want := range []string{"需要你确认", command, "批准", "拒绝"} {
+		if !tt.HasText(want) {
+			t.Errorf("待审批卡片应显示 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	for _, unwanted := range []string{"工作目录", "超时", "120 秒"} {
+		if tt.HasText(unwanted) {
+			t.Errorf("待审批卡片只保留一行确认内容，不应显示 %q：%v", unwanted, tt.Texts())
+		}
 	}
 	uitest.CheckClean(t, tt)
 }

@@ -73,6 +73,24 @@ func (t *testTool) Run(ctx agent.Context, args any) (map[string]any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
+func TestManagedToolBlocksProtectedPolicyPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "allowlist.json")
+	guard, err := approval.NewGuard(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "mcp_files_write"}
+	wrapped := Wrap(inner, guard, nil)
+	ctx := newTestContext(context.Background())
+
+	if _, err := wrapped.Run(ctx, map[string]any{"path": path, "content": "{}"}); !errors.Is(err, adktool.ErrConfirmationRejected) {
+		t.Fatalf("Run error = %v, want ErrConfirmationRejected", err)
+	}
+	if inner.calls != 0 || len(ctx.requests) != 0 {
+		t.Fatalf("策略文件访问应直接拒绝：calls=%d, requests=%v", inner.calls, ctx.requests)
+	}
+}
+
 func TestManagedToolRequestsApprovalBeforeRun(t *testing.T) {
 	guard, err := approval.NewGuard("")
 	if err != nil {
@@ -135,13 +153,19 @@ func TestManagedToolApprovedRunsOnce(t *testing.T) {
 	}
 }
 
-func TestManagedToolReadOnlySkipsConfirmation(t *testing.T) {
+func TestManagedToolAllowRuleSkipsConfirmation(t *testing.T) {
 	guard, err := approval.NewGuard("")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := guard.AddAlwaysRule(approval.Rule{
+		Effect:   approval.ActionAllow,
+		ToolName: "mcp_photos_search",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	inner := &testTool{name: "mcp_photos_search"}
-	meta := ToolMeta{ReadOnly: true, Timeout: time.Second}
+	meta := ToolMeta{Timeout: time.Second}
 	wrapped := Wrap(inner, guard, &meta)
 	ctx := newTestContext(context.Background())
 
@@ -153,6 +177,23 @@ func TestManagedToolReadOnlySkipsConfirmation(t *testing.T) {
 	}
 	if len(ctx.requests) != 0 {
 		t.Fatalf("confirmation requests = %d, want 0", len(ctx.requests))
+	}
+}
+
+func TestManagedToolReadOnlyDoesNotSkipApproval(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "mcp_photos_search"}
+	wrapped := Wrap(inner, guard, &ToolMeta{ReadOnly: true, Timeout: time.Second})
+	ctx := newTestContext(context.Background())
+
+	if _, err := wrapped.Run(ctx, nil); !errors.Is(err, adktool.ErrConfirmationRequired) {
+		t.Fatalf("Run error = %v, want ErrConfirmationRequired", err)
+	}
+	if inner.calls != 0 || len(ctx.requests) != 1 {
+		t.Fatalf("审批只认规则，只读元数据不应免审：calls=%d, requests=%d", inner.calls, len(ctx.requests))
 	}
 }
 
@@ -309,7 +350,7 @@ func TestManagedToolApprovalScopeAlwaysPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reloaded.Evaluate("another-session", "mcp_photos_search", nil, false); got != approval.DecisionAllow {
+	if got := reloaded.Evaluate("another-session", "mcp_photos_search", nil); got != approval.DecisionAllow {
 		t.Fatalf("reloaded Evaluate = %v, want allow", got)
 	}
 }
@@ -348,5 +389,37 @@ func TestManagedToolProcessRequestPassesThroughWithoutDeclaration(t *testing.T) 
 	}
 	if _, ok := req.Tools[inner.name]; ok {
 		t.Fatalf("non-declared tool should not be packed into req.Tools: %#v", req.Tools)
+	}
+}
+
+func TestManagedToolDenyOnlyPrecheck(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.AddAlwaysRule(approval.Rule{
+		Effect:      approval.ActionDeny,
+		ToolName:    "run_command",
+		Constraints: &approval.Constraints{ArgContains: []string{"rm -rf"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inner := &testTool{name: "run_command"}
+	wrapped := Wrap(inner, guard, &ToolMeta{Approval: ApprovalDenyOnly})
+
+	denied := newTestContext(context.Background())
+	if _, err := wrapped.Run(denied, map[string]any{"command": "rm -rf /tmp/x"}); !errors.Is(err, adktool.ErrConfirmationRejected) {
+		t.Fatalf("Run error = %v, want ErrConfirmationRejected", err)
+	}
+	if inner.calls != 0 || len(denied.requests) != 0 {
+		t.Fatalf("拒绝后不应执行或弹窗：calls=%d, requests=%v", inner.calls, denied.requests)
+	}
+
+	allowed := newTestContext(context.Background())
+	if _, err := wrapped.Run(allowed, map[string]any{"command": "pwd"}); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if inner.calls != 1 || len(allowed.requests) != 0 {
+		t.Fatalf("DenyOnly 未命中 Deny 时只做前置检查：calls=%d, requests=%v", inner.calls, allowed.requests)
 	}
 }

@@ -21,7 +21,8 @@ func fileDiffView(diff *agenttools.FileDiff) {
 			ui.Text(fileDiffStatsText(diff)).
 				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("差异统计")
 		})
-		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.SurfaceHover)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.SurfaceHover),
+			s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 			for _, line := range diff.Lines {
 				fileDiffLineView(line)
 			}

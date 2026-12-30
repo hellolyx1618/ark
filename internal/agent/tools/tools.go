@@ -117,7 +117,10 @@ func (t *Tools) registerFunc[In, Out any](
 	opts ...Option,
 ) {
 	meta := resolveMeta(ToolMeta{}, opts)
-	built, err := arktool.NewFunctionTool(cfg, handler, meta, nil)
+	// 内置工具的条件审批由 handler 内按需调用 checkApproval；
+	// 外层 ManagedTool 前置执行 Deny 规则，覆盖工具原本免审的分支。
+	meta.Approval = arktool.ApprovalDenyOnly
+	built, err := arktool.NewFunctionTool(cfg, handler, meta, t.approval)
 	if err != nil {
 		t.addTool(nil, fmt.Errorf("failed to build function tool %q: %w", cfg.Name, err))
 		return

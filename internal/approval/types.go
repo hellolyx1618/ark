@@ -57,6 +57,14 @@ type Constraints struct {
 	ArgContains []string `json:"arg_contains,omitempty"`
 }
 
+// RuleScope 描述用户决策产生的持久化规则覆盖的参数范围。
+// Constraints 非空时只放行/拒绝满足该约束的调用；为 nil 时必须显式设置
+// Unconstrained，才允许落成整工具规则（例如 MCP 工具的工具级授权）。
+type RuleScope struct {
+	Constraints   *Constraints
+	Unconstrained bool
+}
+
 // normalizeScope 补全默认 Scope（空值按最安全的 once 处理）并校验取值。
 func normalizeScope(scope Scope) (Scope, error) {
 	switch scope {

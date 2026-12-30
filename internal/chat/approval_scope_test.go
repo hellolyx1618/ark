@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
@@ -8,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
@@ -40,6 +42,9 @@ func TestApprovalScopeButtons(t *testing.T) {
 							approval.ScopeOnce,
 							approval.ScopeSession,
 							approval.ScopeAlways,
+						},
+						"constraints": &approval.Constraints{
+							ArgExact: map[string]any{"path": "/tmp/a.md", "overwrite": false},
 						},
 					},
 				},
@@ -86,6 +91,9 @@ func TestApprovalScopeButtons(t *testing.T) {
 			if !tt.HasText("批准") || !tt.HasText("本会话允许") || !tt.HasText("始终允许") || !tt.HasText("拒绝") {
 				t.Fatalf("审批卡片缺少操作按钮：%v", tt.Texts())
 			}
+			if !tt.HasText("授权范围") || !tt.HasText("仅路径「/tmp/a.md」且不覆盖；其他路径仍需确认") {
+				t.Fatalf("审批卡片缺少授权范围说明：%v", tt.Texts())
+			}
 			if err := tt.Click(tc.label); err != nil {
 				t.Fatalf("点击 %q 失败：%v", tc.label, err)
 			}
@@ -115,6 +123,152 @@ func TestApprovalScopeButtons(t *testing.T) {
 				t.Fatalf("恢复载荷缺少 scope=%q：%#v", tc.scope, entry.Payload)
 			}
 			uitest.CheckClean(t, tt)
+		})
+	}
+}
+
+func TestApprovalConfirmLine(t *testing.T) {
+	cases := []struct {
+		name   string
+		action string
+		detail string
+		want   string
+	}{
+		{
+			name:   "command_only",
+			action: agenttools.ToolRunCommand,
+			detail: "运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\nrm -f /tmp/a.md\n\n工作目录：/tmp\n超时：120 秒",
+			want:   "rm -f /tmp/a.md",
+		},
+		{
+			name:   "single_line_note_kept",
+			action: "edit_file",
+			detail: "将编辑 Agent 设定文件 SOUL.md（/Users/example/.myark/persona/SOUL.md）。这会改变 Agent 之后会话中的行为。",
+			want:   "将编辑 Agent 设定文件 SOUL.md（/Users/example/.myark/persona/SOUL.md）。这会改变 Agent 之后会话中的行为。",
+		},
+		{
+			name:   "empty",
+			action: "write_file",
+			detail: "  \n ",
+			want:   "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			act := NewActivity("approval-1", tc.action)
+			act.Detail.Set(tc.detail)
+			if got := approvalConfirmLine(act); got != tc.want {
+				t.Fatalf("approvalConfirmLine = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestApprovalConstraintsFromMetadata(t *testing.T) {
+	want := &approval.Constraints{ArgExact: map[string]any{"path": "/tmp/a.md", "overwrite": false}}
+	meta := types.Metadata{
+		"payload": map[string]any{"constraints": want},
+	}
+	got := approvalConstraintsFromMetadata(meta)
+	if got == nil || got.ArgExact["path"] != "/tmp/a.md" || got.ArgExact["overwrite"] != false {
+		t.Fatalf("内存态指针解析不正确：%#v", got)
+	}
+
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundtrip types.Metadata
+	if err := json.Unmarshal(raw, &roundtrip); err != nil {
+		t.Fatal(err)
+	}
+	got = approvalConstraintsFromMetadata(roundtrip)
+	if got == nil || got.ArgExact["path"] != "/tmp/a.md" || got.ArgExact["overwrite"] != false {
+		t.Fatalf("JSON 往返后解析不正确：%#v", got)
+	}
+	if got := approvalConstraintsFromMetadata(types.Metadata{}); got != nil {
+		t.Fatalf("无 payload 时应返回 nil：%#v", got)
+	}
+}
+
+func TestApprovalScopeDescription(t *testing.T) {
+	cases := []struct {
+		name        string
+		constraints *approval.Constraints
+		want        string
+	}{
+		{
+			name:        "mcp_tool_wide",
+			constraints: nil,
+			want:        "该工具的全部调用（工具级授权）",
+		},
+		{
+			name: "run_command",
+			constraints: &approval.Constraints{ArgExact: map[string]any{
+				"command": "pwd -P", "cwd": "/private/var/out",
+			}},
+			want: "仅命令「pwd -P」且工作目录「/private/var/out」；其他命令或工作目录仍需确认",
+		},
+		{
+			name: "run_command_absolute_target",
+			constraints: &approval.Constraints{ArgExact: map[string]any{
+				"command": `rm -f "/Users/flyme/笔记10.md"`,
+			}},
+			want: "仅命令「rm -f \"/Users/flyme/笔记10.md\"」；其他命令仍需确认",
+		},
+		{
+			name: "write_file_outside_session",
+			constraints: &approval.Constraints{ArgExact: map[string]any{
+				"path": "/tmp/out.txt", "overwrite": false,
+			}},
+			want: "仅路径「/tmp/out.txt」且不覆盖；其他路径仍需确认",
+		},
+		{
+			name: "write_file_overwrite",
+			constraints: &approval.Constraints{ArgExact: map[string]any{
+				"path": "/tmp/out.txt", "overwrite": true,
+			}},
+			want: "仅路径「/tmp/out.txt」且允许覆盖；其他路径仍需确认",
+		},
+		{
+			name: "edit_file_persona",
+			constraints: &approval.Constraints{ArgExact: map[string]any{
+				"path": "/root/.myark/SOUL.md",
+			}},
+			want: "仅路径「/root/.myark/SOUL.md」；其他路径仍需确认",
+		},
+		{
+			name: "memory",
+			constraints: &approval.Constraints{ArgExact: map[string]any{
+				"target": "memory", "action": "add",
+			}},
+			want: "仅目标「长期记忆」且操作「新增」；其他调用仍需确认",
+		},
+		{
+			name: "arg_prefix_path",
+			constraints: &approval.Constraints{ArgPrefix: map[string]string{
+				"path": "/tmp/project",
+			}},
+			want: "仅路径位于「/tmp/project」目录内；其他路径仍需确认",
+		},
+		{
+			name: "arg_contains",
+			constraints: &approval.Constraints{
+				ArgContains: []string{"rm -rf"},
+			},
+			want: "仅参数包含「rm -rf」；其他调用仍需确认",
+		},
+		{
+			name:        "empty_constraints",
+			constraints: &approval.Constraints{},
+			want:        "该工具的全部调用（工具级授权）",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := approvalScopeDescription(tc.constraints); got != tc.want {
+				t.Fatalf("approvalScopeDescription = %q, want %q", got, tc.want)
+			}
 		})
 	}
 }

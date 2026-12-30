@@ -9,6 +9,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/functiontool"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 )
 
@@ -97,15 +98,21 @@ func (t *Tools) Memory(ctx agent.Context, args MemoryArgs) (MemoryResult, error)
 	}
 	diff := buildFileDiff(t.contextFiles.Path(file), content, next)
 	note := memoryApprovalNote(action, file)
-	approved, pending, err := requestApproval(ctx, note+"\n\n"+approvalDiffText(content, next), map[string]any{
-		"kind":   ApprovalKindFileDiff,
-		"path":   t.contextFiles.Path(file),
-		"file":   string(file),
-		"target": target,
-		"action": action,
-		"note":   note,
-		"diff":   diff,
-	})
+	approved, pending, err := t.checkApproval(
+		ctx, ToolMemory,
+		map[string]any{"action": action, "target": target, "old_text": args.OldText, "content": args.Content},
+		note+"\n\n"+approvalDiffText(content, next),
+		map[string]any{
+			"kind":   ApprovalKindFileDiff,
+			"path":   t.contextFiles.Path(file),
+			"file":   string(file),
+			"target": target,
+			"action": action,
+			"note":   note,
+			"diff":   diff,
+		},
+		&approval.Constraints{ArgExact: map[string]any{"target": target, "action": action}},
+	)
 	if err != nil {
 		return MemoryResult{}, err
 	}
@@ -158,7 +165,7 @@ func memoryApprovalNote(action string, file contextfiles.File) string {
 	case "remove":
 		verb = "删除一条"
 	}
-	return fmt.Sprintf("将%s%s（%s）。\n这会改变 Agent 之后会话中的记忆。", verb, label, file)
+	return fmt.Sprintf("将%s%s（%s）。这会改变 Agent 之后会话中的记忆。", verb, label, file)
 }
 
 // normalizeMemoryEntry 要求 content 是一条完整的顶层 Markdown 列表项，避免
