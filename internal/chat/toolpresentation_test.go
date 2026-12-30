@@ -9,6 +9,21 @@ import (
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
+// toolRowDetailText 按界面顺序拼出动作名之外的展示文本。
+func toolRowDetailText(row toolRow) string {
+	parts := make([]string, 0, 3)
+	if row.Arg != "" && row.Arg != fileArgName(row.File) {
+		parts = append(parts, row.Arg)
+	}
+	if name := fileArgName(row.File); name != "" {
+		parts = append(parts, name)
+	}
+	if row.Outcome != "" {
+		parts = append(parts, row.Outcome)
+	}
+	return strings.Join(parts, " · ")
+}
+
 func TestMCPToolNamePresentation(t *testing.T) {
 	row := presentToolRow("mcp__github__get_me",
 		`{"_description":"查看个人信息","include":"email"}`,
@@ -26,7 +41,7 @@ func TestMCPToolNamePresentation(t *testing.T) {
 func TestSummarizeTruncatedReadFile(t *testing.T) {
 	raw := `{"path":"/Users/example/notes.md","content":"abc","size":40960,"total_size":1048576,"truncated":true,"next_offset":40960}`
 	row := presentToolRow(agenttools.ToolReadFile, `{"path":"/Users/example/notes.md"}`, raw)
-	if got, want := row.Arg+" · "+row.Outcome, "notes.md · 已读取 40.0 KB / 共 1.0 MB（已截断）"; got != want {
+	if got, want := toolRowDetailText(row), "notes.md · 已读取 40.0 KB / 共 1.0 MB（已截断）"; got != want {
 		t.Errorf("truncated read row = %q, want %q", got, want)
 	}
 }
@@ -66,7 +81,7 @@ func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := presentToolRow(tc.tool, tc.args, tc.raw)
-			if got := row.Arg + " · " + row.Outcome; got != tc.want {
+			if got := toolRowDetailText(row); got != tc.want {
 				t.Errorf("file row = %q, want %q", got, tc.want)
 			}
 		})

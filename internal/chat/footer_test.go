@@ -258,6 +258,40 @@ func TestReplyFooterUsageDetailCard(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestUsageDetailLongModelStaysSingleLineWithTooltip(t *testing.T) {
+	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	turn := usageDetailTestTurn()
+	usage := turn.Usage.Get()
+	usage[0].Provider = "volchengine"
+	usage[0].Model = "doubao-seed-2-1-lite-260915"
+	turn.Usage.Set(usage)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	if err := tt.Click("本轮用量明细"); err != nil {
+		t.Fatal(err)
+	}
+	const full = "volchengine / doubao-seed-2-1-lite-260915"
+	const label = "用量数值-提供方 / 模型"
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("用量卡片应显示提供方/模型：%v", tt.Texts())
+	}
+	if r.H > 24 {
+		t.Fatalf("提供方/模型应单行展示，实际行高 %.1f", r.H)
+	}
+	if err := tt.Hover(label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText(full) {
+		t.Fatalf("悬浮截断的模型名应显示全文 %q，当前文本：%v", full, tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestReplyFooterUsageDetailCardClickToggles(t *testing.T) {
 	m := NewModel(nil, nil, nil, nil, testPaths(t))
 	turn := usageDetailTestTurn()

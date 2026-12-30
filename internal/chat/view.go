@@ -1555,21 +1555,29 @@ func usageDetailCard(panel ui.Element, m *Model, turn *Turn) {
 	ui.Divider()
 
 	if model := usageProviderModel(m, usage); model != "" {
-		usageDetailRow("提供方 / 模型", model)
+		usageDetailRow("提供方 / 模型", s.Palette.TextMuted, model)
 	}
-	usageDetailRow("缓存命中", usageHitRateText(b))
-	usageDetailRow("未缓存输入", usageTokenText(b.uncachedInput(), b.HasInput))
-	usageDetailRow("缓存读取", usageTokenText(b.CachedInput, b.HasCachedInput))
-	usageDetailRow("缓存写入", usageTokenText(b.CacheWriteInput, b.HasCacheWriteInput))
-	usageDetailRow("输出", usageTokenText(b.Output, b.HasOutput))
+	usageDetailRow("缓存命中", s.Palette.Success, usageHitRateText(b))
+	usageDetailRow("未缓存输入", s.Palette.Warning, usageTokenText(b.uncachedInput(), b.HasInput))
+	usageDetailRow("缓存读取", s.Palette.Accent, usageTokenText(b.CachedInput, b.HasCachedInput))
+	usageDetailRow("缓存写入", s.Palette.Accent, usageTokenText(b.CacheWriteInput, b.HasCacheWriteInput))
+	usageDetailRow("输出", s.Palette.Success, usageTokenText(b.Output, b.HasOutput))
 }
 
-// usageDetailRow 是一行「左标签、右数值」的用量明细。
-func usageDetailRow(label, value string) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
-		ui.Text(label).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label("用量明细-" + label)
-		ui.Spacer().Style(s.Grow(1))
-		ui.Text(value).Style(s.FontSize(13), s.TextColor(s.Palette.Text)).Label("用量数值-" + label)
+// usageDetailRow 是一行「色块 + 左标签 + 右数值」的用量明细。
+func usageDetailRow(label string, color s.Color, value string) {
+	detailSwatchRow(label, color, value, "用量明细-", "用量数值-")
+}
+
+// detailSwatchRow 是用量与上下文悬浮卡片共用的明细行：10×10 圆角色块配合
+// 左侧标签和右侧数值，色块让不同分项一眼可辨。
+func detailSwatchRow(label string, color s.Color, value, labelPrefix, valuePrefix string) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(10), s.Height(10), s.Radius(3), s.NoShrink(true), s.Background(color))
+		ui.Text(label).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label(labelPrefix + label)
+		// 数值单行右对齐；放不下时末尾省略，悬浮显示完整内容。
+		ui.Text(value).TooltipTruncated().Style(s.FontSize(13), s.TextColor(s.Palette.Text),
+			s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.TextAlign(s.End)).Label(valuePrefix + label)
 	})
 }
 
@@ -1733,12 +1741,7 @@ func contextUsageDetailCard(panel ui.Element, m contextUsageMetrics) {
 }
 
 func contextUsageRow(label string, color s.Color, value string) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Box().Style(s.Width(10), s.Height(10), s.Radius(3), s.NoShrink(true), s.Background(color))
-		ui.Text(label).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label("上下文分项-" + label)
-		ui.Spacer().Style(s.Grow(1))
-		ui.Text(value).Style(s.FontSize(13), s.TextColor(s.Palette.Text)).Label("上下文分项值-" + label)
-	})
+	detailSwatchRow(label, color, value, "上下文分项-", "上下文分项值-")
 }
 
 // ---------- 输入区 ----------

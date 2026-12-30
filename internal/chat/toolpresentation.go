@@ -59,34 +59,15 @@ var toolPresenters = map[string]toolPresenter{
 	agenttools.ToolLoadSkillResource:    {name: "读取技能资源", outcome: summarizeLoadSkillResourceResult},
 }
 
-// displayArgKeys 是模型未填 _description 时的通用参数回退顺序，所有工具共用。
-var displayArgKeys = []string{
-	"query", "name", "place", "pattern", "prompt", "path", "resource_path",
-	"content", "old_text", "task_id", "command",
-}
-
-// fallbackArg 在缺少用途描述时从入参里挑一个最直观的值，避免行内留空。
+// fallbackArg 在缺少 _description 时只回退结构化、低歧义的参数：
+// 时间区间与路径，其余留给动作名和量化结果，不靠猜测参数优先级。
 func fallbackArg(args map[string]any) string {
 	if start, end := argText(args, "start"), argText(args, "end"); start != "" || end != "" {
 		if text := photoTimeRange(start, end); text != "" {
 			return text
 		}
 	}
-	for _, key := range displayArgKeys {
-		text := argText(args, key)
-		if text == "" {
-			continue
-		}
-		switch key {
-		case "query", "pattern", "prompt", "content", "old_text":
-			return "“" + briefText(text, 40) + "”"
-		case "path":
-			return fileArgName(text)
-		default:
-			return briefText(text, 40)
-		}
-	}
-	return ""
+	return fileArgName(argText(args, "path"))
 }
 
 func presenterFor(action string) toolPresenter {
@@ -115,6 +96,10 @@ func presentToolRow(action, argsRaw, resultRaw string) toolRow {
 			row.Arg = briefText(argText(args, arktool.DisplayArgName), 40)
 			if row.Arg == "" {
 				row.Arg = fallbackArg(args)
+			}
+			// 文件工具的文件名已由 File 单独显示，避免重复。
+			if row.File != "" && row.Arg == fileArgName(row.File) {
+				row.Arg = ""
 			}
 		}
 	}
