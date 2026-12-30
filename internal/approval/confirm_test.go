@@ -397,3 +397,48 @@ func TestCheckDenyOnlyMatchesDenyRules(t *testing.T) {
 		t.Fatalf("deny 应压过 allow：%v", got)
 	}
 }
+
+func TestClearSessionRemovesOnlySessionRules(t *testing.T) {
+	guard, err := NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := RuleScope{Constraints: &Constraints{ArgExact: map[string]any{"path": "/tmp/a.md"}}}
+	for _, sid := range []string{"s1", "s2"} {
+		if err := guard.RecordDecision(ActionAllow, ScopeSession, sid, "write_file", scope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := guard.RecordDecision(ActionAllow, ScopeAlways, "s3", "read_file", scope); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"path": "/tmp/a.md"}
+	if got := guard.Evaluate("s1", "write_file", args); got != DecisionAllow {
+		t.Fatalf("清理前 s1 = %v, want allow", got)
+	}
+
+	guard.ClearSession("s1")
+	if got := guard.Evaluate("s1", "write_file", args); got != DecisionAsk {
+		t.Fatalf("清理后 s1 = %v, want ask", got)
+	}
+	// 会话 ID 复用时不应沿用旧授权。
+	if err := guard.RecordDecision(ActionAllow, ScopeSession, "s1", "read_file", scope); err != nil {
+		t.Fatal(err)
+	}
+	if got := guard.Evaluate("s1", "write_file", args); got != DecisionAsk {
+		t.Fatalf("ID 复用后旧授权不应生效：%v", got)
+	}
+	if got := guard.Evaluate("s2", "write_file", args); got != DecisionAllow {
+		t.Fatalf("其他会话规则不应被清理：%v", got)
+	}
+	if got := guard.Evaluate("s3", "read_file", args); got != DecisionAllow {
+		t.Fatalf("持久化规则不应被清理：%v", got)
+	}
+	if len(guard.sessionRules) != 2 {
+		t.Fatalf("sessionRules 长度 = %d, want 2（s2 与复用后的 s1）", len(guard.sessionRules))
+	}
+	guard.ClearSession("")
+	if got := guard.Evaluate("s2", "write_file", args); got != DecisionAllow {
+		t.Fatalf("空 sessionID 清理不应影响已有规则：%v", got)
+	}
+}

@@ -40,14 +40,15 @@ type RunPolicy struct {
 }
 
 const (
-	DefaultWallClock   = time.Hour
-	DefaultMaxLLMCalls = 30
+	DefaultWallClock      = time.Hour
+	DefaultMaxLLMCalls    = 30
+	DefaultMaxTotalTokens = 200000
 
-	DefaultCompactionThresholdRatio     = 0.75
-	DefaultCompactionFallbackThreshold  = 24576 // 相当于 32k 窗口 × 0.75，保守下限
-	DefaultCompactionMinThreshold       = 4096
-	DefaultEventRetentionSize           = 10
-	DefaultSummaryTimeout               = 60 * time.Second
+	DefaultCompactionThresholdRatio    = 0.75
+	DefaultCompactionFallbackThreshold = 24576 // 相当于 32k 窗口 × 0.75，保守下限
+	DefaultCompactionMinThreshold      = 4096
+	DefaultEventRetentionSize          = 10
+	DefaultSummaryTimeout              = 60 * time.Second
 )
 
 // DefaultRunPolicy 返回默认策略，供组装方创建 PolicyService。
@@ -59,6 +60,7 @@ func defaultRunPolicy() RunPolicy {
 	return RunPolicy{
 		WallClock:                   DefaultWallClock,
 		MaxLLMCalls:                 DefaultMaxLLMCalls,
+		MaxTotalTokens:              DefaultMaxTotalTokens,
 		ToolBudget:                  guard.DefaultToolBudgetPolicy(),
 		CompactionThresholdRatio:    DefaultCompactionThresholdRatio,
 		CompactionFallbackThreshold: DefaultCompactionFallbackThreshold,

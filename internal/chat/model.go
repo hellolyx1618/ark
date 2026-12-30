@@ -415,6 +415,9 @@ func (m *Model) deleteSession(id string) {
 			if forgetter, ok := m.runner.(interface{ ForgetSessionSnapshot(string) }); ok {
 				forgetter.ForgetSessionSnapshot(id)
 			}
+			if forgetter, ok := m.runner.(interface{ ForgetSessionApproval(string) }); ok {
+				forgetter.ForgetSessionApproval(id)
+			}
 			m.removeSession(id)
 			c.Toast("已删除会话")
 		})

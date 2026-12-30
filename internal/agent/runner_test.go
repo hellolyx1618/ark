@@ -30,6 +30,7 @@ import (
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/llm"
@@ -2190,4 +2191,28 @@ func TestBuildToolsetsWithoutExtensions(t *testing.T) {
 	if got := r.buildToolsets(context.Background()); len(got) != 0 {
 		t.Fatalf("toolsets = %#v", got)
 	}
+}
+
+func TestForgetSessionApproval(t *testing.T) {
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := approval.RuleScope{Constraints: &approval.Constraints{ArgExact: map[string]any{"path": "/tmp/a.md"}}}
+	if err := guard.RecordDecision(approval.ActionAllow, approval.ScopeSession, "s1", "write_file", scope); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{approval: guard}
+	args := map[string]any{"path": "/tmp/a.md"}
+	if got := guard.Evaluate("s1", "write_file", args); got != approval.DecisionAllow {
+		t.Fatalf("清理前 = %v, want allow", got)
+	}
+	r.ForgetSessionApproval("s1")
+	if got := guard.Evaluate("s1", "write_file", args); got != approval.DecisionAsk {
+		t.Fatalf("清理后 = %v, want ask", got)
+	}
+	// 空 ID 与 nil guard 均不应 panic。
+	r.ForgetSessionApproval("")
+	(&Runner{}).ForgetSessionApproval("s1")
+	(*Runner)(nil).ForgetSessionApproval("s1")
 }

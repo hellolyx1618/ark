@@ -493,13 +493,19 @@ func TestParseRunPolicy(t *testing.T) {
 	}
 }
 
+func TestDefaultRunPolicyEnablesMaxTotalTokens(t *testing.T) {
+	if got := DefaultRunPolicy().MaxTotalTokens; got != DefaultMaxTotalTokens || got <= 0 {
+		t.Fatalf("默认策略应启用 MaxTotalTokens，实际 %d", got)
+	}
+}
+
 func TestParseRunPolicyZeroDisablesLimit(t *testing.T) {
 	defaults := defaultRunPolicy()
-	got, err := parseRunPolicy([]byte(`{"max_llm_calls":0,"tool_max_calls":0,"tool_max_output_bytes":0}`), defaults)
+	got, err := parseRunPolicy([]byte(`{"max_llm_calls":0,"max_total_tokens":0,"tool_max_calls":0,"tool_max_output_bytes":0}`), defaults)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.MaxLLMCalls != 0 || got.ToolBudget.MaxToolCalls != 0 || got.ToolBudget.MaxOutputBytes != 0 {
+	if got.MaxLLMCalls != 0 || got.MaxTotalTokens != 0 || got.ToolBudget.MaxToolCalls != 0 || got.ToolBudget.MaxOutputBytes != 0 {
 		t.Fatalf("显式配置的 0 应覆盖默认值：%+v", got)
 	}
 	if got.ToolBudget.MaxSameToolCall != defaults.ToolBudget.MaxSameToolCall {

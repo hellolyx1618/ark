@@ -77,6 +77,7 @@ type Runner struct {
 	paths          config.Paths
 	mcp            *mcp.Manager
 	skills         *skill.Service
+	approval       *approval.Guard
 	policy         *PolicyService
 	snapshotsMu    sync.Mutex
 	snapshots      map[string]string // 会话 → 会话开始时的系统提示词快照
@@ -110,6 +111,7 @@ func NewRunner(deps RunnerDeps) *Runner {
 		workspaceFiles: deps.WorkspaceFiles,
 		mcp:            deps.MCP,
 		skills:         skills,
+		approval:       deps.Approval,
 		tools: tools.NewTools(tools.ToolDeps{
 			Photos: deps.Photos, Imports: deps.Imports, WorkspaceFiles: deps.WorkspaceFiles,
 			ContextFiles: deps.ContextFiles, Settings: deps.Settings, Artifacts: deps.Artifacts,
@@ -126,6 +128,15 @@ func NewRunner(deps RunnerDeps) *Runner {
 		log.Printf("接入 Langfuse 失败：%v", err)
 	}
 	return r
+}
+
+// ForgetSessionApproval 释放已删除会话的会话级授权规则。只应从会话删除成功后
+// 调用，既避免内存泄漏，也防止会话 ID 复用时沿用旧授权。
+func (r *Runner) ForgetSessionApproval(sessionID string) {
+	if r == nil || r.approval == nil || sessionID == "" {
+		return
+	}
+	r.approval.ClearSession(sessionID)
 }
 
 // SkillCapabilities 返回当前内建工具和 MCP 状态组成的能力集，供技能求值和设置页展示。
