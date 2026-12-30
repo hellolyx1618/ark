@@ -135,6 +135,12 @@ func initRuntime() (*runtime, error) {
 		log.Printf("ark/agent: 启动策略文件监听失败：%v", err)
 	}
 	mcpManager := mcp.NewManager(paths.MCPFile(), approvalGuard)
+	oauthBroker, err := mcp.NewOAuthBroker(paths.MCPOAuthFile(), mygo.Shell.OpenExternal)
+	if err != nil {
+		log.Printf("ark/mcp: 加载 OAuth 凭据失败：%v", err)
+	} else {
+		mcpManager.SetOAuthBroker(oauthBroker)
+	}
 	skills := skill.NewService(paths.SkillsDir(), settings)
 	runner := agent.NewRunner(agent.RunnerDeps{
 		Photos:         photos,

@@ -23,7 +23,10 @@ import (
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
-const connectTimeout = 30 * time.Second
+const (
+	connectTimeout   = 30 * time.Second
+	authorizeTimeout = 5 * time.Minute
+)
 
 type Status string
 
@@ -32,6 +35,7 @@ const (
 	StatusConnecting Status = "connecting"
 	StatusConnected  Status = "connected"
 	StatusError      Status = "error"
+	StatusNeedsAuth  Status = "needs_auth"
 )
 
 // ToolView 是给设置页展示的工具状态。
@@ -51,6 +55,8 @@ type ServerView struct {
 	Err       string
 	Transport string
 	Summary   string
+	OAuth     bool // 是否启用 MCP OAuth
+	NeedsAuth bool // 等待用户在浏览器中完成授权
 	Tools     []ToolView
 }
 
@@ -88,6 +94,8 @@ func (s Snapshot) ServerAvailable(id string) (bool, string) {
 		return false, "mcp:" + id + "（连接中）"
 	case v.Status == StatusError:
 		return false, "mcp:" + id + "（连接失败：" + v.Err + "）"
+	case v.Status == StatusNeedsAuth:
+		return false, "mcp:" + id + "（需要先授权）"
 	case v.Status != StatusConnected:
 		return false, "mcp:" + id + "（未连接）"
 	}
@@ -128,6 +136,9 @@ type Manager struct {
 	// guard 审批守卫；NewManager 默认创建一个不落盘的临时守卫，避免绕过审批。
 	guard *approval.Guard
 
+	// oauth 管理 OAuth 本地回调与凭据；只在显式 SetOAuthBroker 后可用。
+	oauth *OAuthBroker
+
 	// transportFor 是测试替身入口；生产环境为 nil，使用 buildTransport。
 	transportFor func(ServerSpec) (mcpsdk.Transport, error)
 }
@@ -165,6 +176,16 @@ func (m *Manager) SetGuard(guard *approval.Guard) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.guard = guard
+}
+
+// SetOAuthBroker 注入 OAuth 回调与凭据服务；应在 Start 之前调用。
+func (m *Manager) SetOAuthBroker(broker *OAuthBroker) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.oauth = broker
 }
 
 // Start 读取 mcp.json 并异步连接所有 enabled server。
@@ -282,11 +303,16 @@ func needsRestart(oldSpec, newSpec ServerSpec) bool {
 		!slices.Equal(oldSpec.Args, newSpec.Args) ||
 		!maps.Equal(oldSpec.Env, newSpec.Env) ||
 		oldSpec.URL != newSpec.URL ||
-		!maps.Equal(oldSpec.Headers, newSpec.Headers)
+		!maps.Equal(oldSpec.Headers, newSpec.Headers) ||
+		!sameAuth(oldSpec.Auth, newSpec.Auth)
 }
 
 func (m *Manager) launchLocked(id string, spec ServerSpec) {
-	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	timeout := connectTimeout
+	if m.oauth != nil && m.oauth.isInteractive(id) {
+		timeout = authorizeTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	st := &serverState{
 		id:     id,
 		spec:   spec,
@@ -304,7 +330,21 @@ func (m *Manager) launchLocked(id string, spec ServerSpec) {
 func (m *Manager) connect(ctx context.Context, st *serverState) {
 	defer st.cancel()
 
-	build := buildTransport
+	if st.spec.IsOAuthEnabled() {
+		if m.oauth == nil {
+			m.fail(st, errors.New("OAuth 服务未初始化"))
+			return
+		}
+		// 没有已存 token 且不是用户主动发起的授权：只标记待授权，绝不在启动时弹浏览器。
+		if !m.oauth.hasToken(st.id) && !m.oauth.isInteractive(st.id) {
+			m.setStatus(st, StatusNeedsAuth, errAuthRequired)
+			return
+		}
+	}
+
+	build := func(s ServerSpec) (mcpsdk.Transport, error) {
+		return buildTransport(st.id, s, m.oauth)
+	}
 	if m.transportFor != nil {
 		build = m.transportFor
 	}
@@ -315,7 +355,7 @@ func (m *Manager) connect(ctx context.Context, st *serverState) {
 	}
 	ts, err := mcptoolset.New(mcptoolset.Config{Transport: transport})
 	if err != nil {
-		m.fail(st, err)
+		m.failOrNeedsAuth(st, err)
 		return
 	}
 	closer, _ := ts.(io.Closer)
@@ -323,7 +363,7 @@ func (m *Manager) connect(ctx context.Context, st *serverState) {
 	tools, err := ts.Tools(listContext{Context: ctx})
 	if err != nil {
 		closeCloser(closer)
-		m.fail(st, err)
+		m.failOrNeedsAuth(st, err)
 		return
 	}
 	views, _, err := buildToolViews(st.id, tools)
@@ -365,12 +405,24 @@ func (m *Manager) connect(ctx context.Context, st *serverState) {
 }
 
 func (m *Manager) fail(st *serverState, err error) {
+	m.setStatus(st, StatusError, err)
+}
+
+func (m *Manager) failOrNeedsAuth(st *serverState, err error) {
+	if errors.Is(err, errAuthRequired) {
+		m.setStatus(st, StatusNeedsAuth, err)
+		return
+	}
+	m.fail(st, err)
+}
+
+func (m *Manager) setStatus(st *serverState, status Status, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.servers[st.id] != st {
 		return
 	}
-	st.status = StatusError
+	st.status = status
 	st.err = err
 }
 
@@ -424,6 +476,7 @@ func (m *Manager) Snapshot() Snapshot {
 		view := ServerView{
 			ID: id, Name: spec.Name, Enabled: spec.IsEnabled(),
 			Transport: spec.Transport, Summary: serverSummary(spec),
+			OAuth: spec.IsOAuthEnabled(),
 		}
 		if view.Name == "" {
 			view.Name = id
@@ -439,6 +492,7 @@ func (m *Manager) Snapshot() Snapshot {
 				view.Err = st.err.Error()
 			}
 		}
+		view.NeedsAuth = view.Enabled && view.OAuth && (st == nil || st.status == StatusNeedsAuth)
 
 		var tools []ToolView
 		if st != nil && st.status == StatusConnected {
@@ -769,6 +823,69 @@ func (m *Manager) Reconnect(_ context.Context, id string) error {
 	return nil
 }
 
+// Authorize 为用户主动发起的 OAuth 授权：打开浏览器完成一次授权码流程，
+// 成功后 token 已持久化，连接也会进入 StatusConnected。
+// 自动连接路径永远不会调用本方法，因此启动 Ark 不会弹出授权页面。
+func (m *Manager) Authorize(ctx context.Context, id string) error {
+	if m == nil || m.oauth == nil {
+		return errors.New("ark/mcp: OAuth 服务未初始化")
+	}
+	m.mu.Lock()
+	spec, ok := m.cfg.Servers[id]
+	if !ok {
+		m.mu.Unlock()
+		return fmt.Errorf("ark/mcp: 未知 server %q", id)
+	}
+	if !spec.IsEnabled() {
+		m.mu.Unlock()
+		return fmt.Errorf("ark/mcp: server %q 已关闭", id)
+	}
+	if !spec.IsOAuthEnabled() {
+		m.mu.Unlock()
+		return fmt.Errorf("ark/mcp: server %q 未启用 OAuth", id)
+	}
+	if m.oauth.isInteractive(id) {
+		m.mu.Unlock()
+		return fmt.Errorf("ark/mcp: server %q 正在授权中", id)
+	}
+	m.mu.Unlock()
+
+	authCtx, cancel := context.WithTimeout(ctx, authorizeTimeout)
+	defer cancel()
+	endInteractive := m.oauth.beginInteractive(id, authCtx)
+	defer endInteractive()
+
+	if err := m.Reconnect(authCtx, id); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		m.mu.Lock()
+		st := m.servers[id]
+		status := StatusConnecting
+		errText := ""
+		if st != nil {
+			status = st.status
+			if st.err != nil {
+				errText = st.err.Error()
+			}
+		}
+		m.mu.Unlock()
+		switch status {
+		case StatusConnected:
+			return nil
+		case StatusError, StatusNeedsAuth:
+			return fmt.Errorf("ark/mcp: 授权失败：%s", errText)
+		}
+		select {
+		case <-authCtx.Done():
+			return authCtx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 // Close 关闭所有连接并等待连接 goroutine 结束。
 func (m *Manager) Close() error {
 	m.mu.Lock()
@@ -780,12 +897,16 @@ func (m *Manager) Close() error {
 		states = append(states, st)
 		delete(m.servers, id)
 	}
+	broker := m.oauth
 	m.mu.Unlock()
 
 	for _, st := range states {
 		closeServerState(st)
 	}
 	m.wg.Wait()
+	if broker != nil {
+		_ = broker.Close()
+	}
 	return nil
 }
 

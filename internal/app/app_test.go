@@ -2,10 +2,12 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
+	"github.com/hellolyx1618/ark/internal/uikit"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
@@ -72,6 +74,55 @@ func TestWindowTitleBarProcessUsageIndicator(t *testing.T) {
 	}
 	if indicator.Y > 48 || indicator.X < 900 {
 		t.Errorf("进程资源指标应位于标题栏右上角：%v", indicator)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// TestToastAppearsBelowTitleBar 验证 Toast 在标题栏下方居中弹出，使用卡片浅色背景，
+// 并且不会占页面高度、到时自动消失。
+func TestToastAppearsBelowTitleBar(t *testing.T) {
+	a := newTestApp(nil, nil)
+	const msg = "正在打开浏览器授权 demo"
+	const errMsg = "授权失败：boom"
+	var c *ui.Context
+	tt := ui.NewTesterWith(func() {
+		c = ui.Current()
+		c.SetThemes(uikit.Theme(false), uikit.Theme(true))
+		root(a)
+		c.Toast(msg)
+	}, 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	r, ok := tt.Find(msg)
+	if !ok {
+		t.Fatalf("找不到 Toast：%q", msg)
+	}
+	if r.Y < 44 || r.Y > 90 {
+		t.Errorf("Toast 应在标题栏下方：%v", r)
+	}
+	if center := r.X + r.W/2; center < 560 || center > 620 {
+		t.Errorf("Toast 应水平居中：%v", r)
+	}
+	want := uitest.RGBOf(uikit.Theme(false).Surface, false)
+	if got := uitest.ColorAt(tt.Image(), int(r.X+6), int(r.Y+6)); got != want {
+		t.Errorf("Toast 背景应为卡片底色 %v，得到 %v", want, got)
+	}
+
+	c.Post(func() { c.AddToast(ui.Toast{Title: errMsg, Type: "error"}) })
+	tt.Frame()
+	if er, ok := tt.Find(errMsg); ok {
+		wantErr := uitest.RGBOf(uikit.BadBg, false)
+		if got := uitest.ColorAt(tt.Image(), int(er.X+6), int(er.Y+6)); got != wantErr {
+			t.Errorf("错误 Toast 背景应为 %v，得到 %v", wantErr, got)
+		}
+	} else {
+		t.Errorf("找不到错误 Toast：%q", errMsg)
+	}
+
+	tt.Advance(5 * time.Second)
+	if tt.HasText(msg) || tt.HasText(errMsg) {
+		t.Error("Toast 到时后仍然显示")
 	}
 	uitest.CheckClean(t, tt)
 }

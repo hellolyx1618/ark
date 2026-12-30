@@ -40,8 +40,45 @@ var navItem = s.Of(
 	s.Pressed(s.Background(s.Palette.SurfacePressed)),
 )
 
+// toastViewport 把 Toast 放在标题栏下方居中，改用与 Ark 卡片一致的浅色底座，
+// 覆盖层不占页面高度，不会把内容挤动。标题栏高度约 42px，留 10px 间距。
+func toastViewport() {
+	ui.ToastViewportBase(func(v ui.Element) {
+		v.Style(s.Gap(8), s.Align(s.Center), s.AlignSelf(s.Center), s.Margin(52, 0, 0, 0))
+	}, func(t ui.ToastParts) {
+		errorLook := s.When(t.Type == "error", s.Of(
+			s.Background(uikit.BadBg), s.TextColor(uikit.BadFg), s.BorderColor(uikit.BadBorder),
+		))
+		t.Root.Style(
+			s.Radius(10), s.Padding(s.Pad(9, 14)), s.MaxWidth(480),
+			s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.12)}),
+			errorLook,
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+					ui.Text(t.Title).Style(s.FontSize(13), s.FontWeight(s.Medium))
+					if t.Description != "" {
+						ui.Text(t.Description).Style(s.FontSize(12), s.Opacity(0.75))
+					}
+				})
+				if t.Action != "" {
+					t.ActionButton().Style(
+						s.Radius(6), s.Padding(s.Pad(4, 9)),
+						s.Background(uikit.SoftBg), s.TextColor(s.Palette.Accent),
+						s.BorderWidth(1), s.BorderColor(uikit.SoftHover),
+						s.FontSize(12), s.FontWeight(s.Medium),
+					).Children(func() { ui.Text(t.Action) })
+				}
+			})
+		})
+	})
+}
+
 // root 画整个窗口：标题栏 + 侧栏与内容区的分隔布局。
 func root(a *App) {
+	toastViewport()
 	a.Importer.StartEvents()
 	startProcessRefresh(a)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {

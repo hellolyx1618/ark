@@ -2,12 +2,15 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
 	"sort"
+	"strings"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -71,7 +74,8 @@ func envPairs(values map[string]string) []string {
 }
 
 // buildTransport 根据配置创建 stdio 或 Streamable HTTP transport。
-func buildTransport(spec ServerSpec) (mcpsdk.Transport, error) {
+// id 与 broker 用于 OAuth server 的 token 注入与本地回调；非 OAuth server 可传 nil。
+func buildTransport(id string, spec ServerSpec, broker *OAuthBroker) (mcpsdk.Transport, error) {
 	spec = resolveSpec(spec)
 	switch spec.Transport {
 	case "stdio":
@@ -81,25 +85,59 @@ func buildTransport(spec ServerSpec) (mcpsdk.Transport, error) {
 	case "http":
 		client := &http.Client{}
 		if len(spec.Headers) > 0 {
-			client.Transport = headerTransport{base: http.DefaultTransport, headers: spec.Headers}
+			client.Transport = headerTransport{
+				base:              http.DefaultTransport,
+				headers:           spec.Headers,
+				skipAuthorization: spec.IsOAuthEnabled(),
+			}
 		}
-		return &mcpsdk.StreamableClientTransport{
+		tr := &mcpsdk.StreamableClientTransport{
 			Endpoint:   spec.URL,
 			HTTPClient: client,
-		}, nil
+		}
+		if spec.IsOAuthEnabled() {
+			u, err := url.Parse(spec.URL)
+			if err != nil || u.Host == "" || (u.Scheme != "https" && !isLoopbackHost(u.Hostname())) {
+				return nil, fmt.Errorf("ark/mcp: server %q: 启用 oauth 时 url 必须是 https（或本机 loopback）", id)
+			}
+			if broker == nil {
+				return nil, fmt.Errorf("ark/mcp: server %q: OAuth 服务未初始化", id)
+			}
+			handler, err := broker.newHandler(id, spec)
+			if err != nil {
+				return nil, err
+			}
+			tr.OAuthHandler = handler
+			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("ark/mcp: 重定向次数过多")
+				}
+				if req.URL.Scheme != "https" && !isLoopbackHost(req.URL.Hostname()) {
+					return fmt.Errorf("ark/mcp: 拒绝重定向到非安全地址 %s", req.URL)
+				}
+				return nil
+			}
+		}
+		return tr, nil
 	default:
 		return nil, fmt.Errorf("ark/mcp: 未知 transport %q", spec.Transport)
 	}
 }
 
 type headerTransport struct {
-	base    http.RoundTripper
-	headers map[string]string
+	base              http.RoundTripper
+	headers           map[string]string
+	skipAuthorization bool
 }
 
 func (t headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	for k, v := range t.headers {
+		// 仅启用 OAuth 时让位给 OAuthHandler 注入的 Bearer；
+		// 普通 HTTP server 仍允许用静态 Authorization 头。
+		if t.skipAuthorization && strings.EqualFold(k, "Authorization") {
+			continue
+		}
 		clone.Header.Set(k, v)
 	}
 	base := t.base

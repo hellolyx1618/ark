@@ -282,12 +282,111 @@ func (m *Model) ReconnectMCPServer(id string) error {
 	return nil
 }
 
-// RescanExtensions 供“重新扫描”按钮使用：立即刷新 MCP 配置和技能列表。
+// AuthorizeMCPServer 在浏览器中完成一次 MCP OAuth 授权，并刷新状态。
+func (m *Model) AuthorizeMCPServer(id string) error {
+	if m.mcp == nil {
+		err := errors.New("未接入 MCP 服务")
+		m.MCPErr.Set(err.Error())
+		return err
+	}
+	if err := m.mcp.Authorize(context.Background(), id); err != nil {
+		m.MCPErr.Set(err.Error())
+		return err
+	}
+	m.MCPErr.Set("")
+	m.refreshExtensionsNow()
+	return nil
+}
+
+// startAuthorizeMCP 在后台发起浏览器授权，避免阻塞 UI 线程。
+func (m *Model) startAuthorizeMCP(id string) {
+	if m.mcp == nil {
+		m.MCPErr.Set("未接入 MCP 服务")
+		return
+	}
+	c := ui.Current()
+	m.MCPErr.Set("")
+	c.Toast("正在打开浏览器授权 " + id)
+	go func() {
+		err := m.mcp.Authorize(context.Background(), id)
+		c.Post(func() {
+			if err != nil {
+				c.Toast("授权失败：" + err.Error())
+				return
+			}
+			m.refreshExtensionsNow()
+			c.Toast("已授权 MCP 服务 " + id)
+		})
+	}()
+}
+
+type extensionRefreshResult struct {
+	servers   []mcp.ServerView
+	mcpErr    string
+	skills    []skill.View
+	skillsErr string
+}
+
+// RescanExtensions 供“重新扫描 / 刷新状态”按钮使用：在后台强制重载 MCP 配置、
+// 重试连接失败的服务并重读技能列表，期间通过 ExtRefreshing 显示按钮进度。
 func (m *Model) RescanExtensions() {
-	if m.mcp != nil {
-		if err := m.mcp.RefreshIfChanged(context.Background()); err != nil {
-			m.MCPErr.Set(err.Error())
+	if m.ExtRefreshing.Peek() {
+		return
+	}
+	m.ExtRefreshing.Set(true)
+	c := ui.Current()
+	go func() {
+		res := m.rescanExtensions()
+		c.Post(func() {
+			m.ExtRefreshing.Set(false)
+			if m.mcp != nil {
+				m.MCP.Set(res.servers)
+				m.MCPErr.Set(res.mcpErr)
+			}
+			if m.skills != nil {
+				m.Skills.Set(res.skills)
+				m.SkillsErr.Set(res.skillsErr)
+			}
+			if msg := firstNonEmpty(res.mcpErr, res.skillsErr); msg != "" {
+				c.AddToast(ui.Toast{Title: "刷新失败：" + msg, Type: "error"})
+				return
+			}
+			c.Toast("状态已刷新")
+		})
+	}()
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
 		}
 	}
-	m.refreshExtensionsNow()
+	return ""
+}
+
+// rescanExtensions 在后台做实际刷新，不在 UI 线程等待连接超时。
+func (m *Model) rescanExtensions() extensionRefreshResult {
+	ctx := context.Background()
+	var res extensionRefreshResult
+	if m.mcp != nil {
+		if err := m.mcp.Reload(ctx); err != nil {
+			res.mcpErr = err.Error()
+		} else {
+			for _, v := range m.mcp.Snapshot().Servers() {
+				if v.Enabled && v.Status == mcp.StatusError {
+					_ = m.mcp.Reconnect(ctx, v.ID)
+				}
+			}
+		}
+		res.servers = m.mcp.Snapshot().Servers()
+	}
+	if m.skills != nil {
+		views, err := m.skills.List(ctx, m.skillCapabilities())
+		if err != nil {
+			res.skillsErr = err.Error()
+		}
+		res.skills = views
+	}
+	return res
 }

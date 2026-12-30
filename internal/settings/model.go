@@ -93,25 +93,31 @@ type Model struct {
 	MCPErr        *ui.Signal[string]
 	// ExtTab 是设置 → 扩展里当前打开的子页：0 技能，1 MCP 服务。
 	ExtTab *ui.Signal[int]
+	// ExtRefreshing 表示“重新扫描 / 刷新状态”正在后台执行，用于禁用按钮并显示进度。
+	ExtRefreshing *ui.Signal[bool]
 	// PickSkillFolder 是“添加技能”的文件夹选择器；测试可替换。
 	PickSkillFolder func() (string, error)
 
 	// MCP 服务表单。MCPFormEditID 为空表示新增，否则表示编辑对应 server。
-	MCPDialogOpen    *ui.Signal[bool]
-	MCPFormEditID    *ui.Signal[string]
-	MCPFormID        *ui.Signal[string]
-	MCPFormName      *ui.Signal[string]
-	MCPFormTransport *ui.Signal[int] // 0 stdio，1 http
-	MCPFormCommand   *ui.Signal[string]
-	MCPFormArgs      *ui.Signal[string]
-	MCPFormEnv       *ui.Signal[string]
-	MCPFormURL       *ui.Signal[string]
-	MCPFormHeaders   *ui.Signal[string]
-	MCPFormEnabled   *ui.Signal[bool]
-	MCPFormErr       *ui.Signal[string]
-	MCPFileOpen      *ui.Signal[bool]
-	MCPFileText      *ui.Signal[string]
-	MCPFileErr       *ui.Signal[string]
+	MCPDialogOpen       *ui.Signal[bool]
+	MCPFormEditID       *ui.Signal[string]
+	MCPFormID           *ui.Signal[string]
+	MCPFormName         *ui.Signal[string]
+	MCPFormTransport    *ui.Signal[int] // 0 stdio，1 http
+	MCPFormCommand      *ui.Signal[string]
+	MCPFormArgs         *ui.Signal[string]
+	MCPFormEnv          *ui.Signal[string]
+	MCPFormURL          *ui.Signal[string]
+	MCPFormHeaders      *ui.Signal[string]
+	MCPFormOAuth        *ui.Signal[bool]   // HTTP OAuth 2.1 授权
+	MCPFormClientID     *ui.Signal[string] // 预注册 OAuth client_id；留空走 DCR
+	MCPFormClientSecret *ui.Signal[string] // 预注册 OAuth client_secret
+	MCPFormRedirectURI  *ui.Signal[string] // 预注册 OAuth 固定回调，留空用默认
+	MCPFormEnabled      *ui.Signal[bool]
+	MCPFormErr          *ui.Signal[string]
+	MCPFileOpen         *ui.Signal[bool]
+	MCPFileText         *ui.Signal[string]
+	MCPFileErr          *ui.Signal[string]
 
 	// skipProviderPreset 记录刚刚载入连接的供应商，让切换供应商时带出
 	// 预设模型与地址的监听跳过这一次载入。只在界面线程读写。
@@ -227,30 +233,35 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		MemoryStats:   ui.NewSignal(sidecar.MemoryStats{}),
 		DownloadJobs:  ui.NewSignalFunc(localJobs, sameLocalDownloadJobs),
 
-		EndpointMode:     ui.NewSignal(endpointMode(hfEndpoint)),
-		EndpointValue:    ui.NewSignal(endpointCustomValue(hfEndpoint)),
-		EndpointMsg:      ui.NewSignal(""),
-		Skills:           ui.NewSignalFunc([]skill.View{}, sameDeep[[]skill.View]),
-		SkillsErr:        ui.NewSignal(""),
-		MCP:              ui.NewSignalFunc([]mcp.ServerView{}, sameDeep[[]mcp.ServerView]),
-		MCPErr:           ui.NewSignal(""),
-		ExtTab:           ui.NewSignal(0),
-		PickSkillFolder:  pickSkillFolder,
-		MCPDialogOpen:    ui.NewSignal(false),
-		MCPFormEditID:    ui.NewSignal(""),
-		MCPFormID:        ui.NewSignal(""),
-		MCPFormName:      ui.NewSignal(""),
-		MCPFormTransport: ui.NewSignal(0),
-		MCPFormCommand:   ui.NewSignal(""),
-		MCPFormArgs:      ui.NewSignal(""),
-		MCPFormEnv:       ui.NewSignal(""),
-		MCPFormURL:       ui.NewSignal(""),
-		MCPFormHeaders:   ui.NewSignal(""),
-		MCPFormEnabled:   ui.NewSignal(true),
-		MCPFormErr:       ui.NewSignal(""),
-		MCPFileOpen:      ui.NewSignal(false),
-		MCPFileText:      ui.NewSignal(""),
-		MCPFileErr:       ui.NewSignal(""),
+		EndpointMode:        ui.NewSignal(endpointMode(hfEndpoint)),
+		EndpointValue:       ui.NewSignal(endpointCustomValue(hfEndpoint)),
+		EndpointMsg:         ui.NewSignal(""),
+		Skills:              ui.NewSignalFunc([]skill.View{}, sameDeep[[]skill.View]),
+		SkillsErr:           ui.NewSignal(""),
+		MCP:                 ui.NewSignalFunc([]mcp.ServerView{}, sameDeep[[]mcp.ServerView]),
+		MCPErr:              ui.NewSignal(""),
+		ExtTab:              ui.NewSignal(0),
+		ExtRefreshing:       ui.NewSignal(false),
+		PickSkillFolder:     pickSkillFolder,
+		MCPDialogOpen:       ui.NewSignal(false),
+		MCPFormEditID:       ui.NewSignal(""),
+		MCPFormID:           ui.NewSignal(""),
+		MCPFormName:         ui.NewSignal(""),
+		MCPFormTransport:    ui.NewSignal(0),
+		MCPFormCommand:      ui.NewSignal(""),
+		MCPFormArgs:         ui.NewSignal(""),
+		MCPFormEnv:          ui.NewSignal(""),
+		MCPFormURL:          ui.NewSignal(""),
+		MCPFormHeaders:      ui.NewSignal(""),
+		MCPFormOAuth:        ui.NewSignal(false),
+		MCPFormClientID:     ui.NewSignal(""),
+		MCPFormClientSecret: ui.NewSignal(""),
+		MCPFormRedirectURI:  ui.NewSignal(""),
+		MCPFormEnabled:      ui.NewSignal(true),
+		MCPFormErr:          ui.NewSignal(""),
+		MCPFileOpen:         ui.NewSignal(false),
+		MCPFileText:         ui.NewSignal(""),
+		MCPFileErr:          ui.NewSignal(""),
 	}
 }
 

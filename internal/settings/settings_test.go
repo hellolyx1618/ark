@@ -1,10 +1,15 @@
 package settings
 
 import (
+	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
+	"github.com/hellolyx1618/ark/internal/mcp"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
 func TestLocalDownloadJobForModelPrefersDownloading(t *testing.T) {
@@ -33,4 +38,128 @@ func TestLocalMemoryUsage(t *testing.T) {
 			t.Errorf("memoryUsage(%+v) = %v, want %v", tc.stats, got, tc.want)
 		}
 	}
+}
+
+// TestMCPToolRowsSameWidthAcrossCards 确保 OAuth 卡片多出“重新授权”按钮时，
+// 工具列表仍与普通卡片等宽。
+func TestMCPToolRowsSameWidthAcrossCards(t *testing.T) {
+	tool := mcp.ToolView{RawName: "echo", ExposedName: "mcp_echo_echo", Enabled: true}
+	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m.Tab.Set(4)
+	m.ExtTab.Set(1)
+	m.MCP.Set([]mcp.ServerView{
+		{ID: "echo", Enabled: true, Status: mcp.StatusConnected, Tools: []mcp.ToolView{tool}},
+		{ID: "github", Enabled: true, OAuth: true, Status: mcp.StatusConnected, Tools: []mcp.ToolView{tool}},
+	})
+	tt := ui.NewTester(func() { View(m) }, 1100, 760)
+	defer tt.Close()
+	tt.Frame()
+
+	a, ok := tt.Find("MCP 工具 echo echo")
+	if !ok {
+		t.Fatal("找不到 echo 的工具行")
+	}
+	b, ok := tt.Find("MCP 工具 github echo")
+	if !ok {
+		t.Fatal("找不到 github 的工具行")
+	}
+	if a.W != b.W || a.X != b.X {
+		t.Errorf("工具行宽度/起点不一致：echo=%v，github=%v", a, b)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// TestRescanExtensionsShowsBusyState 验证“刷新状态”点击后按钮进入进行中状态，
+// 后台完成后恢复并给出 Toast 提示。
+func TestRescanExtensionsShowsBusyState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m.mcp = mcp.NewManager(path)
+	m.Tab.Set(4)
+	m.ExtTab.Set(1)
+	var sawBusy bool
+	tt := ui.NewTester(func() {
+		ui.Watch(func() bool { return m.ExtRefreshing.Get() }, func(v, _ bool) {
+			if v {
+				sawBusy = true
+			}
+		})
+		View(m)
+	}, 1100, 760)
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Click("刷新状态"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return !m.ExtRefreshing.Peek() })
+	if !sawBusy {
+		t.Error("点击刷新后应进入进行中状态")
+	}
+	if !tt.HasText("状态已刷新") {
+		t.Error("刷新完成应给出 Toast 提示")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// TestExtensionScrollbarAtWindowRightEdge 验证扩展页滚动区铺到窗口最右侧，
+// 使滚动条贴窗口右边缘，而卡片内容仍留有避让间距。
+func TestExtensionScrollbarAtWindowRightEdge(t *testing.T) {
+	const windowWidth = 1180
+	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m.Tab.Set(4)
+	m.ExtTab.Set(1)
+	tt := ui.NewTester(func() { View(m) }, windowWidth, 760)
+	defer tt.Close()
+	tt.Frame()
+
+	r, ok := tt.Find("扩展滚动区")
+	if !ok {
+		t.Fatal("找不到扩展滚动区")
+	}
+	if right := r.X + r.W; right < windowWidth-1 || right > windowWidth+1 {
+		t.Errorf("扩展滚动区右边缘 = %v，应贴窗口右边缘 %v", right, windowWidth)
+	}
+	if btn, ok := tt.Find("添加 MCP 服务"); ok {
+		if right, want := btn.X+btn.W, float32(windowWidth-48); right > want+0.1 || right < want-0.1 {
+			t.Errorf("工具栏右侧按钮右边缘 = %v，期望与卡片右边缘 %v 对齐", right, want)
+		}
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// TestExtensionToolbarAlignsWithCard 验证顶部按钮与卡片/统计提示右边缘对齐。
+func TestExtensionToolbarAlignsWithCard(t *testing.T) {
+	tool := mcp.ToolView{RawName: "echo", ExposedName: "mcp_echo_echo", Enabled: true,
+		Description: "Add a comment and/or a reaction to an issue comment in a GitHub repository. Use this tool with pull requests as well (in this case pass pull request number..."}
+	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m.Tab.Set(4)
+	m.ExtTab.Set(1)
+	m.MCP.Set([]mcp.ServerView{
+		{ID: "echo", Name: "显示 MCP", Enabled: true, Status: mcp.StatusConnected, Tools: []mcp.ToolView{tool}},
+	})
+	tt := ui.NewTester(func() { View(m) }, 1180, 760)
+	defer tt.Close()
+	tt.Frame()
+
+	btn, ok := tt.Find("添加 MCP 服务")
+	if !ok {
+		t.Fatal("找不到添加 MCP 服务按钮")
+	}
+	hint, ok := tt.Find("修改在下一轮对话生效")
+	if !ok {
+		t.Fatal("找不到统计提示")
+	}
+	row, ok := tt.Find("MCP 工具 echo echo")
+	if !ok {
+		t.Fatal("找不到工具行")
+	}
+	if diff := (btn.X + btn.W) - (hint.X + hint.W); diff > 0.1 || diff < -0.1 {
+		t.Errorf("工具栏按钮右边缘 %v 与统计提示右边缘 %v 未对齐（差 %v）", btn.X+btn.W, hint.X+hint.W, diff)
+	}
+	// 卡片内容相对边框正常内缩：边框 1 + 内边距 16。
+	if diff := (btn.X + btn.W) - (row.X + row.W); diff > 17.1 || diff < 16.9 {
+		t.Errorf("工具行应比卡片右边缘内缩 17px，实际差 %v", diff)
+	}
+	uitest.CheckClean(t, tt)
 }

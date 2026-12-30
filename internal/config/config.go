@@ -82,6 +82,9 @@ func (p Paths) SkillsDir() string { return filepath.Join(p.RootDir, "skills") }
 // MCPFile 返回 MCP 配置文件：RootDir/mcp.json。
 func (p Paths) MCPFile() string { return filepath.Join(p.RootDir, "mcp.json") }
 
+// MCPOAuthFile 返回 MCP OAuth 凭据文件：RootDir/mcp-oauth.json（0600）。
+func (p Paths) MCPOAuthFile() string { return filepath.Join(p.RootDir, "mcp-oauth.json") }
+
 // AllowlistFile 返回工具审批持久化文件：RootDir/allowlist.json。
 func (p Paths) AllowlistFile() string { return filepath.Join(p.RootDir, "allowlist.json") }
 

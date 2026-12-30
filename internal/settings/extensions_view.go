@@ -28,9 +28,12 @@ var (
 	extMeta    = uikit.MetaText
 	extBody    = uikit.BodyText
 	extCode    = uikit.CodeChip
-	extPage    = s.Of(s.Width(s.Fill), s.Gap(12), s.Padding(s.Pad(14, 0, 0, 0)))
+	// 右侧与滚动条之间留出间距：页面右留白 48（滚动条轨道 16 + 可见间隙 32），
+	// 工具栏与页面同留白，按钮右边缘与卡片边框、统计提示右边缘对齐。
+	extPage    = s.Of(s.Width(s.Fill), s.Gap(12), s.Padding(s.Pad(14, 48, 0, 0)))
 	extToolbar = s.Of(
 		s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Gap(4),
+		s.Padding(s.Pad(0, 48, 0, 0)),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	)
 	extTab = s.Of(
@@ -48,6 +51,9 @@ var (
 	)
 	extSmallBtn = s.Of(
 		uikit.DangerOutlineButton, s.Height(26), s.Padding(s.Pad(0, 10)), s.FontWeight(s.Medium),
+	)
+	extActionBtn = s.Of(
+		uikit.OutlineButton, s.Height(26), s.Padding(s.Pad(0, 9)), s.FontWeight(s.Medium),
 	)
 	extLink = s.Of(
 		uikit.LinkButton, s.Height(24), s.Padding(s.Pad(0, 4)), s.Radius(6),
@@ -71,9 +77,9 @@ var (
 func extensionPanel(m *Model) func() {
 	return func() {
 		m.startExtensionsRefresh()
-		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MaxWidth(920)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			extensionToolbar(m)
-			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+			ui.ScrollView().Label("扩展滚动区").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 				ui.TabPanels(m.ExtTab, extensionSkillsPage(m), extensionMCPPage(m))
 			})
 		})
@@ -90,13 +96,13 @@ func extensionToolbar(m *Model) {
 		ui.Show(func() bool { return m.ExtTab.Get() == 0 }, func() {
 			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 				extensionActionButton("打开技能文件夹", icons.FolderOpen, false, "ext-skills-open", func() { m.OpenSkillsDir() })
-				extensionActionButton("重新扫描", icons.RefreshCw, false, "ext-skills-rescan", func() { m.RescanExtensions() })
+				extensionRescanButton(m, "重新扫描", "扫描中…", "ext-skills-rescan")
 				extensionActionButton("添加技能", icons.Plus, true, "ext-skills-add", func() { m.AddSkill() })
 			})
 		})
 		ui.Show(func() bool { return m.ExtTab.Get() == 1 }, func() {
 			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-				extensionActionButton("刷新状态", icons.RefreshCw, false, "ext-mcp-rescan", func() { m.RescanExtensions() })
+				extensionRescanButton(m, "刷新状态", "刷新中…", "ext-mcp-rescan")
 				extensionActionButton("添加 MCP 服务", icons.Plus, true, "ext-mcp-add", func() { m.OpenAddMCPDialog() })
 			})
 		})
@@ -134,6 +140,23 @@ func extensionActionButton(label string, icon func() *ui.SVG, primary bool, key 
 	})
 }
 
+// extensionRescanButton 在刷新期间显示旋转指示与“刷新中…”，并禁用重复点击。
+func extensionRescanButton(m *Model, label, busyLabel, key string) {
+	ui.Button("").Key(key).Label(label).Style(
+		extGhostBtn,
+		s.Disabled(s.Background(uikit.OffBg), s.TextColor(s.Palette.TextMuted)),
+	).Disabled(func() bool { return m.ExtRefreshing.Get() }).OnClick(func() { m.RescanExtensions() }).Children(func() {
+		ui.Show(func() bool { return m.ExtRefreshing.Get() }, func() {
+			ui.Spinner().Label(busyLabel)
+			ui.Text(busyLabel).Style(s.NoShrink(true))
+		})
+		ui.Show(func() bool { return !m.ExtRefreshing.Get() }, func() {
+			ui.Icon(icons.RefreshCw()).Style(s.Width(14), s.Height(14), s.NoShrink(true))
+			ui.Text(label).Style(s.NoShrink(true))
+		})
+	})
+}
+
 func extensionLinkButton(label, key string, onClick func()) {
 	ui.Button(label).Key(key).Label(label).Style(extLink).OnClick(onClick)
 }
@@ -145,6 +168,15 @@ func extensionBadge(label string, fg, bg s.Color, dot bool) ui.Element {
 		}
 		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(fg), s.NoWrap(true))
 	})
+}
+
+// extensionQuietTag 弱化传输方式与 OAuth 这类辅助标签，让状态徽标和开关更突出。
+func extensionQuietTag(label string) ui.Element {
+	return ui.Text(label).Style(
+		s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.Opacity(0.75),
+		s.Padding(s.Pad(1, 5)), s.Radius(4), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.SingleLine(true), s.NoShrink(true),
+	)
 }
 
 func extensionSwitch(on *ui.Signal[bool], key, label string, disabled func() bool) ui.Element {
@@ -418,6 +450,8 @@ func extensionMCPPage(m *Model) func() {
 				ui.Text("MCP 配置来自").Style(extBody)
 				ui.Text("~/.myark/mcp.json").Style(extCode)
 				ui.Text("。启用的工具直接提供给模型，工具的具体用法由技能正文说明。").Style(extBody)
+				ui.Box().Style(s.Grow(1), s.MinWidth(0))
+				extensionHint()
 			})
 			extensionStatsRow([]func(){
 				func() {
@@ -427,14 +461,20 @@ func extensionMCPPage(m *Model) func() {
 					extensionStat("个已启用", func() int { _, enabled, _ := mcpCounts(m.MCP.Get()); return enabled })
 				},
 				func() {
+					ui.Show(func() bool { return mcpNeedsAuthCount(m.MCP.Get()) > 0 }, func() {
+						extensionProblemStat("个待授权", func() int { return mcpNeedsAuthCount(m.MCP.Get()) }, func() s.Color { return uikit.WarnFg })
+					})
 					ui.Show(func() bool { _, _, failed := mcpCounts(m.MCP.Get()); return failed > 0 }, func() {
 						extensionProblemStat("个连接失败", func() int { _, _, n := mcpCounts(m.MCP.Get()); return n }, func() s.Color { return uikit.BadFg })
 					})
-					ui.Show(func() bool { _, _, failed := mcpCounts(m.MCP.Get()); return failed == 0 }, func() {
+					ui.Show(func() bool {
+						_, _, failed := mcpCounts(m.MCP.Get())
+						return failed == 0 && mcpNeedsAuthCount(m.MCP.Get()) == 0
+					}, func() {
 						extensionReadyStat()
 					})
 				},
-			}, func() { extensionHint() })
+			}, nil)
 			ui.Show(func() bool { return m.MCPErr.Get() != "" }, func() {
 				ui.Text(m.MCPErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 			})
@@ -464,52 +504,84 @@ func mcpCounts(servers []mcp.ServerView) (total, enabled, failed int) {
 	return total, enabled, failed
 }
 
+func mcpNeedsAuthCount(servers []mcp.ServerView) int {
+	n := 0
+	for _, v := range servers {
+		if v.Enabled && v.NeedsAuth {
+			n++
+		}
+	}
+	return n
+}
+
 func extensionMCPCard(m *Model, v mcp.ServerView) {
 	errored := v.Enabled && v.Status == mcp.StatusError
 	cardStyle := extCard
 	if errored {
 		cardStyle = s.Of(extCard, s.BorderColor(uikit.BadBorder))
+	} else if v.Enabled && v.NeedsAuth {
+		cardStyle = s.Of(extCard, s.BorderColor(uikit.WarnBorder))
 	}
 	dim := s.When(!v.Enabled, s.Opacity(0.58))
-	ui.Row().Style(cardStyle).Children(func() {
-		ui.Column().Style(extIconBox, dim).Children(func() {
-			ui.Icon(icons.Plug()).Style(extIcon)
-		})
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), dim).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {
+			ui.Column().Style(extIconBox, dim).Children(func() {
+				ui.Icon(icons.Plug()).Style(extIcon)
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), dim).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				ui.Text(v.ID).Style(extTitle)
 				if v.Name != "" && v.Name != v.ID {
-					ui.Text(v.Name).Style(extMeta)
+					ui.Text("· " + v.Name).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Opacity(0.75), s.SingleLine(true))
 				}
-				extensionBadge(v.Transport, s.Palette.TextMuted, uikit.OffBg, false)
+				if v.Transport != "" {
+					extensionQuietTag(v.Transport)
+				}
+				if v.OAuth {
+					extensionQuietTag("OAuth")
+				}
 				extensionMCPStatusBadge(v)
-			})
-			if v.Summary != "" {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
-					ui.Text(v.Summary).Style(extSummary, s.SingleLine(true))
 				})
-			}
-			if v.Err != "" && v.Enabled {
-				ui.Row().Style(extErrorBox).Children(func() {
-					ui.Icon(icons.CircleAlert()).Style(s.Width(15), s.Height(15), s.TextColor(uikit.BadFg), s.NoShrink(true))
-					ui.Text("无法连接："+v.Err).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(uikit.BadFg))
-					ui.Button("重试").Key("ext-mcp-retry-" + v.ID).Label("重试连接 MCP " + v.ID).Style(extSmallBtn).
-						OnClick(func() { _ = m.ReconnectMCPServer(v.ID) })
-				})
-			}
-			extensionMCPDependents(m, v)
-			extensionMCPTools(m, v)
-		})
-		ui.Column().Style(s.NoShrink(true), s.Align(s.End), s.Gap(4)).Children(func() {
-			on := ui.NewSignal(v.Enabled)
-			extensionSwitch(on, "ext-mcp-toggle-"+v.ID, "启用 MCP 服务 "+v.ID, nil).OnChange(func() {
-				if err := m.ToggleMCPServer(v.ID, on.Get()); err != nil {
-					on.Set(v.Enabled)
+				if v.Summary != "" {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
+						ui.Text(v.Summary).Style(extSummary, s.SingleLine(true))
+					})
 				}
+				if v.Err != "" && v.Enabled && !v.NeedsAuth {
+					ui.Row().Style(extErrorBox).Children(func() {
+						ui.Icon(icons.CircleAlert()).Style(s.Width(15), s.Height(15), s.TextColor(uikit.BadFg), s.NoShrink(true))
+						ui.Text("无法连接："+v.Err).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(uikit.BadFg))
+						ui.Button("重试").Key("ext-mcp-retry-" + v.ID).Label("重试连接 MCP " + v.ID).Style(extSmallBtn).
+							OnClick(func() { _ = m.ReconnectMCPServer(v.ID) })
+					})
+				}
+				if v.Enabled && v.NeedsAuth {
+					ui.Row().Style(extErrorBox).Children(func() {
+						ui.Icon(icons.CircleAlert()).Style(s.Width(15), s.Height(15), s.TextColor(uikit.WarnFg), s.NoShrink(true))
+						ui.Text("需要先在浏览器中授权此 MCP 服务。").Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(uikit.WarnFg))
+						ui.Button("授权登录").Key("ext-mcp-auth-" + v.ID).Label("授权登录 MCP " + v.ID).Style(extSmallBtn).
+							OnClick(func() { m.startAuthorizeMCP(v.ID) })
+					})
+				}
+				extensionMCPDependents(m, v)
 			})
-			ui.Button("编辑").Key("ext-mcp-edit-" + v.ID).Label("编辑 MCP 服务 " + v.ID).Style(settingsQuietBtn).
-				OnClick(func() { m.OpenEditMCPDialog(v.ID) })
+			ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Button("编辑").Key("ext-mcp-edit-" + v.ID).Label("编辑 MCP 服务 " + v.ID).Style(extActionBtn).
+					OnClick(func() { m.OpenEditMCPDialog(v.ID) })
+				ui.Show(func() bool { return v.Enabled && v.OAuth && !v.NeedsAuth }, func() {
+					ui.Button("重新授权").Key("ext-mcp-reauth-" + v.ID).Label("重新授权 MCP " + v.ID).Style(extActionBtn).
+						OnClick(func() { m.startAuthorizeMCP(v.ID) })
+				})
+				on := ui.NewSignal(v.Enabled)
+				extensionSwitch(on, "ext-mcp-toggle-"+v.ID, "启用 MCP 服务 "+v.ID, nil).OnChange(func() {
+					if err := m.ToggleMCPServer(v.ID, on.Get()); err != nil {
+						on.Set(v.Enabled)
+					}
+				})
+			})
 		})
+		// 工具列表独占卡片整行，不受右上操作按钮宽度影响，所有服务卡片宽度一致。
+		extensionMCPTools(m, v)
 	})
 }
 
@@ -521,6 +593,8 @@ func extensionMCPStatusBadge(v mcp.ServerView) ui.Element {
 		return extensionBadge("已连接", uikit.GoodFg, uikit.GoodBg, true)
 	case v.Status == mcp.StatusConnecting:
 		return extensionBadge("连接中", uikit.WarnFg, uikit.WarnBg, true)
+	case v.Status == mcp.StatusNeedsAuth:
+		return extensionBadge("需要授权", uikit.WarnFg, uikit.WarnBg, true)
 	case v.Status == mcp.StatusError:
 		return extensionBadge("连接失败", uikit.BadFg, uikit.BadBg, true)
 	default:
@@ -566,10 +640,15 @@ func extensionMCPTools(m *Model, v mcp.ServerView) {
 			enabled++
 		}
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.PaddingTop(10)).Children(func() {
+	ui.Column().Style(
+		s.Width(s.Fill), s.Gap(6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.PaddingTop(10),
+		s.When(!v.Enabled, s.Opacity(0.58)),
+	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text("工具").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 			ui.Text(fmt.Sprintf("%d 个工具 · %d 个启用", len(v.Tools), enabled)).Style(extMeta)
+			ui.Text("·").Style(extMeta)
+			ui.Text("原始名 → 模型工具名").Style(extMeta)
 		})
 		if len(v.Tools) == 0 {
 			ui.Text("尚未发现工具。连接成功后工具列表会出现在这里。").Style(extMeta)
@@ -584,13 +663,17 @@ func extensionMCPTools(m *Model, v mcp.ServerView) {
 }
 
 func extensionMCPToolRow(m *Model, v mcp.ServerView, t mcp.ToolView) {
-	ui.Row().Style(extToolRow).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-			ui.Text(t.RawName).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.SingleLine(true))
+	ui.Row().Style(extToolRow).Label("MCP 工具 " + v.ID + " " + t.RawName).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(t.RawName).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.SingleLine(true))
+				ui.Text("→").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(t.ExposedName).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+					s.Padding(s.Pad(1, 6)), s.Radius(5), s.Background(uikit.OffBg), s.SingleLine(true))
+			})
 			if t.Description != "" {
-				ui.Text(t.Description).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+				ui.Text(t.Description).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Opacity(0.85), s.SingleLine(true))
 			}
-			ui.Text("模型工具名："+t.ExposedName).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 		on := ui.NewSignal(t.Enabled)
 		extensionSwitch(on, "ext-mcp-tool-toggle-"+v.ID+"-"+t.RawName, "启用 MCP 工具 "+t.RawName, func() bool {

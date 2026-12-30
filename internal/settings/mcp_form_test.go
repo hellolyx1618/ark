@@ -66,3 +66,40 @@ func TestSaveMCPFormFromDialog(t *testing.T) {
 		t.Fatalf("server = %+v, ok=%v", spec, ok)
 	}
 }
+
+func TestSaveMCPFormPreregisteredOAuth(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m.mcp = mcp.NewManager(path)
+	m.Tab.Set(4)
+	m.ExtTab.Set(1)
+	m.MCPDialogOpen.Set(true)
+	m.MCPFormID.Set("github")
+	m.MCPFormTransport.Set(1)
+	m.MCPFormURL.Set("https://api.githubcopilot.com/mcp/")
+	m.MCPFormOAuth.Set(true)
+	m.MCPFormClientID.Set("Ov23li-test")
+	m.MCPFormClientSecret.Set("secret-test")
+	m.MCPFormRedirectURI.Set("http://127.0.0.1:39271/callback")
+
+	tt := ui.NewTester(func() { View(m) }, 1100, 760)
+	if err := tt.Click("保存 MCP 服务"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := mcp.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := cfg.Servers["github"].Auth
+	if auth == nil || !auth.IsPreregistered() || auth.ClientID != "Ov23li-test" ||
+		auth.ClientSecret != "secret-test" || auth.RedirectURI != "http://127.0.0.1:39271/callback" {
+		t.Fatalf("saved auth = %+v", auth)
+	}
+
+	m.OpenEditMCPDialog("github")
+	if !m.MCPFormOAuth.Get() || m.MCPFormClientID.Get() != "Ov23li-test" ||
+		m.MCPFormClientSecret.Get() != "secret-test" || m.MCPFormRedirectURI.Get() != "http://127.0.0.1:39271/callback" {
+		t.Fatalf("form not backfilled: oauth=%v id=%q secret=%q redirect=%q",
+			m.MCPFormOAuth.Get(), m.MCPFormClientID.Get(), m.MCPFormClientSecret.Get(), m.MCPFormRedirectURI.Get())
+	}
+}

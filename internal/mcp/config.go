@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -33,6 +34,7 @@ type ServerSpec struct {
 	Env       map[string]string `json:"env,omitempty"`
 	URL       string            `json:"url,omitempty"`
 	Headers   map[string]string `json:"headers,omitempty"`
+	Auth      *AuthSpec         `json:"auth,omitempty"`
 
 	// nil 表示还没有物化工具白名单；首次连接成功后把发现的全部工具名写入。
 	// 非 nil 表示仅列表中的原始工具名启用；空数组表示一个都不启用。
@@ -41,7 +43,57 @@ type ServerSpec struct {
 	extra map[string]json.RawMessage
 }
 
-func (s ServerSpec) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
+// 预注册 OAuth 的默认固定回调地址，需在授权服务器后台登记为完全一致的值。
+const defaultPreregisteredRedirectURI = "http://127.0.0.1:39271/callback"
+
+// AuthSpec 配置 HTTP MCP server 的 OAuth 2.1 授权。
+// 出现 auth 即启用 OAuth；未填 client_id 时走 DCR + 本机随机端口，
+// 填了 client_id 时走预注册 OAuth + 固定本机回调。设置 enabled: false 可临时关闭。
+// 静态 API Key / PAT 不走 auth，直接用 headers 配置。
+type AuthSpec struct {
+	Enabled      *bool  `json:"enabled,omitempty"`       // nil 表示 true
+	ClientID     string `json:"client_id,omitempty"`     // 预注册 OAuth 的 client_id
+	ClientSecret string `json:"client_secret,omitempty"` // 预注册 OAuth 的 client_secret，公共客户端可留空
+	RedirectURI  string `json:"redirect_uri,omitempty"`  // 预注册 OAuth 的固定回调，默认 defaultPreregisteredRedirectURI
+}
+
+func (a *AuthSpec) IsOAuthEnabled() bool { return a != nil && (a.Enabled == nil || *a.Enabled) }
+
+func (a *AuthSpec) IsPreregistered() bool {
+	return a != nil && a.IsOAuthEnabled() && strings.TrimSpace(a.ClientID) != ""
+}
+
+func (a *AuthSpec) CallbackURI() string {
+	if a != nil && strings.TrimSpace(a.RedirectURI) != "" {
+		return strings.TrimSpace(a.RedirectURI)
+	}
+	return defaultPreregisteredRedirectURI
+}
+
+func sameAuth(a, b *AuthSpec) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.IsOAuthEnabled() == b.IsOAuthEnabled() &&
+		a.ClientID == b.ClientID &&
+		a.ClientSecret == b.ClientSecret &&
+		a.RedirectURI == b.RedirectURI
+}
+
+// validateCallbackURI 校验预注册 OAuth 的固定回调必须是带端口与路径的本机 http 地址。
+func validateCallbackURI(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || !isLoopbackHost(u.Hostname()) {
+		return fmt.Errorf("mcp: 回调地址 %q 必须是本机 http 地址（loopback）", raw)
+	}
+	if u.Port() == "" || !strings.HasPrefix(u.Path, "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return fmt.Errorf("mcp: 回调地址 %q 需要包含端口和路径，且不能带查询参数或用户信息", raw)
+	}
+	return nil
+}
+
+func (s ServerSpec) IsEnabled() bool      { return s.Enabled == nil || *s.Enabled }
+func (s ServerSpec) IsOAuthEnabled() bool { return s.Auth.IsOAuthEnabled() }
 
 func (s ServerSpec) IsToolEnabled(raw string) bool {
 	if s.Tools == nil {
@@ -106,7 +158,7 @@ func (s *ServerSpec) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	for _, key := range []string{
-		"enabled", "name", "transport", "command", "args", "env", "url", "headers", "tools",
+		"enabled", "name", "transport", "command", "args", "env", "url", "headers", "auth", "tools",
 	} {
 		delete(raw, key)
 	}
@@ -139,6 +191,14 @@ func (s ServerSpec) MarshalJSON() ([]byte, error) {
 	return json.Marshal(raw)
 }
 
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 var serverIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 func (s ServerSpec) Validate(id string) error {
@@ -153,6 +213,9 @@ func (s ServerSpec) Validate(id string) error {
 		if s.URL != "" {
 			return fmt.Errorf("mcp: server %q: stdio 不能同时设置 url", id)
 		}
+		if s.Auth != nil {
+			return fmt.Errorf("mcp: server %q: auth 只能用于 http transport", id)
+		}
 	case "http":
 		if strings.TrimSpace(s.URL) == "" {
 			return fmt.Errorf("mcp: server %q: http 需要 url", id)
@@ -163,6 +226,29 @@ func (s ServerSpec) Validate(id string) error {
 		u, err := url.Parse(s.URL)
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("mcp: server %q: url 必须是 http 或 https 地址", id)
+		}
+		if s.IsOAuthEnabled() {
+			if u.Scheme != "https" && !isLoopbackHost(u.Hostname()) {
+				return fmt.Errorf("mcp: server %q: 启用 oauth 时 url 必须是 https（或本机 loopback）", id)
+			}
+			for k := range s.Headers {
+				if strings.EqualFold(k, "Authorization") {
+					return fmt.Errorf("mcp: server %q: 启用 oauth 时不能同时设置 Authorization 请求头", id)
+				}
+			}
+			if s.Auth != nil {
+				if s.Auth.ClientSecret != "" && s.Auth.ClientID == "" {
+					return fmt.Errorf("mcp: server %q: client_secret 需要同时提供 client_id", id)
+				}
+				if s.Auth.RedirectURI != "" && s.Auth.ClientID == "" {
+					return fmt.Errorf("mcp: server %q: redirect_uri 只在预注册 OAuth（client_id）时使用", id)
+				}
+				if s.Auth.ClientID != "" {
+					if err := validateCallbackURI(s.Auth.CallbackURI()); err != nil {
+						return fmt.Errorf("mcp: server %q: %w", id, err)
+					}
+				}
+			}
 		}
 	case "":
 		return fmt.Errorf("mcp: server %q: transport 必须是 stdio 或 http", id)

@@ -58,6 +58,16 @@ func (m *Model) openMCPDialog(editID string, spec mcp.ServerSpec) {
 	m.MCPFormEnv.Set(formatKeyValues(spec.Env, "="))
 	m.MCPFormURL.Set(spec.URL)
 	m.MCPFormHeaders.Set(formatKeyValues(spec.Headers, ": "))
+	m.MCPFormOAuth.Set(spec.IsOAuthEnabled())
+	if spec.Auth != nil {
+		m.MCPFormClientID.Set(spec.Auth.ClientID)
+		m.MCPFormClientSecret.Set(spec.Auth.ClientSecret)
+		m.MCPFormRedirectURI.Set(spec.Auth.RedirectURI)
+	} else {
+		m.MCPFormClientID.Set("")
+		m.MCPFormClientSecret.Set("")
+		m.MCPFormRedirectURI.Set("")
+	}
 	enabled := true
 	if spec.Enabled != nil {
 		enabled = *spec.Enabled
@@ -173,6 +183,13 @@ func (m *Model) SaveMCPForm() {
 			return
 		}
 		spec.Headers = headers
+		if m.MCPFormOAuth.Get() {
+			spec.Auth = &mcp.AuthSpec{
+				ClientID:     strings.TrimSpace(m.MCPFormClientID.Get()),
+				ClientSecret: strings.TrimSpace(m.MCPFormClientSecret.Get()),
+				RedirectURI:  strings.TrimSpace(m.MCPFormRedirectURI.Get()),
+			}
+		}
 	}
 	if err := m.mcp.SaveServer(context.Background(), id, spec, editID == ""); err != nil {
 		m.MCPFormErr.Set(err.Error())
@@ -199,13 +216,11 @@ func mcpFormDialog(m *Model) {
 				}
 				return "编辑 MCP 服务"
 			}).Style(s.FontSize(18), s.FontWeight(s.Semibold))
-			ui.Text("stdio 会由 Ark 以当前用户权限启动子进程；HTTP 会连接远程地址。配置保存在本机 mcp.json。").Style(mcpFormHintStyle)
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Start)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
 					ui.Text("Server ID").Style(mcpFormLabelStyle)
-					ui.TextInput(m.MCPFormID).Placeholder("例如 echo").Disabled(func() bool { return m.MCPFormEditID.Get() != "" }).Style(mcpFormInput)
-					ui.Text("小写字母、数字、下划线；模型工具名会带这个前缀。").Style(mcpFormHintStyle)
+					ui.TextInput(m.MCPFormID).Placeholder("例如 echo（小写字母/数字/下划线）").Disabled(func() bool { return m.MCPFormEditID.Get() != "" }).Style(mcpFormInput)
 				})
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
 					ui.Text("显示名（可选）").Style(mcpFormLabelStyle)
@@ -230,8 +245,7 @@ func mcpFormDialog(m *Model) {
 					})
 					ui.Column().Style(s.Gap(5)).Children(func() {
 						ui.Text("环境变量（每行一个 KEY=value）").Style(mcpFormLabelStyle)
-						ui.TextArea(m.MCPFormEnv).Placeholder("例如：\nAPI_KEY=${env:MY_API_KEY}").Style(mcpFormTextArea)
-						ui.Text("密钥建议写成 ${env:变量名}，避免直接写入 mcp.json。").Style(mcpFormHintStyle)
+						ui.TextArea(m.MCPFormEnv).Placeholder("API_KEY=${env:MY_API_KEY}").Style(mcpFormTextArea)
 					})
 				})
 			})
@@ -243,18 +257,38 @@ func mcpFormDialog(m *Model) {
 					})
 					ui.Column().Style(s.Gap(5)).Children(func() {
 						ui.Text("请求头（每行一个 Header: value）").Style(mcpFormLabelStyle)
-						ui.TextArea(m.MCPFormHeaders).Placeholder("例如：\nAuthorization: Bearer ${env:MY_TOKEN}").Style(mcpFormTextArea)
-						ui.Text("请求头的值同样支持 ${env:变量名}。").Style(mcpFormHintStyle)
+						ui.TextArea(m.MCPFormHeaders).Placeholder("Authorization: Bearer ${env:MY_TOKEN}").Style(mcpFormTextArea)
+						ui.Text("API Key / PAT 写在这里，支持 ${env:变量名} 或明文。").Style(mcpFormHintStyle)
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10),
+						s.Padding(s.Pad(10, 12)), s.Radius(10), s.Background(uikit.SubtleBg)).Children(func() {
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+							ui.Text("OAuth 浏览器授权").Style(mcpFormLabelStyle)
+							ui.Text("保存后在服务卡片点“授权登录”。").Style(mcpFormHintStyle)
+						})
+						extensionSwitch(m.MCPFormOAuth, "mcp-form-oauth", "启用 OAuth 授权", nil)
+					})
+					ui.Show(func() bool { return m.MCPFormOAuth.Get() }, func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(s.Pad(10, 12)),
+							s.Radius(10), s.Background(uikit.SubtleBg)).Children(func() {
+							ui.Text("客户端凭据（可选，留空自动注册）").Style(mcpFormLabelStyle)
+							ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+									ui.Text("Client ID").Style(mcpFormLabelStyle)
+									ui.TextInput(m.MCPFormClientID).Placeholder("OAuth App 的 Client ID").Style(mcpFormInput)
+								})
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+									ui.Text("Client Secret（可选）").Style(mcpFormLabelStyle)
+									ui.TextInput(m.MCPFormClientSecret).Placeholder("保密客户端填写").Password(true).Style(mcpFormInput)
+								})
+							})
+							ui.Column().Style(s.Gap(5)).Children(func() {
+								ui.Text("固定回调地址（可选）").Style(mcpFormLabelStyle)
+								ui.TextInput(m.MCPFormRedirectURI).Placeholder("http://127.0.0.1:39271/callback").Style(mcpFormInput)
+							})
+						})
 					})
 				})
-			})
-
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Text("保存后启用").Style(mcpFormLabelStyle)
-					ui.Text("关闭时会保留配置，但不连接、不提供工具。").Style(mcpFormHintStyle)
-				})
-				extensionSwitch(m.MCPFormEnabled, "mcp-form-enabled", "启用 MCP 服务", nil)
 			})
 
 			ui.Show(func() bool { return m.MCPFormErr.Get() != "" }, func() {
@@ -262,9 +296,13 @@ func mcpFormDialog(m *Model) {
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Button("高级：编辑 mcp.json").Key("mcp-form-open-file").Label("编辑 mcp.json").Style(settingsQuietBtn).
-					OnClick(func() { m.OpenMCPFile() })
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text("立即连接").Style(mcpFormLabelStyle)
+					extensionSwitch(m.MCPFormEnabled, "mcp-form-enabled", "启用 MCP 服务", nil)
+				})
 				ui.Box().Style(s.Grow(1), s.MinWidth(0))
+				ui.Button("编辑 mcp.json").Key("mcp-form-open-file").Label("编辑 mcp.json").Style(settingsQuietBtn).
+					OnClick(func() { m.OpenMCPFile() })
 				ui.Button("取消").Key("mcp-form-cancel").Label("取消编辑 MCP 服务").Style(settingsTestBtn).
 					OnClick(func() { m.MCPDialogOpen.Set(false) })
 				ui.PrimaryButton("保存").Key("mcp-form-save").Label("保存 MCP 服务").Style(settingsSaveBtn).

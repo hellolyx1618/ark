@@ -576,7 +576,22 @@ func View(m *Model) {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(14, 20)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 			ui.Text("设置").Style(s.FontSize(20), s.FontWeight(s.Medium))
 		})
-		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MaxWidth(1080), s.Padding(s.Pad(16, 20)), s.Gap(14)).Children(func() {
+		ui.Column().Style(
+			s.Grow(1), s.Width(s.Fill), s.Gap(14),
+			// 扩展页铺满可用宽度，滚动条贴窗口最右侧；其他页保持 1080 居中宽度。
+			s.MaxWidth(func() float32 {
+				if m.Tab.Get() == 4 {
+					return 1e6
+				}
+				return 1080
+			}),
+			s.Dynamic(func() s.Attr {
+				if m.Tab.Get() == 4 {
+					return s.Padding(16, 0, 0, 20)
+				}
+				return s.Padding(16, 20)
+			}),
+		).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(28), s.Align(s.Stretch)).Children(func() {
 				settingsNav(m.Tab)
 				panels := []func(){conversationPanel, localPanel, assistantPanel, memoryPanel, extensionPanel(m)}
