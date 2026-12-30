@@ -80,8 +80,38 @@ func WithUnconstrained() CheckOption {
 }
 
 // CheckApproval 在工具真正执行前完成审批。返回 nil 表示允许执行；返回
-// ErrConfirmationRequired 表示已经发出审批请求、本次调用应立刻返回等待用户
-// 决定；返回 ErrConfirmationRejected 表示用户或策略拒绝。
+// adktool.ErrConfirmationRequired 表示已经发出审批请求、本次调用应立刻返回等待用户
+// 决定；返回 adktool.ErrConfirmationRejected 表示用户或策略拒绝。
+//
+// adk-go v2 人工审批（HITL）的原理：
+// 审批不是工具内阻塞等待回调，而是由「挂起 + 重放」两段调用协作完成。
+// 工具通过 adkagent.Context 拿到与当前 functionCallID 绑定的审批态：
+//   - ToolConfirmation() 返回本次调用的用户决定（*toolconfirmation.ToolConfirmation，
+//     含 Confirmed 与 Payload）；首次执行时为 nil。
+//   - RequestConfirmation(hint, payload) 把待确认项写入当前 EventActions 的
+//     RequestedToolConfirmations[functionCallID]，并设置 SkipSummarization=true
+//     让 agent 循环停在工具响应之后。
+//
+// 工作过程：
+//  1. 首次执行（ToolConfirmation() == nil）：按自身规则评估；放行则直接执行，
+//     需人工确认则调用 RequestConfirmation(hint, payload) 并返回
+//     adktool.ErrConfirmationRequired。ADK 的 base_flow 将其视为正常控制流而非
+//     工具失败，先产出工具响应事件，再生成一条 adk_request_confirmation
+//     FunctionCall 事件（Args 含 originalFunctionCall 与 toolConfirmation），
+//     前端据此展示审批卡片并等待用户决定。
+//  2. 用户决定：前端发回同名、同 ID 的 FunctionResponse，携带 {"confirmed": bool}
+//     及可选 payload（如本实现的 scope）。ADK 的 requestConfirmationProcessor
+//     从会话事件中解析决定，取出 originalFunctionCall，按请求顺序重放该工具调用，
+//     并通过 agent.NewToolContext(..., confirmation) 把决定注入工具上下文。
+//  3. 重放执行（ToolConfirmation() != nil）：工具再次进入 CheckApproval，此时
+//     必须优先处理审批态、不能再发一次请求；拒绝则返回
+//     adktool.ErrConfirmationRejected 且不落盘规则，批准则记录 allow 规则后
+//     返回 nil，由工具继续执行真正的副作用。
+//
+// 由此带来的实现约束：发出审批请求后本次调用必须立刻返回，绝不提前执行副作用；
+// 重放时工具会用相同参数重新进入，决定只能从 ctx.ToolConfirmation 读取，不能
+// 依赖第一次调用的局部状态；payload 随确认事件透传给前端并随用户决定回传，
+// 因此可携带 options、constraints、file diff 等界面所需的结构化信息。
 //
 // 不传 option 时使用通用提示和 kind=tool 的 payload；内置工具可以通过
 // WithHint / WithPayload 保留自己的审批文案与结构化信息（例如文件 diff）。
