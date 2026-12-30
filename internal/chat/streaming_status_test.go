@@ -45,6 +45,17 @@ func TestGeneratingStatusCoversStreamingGaps(t *testing.T) {
 	if !tt.HasExactText("思考进行中") || !tt.HasExactText("处理进行中") {
 		t.Errorf("思考中应保留旋转指示，当前文本：%v", tt.Texts())
 	}
+	processSpinner, ok := tt.Find("处理进行中")
+	if !ok {
+		t.Fatal("处理过程入口应显示旋转指示")
+	}
+	statusSpinner, ok := tt.Find("正在处理")
+	if !ok {
+		t.Fatal("处理状态行应显示旋转指示")
+	}
+	if processSpinner.X != statusSpinner.X || processSpinner.W != statusSpinner.W || processSpinner.H != statusSpinner.H {
+		t.Errorf("两处进行中旋转指示应对齐且同尺寸：处理过程 %v，处理状态 %v", processSpinner, statusSpinner)
+	}
 	divider, ok := tt.Find("正文分割线")
 	if !ok {
 		t.Fatal("出现处理过程后应显示正文分割线")

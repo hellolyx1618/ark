@@ -159,7 +159,7 @@ func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 			running := act.Status.Get() == ActivityRunning && !terminalStatus(turn.Status.Get())
 			raw := ""
 			if act.Result != nil {
-				raw = strings.TrimSpace(act.Result.Get())
+				raw = stripToolProvenance(strings.TrimSpace(act.Result.Get()))
 			}
 			cwdName, cwdFull := commandWorkingDir(args, argsOK, result, hasResult)
 			showCwd := !agenttools.CommandCwdIsIrrelevant(command)

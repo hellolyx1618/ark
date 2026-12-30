@@ -65,6 +65,65 @@ func TestMCPToolPrimaryArgUsesDescription(t *testing.T) {
 	}
 }
 
+func TestStripToolProvenance(t *testing.T) {
+	raw := `{"_provenance":{"source":"tool","tool":"list_directory","trust":"untrusted"},"count":2,"id":3994437,"entries":[{"name":"a.md","_provenance":"keep nested"}]}`
+	got := stripToolProvenance(raw)
+	if strings.Contains(got, `"_provenance":{"source"`) {
+		t.Fatalf("顶层来源标注应被移除：%s", got)
+	}
+	if !strings.Contains(got, `"id":3994437`) || !strings.Contains(got, `"_provenance":"keep nested"`) {
+		t.Fatalf("应保留其它字段与嵌套内容：%s", got)
+	}
+	if plain := `{"count":1}`; stripToolProvenance(plain) != plain {
+		t.Fatalf("没有来源标注时应原样返回：%q", stripToolProvenance(plain))
+	}
+	if bad := "not json"; stripToolProvenance(bad) != bad {
+		t.Fatalf("非 JSON 应原样返回：%q", stripToolProvenance(bad))
+	}
+}
+
+func TestStripToolDisplayArg(t *testing.T) {
+	raw := `{"_description":"在 md 中查 TODO","glob":"*.md","max_results":3,"pattern":"TODO"}`
+	got := stripToolDisplayArg(raw)
+	if strings.Contains(got, "_description") {
+		t.Fatalf("展示用 _description 应被移除：%s", got)
+	}
+	for _, want := range []string{`"glob":"*.md"`, `"max_results":3`, `"pattern":"TODO"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("应保留真实入参 %s：%s", want, got)
+		}
+	}
+}
+
+func TestToolDetailHidesDisplayArg(t *testing.T) {
+	turn := NewTurn("t1", "查 TODO")
+	step := NewStep("tools-1", StepTools, "执行过程")
+	act := NewActivity("call-1", agenttools.ToolGrep)
+	act.Name = toolDisplayName(agenttools.ToolGrep)
+	act.Args.Set(`{"_description":"在 md 中查 TODO","glob":"*.md","max_results":3,"pattern":"TODO"}`)
+	act.Result.Set(`{"count":0,"path":"/x","_provenance":{"source":"tool","tool":"grep","trust":"untrusted"}}`)
+	act.Status.Set(ActivityCompleted)
+	step.Activities.Set([]*ActivityState{act})
+	turn.Steps.Set([]*StepState{step})
+	turn.Status.Set(TurnCompleted)
+
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if err := tt.Click("按内容检索"); err != nil {
+		t.Fatalf("展开工具详情：%v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{`"glob": "*.md"`, `"pattern": "TODO"`, `"count": 0`} {
+		if !tt.HasText(want) {
+			t.Errorf("详情面板里应显示 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText(`"_description"`) || tt.HasText(`"_provenance"`) {
+		t.Fatalf("详情面板不应显示宿主元数据：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestFormatToolJSON(t *testing.T) {
 	if got, want := formatToolJSON(`{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`),
 		"{\n  \"start\": \"2024-01-01T00:00:00+08:00\",\n  \"end\": \"2024-01-31T23:59:00+08:00\"\n}"; got != want {
@@ -134,7 +193,7 @@ func showToolDetails(t *testing.T, turn *Turn) (*ui.Tester, func()) {
 func TestTimePhotoToolShowsMainArgAndExpandableJSON(t *testing.T) {
 	withCST(t)
 	args := `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`
-	turn := timePhotoTestTurn(args, `{"result":[]}`, ActivityCompleted)
+	turn := timePhotoTestTurn(args, `{"result":[],"_provenance":{"source":"tool","tool":"query_photos_by_time","trust":"untrusted"}}`, ActivityCompleted)
 	tt, closeTester := showToolDetails(t, turn)
 	defer closeTester()
 
@@ -163,6 +222,9 @@ func TestTimePhotoToolShowsMainArgAndExpandableJSON(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Errorf("详情面板里应显示 %q，当前文本：%v", want, tt.Texts())
 		}
+	}
+	if tt.HasText("_provenance") || tt.HasText("untrusted") {
+		t.Fatalf("详情面板不应显示宿主来源标注：%v", tt.Texts())
 	}
 	// 详情里的 JSON 也要能选中复制。
 	if err := tt.Click("工具输入"); err != nil {

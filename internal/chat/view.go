@@ -551,8 +551,8 @@ func generatingNotice(turn *Turn) {
 	ui.Show(func() bool {
 		return turn.Status.Get() == TurnRunning && strings.TrimSpace(turn.Final.Get()) == ""
 	}, func() {
-		ui.Row().Label("处理状态").Style(s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0))).Children(func() {
-			ui.Spinner().Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.Accent)).
+		ui.Row().Label("处理状态").Style(s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 4))).Children(func() {
+			ui.Spinner().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent)).
 				Label("正在处理")
 			ui.Text(func() string {
 				return "正在处理中，已用时 " + formatElapsed(turnElapsed(turn, now.Get())) + " …"
@@ -1143,7 +1143,7 @@ func toolResultText(act *ActivityState) string {
 	if act == nil || act.Result == nil {
 		return ""
 	}
-	return strings.TrimSpace(act.Result.Get())
+	return stripToolProvenance(strings.TrimSpace(act.Result.Get()))
 }
 
 // skillsDetailPanel 把 list_skills 的 XML 清单渲染成技能名与说明，
@@ -1182,7 +1182,7 @@ func genericToolDetailPanel(turn *Turn, act *ActivityState) {
 		if act.Args == nil {
 			return "{}"
 		}
-		return formatToolJSON(act.Args.Get())
+		return formatToolJSON(stripToolDisplayArg(act.Args.Get()))
 	}
 	output := func() string {
 		raw := ""
@@ -1195,7 +1195,7 @@ func genericToolDetailPanel(turn *Turn, act *ActivityState) {
 			}
 			return "{}"
 		}
-		return formatToolJSON(raw)
+		return formatToolJSON(stripToolProvenance(raw))
 	}
 	section := func(label string, text func() string, name string) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {

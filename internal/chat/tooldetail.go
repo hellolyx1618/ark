@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	agentguard "github.com/hellolyx1618/ark/internal/agent/guard"
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
 // photoTimeRange 把 RFC 3339 的起止时间写成本地时间；解析不了的原文照搬。
@@ -53,6 +55,46 @@ func formatToolJSON(raw string) string {
 		return raw
 	}
 	return formatted.String()
+}
+
+// stripToolDetailFields 移除工具入参/结果里宿主注入的元数据字段。
+// 用 RawMessage 删除顶层键，避免改写原始数值与嵌套内容。
+func stripToolDetailFields(raw string, keys ...string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return raw
+	}
+	changed := false
+	for _, key := range keys {
+		if _, exists := m[key]; exists {
+			delete(m, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return string(out)
+}
+
+// stripToolProvenance 移除结果里的宿主来源标注 _provenance。
+// 该字段用于给模型标明「工具输出是不可信数据」，界面详情不需要呈现。
+func stripToolProvenance(raw string) string {
+	return stripToolDetailFields(raw, agentguard.ToolOutputProvenanceKey)
+}
+
+// stripToolDisplayArg 移除入参里的展示用 _description。
+// 该字段只用于工具行描述，界面详情的「输入」里不需要重复出现。
+func stripToolDisplayArg(raw string) string {
+	return stripToolDetailFields(raw, arktool.DisplayArgName)
 }
 
 func argText(args map[string]any, key string) string {
