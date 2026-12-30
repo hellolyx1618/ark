@@ -411,6 +411,55 @@ func (m *Model) saveConversation() {
 			}
 			m.Status.Set(status)
 		})
+		if ok && contextWindow == 0 {
+			m.probeSavedConnection(c, conn)
+		}
+	}()
+}
+
+// probeSavedConnection 在保存连接时窗口留空的情况下后台尽力探测并回填。
+// 这样即使用户没有点「测试连接」，只要网关提供窗口字段，下一轮对话就能用上
+// 真实窗口；探测不到时压缩仍会用策略里的保守兜底阈值，不会报错或阻塞保存。
+// c 必须在界面 goroutine 里取好传入，后台 goroutine 不能直接调用 ui.Current。
+func (m *Model) probeSavedConnection(c *ui.Context, conn llm.Connection) {
+	if m.settings == nil || m.registry == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), connectionCheckTimeout)
+		defer cancel()
+		window := m.registry.ProbeContextWindow(ctx, conn.Provider, conn.APIKey, conn.BaseURL, conn.Model)
+		if window <= 0 {
+			return
+		}
+		// 回填前重新读取当前记录：探测期间用户可能改过这条连接，绝不覆盖新改动。
+		// 探测用的 ctx 可能已接近超时，本地读写单独用无超时上下文。
+		dbCtx := context.Background()
+		current, exists, err := m.settings.GetConnection(dbCtx, conn.ID)
+		if err != nil || !exists || current.ContextWindow != 0 ||
+			current.Name != conn.Name || current.Provider != conn.Provider || current.Model != conn.Model ||
+			current.BaseURL != conn.BaseURL || current.APIKey != conn.APIKey {
+			return
+		}
+		current.ContextWindow = window
+		if err := llm.SaveConnection(dbCtx, m.settings, current); err != nil {
+			return
+		}
+		c.Post(func() {
+			list := append([]llm.Connection(nil), m.Connections.Peek()...)
+			if i := connectionIndex(list, current.ID); i >= 0 {
+				list[i].ContextWindow = window
+				m.Connections.Set(list)
+			}
+			// 若用户正打开这条连接且窗口仍为空，回填输入框并同步已保存指纹。
+			if m.EditingConnection.Peek() == current.ID &&
+				contextWindowDraftText(m.ContextWindow.Peek()) == "" {
+				m.ContextWindow.Set(contextWindowText(window))
+				m.ConvSaved.Set(connectionKey(
+					m.Name.Peek(), m.Provider.Peek(), m.Model.Peek(),
+					m.BaseURL.Peek(), m.APIKey.Peek(), contextWindowText(window)))
+			}
+		})
 	}()
 }
 
@@ -472,13 +521,11 @@ func (m *Model) testConversation() {
 	}
 	m.runConnectionCheck(m.ConvCheck, key, m.conversationDraftKey,
 		func(ctx context.Context) (int, error) {
-			if err := m.registry.TestConnection(ctx, llm.ProviderID(provider), apiKey, baseURL, modelName); err != nil {
+			probed, err := m.registry.CheckConnection(ctx, llm.ProviderID(provider), apiKey, baseURL, modelName)
+			if err != nil || window != "" { // 用户已手填窗口时不覆盖
 				return 0, err
 			}
-			if window != "" {
-				return 0, nil
-			}
-			return m.registry.ProbeContextWindow(ctx, llm.ProviderID(provider), apiKey, baseURL, modelName), nil
+			return probed, nil
 		})
 }
 

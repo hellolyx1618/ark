@@ -207,3 +207,88 @@ func TestProbeContextWindowFailureReturnsZero(t *testing.T) {
 		t.Errorf("探测失败时应返回 0，实际 %d", got)
 	}
 }
+
+func TestWindowFromModelsBodyFields(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"context_length", `{"data":[{"id":"m","context_length":65536}]}`, 65536},
+		{"top_provider", `{"data":[{"id":"m","top_provider":{"context_length":131072}}]}`, 131072},
+		{"max_model_len", `{"data":[{"id":"m","max_model_len":32768}]}`, 32768},
+		{"max_input_tokens", `{"data":[{"id":"m","max_input_tokens":200000}]}`, 200000},
+		{"context_window", `{"data":[{"id":"m","context_window":128000}]}`, 128000},
+		{"max_context_length", `{"data":[{"id":"m","max_context_length":96000}]}`, 96000},
+		{"max_context_tokens", `{"data":[{"id":"m","max_context_tokens":48000}]}`, 48000},
+		// max_tokens 可能表示单次输出上限，不能当作上下文窗口。
+		{"ignore_max_tokens", `{"data":[{"id":"m","max_tokens":8192}]}`, 0},
+		{"other_model", `{"data":[{"id":"other","context_length":4096}]}`, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := windowFromModelsBody([]byte(tc.body), "m"); got != tc.want {
+				t.Errorf("windowFromModelsBody() = %d，期望 %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckConnectionReusesSingleModelsRequest(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		calls++
+		io.WriteString(w, `{"data":[{"id":"demo-model","max_input_tokens":131072}]}`)
+	}))
+	defer srv.Close()
+	window, err := NewRegistry().CheckConnection(context.Background(), DeepSeek, "sk-test-key", srv.URL+"/v1", "demo-model")
+	if err != nil || window != 131072 {
+		t.Fatalf("CheckConnection() = %d, %v，期望 131072, nil", window, err)
+	}
+	if calls != 1 {
+		t.Errorf("连接测试与窗口探测应复用同一次 /models 请求，实际请求 %d 次", calls)
+	}
+}
+
+func TestProbeContextWindowFromModelDetail(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			io.WriteString(w, `{"data":[{"id":"org/demo-model"}]}`)
+		case "/v1/models/org/demo-model":
+			io.WriteString(w, `{"id":"org/demo-model","max_model_len":163840}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	got := NewRegistry().ProbeContextWindow(context.Background(), DeepSeek, "sk-test-key", srv.URL+"/v1", "org/demo-model")
+	if got != 163840 {
+		t.Fatalf("ProbeContextWindow() = %d，期望 163840", got)
+	}
+}
+
+func TestCheckConnectionOllamaFallsBackToShow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			io.WriteString(w, `{"data":[{"id":"qwen3:8b"}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"parameters":"num_ctx 32768\n"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if !strings.HasPrefix(srv.URL, "http://127.0.0.1") {
+		t.Skip("测试服务器不在本机回环地址上")
+	}
+	window, err := NewRegistry().CheckConnection(context.Background(), Ollama, "", srv.URL+"/v1", "qwen3:8b")
+	if err != nil || window != 32768 {
+		t.Fatalf("CheckConnection(Ollama) = %d, %v，期望 32768, nil", window, err)
+	}
+}

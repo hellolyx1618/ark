@@ -27,6 +27,9 @@ type RunPolicy struct {
 
 	// CompactionThresholdRatio 是触发上下文压缩的窗口占比；<=0 关闭压缩。
 	CompactionThresholdRatio float64
+	// CompactionFallbackThreshold 是连接窗口未知时使用的 prompt token 压缩阈值；
+	// <=0 表示窗口未知时不启用压缩。已知窗口时以 window × ratio 为准。
+	CompactionFallbackThreshold int
 	// CompactionMinThreshold 是压缩阈值下限，低于该值时不启用压缩，
 	// 避免固定系统提示词与工具声明占据大部分窗口时每轮反复压缩。
 	CompactionMinThreshold int
@@ -40,10 +43,11 @@ const (
 	DefaultWallClock   = time.Hour
 	DefaultMaxLLMCalls = 30
 
-	DefaultCompactionThresholdRatio = 0.75
-	DefaultCompactionMinThreshold   = 4096
-	DefaultEventRetentionSize       = 10
-	DefaultSummaryTimeout           = 60 * time.Second
+	DefaultCompactionThresholdRatio     = 0.75
+	DefaultCompactionFallbackThreshold  = 24576 // 相当于 32k 窗口 × 0.75，保守下限
+	DefaultCompactionMinThreshold       = 4096
+	DefaultEventRetentionSize           = 10
+	DefaultSummaryTimeout               = 60 * time.Second
 )
 
 // DefaultRunPolicy 返回默认策略，供组装方创建 PolicyService。
@@ -53,13 +57,14 @@ func DefaultRunPolicy() RunPolicy {
 
 func defaultRunPolicy() RunPolicy {
 	return RunPolicy{
-		WallClock:                DefaultWallClock,
-		MaxLLMCalls:              DefaultMaxLLMCalls,
-		ToolBudget:               guard.DefaultToolBudgetPolicy(),
-		CompactionThresholdRatio: DefaultCompactionThresholdRatio,
-		CompactionMinThreshold:   DefaultCompactionMinThreshold,
-		EventRetentionSize:       DefaultEventRetentionSize,
-		SummaryTimeout:           DefaultSummaryTimeout,
+		WallClock:                   DefaultWallClock,
+		MaxLLMCalls:                 DefaultMaxLLMCalls,
+		ToolBudget:                  guard.DefaultToolBudgetPolicy(),
+		CompactionThresholdRatio:    DefaultCompactionThresholdRatio,
+		CompactionFallbackThreshold: DefaultCompactionFallbackThreshold,
+		CompactionMinThreshold:      DefaultCompactionMinThreshold,
+		EventRetentionSize:          DefaultEventRetentionSize,
+		SummaryTimeout:              DefaultSummaryTimeout,
 	}
 }
 
@@ -76,6 +81,7 @@ type runPolicyFile struct {
 	ToolMaxErrorStreak           *int          `json:"tool_max_error_streak"`
 	ToolMaxOutputBytes           byteSizeValue `json:"tool_max_output_bytes"`
 	CompactionThresholdRatio     *float64      `json:"compaction_threshold_ratio"`
+	CompactionFallbackThreshold  *int          `json:"compaction_fallback_threshold"`
 	CompactionMinThreshold       *int          `json:"compaction_min_threshold"`
 	CompactionEventRetentionSize *int          `json:"compaction_event_retention_size"`
 	CompactionSummaryTimeout     string        `json:"compaction_summary_timeout"`
@@ -165,6 +171,12 @@ func parseRunPolicy(data []byte, defaults RunPolicy) (RunPolicy, error) {
 			return RunPolicy{}, fmt.Errorf("compaction_threshold_ratio 应在 0 到 1 之间：%v", ratio)
 		}
 		policy.CompactionThresholdRatio = ratio
+	}
+	if file.CompactionFallbackThreshold != nil {
+		if *file.CompactionFallbackThreshold < 0 {
+			return RunPolicy{}, errors.New("compaction_fallback_threshold 不能为负数")
+		}
+		policy.CompactionFallbackThreshold = *file.CompactionFallbackThreshold
 	}
 	if file.CompactionMinThreshold != nil {
 		if *file.CompactionMinThreshold < 0 {
@@ -304,6 +316,7 @@ func defaultRunPolicyFile(policy RunPolicy) runPolicyFile {
 		ToolMaxErrorStreak:           intPtr(policy.ToolBudget.MaxToolErrorStreak),
 		ToolMaxOutputBytes:           byteSizeOf(policy.ToolBudget.MaxOutputBytes),
 		CompactionThresholdRatio:     floatPtr(policy.CompactionThresholdRatio),
+		CompactionFallbackThreshold:  intPtr(policy.CompactionFallbackThreshold),
 		CompactionMinThreshold:       intPtr(policy.CompactionMinThreshold),
 		CompactionEventRetentionSize: intPtr(policy.EventRetentionSize),
 		CompactionSummaryTimeout:     policy.SummaryTimeout.String(),

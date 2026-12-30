@@ -23,21 +23,27 @@ func TestCompactionConfigForWindow(t *testing.T) {
 	mdl := &streamingModel{chunks: []string{"好"}}
 	policy := defaultRunPolicy()
 	cases := []struct {
-		name   string
-		window int
-		policy RunPolicy
-		want   int
+		name     string
+		window   int
+		fallback int
+		policy   RunPolicy
+		want     int
 	}{
-		{"window unknown", 0, policy, 0},
-		{"tiny window", 4000, policy, 0},
-		{"ratio disabled", 64000, func() RunPolicy { p := policy; p.CompactionThresholdRatio = 0; return p }(), 0},
-		{"retention disabled", 64000, func() RunPolicy { p := policy; p.EventRetentionSize = 0; return p }(), 0},
-		{"64k window", 64000, policy, 48000},
-		{"custom ratio", 32000, func() RunPolicy { p := policy; p.CompactionThresholdRatio = 0.5; return p }(), 16000},
+		{"window unknown with fallback", 0, DefaultCompactionFallbackThreshold, policy, DefaultCompactionFallbackThreshold},
+		{"window unknown without fallback", 0, 0, policy, 0},
+		{"fallback below min threshold", 0, 2000, policy, 0},
+		{"known window ignores fallback", 64000, 100000, policy, 48000},
+		{"tiny window", 4000, DefaultCompactionFallbackThreshold, policy, 0},
+		{"ratio disabled", 64000, DefaultCompactionFallbackThreshold, func() RunPolicy { p := policy; p.CompactionThresholdRatio = 0; return p }(), 0},
+		{"retention disabled", 64000, DefaultCompactionFallbackThreshold, func() RunPolicy { p := policy; p.EventRetentionSize = 0; return p }(), 0},
+		{"64k window", 64000, DefaultCompactionFallbackThreshold, policy, 48000},
+		{"custom ratio", 32000, DefaultCompactionFallbackThreshold, func() RunPolicy { p := policy; p.CompactionThresholdRatio = 0.5; return p }(), 16000},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := compactionConfigForWindow(tc.window, tc.policy, mdl)
+			p := tc.policy
+			p.CompactionFallbackThreshold = tc.fallback
+			cfg, err := compactionConfigForWindow(tc.window, p, mdl)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -50,7 +56,7 @@ func TestCompactionConfigForWindow(t *testing.T) {
 			if cfg == nil || cfg.TokenThreshold != tc.want {
 				t.Fatalf("TokenThreshold = %v，期望 %d", cfg, tc.want)
 			}
-			if cfg.EventRetentionSize != tc.policy.EventRetentionSize || cfg.Summarizer == nil {
+			if cfg.EventRetentionSize != p.EventRetentionSize || cfg.Summarizer == nil {
 				t.Errorf("压缩配置不完整：%+v", cfg)
 			}
 		})
@@ -82,6 +88,7 @@ func TestParseRunPolicyCompaction(t *testing.T) {
 	defaults := defaultRunPolicy()
 	data := []byte(`{
 		"compaction_threshold_ratio":0.6,
+		"compaction_fallback_threshold":16384,
 		"compaction_min_threshold":8192,
 		"compaction_event_retention_size":4,
 		"compaction_summary_timeout":"30s"
@@ -90,7 +97,8 @@ func TestParseRunPolicyCompaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.CompactionThresholdRatio != 0.6 || got.CompactionMinThreshold != 8192 ||
+	if got.CompactionThresholdRatio != 0.6 || got.CompactionFallbackThreshold != 16384 ||
+		got.CompactionMinThreshold != 8192 ||
 		got.EventRetentionSize != 4 || got.SummaryTimeout != 30*time.Second {
 		t.Fatalf("压缩策略解析结果不正确：%+v", got)
 	}
@@ -101,6 +109,7 @@ func TestParseRunPolicyCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	if old.CompactionThresholdRatio != defaults.CompactionThresholdRatio ||
+		old.CompactionFallbackThreshold != defaults.CompactionFallbackThreshold ||
 		old.EventRetentionSize != defaults.EventRetentionSize ||
 		old.SummaryTimeout != defaults.SummaryTimeout {
 		t.Fatalf("旧策略文件应保留压缩默认值：%+v", old)
@@ -109,6 +118,7 @@ func TestParseRunPolicyCompaction(t *testing.T) {
 	for _, bad := range []string{
 		`{"compaction_threshold_ratio":1.5}`,
 		`{"compaction_threshold_ratio":-0.1}`,
+		`{"compaction_fallback_threshold":-1}`,
 		`{"compaction_min_threshold":-1}`,
 		`{"compaction_event_retention_size":-1}`,
 		`{"compaction_summary_timeout":"bad"}`,
@@ -180,6 +190,20 @@ func spreadEventTimestamps(t *testing.T, st *store.Store, sessionID string) {
 }
 
 func TestContextWindowTriggersCompactionWithoutLeakingSummary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		window int
+	}{
+		{"known window", 60000},
+		{"unknown window uses fallback", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testCompactionWithoutLeakingSummary(t, tc.window)
+		})
+	}
+}
+
+func testCompactionWithoutLeakingSummary(t *testing.T, window int) {
 	st, err := store.InitAt(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +219,7 @@ func TestContextWindowTriggersCompactionWithoutLeakingSummary(t *testing.T) {
 	conn := llm.Connection{
 		ID: llm.DefaultConnectionID, Provider: llm.DeepSeek,
 		Model: "deepseek-flash", BaseURL: "https://api.deepseek.com",
-		APIKey: "sk-test", ContextWindow: 60000,
+		APIKey: "sk-test", ContextWindow: window,
 	}
 	ctx := context.Background()
 	if err := llm.SaveConnection(ctx, svc.SettingsService, conn); err != nil {
@@ -208,7 +232,7 @@ func TestContextWindowTriggersCompactionWithoutLeakingSummary(t *testing.T) {
 		t.Fatalf("期望生成压缩配置，实际 cfg=%+v err=%v", cfg, err)
 	}
 
-	// 第一轮建立历史，后续轮次 prompt 超过 60000*0.75 且尾部之外有可压缩窗口时触发压缩。
+	// 第一轮建立历史，后续轮次 prompt 超过阈值且尾部之外有可压缩窗口时触发压缩。
 	first := runStream(t, r, ctx, "", "问题一")
 	var sessionID string
 	for _, ev := range first {

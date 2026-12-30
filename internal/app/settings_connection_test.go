@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -197,6 +198,56 @@ func TestSettingsContextWindowProbeAndSave(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("保存失败：上下文窗口请填写") {
 		t.Error("非法上下文窗口应阻止保存并提示原因")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestSettingsSaveProbesContextWindowWhenBlank(t *testing.T) {
+	const apiKey = "sk-test-1234567890"
+	var modelsCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" && r.URL.Path != "/models/deepseek-flash" {
+			http.NotFound(w, r)
+			return
+		}
+		modelsCalls.Add(1)
+		io.WriteString(w, `{"object":"list","data":[{"id":"deepseek-flash","context_length":65536}]}`)
+	}))
+	defer srv.Close()
+
+	a, svc, tt, st := openSettingsTester(t)
+	defer st.Close()
+	defer tt.Close()
+	tt.Resize(1180, 1100)
+	tt.Frame()
+	openDefaultConnectionEditor(t, tt)
+	if err := tt.Click("高级设置 · 接口地址与上下文窗口"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	a.Settings.BaseURL.Set(srv.URL)
+	a.Settings.APIKey.Set(apiKey)
+	tt.Frame()
+	// 不点「测试连接」，直接保存：仍应后台探测并回填窗口，供下一轮压缩使用。
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		return !a.Settings.ConvSaving.Peek() && modelsCalls.Load() > 0
+	})
+	uitest.WaitUntil(t, tt, func() bool {
+		active, err := llm.ActiveConnection(context.Background(), svc.SettingsService)
+		return err == nil && active.ContextWindow == 65536
+	})
+	tt.Frame()
+	found := false
+	for _, c := range a.Settings.Connections.Peek() {
+		if c.ID == "default" && c.ContextWindow == 65536 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("探测结果未同步到连接列表：%+v", a.Settings.Connections.Peek())
 	}
 	uitest.CheckClean(t, tt)
 }

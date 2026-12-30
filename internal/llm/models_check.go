@@ -66,9 +66,16 @@ const maxModelsBody = 8 << 20
 // 归为服务问题，模型不在列表里归为模型问题。网络错误会指出是超时、找不到主机
 // 还是连接被拒绝，并去掉可能会带查询参数的完整 URL。
 func CheckModels(ctx context.Context, endpoint, apiKey, model string) error {
+	_, err := CheckModelsWithWindow(ctx, endpoint, apiKey, model)
+	return err
+}
+
+// CheckModelsWithWindow 与 CheckModels 相同，但顺带从同一次 /models 响应里
+// 提取该模型的上下文窗口（token）；响应没有窗口字段时返回 0。
+func CheckModelsWithWindow(ctx context.Context, endpoint, apiKey, model string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return &Error{Stage: StageInput, Message: "模型列表接口地址无效，请检查接口地址", cause: err}
+		return 0, &Error{Stage: StageInput, Message: "模型列表接口地址无效，请检查接口地址", cause: err}
 	}
 	req.Header.Set("Accept", "application/json")
 	if apiKey != "" {
@@ -76,18 +83,18 @@ func CheckModels(ctx context.Context, endpoint, apiKey, model string) error {
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return networkError(ctx, err)
+		return 0, networkError(ctx, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModelsBody+1))
 	if err != nil {
-		return networkError(ctx, err)
+		return 0, networkError(ctx, err)
 	}
 	if len(body) > maxModelsBody {
-		return &Error{Stage: StageEndpoint, Message: "接口返回的模型列表过大，请确认填写的是 OpenAI 兼容接口地址"}
+		return 0, &Error{Stage: StageEndpoint, Message: "接口返回的模型列表过大，请确认填写的是 OpenAI 兼容接口地址"}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return statusError(resp.StatusCode, providerMessage(body, apiKey))
+		return 0, statusError(resp.StatusCode, providerMessage(body, apiKey))
 	}
 	var parsed struct {
 		Data []struct {
@@ -95,14 +102,14 @@ func CheckModels(ctx context.Context, endpoint, apiKey, model string) error {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return &Error{Stage: StageEndpoint, Message: "接口返回的不是模型列表，请确认填写的是 OpenAI 兼容接口地址", cause: err}
+		return 0, &Error{Stage: StageEndpoint, Message: "接口返回的不是模型列表，请确认填写的是 OpenAI 兼容接口地址", cause: err}
 	}
 	if parsed.Data == nil {
-		return &Error{Stage: StageEndpoint, Message: "接口返回中没有模型列表，请确认填写的是 OpenAI 兼容接口地址"}
+		return 0, &Error{Stage: StageEndpoint, Message: "接口返回中没有模型列表，请确认填写的是 OpenAI 兼容接口地址"}
 	}
 	for _, item := range parsed.Data {
 		if item.ID == model {
-			return nil
+			return windowFromModelsBody(body, model), nil
 		}
 	}
 	names := availableNames(parsed.Data)
@@ -112,7 +119,7 @@ func CheckModels(ctx context.Context, endpoint, apiKey, model string) error {
 	} else {
 		message += "。接口返回了 0 个可用模型"
 	}
-	return &Error{Stage: StageModel, Message: message}
+	return 0, &Error{Stage: StageModel, Message: message}
 }
 
 func networkError(ctx context.Context, err error) error {

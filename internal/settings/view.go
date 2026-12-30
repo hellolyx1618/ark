@@ -248,8 +248,8 @@ func View(m *Model) {
 			})
 			ui.Show(func() bool { return conversationAdvanced.Get() }, func() {
 				field("接口地址", m.BaseURL, "https://…")
-				field("上下文窗口（tokens）", m.ContextWindow, "留空则测试连接时自动探测")
-				ui.Text("上下文窗口决定对话历史何时触发压缩；支持手填数字（如 128000），或留空在「测试连接」时自动识别。").
+				field("上下文窗口（tokens）", m.ContextWindow, "留空则自动探测")
+				ui.Text("上下文窗口决定对话历史何时触发压缩；支持手填数字（如 128000），或留空在「测试连接」/「保存」时自动识别。探测不到时对话压缩会改用策略中的保守阈值。").
 					Style(localMutedText)
 			})
 			connectionDetail(m.conversationCheckView)

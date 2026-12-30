@@ -13,15 +13,30 @@ const defaultOpenAIBaseURL = "https://api.openai.com/v1"
 // 它走 OpenAI 兼容的 GET /models 接口，不会发起对话，也不消耗对话额度。供应商、
 // 模型与接口地址的默认值解析和 Build 保持一致。
 func (r *Registry) TestConnection(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string) error {
+	_, err := r.CheckConnection(ctx, id, apiKey, baseURL, modelName)
+	return err
+}
+
+// CheckConnection 在验证连接的同时尽力探测上下文窗口（token），探测不到返回 0。
+// 与单独调用 TestConnection + ProbeContextWindow 相比，只发一次 GET /models；
+// Ollama 在 /models 没带窗口字段时再查一次本机 /api/show。
+func (r *Registry) CheckConnection(ctx context.Context, id ProviderID, apiKey, baseURL, modelName string) (int, error) {
 	apiKey, baseURL, modelName, err := r.resolveTarget(id, apiKey, baseURL, modelName)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	endpoint, err := chatModelsEndpoint(baseURL)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return CheckModels(ctx, endpoint, apiKey, modelName)
+	window, err := CheckModelsWithWindow(ctx, endpoint, apiKey, modelName)
+	if err != nil {
+		return 0, err
+	}
+	if window == 0 && id == Ollama {
+		window = probeOllamaWindow(ctx, baseURL, apiKey, modelName)
+	}
+	return window, nil
 }
 
 // resolveTarget 按供应商预设补全并校验一次连接测试的四个参数。

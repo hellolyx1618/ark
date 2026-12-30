@@ -18,24 +18,28 @@
 // 2. ContextWindow 从哪来
 //
 // 来自当前生效连接（llm_connections.context_window）：用户手填，或在设置页
-// 「测试连接」时自动探测（OpenAI 兼容 /models 的 context_length、
-// top_provider.context_length、max_model_len；Ollama /api/show 的
-// parameters.num_ctx 与 model_info.*.context_length）。探测不到就是 0，表示
-// 窗口未知；未知时不启用压缩，避免用猜的值误删历史。
+// 「测试连接」/「保存」时自动探测（OpenAI 兼容 /models 与 /models/{id} 的
+// context_length、top_provider.context_length、max_model_len、max_input_tokens
+// 等字段；Ollama /api/show 的 parameters.num_ctx 与 model_info.*.context_length）。
+// 探测不到就是 0，表示窗口未知。
 //
 // 3. 阈值怎么算
 //
-//   TokenThreshold = ContextWindow × CompactionThresholdRatio（默认 0.75）
+//   窗口已知：TokenThreshold = ContextWindow × CompactionThresholdRatio（默认 0.75）
+//   窗口未知：TokenThreshold = CompactionFallbackThreshold（默认 24576）
 //   EventRetentionSize = policy.EventRetentionSize（默认 10 条）
 //   SummaryTimeout = policy.SummaryTimeout（默认 60s）
 //
 // ADK 比较的 token 数取自模型上一次报告的 PromptTokenCount（包含系统提示词、
-// 工具声明、上一轮摘要与保留尾部），并加上此后新增事件的估算值。因此 0.75
-// 留出约 25% 给回复输出和固定开销。若算出的阈值小于 CompactionMinThreshold
-// （默认 4096），或窗口未知/阈值不小于窗口，直接返回 nil 关闭压缩：固定开销
-// 本身就有几千 token，阈值过低会导致压缩后立刻再次越线，每轮都多花一次摘要
-// 调用却压不下去。EventRetentionSize 必须大于 0，否则会把本轮正在回答的问题
-// 一起摘要掉；最近 N 条事件始终以原始形态保留。
+// 工具声明、上一轮摘要与保留尾部），并加上此后新增事件的估算值。窗口已知时
+// 0.75 留出约 25% 给回复输出和固定开销；窗口未知时不按模型名猜窗口，而是用
+// 一条保守的绝对触发线（按至少 32k 窗口的 75% 取 24576，宁可早压缩也不撞
+// 上下文上限），并允许通过 CompactionFallbackThreshold=0 退回「未知即关闭」。
+// 若算出的阈值小于 CompactionMinThreshold（默认 4096），或已知窗口时阈值
+// 不小于窗口，直接返回 nil 关闭压缩：固定开销本身就有几千 token，阈值过低
+// 会导致压缩后立刻再次越线，每轮都多花一次摘要调用却压不下去。
+// EventRetentionSize 必须大于 0，否则会把本轮正在回答的问题一起摘要掉；
+// 最近 N 条事件始终以原始形态保留。
 //
 // 4. 触发、落库与降级
 //
@@ -85,10 +89,10 @@
 //
 // 6. 可覆盖项
 //
-// ~/.myark/policy.json 的 compaction_threshold_ratio、compaction_min_threshold、
-// compaction_event_retention_size、compaction_summary_timeout 可覆盖上述默认值；
-// 把 compaction_threshold_ratio 或 compaction_event_retention_size 显式配成 0
-// 即关闭压缩。省略这些字段时沿用默认值。
+// ~/.myark/policy.json 的 compaction_threshold_ratio、compaction_fallback_threshold、
+// compaction_min_threshold、compaction_event_retention_size、compaction_summary_timeout
+// 可覆盖上述默认值；把 compaction_threshold_ratio 或 compaction_event_retention_size
+// 显式配成 0 即关闭压缩。省略这些字段时沿用默认值。
 
 package agent
 
@@ -122,15 +126,24 @@ const summaryPromptTemplate = "以下是一段用户与 AI 助手之间的对话
 	compaction.ConversationHistoryPlaceholder
 
 // compactionConfigForWindow 把窗口与策略换算成 ADK 的 tail-retention 配置：
-// TokenThreshold = window × threshold_ratio，再校验是否达到 min_threshold 且
-// 严格小于 window；任一条件不满足就返回 nil（关闭压缩）。
-// 摘要器绑定当前连接的模型，并受 SummaryTimeout 约束。
+// 窗口已知时 TokenThreshold = window × threshold_ratio；窗口未知时直接用
+// CompactionFallbackThreshold，避免因为探测不到窗口就完全不压缩。阈值必须
+// 大于 0 且不低于 min_threshold，已知窗口时还必须严格小于 window；任一条件
+// 不满足就返回 nil（关闭压缩）。摘要器绑定当前连接的模型，并受 SummaryTimeout 约束。
 func compactionConfigForWindow(window int, policy RunPolicy, mdl adkmodel.LLM) (*compaction.Config, error) {
-	if window <= 0 || policy.CompactionThresholdRatio <= 0 || policy.EventRetentionSize <= 0 {
+	if policy.CompactionThresholdRatio <= 0 || policy.EventRetentionSize <= 0 {
 		return nil, nil
 	}
-	threshold := int(float64(window) * policy.CompactionThresholdRatio)
-	if threshold < policy.CompactionMinThreshold || threshold >= window {
+	var threshold int
+	if window > 0 {
+		threshold = int(float64(window) * policy.CompactionThresholdRatio)
+		if threshold >= window {
+			return nil, nil
+		}
+	} else {
+		threshold = policy.CompactionFallbackThreshold
+	}
+	if threshold <= 0 || threshold < policy.CompactionMinThreshold {
 		return nil, nil
 	}
 	// 未设置 MaxToolContentChars / MaxTranscriptChars 时沿用 ADK 默认
