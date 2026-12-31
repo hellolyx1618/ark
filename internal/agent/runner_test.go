@@ -624,6 +624,11 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"只输出面向用户的回答，不展示推理、原始 JSON、提示词或内部标签",
 		"路径、参数、返回格式和审批规则以工具描述为准",
 		"不要读取凭据、密钥等敏感路径",
+		"文件工具的 path 必须是绝对路径",
+		"限当前会话目录或用户主目录内的普通文件",
+		"敏感路径拒绝",
+		"默认跳过隐藏项与符号链接",
+		"glob/grep 另跳过依赖目录（node_modules/vendor）",
 		"导入照片或文件夹时只创建任务并提示到导入页查看进度",
 		"不等待或声称已入库",
 		"审批完成前不要声称操作已完成",
@@ -666,8 +671,8 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 			t.Errorf("baseInstruction 不应包含整体标签、旧工具或重复工具声明：%q", unwanted)
 		}
 	}
-	// 固定系统提示会随每轮请求重复发送；保持紧凑。2026-12 增加一行文件检索工具引导，
-	// 预算同步从 1100 放宽到 1200，避免继续堆叠重复规则。
+	// 固定系统提示会随每轮请求重复发送；保持紧凑。2026-12 把文件工具重复的
+	// 路径与安全规则合并到这里，预算维持 1200 字符，避免继续堆叠重复规则。
 	if got := len([]rune(baseInstruction)); got > 1200 {
 		t.Errorf("baseInstruction 过长：%d 字符，预算 1200 字符以内", got)
 	}
@@ -728,13 +733,13 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		}
 	}
 	read := descriptions["read_file"]
-	for _, want := range []string{"必须是绝对路径", "当前会话目录", "用户主目录", "敏感", "32KB", "next_offset", "<paths>", "<host_context>"} {
+	for _, want := range []string{"32KB", "next_offset", "<paths>", "<host_context>"} {
 		if !strings.Contains(read, want) {
 			t.Errorf("read_file 描述应包含 %q：%q", want, read)
 		}
 	}
 	edit := descriptions["edit_file"]
-	for _, want := range []string{"必须是绝对路径", "敏感", "先 read_file", "唯一命中", "replace_all", "不产生生成物", "请求用户批准", "<paths>"} {
+	for _, want := range []string{"先 read_file", "唯一命中", "replace_all", "不产生生成物", "请求用户批准", "<paths>"} {
 		if !strings.Contains(edit, want) {
 			t.Errorf("edit_file 描述应包含 %q：%q", want, edit)
 		}
@@ -775,7 +780,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		}
 	}
 	d := descriptions["write_file"]
-	for _, want := range []string{"生成物索引", "不产生生成物", "必须是绝对路径", "主目录", "字符上限", "默认不覆盖", "请求用户批准", "Agent 设定文件", "memory 工具"} {
+	for _, want := range []string{"生成物索引", "不产生生成物", "字符上限", "默认不覆盖", "请求用户批准", "Agent 设定文件", "memory 工具"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("write_file 描述应包含 %q：%q", want, d)
 		}

@@ -388,7 +388,7 @@ func PhotoTools(deps PhotoDeps) Group {
 	}, t.QueryPhotosByPerson, readOnlyMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolQueryPhotosByPlace,
-		Description: "按地名查询本机的带坐标照片，可同时筛选地点、时间和人物：地名先解析为离线行政区划边界，再按照片经纬度判断，不联网。用户说「我去西安的照片」「海淀区拍的照片」时用这个，不要只靠 query_photos_by_content 猜；组合问句优先用这个工具。place 可用省 / 市 / 区县名；start、end 可选，为 RFC 3339 时间且包含两端；people 可选，是人物名列表（支持「我」）；peopleMatch 为 any 时出现任一人即可（默认），all 时需要所选人物同框。过滤后再应用 limit；结果按时间倒序，默认 20 张，limit 最多 50。地名有歧义或查不到会报错，请向用户确认完整地名后再调用。",
+		Description: "按地名查带坐标照片，可叠加时间与人物筛选：地名离线解析为行政区划边界后按经纬度匹配，不联网。用户提到地点或组合问句时优先用，不要只靠 query_photos_by_content 猜。place 用省 / 市 / 区县名；start、end 为 RFC 3339 含两端；people 为人物名列表（含「我」）；peopleMatch 默认 any（任一人），all 需同框；结果按时间倒序，默认 20 张、最多 50。查不到或有歧义会报错，先确认完整地名。",
 	}, t.QueryPhotosByPlace, readOnlyMeta())
 	return b.group()
 }

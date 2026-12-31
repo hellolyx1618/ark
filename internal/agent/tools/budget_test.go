@@ -44,10 +44,9 @@ func TestToolDefinitionsStayCompact(t *testing.T) {
 		}
 		total += len(raw)
 	}
-	// 2026-12 精简后约 10.5KB；新增 list_directory / glob / grep 三个只读检索工具
-	// 后约 12KB；再给全部内置工具加上展示用 _description 参数后约 13.5KB，
-	// 预算放宽到 14000，明显回退仍会被测试拦住。
-	if total > 14000 {
-		t.Fatalf("工具定义总长 %d 字节，预算 14000；请合并重复描述而不是继续加长", total)
+	// 2026-12 把文件工具重复的路径/安全规则合并进系统提示词，并精简
+	// query_photos_by_place 与 memory 描述后约 12.5KB，预算同步收紧到 12800。
+	if total > 12800 {
+		t.Fatalf("工具定义总长 %d 字节，预算 12800；请合并重复描述而不是继续加长", total)
 	}
 }

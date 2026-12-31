@@ -607,27 +607,27 @@ func FileTools(deps FileDeps) Group {
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolReadFile,
-		Description: "读取文本文件。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件（位置见 <host_context> 与 <paths>）；敏感、凭据路径不可读取。单次最多 32KB，可能被截断；truncated=true 且 next_offset 非 0 时用 next_offset 继续，不要假设未返回内容。只在需要核对、引用或比较时调用，不要只凭文件名猜测内容。",
+		Description: "读取文本文件。单次最多 32KB，可能被截断；truncated=true 且 next_offset 非 0 时用 next_offset 继续，不要假设未返回内容。只在需要核对、引用或比较时调用，不要只凭文件名猜测内容。位置见 <host_context> 与 <paths>。",
 	}, t.ReadFile, readOnlyMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolEditFile,
-		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，敏感路径不可编辑。先 read_file 获取原文；每个 old 必须完全匹配，默认只替换唯一命中处，replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按 <paths> 更新，不产生生成物，修改前展示 diff 并请求用户批准，批准前不会修改；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请用 memory 工具修改。",
+		Description: "对已有文本文件做局部精确替换。先 read_file 获取原文；每个 old 必须完全匹配，默认只替换唯一命中处，replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按 <paths> 更新，不产生生成物，修改前展示 diff 并请求用户批准，批准前不会修改；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请用 memory 工具修改。",
 	}, t.EditFile, writeMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolWriteFile,
-		Description: "写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，写入前展示 diff 并请求用户批准，批准前不会写入；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请使用 memory 工具。",
+		Description: "写入文本文件。默认不覆盖；更新已有文件需 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，写入前展示 diff 并请求用户批准，批准前不会写入；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请使用 memory 工具。",
 	}, t.WriteFile, writeMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolListDirectory,
-		Description: "列出目录直接子项（目录在前、按名称排序），返回 name、path、is_dir、size。path 省略默认当前会话目录，显式给出须为会话目录或主目录内绝对路径；敏感路径拒绝。默认跳过隐藏项和符号链接，include_hidden=true 可含隐藏项（敏感仍拒绝）。按名找文件用 glob，按内容找用 grep。",
+		Description: "列出目录直接子项（目录在前、按名称排序），返回 name、path、is_dir、size。path 省略默认当前会话目录。include_hidden=true 可含隐藏项（敏感仍拒绝）。按名找文件用 glob，按内容找用 grep。",
 	}, t.ListDirectory, readOnlyMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolGlob,
-		Description: "按文件名模式递归找文件。path 省略默认当前会话目录，显式给出须为会话目录或主目录内绝对路径；默认跳过敏感、隐藏项、依赖目录（node_modules/vendor）和符号链接（include_hidden=true 可含隐藏项，敏感与依赖目录仍拒绝）。pattern 必填：不含 / 匹配文件名（*.md），含 / 匹配相对路径且支持 **（**/*.go）；max_results 默认 100、上限 200，truncated 表示还有更多。命中后用 read_file 核对。",
+		Description: "按文件名模式递归找文件。pattern 必填：不含 / 匹配文件名（*.md），含 / 匹配相对路径且支持 **（**/*.go）；max_results 默认 100、上限 200，truncated 表示还有更多。include_hidden=true 可含隐藏项（敏感与依赖目录仍拒绝）。命中后用 read_file 核对。",
 	}, t.GlobFiles, readOnlyMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolGrep,
-		Description: "按正则或字面量逐行检索文本。path 规则同 glob，也可直接指向单个文件；跳过敏感/隐藏/依赖目录、符号链接与二进制文件。pattern 必填（Go 正则；literal=true 按纯文本，ignore_case=true 忽略大小写）；glob 可选，过滤文件名或相对路径。返回 path、从 1 起的行号 line 与行文本 text（长行截断）；max_results 默认 50、上限 100，truncated 表示还有更多，files_searched 为实际检索文件数。命中后用 read_file 看上下文。",
+		Description: "按正则或字面量逐行检索文本，可直接指向单个文件；跳过二进制文件。pattern 必填（Go 正则；literal=true 按纯文本，ignore_case=true 忽略大小写）；glob 可选，过滤文件名或相对路径。返回 path、从 1 起的行号 line 与行文本 text（长行截断）；max_results 默认 50、上限 100，truncated 表示还有更多，files_searched 为实际检索文件数。命中后用 read_file 看上下文。",
 	}, t.GrepFiles, readOnlyMeta())
 	return b.group()
 }
