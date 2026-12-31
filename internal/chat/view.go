@@ -1767,7 +1767,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 		s.When(dragOver, s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.06))),
 	}
 	if empty {
-		styleAttrs = append(styleAttrs, s.Padding(s.Pad(20, 16, 20, 18)), s.MinHeight(emptyChatComposerMinHeight))
+		styleAttrs = append(styleAttrs, s.Padding(s.Pad(20, 16, 10, 18)), s.MinHeight(emptyChatComposerMinHeight))
 	}
 	ui.Column().Label("聊天输入框").Style(styleAttrs...).
 		OnFileDragOver(func(over bool) { dragOver.Set(over) }).
@@ -1788,7 +1788,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 		// 底部工具行：左端是图片附件入口，右端依次是上下文占用、模型切换和发送（或停止）按钮。
 		// 中间几项默认透明、悬停才出底色；与动作按钮之间拉开间距，形成分组。
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
-			ui.Button("").Key("attach-image").Label("添加图片").Style(composerAttachBtn).
+			ui.Button("").Key("attach-image").Label("添加照片").Tooltip("添加照片").Style(composerAttachBtn).
 				OnClick(func() {
 					files, err := pickChatImages()
 					if err != nil || len(files) == 0 {
@@ -1796,7 +1796,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 					}
 					m.addAttachments(files)
 				}).Children(func() {
-				ui.Icon(icons.Plus()).Style(s.Width(18), s.Height(18))
+				ui.Icon(icons.Plus()).Style(s.Width(18), s.Height(18), s.NoShrink(true))
 			})
 			ui.Spacer().Style(s.Grow(1))
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -1902,7 +1902,7 @@ func (m *Model) activeModelConnection() (llm.Connection, bool) {
 }
 
 var (
-	composerSendBtn  = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(999), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+	composerSendBtn   = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(999), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
 	composerAttachBtn = s.Of(
 		s.Width(36), s.Height(36), s.NoShrink(true), s.Padding(s.Pad(0)), s.Radius(999),
 		s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),

@@ -42,7 +42,7 @@ func Theme(dark bool) *ui.Theme {
 		set(&t.SurfacePressed, "#e5e7eb")
 		set(&t.Border, "#dfe2e7")
 		set(&t.Text, "#16181d")
-		set(&t.TextMuted, "#6b7280")
+		set(&t.TextMuted, "#5b6472")
 		set(&t.Accent, "#b45309")
 		set(&t.AccentHover, "#c2610f")
 		set(&t.AccentPressed, "#9a4707")
