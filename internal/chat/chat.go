@@ -6,6 +6,7 @@ import (
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/approval"
@@ -118,6 +119,14 @@ type ActivityState struct {
 	ApprovalConstraints *approval.Constraints
 	// ApprovalScope 是用户最终选择的授权范围，供恢复请求回传给审批守卫。
 	ApprovalScope approval.Scope
+	// diffView 是 FileDiff 对应的只读差分视图状态，diffViewShown 记录它当前
+	// 展示的差异指针；重复渲染时复用同一份，避免展开与滚动状态丢失。
+	diffView      *editor.DiffState
+	diffViewShown *domain.FileDiff
+	// readFileEditor 是 read_file 详情里只读代码编辑器的状态，readFileShown
+	// 记录当前已载入的正文；结果刷新与重复渲染时复用同一份状态。
+	readFileEditor *editor.State
+	readFileShown  string
 }
 
 func NewActivity(id, action string) *ActivityState {
@@ -237,6 +246,9 @@ type GeneratedFile struct {
 	Status   *ui.Signal[FileStatus]
 
 	revision int64 // 每次重新载入索引递增，用于重新读取真实文件预览
+	// codeEditor 是代码文件侧栏预览按需创建的只读编辑器状态；Markdown 与
+	// 普通文本不创建。同一文件重复预览时复用，保留滚动位置和折叠。
+	codeEditor *editor.State
 }
 
 func NewGeneratedFile(id, path, name, mime string, size int64, missing bool) *GeneratedFile {

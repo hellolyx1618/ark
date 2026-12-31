@@ -6,6 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/hellolyx1618/ark/internal/icons"
@@ -404,12 +405,19 @@ func fileTextPreview(m *Model, f *GeneratedFile) {
 		return
 	}
 	if content := f.Content.Get(); content != "" {
-		markdownPreview := isMarkdownMime(f.MimeType.Get())
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(4, 14, 14))).Children(func() {
-			if markdownPreview {
+		if isMarkdownMime(f.MimeType.Get()) {
+			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(4, 14, 14))).Children(func() {
 				markdown.View(f.Content, &m.md).Style(s.FontSize(13), s.LineHeight(1.55)).Label("交付文件内容")
-				return
-			}
+			})
+			return
+		}
+		// 能按文件名或 shebang 识别出语言的文本走只读代码编辑器（语法高亮、
+		// 行号、软换行、折叠）；识别不出的保持普通文本预览。
+		if lang := editor.LanguageForText(f.Name, content); lang != nil {
+			fileCodePreview(f, content, lang)
+			return
+		}
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(s.Pad(4, 14, 14))).Children(func() {
 			ui.Text(content).Style(s.FontSize(13), s.LineHeight(1.5)).Label("交付文件内容").Selectable()
 		})
 		return
@@ -422,6 +430,27 @@ func fileTextPreview(m *Model, f *GeneratedFile) {
 	default:
 		filePreviewNotice("（空文件）")
 	}
+}
+
+// fileCodePreview 用只读代码编辑器展示代码文件。状态挂在文件对象上，
+// 切回页签时保留滚动位置与折叠；文件内容重新读取后也只替换文本。
+func fileCodePreview(f *GeneratedFile, content string, lang *editor.Language) {
+	st := f.codeEditor
+	if st == nil {
+		st = &editor.State{
+			Buffer:   editor.NewBuffer(content),
+			ReadOnly: true,
+			SoftWrap: true,
+			Label:    "交付文件内容",
+		}
+		st.Buffer.SetLanguage(lang)
+		f.codeEditor = st
+	} else if st.Buffer.String() != content {
+		st.Buffer.Reset(content)
+	}
+	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+		editor.View(st).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	})
 }
 
 func fileImagePreview(m *Model, f *GeneratedFile) {

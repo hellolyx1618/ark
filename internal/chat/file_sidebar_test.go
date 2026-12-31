@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -287,6 +288,74 @@ func TestFileSidebarDividerDrag(t *testing.T) {
 	drag(windowWidth)
 	if got := m.sidebarWidth.Peek(); got != minSidebarWidth {
 		t.Errorf("向右拖到底侧栏宽度 = %v，期望 %v", got, minSidebarWidth)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestFileSidebarPreviewsCodeFileWithEditor(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	m.sidebarOpen.Set(true)
+	s := NewSession("s1", "测试")
+	content := "package tb\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n"
+	code := fileSidebarTestFile("file-go", "limiter.go", "/Users/example/MyArk/session/limiter.go", content)
+	plain := fileSidebarTestFile("file-txt", "原文.txt", "/Users/example/MyArk/session/原文.txt", "纯文本内容")
+	s.Files.Set([]*GeneratedFile{code, plain})
+	m.sessionsByID[s.ID] = s
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.Sessions.Set([]*Session{s})
+	m.ActiveID.Set(s.ID)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if code.codeEditor == nil || !code.codeEditor.ReadOnly {
+		t.Fatal("代码文件预览应创建只读编辑器")
+	}
+	if got := code.codeEditor.Buffer.String(); got != content {
+		t.Fatalf("编辑器应载入文件内容：got %q", got)
+	}
+	if lang := code.codeEditor.Buffer.Language(); lang == nil || lang.Name != "Go" {
+		t.Fatalf("编辑器应按扩展名识别 Go 语言：got %v", lang)
+	}
+	info, ok := tt.AccessNamed("交付文件内容")
+	if !ok {
+		t.Fatal("代码文件预览应以代码编辑器呈现")
+	}
+	if !strings.Contains(info.Value, "func Add(a, b int) int") {
+		t.Fatalf("代码编辑器应向无障碍接口暴露代码内容，got %q", info.Value)
+	}
+
+	if err := tt.Click("交付文件：原文.txt"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("纯文本内容") {
+		t.Fatal("无法识别语言的文本仍应按纯文本预览")
+	}
+	if plain.codeEditor != nil {
+		t.Fatal("普通文本不应创建代码编辑器")
+	}
+	editorState := code.codeEditor
+
+	if err := tt.Click("交付文件：limiter.go"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if code.codeEditor != editorState {
+		t.Fatal("切回代码页签应复用同一份编辑器状态")
+	}
+	// 磁盘文件更新后重新读取，编辑器只替换文本，不新建状态。
+	updated := "package tb\n\nfunc Sub(a, b int) int { return a - b }\n"
+	code.Content.Set("")
+	tt.Frame()
+	code.Content.Set(updated)
+	tt.Frame()
+	if code.codeEditor != editorState {
+		t.Fatal("内容重新读取后应保留编辑器状态")
+	}
+	if got := code.codeEditor.Buffer.String(); got != updated {
+		t.Fatalf("编辑器文本应跟随文件内容更新：got %q", got)
 	}
 	uitest.CheckClean(t, tt)
 }

@@ -517,7 +517,7 @@ func TestRejectedApprovalFoldsDiffIntoExpandableToolRow(t *testing.T) {
 		t.Fatalf("点击被拒绝的工具行：%v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("工具调用详情") || !tt.HasText("审批说明文字") || !tt.HasText("新内容") {
+	if !tt.HasText("工具调用详情") || !tt.HasText("审批说明文字") || !accessHasLine(tt, ui.RoleInsertion, "新内容") {
 		t.Fatalf("被拒工具行应可展开并折入审批说明和 diff：%v", tt.Texts())
 	}
 	if tt.HasText(`"path"`) {

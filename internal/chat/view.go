@@ -725,7 +725,7 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 				})
 			}
 			ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
-				ui.Dynamic(func() { fileDiffView(act.FileDiff.Get()) })
+				ui.Dynamic(func() { fileDiffView(act, act.FileDiff.Get()) })
 			})
 			// 授权范围作为确认内容的浅色附注，不单独占一层；
 			// 明确「本会话允许 / 始终允许」落盘多大范围，避免误以为整工具放行。
@@ -1223,25 +1223,21 @@ func genericToolDetailPanel(turn *Turn, act *ActivityState) {
 					rejectedApprovalDetailView(approval)
 					return
 				}
-				ui.Show(func() bool {
-					_, ok := readFileDetailResult(act)
-					return ok
+				if result, ok := readFileDetailResult(act); ok {
+					readFileDetailView(act, result)
+					return
+				}
+				ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
+					ui.Dynamic(func() {
+						if diff := act.FileDiff.Get(); diff != nil {
+							fileDiffView(act, diff)
+						}
+					})
 				}, func() {
-					result, _ := readFileDetailResult(act)
-					readFileDetailView(result)
-				}, func() {
-					ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
-						ui.Dynamic(func() {
-							if diff := act.FileDiff.Get(); diff != nil {
-								fileDiffView(diff)
-							}
-						})
-					}, func() {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-							section("输入", input, "工具输入")
-							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
-							section("输出", output, "工具输出")
-						})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+						section("输入", input, "工具输入")
+						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+						section("输出", output, "工具输出")
 					})
 				})
 			})
@@ -1270,7 +1266,7 @@ func rejectedApprovalDetailView(approval *ActivityState) {
 			Label("审批说明").Selectable()
 	})
 	ui.Show(func() bool { return approval.FileDiff != nil && approval.FileDiff.Get() != nil }, func() {
-		ui.Dynamic(func() { fileDiffView(approval.FileDiff.Get()) })
+		ui.Dynamic(func() { fileDiffView(approval, approval.FileDiff.Get()) })
 	})
 }
 

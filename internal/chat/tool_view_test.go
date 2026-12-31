@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -353,8 +354,9 @@ func TestReadFileDetailShowsContentInsteadOfJSON(t *testing.T) {
 	if tt.HasExactText("文件内容") {
 		t.Fatalf("展开后的读文件详情不应再显示“文件内容”标题：%v", tt.Texts())
 	}
-	if !tt.HasText("# 标题") || !tt.HasText("第一行") {
-		t.Fatalf("展开详情应直接显示文件正文，当前文本：%v", tt.Texts())
+	info, ok := tt.AccessNamed("工具读取的文件内容")
+	if !ok || !strings.Contains(info.Value, "# 标题") || !strings.Contains(info.Value, "第一行") {
+		t.Fatalf("展开详情应直接显示文件正文，当前无障碍文本：%q", info.Value)
 	}
 	if tt.HasText(`"content"`) || tt.HasText("_provenance") {
 		t.Fatalf("读文件正文不应再显示成带转义的 JSON：%v", tt.Texts())
@@ -362,6 +364,29 @@ func TestReadFileDetailShowsContentInsteadOfJSON(t *testing.T) {
 	if tt.HasText("/tmp/note.md") {
 		t.Fatal("展开后的读文件详情不应再显示完整文件路径")
 	}
+}
+
+func TestReadFileDetailRendersCodeWithEditor(t *testing.T) {
+	raw := `{"content":"package main\n\nfunc main() {}\n","path":"/tmp/main.go","size":27,"total_size":27}`
+	turn := readFileToolTurn(raw)
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if err := tt.Click("读文件"); err != nil {
+		t.Fatalf("展开读文件详情：%v", err)
+	}
+	tt.Frame()
+	act := turn.Steps.Get()[0].Activities.Get()[0]
+	if act.readFileEditor == nil || !act.readFileEditor.ReadOnly {
+		t.Fatal("代码文件的读文件详情应创建只读编辑器")
+	}
+	if lang := act.readFileEditor.Buffer.Language(); lang == nil || lang.Name != "Go" {
+		t.Fatalf("编辑器应按文件路径识别 Go 语言：got %v", lang)
+	}
+	info, ok := tt.AccessNamed("工具读取的文件内容")
+	if !ok || !strings.Contains(info.Value, "func main() {}") {
+		t.Fatalf("代码编辑器应暴露读到的代码正文，当前无障碍文本：%q", info.Value)
+	}
+	uitest.CheckClean(t, tt)
 }
 
 func TestReadFileDetailShowsTruncatedNotice(t *testing.T) {

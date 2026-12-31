@@ -6,6 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
@@ -47,23 +48,61 @@ func readFileDetailResult(act *ActivityState) (readFileResult, bool) {
 }
 
 // readFileDetailView 直接展示 read_file 返回的文件正文，而不是让用户看带
-// 转义换行的 JSON 和宿主来源标注。
-func readFileDetailView(result readFileResult) {
+// 转义换行的 JSON 和宿主来源标注。能按路径识别语言的代码文件用只读编辑器
+// 显示（语法高亮、行号、软换行）；未知语言的文本仍按等宽原文显示。
+func readFileDetailView(act *ActivityState, result readFileResult) {
 	content := utils.CleanInvisibleText(result.Content)
-	if strings.TrimSpace(content) == "" {
-		content = "（空文件）"
-	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.SurfaceHover)).Children(func() {
-			ui.Text(content).Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Font("monospace"),
-				s.FontSize(12), s.LineHeight(1.55), s.BreakAll(true), s.TextColor(s.Palette.Text)).
-				Label("工具读取的文件内容")
-		})
+		switch {
+		case strings.TrimSpace(content) == "":
+			readFilePlainContentView("（空文件）")
+		default:
+			if lang := editor.LanguageForText(result.Path, content); lang != nil {
+				readFileCodeContentView(act, content, lang)
+			} else {
+				readFilePlainContentView(content)
+			}
+		}
 		if result.Truncated {
 			ui.Text(readFileTruncatedNotice(result)).
 				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Label("读取截断说明")
 		}
 	})
+}
+
+func readFilePlainContentView(content string) {
+	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.SurfaceHover)).Children(func() {
+		ui.Text(content).Style(s.Width(s.Fill), s.Padding(s.Pad(8, 10)), s.Font("monospace"),
+			s.FontSize(12), s.LineHeight(1.55), s.BreakAll(true), s.TextColor(s.Palette.Text)).
+			Label("工具读取的文件内容")
+	})
+}
+
+// readFileCodeContentView 用只读编辑器展示读到的代码正文。编辑器高度跟随
+// 内容（FitContent），滚动交给外层的工具详情滚动区，避免嵌套滚动。
+func readFileCodeContentView(act *ActivityState, content string, lang *editor.Language) {
+	st := act.readFileEditor
+	if st == nil {
+		st = &editor.State{
+			Buffer:     editor.NewBuffer(content),
+			ReadOnly:   true,
+			SoftWrap:   true,
+			FitContent: true,
+			Label:      "工具读取的文件内容",
+		}
+		st.Buffer.SetLanguage(lang)
+		act.readFileEditor = st
+		act.readFileShown = content
+	} else {
+		if st.Buffer.Language() != lang {
+			st.Buffer.SetLanguage(lang)
+		}
+		if act.readFileShown != content {
+			st.Buffer.Reset(content)
+			act.readFileShown = content
+		}
+	}
+	editor.View(st).Style(s.Width(s.Fill), s.NoShrink(true))
 }
 
 // readFileTruncatedNotice 说明当前窗口覆盖的范围以及如何继续读下一批。

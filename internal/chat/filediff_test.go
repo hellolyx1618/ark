@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
@@ -142,16 +143,84 @@ func TestFileDiffViewRenders(t *testing.T) {
 		Deleted: 1,
 		Lines: []domain.FileDiffLine{
 			{Op: domain.DiffOpContext, Text: "# 标题", OldLine: 1, NewLine: 1},
-			{Op: domain.DiffOpDeleted, Text: "- 旧内容", OldLine: 2},
-			{Op: domain.DiffOpAdded, Text: "- 新内容", NewLine: 2},
+			{Op: domain.DiffOpDeleted, Text: "旧内容", OldLine: 2},
+			{Op: domain.DiffOpAdded, Text: "新内容", NewLine: 2},
 			{Op: domain.DiffOpGap, Text: "⋯ 3 行未修改"},
+			{Op: domain.DiffOpContext, Text: "末行", OldLine: 6, NewLine: 6},
 		},
 	}
-	tt := ui.NewTesterWith(func() { fileDiffView(diff) }, 640, 360, ui.TesterOptions{})
+	act := NewActivity("diff-1", domain.ToolEditFile)
+	tt := ui.NewTesterWith(func() { fileDiffView(act, diff) }, 640, 360, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
 	if tt.HasText("note.md") || tt.HasText("/tmp/note.md") {
 		t.Fatalf("diff 详情不应再显示文件名或完整路径：%v", tt.Texts())
 	}
+	if !tt.HasText("+1 −1") {
+		t.Fatalf("diff 顶部应显示增删统计：%v", tt.Texts())
+	}
+	if !accessHasLine(tt, ui.RoleInsertion, "新内容") {
+		t.Fatalf("新增行应由差分视图以插入行读出：%v", tt.AccessAll())
+	}
+	if !accessHasLine(tt, ui.RoleDeletion, "旧内容") {
+		t.Fatalf("删除行应由差分视图以删除行读出：%v", tt.AccessAll())
+	}
+	if !accessHasLine(tt, ui.RoleText, "末行") {
+		t.Fatalf("省略行之后的上下文行应继续展示：%v", tt.AccessAll())
+	}
 	uitest.Save(t, tt.Image(), "file-diff-view")
+}
+
+func accessHasLine(tt *ui.Tester, role ui.AccessRole, text string) bool {
+	for _, info := range tt.AccessAll() {
+		if info.Role == role && info.Name == text {
+			return true
+		}
+	}
+	return false
+}
+
+func TestFileDiffPatchBuildsHunks(t *testing.T) {
+	diff := &domain.FileDiff{
+		Path: "/tmp/note.md",
+		Lines: []domain.FileDiffLine{
+			{Op: domain.DiffOpContext, Text: "第一行", OldLine: 1, NewLine: 1},
+			{Op: domain.DiffOpAdded, Text: "新增", NewLine: 2},
+			{Op: domain.DiffOpGap, Text: "⋯ 3 行未修改"},
+			{Op: domain.DiffOpContext, Text: "第五行", OldLine: 5, NewLine: 5},
+			{Op: domain.DiffOpDeleted, Text: "删掉", OldLine: 6},
+		},
+	}
+	patch := fileDiffPatch(diff)
+	if patch.NewName != "/tmp/note.md" || len(patch.Hunks) != 2 {
+		t.Fatalf("省略行应拆成两个 hunk：%#v", patch)
+	}
+	first := patch.Hunks[0]
+	if first.OldStart != 1 || first.OldLines != 1 || first.NewStart != 1 || first.NewLines != 2 {
+		t.Fatalf("第一个 hunk 的范围不正确：%#v", first)
+	}
+	if strings.Join(first.Lines, "|") != " 第一行|+新增" {
+		t.Fatalf("第一个 hunk 的行不正确：%#v", first.Lines)
+	}
+	second := patch.Hunks[1]
+	if second.OldStart != 5 || second.OldLines != 2 || second.NewStart != 5 || second.NewLines != 1 {
+		t.Fatalf("第二个 hunk 的范围不正确：%#v", second)
+	}
+	if strings.Join(second.Lines, "|") != " 第五行|-删掉" {
+		t.Fatalf("第二个 hunk 的行不正确：%#v", second.Lines)
+	}
+
+	added := fileDiffPatch(&domain.FileDiff{
+		Path: "/tmp/new.go",
+		Lines: []domain.FileDiffLine{
+			{Op: domain.DiffOpAdded, Text: "package main", NewLine: 1},
+			{Op: domain.DiffOpAdded, Text: "", NewLine: 2},
+		},
+	})
+	if len(added.Hunks) != 1 {
+		t.Fatalf("新文件应只有一个 hunk：%#v", added.Hunks)
+	}
+	if h := added.Hunks[0]; h.OldStart != 0 || h.OldLines != 0 || h.NewStart != 1 || h.NewLines != 2 {
+		t.Fatalf("新文件 hunk 的范围不正确：%#v", h)
+	}
 }
