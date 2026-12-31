@@ -40,11 +40,13 @@ var navItem = s.Of(
 	s.Pressed(s.Background(s.Palette.SurfacePressed)),
 )
 
-// toastViewport 把 Toast 放在标题栏下方居中，改用与 Ark 卡片一致的浅色底座，
-// 覆盖层不占页面高度，不会把内容挤动。标题栏高度约 42px，留 10px 间距。
-func toastViewport() {
+// toastViewport 把 Toast 放在标题栏下方居中，改用与 Ark 卡片一致的浅色底座。
+// 覆盖层不占页面高度，不会把内容挤动；上边距跟随标题栏实际高度。
+func toastViewport(bar ui.Reader[ui.TitleBar]) {
 	ui.ToastViewportBase(func(v ui.Element) {
-		v.Style(s.Gap(8), s.Align(s.Center), s.AlignSelf(s.Center), s.Margin(52, 0, 0, 0))
+		v.Style(s.Gap(8), s.Align(s.Center), s.AlignSelf(s.Center), s.Dynamic(func() s.Attr {
+			return s.Margin(titleBarHeight(bar.Get())+toastTitleBarGap, 0, 0, 0)
+		}))
 	}, func(t ui.ToastParts) {
 		errorLook := s.When(t.Type == "error", s.Of(
 			s.Background(uikit.BadBg), s.TextColor(uikit.BadFg), s.BorderColor(uikit.BadBorder),
@@ -78,11 +80,12 @@ func toastViewport() {
 
 // root 画整个窗口：标题栏 + 侧栏与内容区的分隔布局。
 func root(a *App) {
-	toastViewport()
+	bar := ui.Current().TitleBar()
+	toastViewport(bar)
 	a.Importer.StartEvents()
 	startProcessRefresh(a)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		windowTitleBar(a)
+		windowTitleBar(a, bar)
 		split := ui.Split(a.SidebarWidth,
 			func() { sidebar(a) },
 			func() {

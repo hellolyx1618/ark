@@ -169,6 +169,21 @@ func View(a *App) {
 
 // ---------- 窗口标题栏与进程资源 ----------
 
+const (
+	titleBarMinHeight   float32 = 34
+	titleBarBottomGap   float32 = 6
+	titleBarLeftGap     float32 = 8
+	titleBarRightGap    float32 = 12
+	toastTitleBarGap    float32 = 10
+	processStatsTimeout         = 2 * time.Second
+)
+
+// titleBarHeight 是标题栏的展示高度：至少留出窗口控制按钮的高度，并给底部留一点余量。
+// 标题栏与 Toast 共用它，避免两处各自写死高度后错位。
+func titleBarHeight(bar ui.TitleBar) float32 {
+	return max(bar.Bottom+titleBarBottomGap, titleBarMinHeight)
+}
+
 // processUsage 是 Ark 主进程与 sidecar 合计的资源占用快照。
 type processUsage struct {
 	RSSBytes   int64
@@ -185,15 +200,19 @@ type cpuSample struct {
 	at             time.Time
 }
 
-func windowTitleBar(a *App) {
-	bar := ui.Current().TitleBar()
-	ui.Row().DragWindow().Label("窗口标题栏").Style(s.Width(s.Fill), s.Background(uikit.PageBG),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), s.Align(s.End), s.Gap(12),
+func windowTitleBar(a *App, bar ui.Reader[ui.TitleBar]) {
+	ui.Row().DragWindow().Label("窗口标题栏").Style(
+		s.Width(s.Fill), s.Background(s.Palette.Background),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+		s.Align(s.Center), s.Justify(s.End),
 		s.Dynamic(func() s.Attr {
 			b := bar.Get()
-			return s.Of(s.Height(max(b.Bottom+6, 34)), s.Padding(0, b.Right+12, 8, b.Left+8))
-		})).Children(func() {
-		ui.Spacer().Style(s.Grow(1))
+			return s.Of(
+				s.Height(titleBarHeight(b)),
+				s.Padding(0, b.Right+titleBarRightGap, 0, b.Left+titleBarLeftGap),
+			)
+		}),
+	).Children(func() {
 		ui.Text(func() string {
 			usage := a.ProcessUsage.Get()
 			if usage.RSSBytes <= 0 {
@@ -281,26 +300,31 @@ func (a *App) sampleProcessUsage(stats sidecar.MemoryStats) processUsage {
 
 func startProcessRefresh(a *App) {
 	c := ui.Current()
-	stop := make(chan struct{})
-	ui.OnCleanup(func() { close(stop) })
+	if a.local == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
 	refresh := func() {
-		if a.local == nil {
-			return
-		}
-		stats, err := a.local.SidecarMemory(context.Background())
+		reqCtx, reqCancel := context.WithTimeout(ctx, processStatsTimeout)
+		stats, err := a.local.SidecarMemory(reqCtx)
+		reqCancel()
 		if err != nil {
 			stats = sidecar.MemoryStats{}
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		usage := a.sampleProcessUsage(stats)
 		c.Post(func() { a.ProcessUsage.Set(usage) })
 	}
-	refresh()
 	go func() {
+		refresh()
 		ticker := time.NewTicker(processRefreshInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-stop:
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				refresh()

@@ -1,11 +1,14 @@
 package app
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/uikit"
@@ -76,6 +79,81 @@ func TestWindowTitleBarProcessUsageIndicator(t *testing.T) {
 		t.Errorf("进程资源指标应位于标题栏右上角：%v", indicator)
 	}
 	uitest.CheckClean(t, tt)
+}
+
+// TestToastFollowsTitleBarHeight 验证 Toast 与标题栏共用同一份高度，
+// 窗口控制按钮占位变化时两者一起移动。
+func TestToastFollowsTitleBarHeight(t *testing.T) {
+	a := newTestApp(nil, nil)
+	const msg = "标题栏高度测试"
+	var c *ui.Context
+	tt := ui.NewTesterWith(func() {
+		c = ui.Current()
+		c.SetThemes(uikit.Theme(false), uikit.Theme(true))
+		root(a)
+		c.Toast(msg)
+	}, 1180, 760, ui.TesterOptions{})
+	defer tt.Close()
+	bar := ui.TitleBar{Height: 44, Left: 78, Bottom: 50}
+	tt.SetTitleBar(bar)
+	tt.Frame()
+
+	r, ok := tt.Find(msg)
+	if !ok {
+		t.Fatalf("找不到 Toast：%q", msg)
+	}
+	if want := titleBarHeight(bar) + toastTitleBarGap; r.Y < want {
+		t.Errorf("Toast 应在标题栏下方：Y = %v，期望不小于 %v", r.Y, want)
+	}
+	indicator, ok := tt.Find("进程资源指标")
+	if !ok {
+		t.Fatal("找不到进程资源指标")
+	}
+	if center := indicator.Y + indicator.H/2; center < 26 || center > 30 {
+		t.Errorf("进程资源指标应在标题栏内垂直居中：%v，中心 %v", indicator, center)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// TestMountDoesNotWaitForProcessStats 验证标题栏的进程资源采样在后台进行：
+// sidecar 的 /stats 卡住时，窗口依然能立即画出首帧。
+func TestMountDoesNotWaitForProcessStats(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			_, _ = w.Write([]byte(`{"status":"ok","role":"all","embedding_loaded":true}`))
+		case "/stats":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			_, _ = w.Write([]byte(`{"rss_bytes":0,"peak_bytes":0,"cpu_seconds":0}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := newTestService(t, st, sidecar.NewClientWithURL(srv.URL, srv.Client()))
+	a := newTestApp(svc, nil)
+
+	mounted := make(chan *ui.Tester, 1)
+	go func() {
+		mounted <- ui.NewTesterWith(mount(a), 1180, 760, ui.TesterOptions{})
+	}()
+	select {
+	case tt := <-mounted:
+		tt.Close()
+	case <-time.After(time.Second):
+		t.Fatal("进程资源采样阻塞了界面挂载")
+	}
 }
 
 // TestToastAppearsBelowTitleBar 验证 Toast 在标题栏下方居中弹出，使用卡片浅色背景，
