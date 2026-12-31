@@ -63,6 +63,12 @@ var (
 		s.Width(s.Fill), s.MinHeight(30), s.Padding(s.Pad(4, 8)), s.Radius(7),
 		s.Background(uikit.SubtleBg), s.Gap(10), s.Align(s.Center),
 	)
+	extToolHeader = s.Of(
+		s.Width(s.Fill), s.MinHeight(26), s.Gap(8), s.Align(s.Center), s.Justify(s.Start),
+		s.Padding(s.Pad(3, 6)), s.Radius(6),
+		s.Background(s.Transparent), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	)
 	extSummary = s.Of(
 		s.Padding(s.Pad(1, 6)), s.Radius(5), s.Background(s.Palette.SurfaceHover),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12),
@@ -334,7 +340,7 @@ func extensionSkillCard(m *Model, v skill.View) {
 		cardStyle = s.Of(extCard, s.BorderColor(uikit.BadBorder))
 	}
 	dim := s.When(!v.Enabled, s.Opacity(0.58))
-	ui.Row().Style(cardStyle).Children(func() {
+	ui.Row().Style(cardStyle).Selectable().Children(func() {
 		ui.Column().Style(extIconBox, dim).Children(func() {
 			ui.Icon(extensionSkillIcon(v)).Style(extIcon)
 		})
@@ -391,16 +397,14 @@ func extensionSkillDependencies(m *Model, v skill.View, dim s.Attr) {
 			missing++
 		}
 	}
-	if missing == 0 {
-		ui.Text(fmt.Sprintf("依赖 %d 项 · 全部可用", len(v.Requirements))).Style(extMeta, dim)
-		return
+	summary := fmt.Sprintf("依赖 %d 项 · 全部可用", len(v.Requirements))
+	if missing > 0 {
+		summary = fmt.Sprintf("依赖 %d 项 · 缺少 %d 项", len(v.Requirements), missing)
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true), dim).Children(func() {
-		ui.Text(fmt.Sprintf("依赖 %d 项，缺少：", len(v.Requirements))).Style(extMeta)
+		ui.Text(summary).Style(extMeta)
 		for _, req := range v.Requirements {
-			if !req.OK {
-				extensionRequirementChip(req)
-			}
+			extensionRequirementChip(req)
 		}
 		if extensionHasMissingMCP(v) {
 			extensionLinkButton("查看 MCP 服务 →", "ext-skill-open-mcp-"+v.Name, func() { m.ExtTab.Set(1) })
@@ -410,12 +414,21 @@ func extensionSkillDependencies(m *Model, v skill.View, dim s.Attr) {
 
 func extensionRequirementChip(req skill.Requirement) ui.Element {
 	label := req.Token
-	status := "缺失"
+	status := "可用"
+	fg, bg := uikit.GoodFg, uikit.GoodBg
 	if strings.HasPrefix(req.Token, "mcp:") {
 		label = strings.TrimPrefix(req.Token, "mcp:")
-		status = "未连接"
+		status = "已连接"
+		if !req.OK {
+			status = "未连接"
+		}
+	} else if !req.OK {
+		status = "缺失"
 	}
-	return extensionBadge(label+" · "+status, uikit.WarnFg, uikit.WarnBg, true)
+	if !req.OK {
+		fg, bg = uikit.WarnFg, uikit.WarnBg
+	}
+	return extensionBadge(label+" · "+status, fg, bg, true)
 }
 
 func extensionHasMissingMCP(v skill.View) bool {
@@ -523,7 +536,7 @@ func extensionMCPCard(m *Model, v mcp.ServerView) {
 		cardStyle = s.Of(extCard, s.BorderColor(uikit.WarnBorder))
 	}
 	dim := s.When(!v.Enabled, s.Opacity(0.58))
-	ui.Column().Style(cardStyle).Children(func() {
+	ui.Column().Style(cardStyle).Selectable().Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {
 			ui.Column().Style(extIconBox, dim).Children(func() {
 				ui.Icon(icons.Plug()).Style(extIcon)
@@ -633,6 +646,9 @@ func extensionSkillsUsingServer(views []skill.View, serverID string) []string {
 	return out
 }
 
+// mcpToolsCollapseThreshold 是工具列表默认展开的上限，超过后折叠为一行标题。
+const mcpToolsCollapseThreshold = 8
+
 func extensionMCPTools(m *Model, v mcp.ServerView) {
 	enabled := 0
 	for _, t := range v.Tools {
@@ -640,23 +656,52 @@ func extensionMCPTools(m *Model, v mcp.ServerView) {
 			enabled++
 		}
 	}
+	collapsible := len(v.Tools) > mcpToolsCollapseThreshold
+	expanded := func() bool {
+		return !collapsible || m.MCPToolsExpanded.Get()[v.ID]
+	}
+	heading := func() {
+		ui.Text("工具").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+		ui.Text(fmt.Sprintf("%d 个工具 · %d 个启用", len(v.Tools), enabled)).Style(extMeta)
+		ui.Text("·").Style(extMeta)
+		ui.Text("原始名 → 模型工具名").Style(extMeta)
+	}
 	ui.Column().Style(
 		s.Width(s.Fill), s.Gap(6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.PaddingTop(10),
 		s.When(!v.Enabled, s.Opacity(0.58)),
 	).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text("工具").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-			ui.Text(fmt.Sprintf("%d 个工具 · %d 个启用", len(v.Tools), enabled)).Style(extMeta)
-			ui.Text("·").Style(extMeta)
-			ui.Text("原始名 → 模型工具名").Style(extMeta)
-		})
+		if collapsible {
+			ui.ButtonBase().Key("ext-mcp-tools-toggle-" + v.ID).Label("展开或收起 MCP 工具列表 " + v.ID).
+				Style(extToolHeader).OnClick(func() { m.toggleMCPToolsExpanded(v.ID) }).Children(func() {
+				heading()
+				ui.Box().Style(s.Grow(1), s.MinWidth(0))
+				ui.Icon(func() *ui.SVG {
+					if expanded() {
+						return icons.ChevronUp()
+					}
+					return icons.ChevronDown()
+				}).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string {
+					if expanded() {
+						return "收起"
+					}
+					return "展开"
+				}).Style(extMeta, s.NoShrink(true))
+			})
+		} else {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				heading()
+			})
+		}
 		if len(v.Tools) == 0 {
 			ui.Text("尚未发现工具。连接成功后工具列表会出现在这里。").Style(extMeta)
 			return
 		}
-		ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
-			ui.For(v.Tools, func(t mcp.ToolView) string { return t.RawName }, func(t mcp.ToolView) {
-				extensionMCPToolRow(m, v, t)
+		ui.Show(expanded, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+				ui.For(v.Tools, func(t mcp.ToolView) string { return t.RawName }, func(t mcp.ToolView) {
+					extensionMCPToolRow(m, v, t)
+				})
 			})
 		})
 	})

@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -9,6 +11,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/mcp"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/skill"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -65,6 +68,53 @@ func TestMCPToolRowsSameWidthAcrossCards(t *testing.T) {
 	}
 	if a.W != b.W || a.X != b.X {
 		t.Errorf("工具行宽度/起点不一致：echo=%v，github=%v", a, b)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// TestMCPToolListCollapsesWhenTooMany 验证工具过多的服务默认折叠工具列表，
+// 点击标题可展开并再次收起，工具较少的服务保持直接展示。
+func TestMCPToolListCollapsesWhenTooMany(t *testing.T) {
+	many := make([]mcp.ToolView, 0, 12)
+	for i := 0; i < 12; i++ {
+		name := fmt.Sprintf("tool_%02d", i)
+		many = append(many, mcp.ToolView{RawName: name, ExposedName: "mcp_github_" + name, Enabled: i < 3})
+	}
+	few := []mcp.ToolView{{RawName: "echo", ExposedName: "mcp_echo_echo", Enabled: true}}
+	m := NewModel(Deps{Sidecar: ui.NewSignal(false)})
+	m.Tab.Set(4)
+	m.ExtTab.Set(1)
+	m.MCP.Set([]mcp.ServerView{
+		{ID: "github", Enabled: true, Status: mcp.StatusConnected, Tools: many},
+		{ID: "echo", Enabled: true, Status: mcp.StatusConnected, Tools: few},
+	})
+	tt := ui.NewTester(func() { View(m) }, 1100, 760)
+	defer tt.Close()
+	tt.Frame()
+
+	if _, ok := tt.Find("MCP 工具 echo echo"); !ok {
+		t.Fatal("工具较少的服务应直接展示工具行")
+	}
+	if _, ok := tt.Find("MCP 工具 github tool_00"); ok {
+		t.Fatal("工具过多的服务默认应折叠工具列表")
+	}
+	if !tt.HasText("12 个工具 · 3 个启用") {
+		t.Errorf("折叠时仍应显示工具统计，当前文本：%v", tt.Texts())
+	}
+	if err := tt.Click("展开或收起 MCP 工具列表 github"); err != nil {
+		t.Fatalf("展开 MCP 工具列表：%v", err)
+	}
+	if _, ok := tt.Find("MCP 工具 github tool_00"); !ok {
+		t.Fatal("展开后应显示工具行")
+	}
+	if !tt.HasExactText("收起") {
+		t.Error("展开后操作文案应变为「收起」")
+	}
+	if err := tt.Click("展开或收起 MCP 工具列表 github"); err != nil {
+		t.Fatalf("收起 MCP 工具列表：%v", err)
+	}
+	if _, ok := tt.Find("MCP 工具 github tool_00"); ok {
+		t.Fatal("再次点击标题应收起工具列表")
 	}
 	uitest.CheckClean(t, tt)
 }
@@ -159,6 +209,75 @@ func TestExtensionToolbarAlignsWithCard(t *testing.T) {
 	// 卡片内容相对边框正常内缩：边框 1 + 内边距 16。
 	if diff := (btn.X + btn.W) - (row.X + row.W); diff > 17.1 || diff < 16.9 {
 		t.Errorf("工具行应比卡片右边缘内缩 17px，实际差 %v", diff)
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// TestSkillCardShowsDependencyDetails 验证依赖全部可用与缺少依赖时
+// 卡片都逐个列出依赖项及状态，而不是只给一行汇总。
+func TestSkillCardShowsDependencyDetails(t *testing.T) {
+	m := NewModel(Deps{Sidecar: ui.NewSignal(false)})
+	m.Tab.Set(4)
+	m.ExtTab.Set(0)
+	m.Skills.Set([]skill.View{
+		{
+			Name: "weekly-report", Description: "整理周报", Enabled: true, Valid: true, Available: true,
+			Requirements: []skill.Requirement{
+				{Token: "read_file", OK: true},
+				{Token: "write_file", OK: true},
+				{Token: "mcp:github", OK: true},
+			},
+		},
+		{
+			Name: "daily-brief", Description: "晨间简报", Enabled: true, Valid: true, Available: false,
+			Requirements: []skill.Requirement{
+				{Token: "bash", OK: true},
+				{Token: "mcp:mail", OK: false},
+			},
+		},
+	})
+	tt := ui.NewTester(func() { View(m) }, 1100, 760)
+	defer tt.Close()
+	tt.Frame()
+
+	for _, want := range []string{
+		"依赖 3 项 · 全部可用",
+		"read_file · 可用",
+		"write_file · 可用",
+		"github · 已连接",
+		"依赖 2 项 · 缺少 1 项",
+		"bash · 可用",
+		"mail · 未连接",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("缺少依赖明细文本 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("read_file · 可用"); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetClipboard("")
+	if !tt.Command("selectAll") || !tt.Command("copy") {
+		t.Fatal("技能卡片文本应支持全选和复制")
+	}
+	copied := tt.Clipboard()
+	for _, want := range []string{"weekly-report", "整理周报", "依赖 3 项 · 全部可用", "github · 已连接"} {
+		if !strings.Contains(copied, want) {
+			t.Errorf("复制内容缺少 %q：%q", want, copied)
+		}
+	}
+	if err := tt.Click("mail · 未连接"); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetClipboard("")
+	if !tt.Command("selectAll") || !tt.Command("copy") {
+		t.Fatal("缺少依赖的技能卡片文本也应支持全选和复制")
+	}
+	copied = tt.Clipboard()
+	for _, want := range []string{"daily-brief", "晨间简报", "依赖 2 项 · 缺少 1 项", "bash · 可用", "mail · 未连接"} {
+		if !strings.Contains(copied, want) {
+			t.Errorf("复制内容缺少 %q：%q", want, copied)
+		}
 	}
 	uitest.CheckClean(t, tt)
 }

@@ -95,6 +95,8 @@ type Model struct {
 	ExtTab *ui.Signal[int]
 	// ExtRefreshing 表示“重新扫描 / 刷新状态”正在后台执行，用于禁用按钮并显示进度。
 	ExtRefreshing *ui.Signal[bool]
+	// MCPToolsExpanded 记录哪些 MCP 服务的工具列表被手动展开；工具过多时默认折叠。
+	MCPToolsExpanded *ui.Signal[map[string]bool]
 	// PickSkillFolder 是“添加技能”的文件夹选择器；测试可替换。
 	PickSkillFolder func() (string, error)
 
@@ -262,6 +264,7 @@ func NewModel(deps Deps) *Model {
 		MCPErr:              ui.NewSignal(""),
 		ExtTab:              ui.NewSignal(0),
 		ExtRefreshing:       ui.NewSignal(false),
+		MCPToolsExpanded:    ui.NewSignalFunc(map[string]bool{}, func(a, b map[string]bool) bool { return maps.Equal(a, b) }),
 		PickSkillFolder:     pickSkillFolder,
 		MCPDialogOpen:       ui.NewSignal(false),
 		MCPFormEditID:       ui.NewSignal(""),

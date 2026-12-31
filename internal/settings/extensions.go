@@ -259,6 +259,22 @@ func (m *Model) ToggleMCPTool(serverID, rawTool string, enabled bool) error {
 	return nil
 }
 
+// toggleMCPToolsExpanded 切换某个 MCP 服务工具列表的展开状态。
+func (m *Model) toggleMCPToolsExpanded(serverID string) {
+	m.MCPToolsExpanded.Update(func(current map[string]bool) map[string]bool {
+		next := make(map[string]bool, len(current)+1)
+		for id, open := range current {
+			next[id] = open
+		}
+		if next[serverID] {
+			delete(next, serverID)
+		} else {
+			next[serverID] = true
+		}
+		return next
+	})
+}
+
 func (m *Model) ReconnectMCPServer(id string) error {
 	if m.mcp == nil {
 		err := errors.New("未接入 MCP 服务")
