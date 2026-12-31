@@ -30,7 +30,8 @@ const chatColumnGutter float32 = 48
 // 空白新会话的欢迎区和输入框单独收窄居中，并比已有对话的输入框更高。
 const (
 	emptyChatColumnWidth       float32 = 800
-	emptyChatComposerMinHeight float32 = 100
+	emptyChatComposerMinHeight float32 = 120
+	chatComposerMinHeight      float32 = 108
 	// 输入框拖拽调整高度的上下限；双击上边缘恢复按内容自动伸缩。
 	minComposerHeight float32 = 88
 	maxComposerHeight float32 = 320
@@ -401,7 +402,7 @@ func promptView(turn *Turn) {
 	ui.Column().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(4)).Children(func() {
 		ui.Show(func() bool { return strings.TrimSpace(turn.Prompt) != "" }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-				ui.Text(turn.Prompt).Style(s.FontSize(16), s.LineHeight(1.5), s.MaxWidth(s.Percent(78)), s.Padding(s.Pad(8, 12)),
+				ui.Text(turn.Prompt).Style(s.FontSize(14), s.LineHeight(1.5), s.MaxWidth(s.Percent(78)), s.Padding(s.Pad(8, 12)),
 					s.Radius(14, 14, 4, 14), s.Background(uikit.SoftBg), s.BorderWidth(1), s.BorderColor(uikit.WarnBorder),
 					s.TextColor(s.Palette.Text)).Selectable()
 			})
@@ -1360,7 +1361,7 @@ func finalView(m *Model, turn *Turn) {
 				return text
 			}
 			return linkGeneratedFilePaths(text, m.activeFiles.Get(), m.paths.WorkspaceDir)
-		}, func() bool { return turn.Status.Get() != TurnRunning }, &m.md).Style(s.FontSize(16))
+		}, func() bool { return turn.Status.Get() != TurnRunning }, &m.md).Style(s.FontSize(14))
 	})
 }
 
@@ -1773,7 +1774,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 		outerPad = s.Pad(20, 0, 10, 18)
 		contentRight = 16
 	}
-	defaultMin := float32(56)
+	defaultMin := chatComposerMinHeight
 	if empty {
 		defaultMin = emptyChatComposerMinHeight
 	}
