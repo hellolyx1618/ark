@@ -445,7 +445,7 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput, t *turn) iter.Seq2[
 // 这里的错误都属于 RUN_STARTED 之前的失败，由上层以 error 产出；
 // 进入运行期后的失败由 ADK 事件流透出并由 streamAGUI 转成 RUN_ERROR。
 func (r *Runner) newADKRunner(ctx context.Context, in RunInput, t *turn) (*adkrunner.Runner, error) {
-	mdl, err := r.buildModel(ctx)
+	mdl, err := r.buildModel(ctx, in.Thinking)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/domain"
 )
@@ -176,11 +177,13 @@ type Turn struct {
 	Prompt  string
 	Started time.Time
 	Ended   time.Time
+	// Thinking 是本轮发送时的思考模式；审批恢复沿用同一设置。
+	Thinking agent.ThinkingMode
 
 	Attachments *ui.Signal[[]ImageAttachment] // 本轮用户附带的图片
 	FileIDs     *ui.Signal[[]string]          // 最终输出附带的生成物文件 ID
-	Final   *ui.Signal[string]    // 最终文本
-	Error   *ui.Signal[TurnError] // 本轮运行错误；零值表示没有错误
+	Final       *ui.Signal[string]            // 最终文本
+	Error       *ui.Signal[TurnError]         // 本轮运行错误；零值表示没有错误
 	// Compaction 表示本轮发生过上下文压缩；界面据此显示压缩分割线。
 	Compaction *ui.Signal[bool]
 	Steps      *ui.Signal[[]*StepState]

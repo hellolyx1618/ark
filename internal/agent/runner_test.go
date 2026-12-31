@@ -455,6 +455,134 @@ func TestGenerateSessionTitle(t *testing.T) {
 // TestGenerateSessionTitleDisablesDeepSeekReasoning 锁定真实标题链路：
 // DeepSeek 默认会先产生 reasoning_content，标题这类短请求必须关掉推理，
 // 否则输出预算全花在思考上，正文为空，界面只能回退到截断问句。
+// TestRunThinkingOffDisablesThinkingOnWire 锁定完整 Run 链路：关闭思考时
+// 真正发给模型服务的请求体带上 thinking.type=disabled，且不附带 reasoning_effort。
+func TestRunThinkingOffDisablesThinkingOnWire(t *testing.T) {
+	for _, provider := range []llm.ProviderID{llm.DeepSeek, llm.Volcengine} {
+		t.Run(string(provider), func(t *testing.T) {
+			st, err := store.InitAt(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			svc := newTestService(t, st, nil)
+			defer svc.Close()
+
+			requests := make(chan map[string]any, 2)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, _ := io.ReadAll(r.Body)
+				var body map[string]any
+				_ = json.Unmarshal(data, &body)
+				requests <- body
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, `data: {"id":"x","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}`+"\n\n"+
+					`data: {"id":"x","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n"+
+					"data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+
+			ctx := context.Background()
+			conn := llm.Connection{
+				ID: llm.DefaultConnectionID, Provider: provider,
+				APIKey: "test-key", BaseURL: srv.URL, Model: "test-model",
+			}
+			if err := llm.SaveConnection(ctx, svc.SettingsService, conn); err != nil {
+				t.Fatal(err)
+			}
+			if err := llm.SetActiveConnection(ctx, svc.SettingsService, conn.ID); err != nil {
+				t.Fatal(err)
+			}
+			r := NewRunner(svc.runnerDeps(llm.NewRegistry(), nil))
+			in := TextInput("你好")
+			in.Thinking = ThinkingOff
+			for _, err := range r.Run(ctx, in) {
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+			}
+			body := <-requests
+			thinking, _ := body["thinking"].(map[string]any)
+			if thinking == nil || thinking["type"] != "disabled" {
+				t.Fatalf("关闭思考的请求体缺少 thinking.type=disabled：%v", body)
+			}
+			if _, ok := body["reasoning_effort"]; ok {
+				t.Fatalf("关闭思考的请求体不应设置 reasoning_effort：%v", body)
+			}
+		})
+	}
+}
+
+func TestBuildModelThinkingOffDisablesProviderReasoning(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := newTestService(t, st, nil)
+	defer svc.Close()
+
+	requests := make(chan map[string]any, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(data, &body)
+		requests <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	conn := llm.Connection{
+		ID: llm.DefaultConnectionID, Provider: llm.Volcengine,
+		APIKey: "test-key", BaseURL: srv.URL, Model: "deepseek-test",
+	}
+	if err := llm.SaveConnection(ctx, svc.SettingsService, conn); err != nil {
+		t.Fatal(err)
+	}
+	if err := llm.SetActiveConnection(ctx, svc.SettingsService, conn.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(svc.runnerDeps(llm.NewRegistry(), nil))
+	req := &adkmodel.LLMRequest{
+		Config:   &genai.GenerateContentConfig{ThinkingConfig: thinkingConfig(ThinkingOff)},
+		Contents: []*genai.Content{{Role: genai.RoleUser, Parts: []*genai.Part{{Text: "hi"}}}},
+	}
+
+	mdl, err := r.buildModel(ctx, ThinkingOff)
+	if err != nil {
+		t.Fatalf("buildModel(ThinkingOff): %v", err)
+	}
+	for _, err := range mdl.GenerateContent(ctx, req, false) {
+		if err != nil {
+			t.Fatalf("GenerateContent: %v", err)
+		}
+	}
+	body := <-requests
+	thinking, _ := body["thinking"].(map[string]any)
+	if thinking == nil || thinking["type"] != "disabled" {
+		t.Fatalf("关闭思考的轮次应带上供应商关闭参数：%v", body)
+	}
+	if _, ok := body["reasoning_effort"]; ok {
+		t.Fatalf("关闭思考的轮次不应设置 reasoning_effort：%v", body)
+	}
+
+	mdl, err = r.buildModel(ctx, ThinkingDefault)
+	if err != nil {
+		t.Fatalf("buildModel(ThinkingDefault): %v", err)
+	}
+	req.Config = &genai.GenerateContentConfig{ThinkingConfig: thinkingConfig(ThinkingDefault)}
+	for _, err := range mdl.GenerateContent(ctx, req, false) {
+		if err != nil {
+			t.Fatalf("GenerateContent: %v", err)
+		}
+	}
+	body = <-requests
+	if body["reasoning_effort"] != "medium" {
+		t.Fatalf("默认思考模式应保持原有 reasoning_effort：%v", body)
+	}
+}
+
 func TestGenerateSessionTitleDisablesDeepSeekReasoning(t *testing.T) {
 	st, err := store.InitAt(":memory:")
 	if err != nil {
@@ -494,8 +622,12 @@ func TestGenerateSessionTitleDisablesDeepSeekReasoning(t *testing.T) {
 	}
 
 	body := <-requests
-	if body["reasoning_effort"] != "none" {
-		t.Fatalf("标题请求应关闭推理：reasoning_effort = %v", body["reasoning_effort"])
+	thinking, _ := body["thinking"].(map[string]any)
+	if thinking == nil || thinking["type"] != "disabled" {
+		t.Fatalf("标题请求应关闭推理：thinking = %v", body["thinking"])
+	}
+	if _, ok := body["reasoning_effort"]; ok {
+		t.Fatalf("关闭推理时不应设置 reasoning_effort：%v", body["reasoning_effort"])
 	}
 }
 

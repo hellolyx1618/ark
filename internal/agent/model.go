@@ -11,8 +11,9 @@ import (
 )
 
 // buildModel 按本机设置构造模型；没有保存过设置时用默认的 DeepSeek。
-func (r *Runner) buildModel(ctx context.Context) (model.LLM, error) {
-	return r.buildModelWithOptions(ctx, llm.BuildOptions{})
+// 本轮关闭思考时，通过供应商的关闭思考字段实现。
+func (r *Runner) buildModel(ctx context.Context, mode ThinkingMode) (model.LLM, error) {
+	return r.buildModelWithOptions(ctx, llm.BuildOptions{DisableReasoning: mode == ThinkingOff})
 }
 
 // buildTitleModel 构造只用于会话标题的模型。短标题不需要思考，
@@ -36,7 +37,7 @@ func (r *Runner) buildModelWithOptions(ctx context.Context, opts llm.BuildOption
 }
 
 // thinkingConfig 把本轮的思考模式映射成模型配置。ThinkingOff 返回 nil，
-// 表示不为本轮设置 ThinkingConfig；默认模式保持当前行为。
+// 关闭思考由 buildModel 的供应商字段负责，这里不再设置 ThinkingConfig。
 func thinkingConfig(mode ThinkingMode) *genai.ThinkingConfig {
 	switch mode {
 	case ThinkingOff:

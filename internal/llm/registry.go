@@ -150,9 +150,9 @@ func (r *Registry) Build(ctx context.Context, id ProviderID, apiKey, baseURL, mo
 
 // BuildOptions 是 BuildWithOptions 的可选构建参数。
 type BuildOptions struct {
-	// DisableReasoning 让模型为短任务（例如会话标题）不产生思考内容。
-	// 目前会为 DeepSeek 发送 reasoning_effort=none；不支持该开关的供应商
-	// 保持原有行为。
+	// DisableReasoning 让模型不产生思考内容，用于会话标题这类短任务，
+	// 以及用户在输入框关闭思考模式的轮次。各供应商按自己的请求字段关闭
+	// 思考；没有关闭开关的供应商保持原有行为。
 	DisableReasoning bool
 }
 
@@ -205,10 +205,8 @@ func (r *Registry) BuildWithOptions(ctx context.Context, id ProviderID, apiKey, 
 		// 工具调用后的下一轮回传。
 		cfg.Dialect = completions.NewTextDialect()
 	}
-	if opts.DisableReasoning && id == DeepSeek {
-		// DeepSeek 默认会先产生 reasoning_content。标题这类短任务只有
-		// 很少的输出 token，若不关闭推理，预算会全部花在思考上，正文为空。
-		cfg.ExtraBody = map[string]any{"reasoning_effort": "none"}
+	if opts.DisableReasoning {
+		cfg.ExtraBody = disableReasoningBody(id)
 	}
 	_ = ctx // completions.New 不需要上下文；预留接口兼容性。
 	// adk-utils-go v1.5.0 joins streamed answer deltas with newlines in its final
@@ -216,6 +214,23 @@ func (r *Registry) BuildWithOptions(ctx context.Context, id ProviderID, apiKey, 
 	// final one, so history reload and later prompts would show those extra
 	// newlines. Repair that final response before the runner sees it.
 	return &streamTextModel{LLM: completions.New(cfg)}, nil
+}
+
+// disableReasoningBody 返回供应商关闭思考需要附带的请求体字段。
+// ExtraBody 合并到 Chat Completions 请求根上；没有关闭开关的供应商返回 nil。
+func disableReasoningBody(id ProviderID) map[string]any {
+	switch id {
+	case DeepSeek, Volcengine, GLM, Moonshot:
+		// DeepSeek 官方与火山方舟、GLM、Kimi 都用 thinking.type 控制思考开关；
+		// DeepSeek 的 reasoning_effort 只接受 low/high/max，不接受 none。
+		return map[string]any{"thinking": map[string]any{"type": "disabled"}}
+	case Qwen, SiliconFlow:
+		return map[string]any{"enable_thinking": false}
+	case OpenRouter:
+		return map[string]any{"reasoning": map[string]any{"enabled": false}}
+	default:
+		return nil
+	}
 }
 
 func isLocalBaseURL(baseURL string) bool {

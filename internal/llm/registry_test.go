@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -132,6 +133,73 @@ func TestBuildUsesCanonicalModelForLegacyDefault(t *testing.T) {
 // OpenAI 兼容服务会按 text dialect 解码并回传 reasoning_content。火山方舟的
 // 豆包等思考模型在工具调用后的下一轮需要这份历史；官方 OpenAI 接口不会
 // 返回该字段，因此只在自定义地址时启用。
+func TestDisableReasoningUsesProviderField(t *testing.T) {
+	cases := []struct {
+		provider ProviderID
+		check    func(body map[string]any) bool
+	}{
+		{DeepSeek, func(body map[string]any) bool {
+			thinking, _ := body["thinking"].(map[string]any)
+			return thinking != nil && thinking["type"] == "disabled"
+		}},
+		{Volcengine, func(body map[string]any) bool {
+			thinking, _ := body["thinking"].(map[string]any)
+			return thinking != nil && thinking["type"] == "disabled"
+		}},
+		{Qwen, func(body map[string]any) bool { return body["enable_thinking"] == false }},
+		{GLM, func(body map[string]any) bool {
+			thinking, _ := body["thinking"].(map[string]any)
+			return thinking != nil && thinking["type"] == "disabled"
+		}},
+		{Moonshot, func(body map[string]any) bool {
+			thinking, _ := body["thinking"].(map[string]any)
+			return thinking != nil && thinking["type"] == "disabled"
+		}},
+		{SiliconFlow, func(body map[string]any) bool { return body["enable_thinking"] == false }},
+		{OpenRouter, func(body map[string]any) bool {
+			reasoning, _ := body["reasoning"].(map[string]any)
+			return reasoning != nil && reasoning["enabled"] == false
+		}},
+		{OpenAI, func(body map[string]any) bool {
+			_, hasEffort := body["reasoning_effort"]
+			_, hasThinking := body["thinking"]
+			return !hasEffort && !hasThinking
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.provider), func(t *testing.T) {
+			var captured atomic.Value
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, _ := io.ReadAll(r.Body)
+				var body map[string]any
+				_ = json.Unmarshal(data, &body)
+				captured.Store(body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+			}))
+			defer srv.Close()
+
+			m, err := NewRegistry().BuildWithOptions(context.Background(), tc.provider, "test-key", srv.URL, "test-model", BuildOptions{DisableReasoning: true})
+			if err != nil {
+				t.Fatalf("BuildWithOptions: %v", err)
+			}
+			req := &model.LLMRequest{
+				Config:   &genai.GenerateContentConfig{},
+				Contents: []*genai.Content{{Role: genai.RoleUser, Parts: []*genai.Part{{Text: "hi"}}}},
+			}
+			for _, err := range m.GenerateContent(context.Background(), req, false) {
+				if err != nil {
+					t.Fatalf("GenerateContent: %v", err)
+				}
+			}
+			body, _ := captured.Load().(map[string]any)
+			if body == nil || !tc.check(body) {
+				t.Fatalf("请求体未按供应商关闭思考：%v", body)
+			}
+		})
+	}
+}
+
 func TestOpenAICompatibleCustomBaseURLReplaysReasoning(t *testing.T) {
 	var calls atomic.Int32
 	var replayBody atomic.Value

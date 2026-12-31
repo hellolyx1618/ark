@@ -31,6 +31,9 @@ const chatColumnGutter float32 = 48
 const (
 	emptyChatColumnWidth       float32 = 800
 	emptyChatComposerMinHeight float32 = 100
+	// 输入框拖拽调整高度的上下限；双击上边缘恢复按内容自动伸缩。
+	minComposerHeight float32 = 88
+	maxComposerHeight float32 = 320
 )
 
 // 一轮问答内部尽量紧凑，完整轮次之间留出明显更大的空白，便于扫读对话结构。
@@ -1677,7 +1680,7 @@ func contextUsageBadge(m *Model) {
 	ui.Show(func() bool { return metrics().HasRatio }, func() {
 		trigger := ui.ButtonBase().Key("context-usage").Label("上下文占用").
 			Style(s.Of(
-				s.Height(36), s.Padding(s.Pad(0, 10, 0, 8)), s.Gap(6), s.Radius(10), s.NoShrink(true),
+				s.Height(30), s.Padding(s.Pad(0, 8, 0, 6)), s.Gap(5), s.Radius(8), s.NoShrink(true),
 				s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 				s.Align(s.Center), s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -1685,7 +1688,7 @@ func contextUsageBadge(m *Model) {
 			)).
 			OnClick(func() { open.Set(!open.Peek()) })
 		trigger.Children(func() {
-			ui.Box().Label("上下文占用环").Style(s.Width(18), s.Height(18), s.NoShrink(true)).
+			ui.Box().Label("上下文占用环").Style(s.Width(16), s.Height(16), s.NoShrink(true)).
 				Draw(func(p *ui.Painter, r ui.Rect) {
 					ratio := metrics().Ratio
 					cx, cy := r.X+r.W/2, r.Y+r.H/2
@@ -1697,7 +1700,7 @@ func contextUsageBadge(m *Model) {
 					}
 				})
 			ui.Text(func() string { return contextUsagePercent(metrics()) }).
-				Label("上下文占用百分比").Style(s.FontSize(13))
+				Label("上下文占用百分比").Style(s.FontSize(12))
 		})
 		ui.PreviewCard(trigger, func(panel ui.Element) {
 			contextUsageDetailCard(panel, metricsPeek())
@@ -1770,16 +1773,36 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 		outerPad = s.Pad(20, 0, 10, 18)
 		contentRight = 16
 	}
+	defaultMin := float32(56)
+	if empty {
+		defaultMin = emptyChatComposerMinHeight
+	}
+	height := func() float32 {
+		if m.ComposerHeight == nil {
+			return 0
+		}
+		return m.ComposerHeight.Get()
+	}
 	styleAttrs := []s.Attr{
 		s.Width(s.Fill), s.Margin(s.Pad(16, 0, 40, 0)), s.Gap(6), s.Align(s.Stretch),
-		s.Padding(outerPad), s.MinHeight(56), s.Radius(14),
+		s.Padding(outerPad), s.Radius(14), s.Position(s.Relative),
+		s.MinHeight(func() float32 {
+			if h := height(); h > 0 {
+				return h
+			}
+			return defaultMin
+		}),
+		s.MaxHeight(func() float32 {
+			if h := height(); h > 0 {
+				return h
+			}
+			return 1e6
+		}),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.When(dragOver, s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.06))),
 	}
-	if empty {
-		styleAttrs = append(styleAttrs, s.MinHeight(emptyChatComposerMinHeight))
-	}
-	ui.Column().Label("聊天输入框").Style(styleAttrs...).
+	var composerEl ui.Element
+	ui.Column().Label("聊天输入框").Ref(&composerEl).Style(styleAttrs...).
 		OnFileDragOver(func(over bool) { dragOver.Set(over) }).
 		OnFileDrop(func(files []string) {
 			dragOver.Set(false)
@@ -1794,10 +1817,16 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 				}
 				return false
 			}).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, contentRight, 4, 0)),
-			s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17))
+			s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17),
+			s.Grow(func() float32 {
+				if height() > 0 {
+					return 1
+				}
+				return 0
+			}))
 		// 底部工具行：左端是图片附件入口，右端依次是上下文占用、模型切换和发送（或停止）按钮。
 		// 中间几项默认透明、悬停才出底色；与动作按钮之间拉开间距，形成分组。
-		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, contentRight, 0, 0)), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, contentRight, 0, 0)), s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Button("").Key("attach-image").Label("添加照片").Tooltip("添加照片").Style(composerAttachBtn).
 				OnClick(func() {
 					files, err := pickChatImages()
@@ -1806,10 +1835,11 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 					}
 					m.addAttachments(files)
 				}).Children(func() {
-				ui.Icon(icons.Plus()).Style(s.Width(18), s.Height(18), s.NoShrink(true))
+				ui.Icon(icons.Plus()).Style(s.Width(16), s.Height(16), s.NoShrink(true))
 			})
+			thinkingToggle(m)
 			ui.Spacer().Style(s.Grow(1))
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				contextUsageBadge(m)
 				modelSelector(m)
 			})
@@ -1819,7 +1849,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 			}, func() {
 				ui.Button("").Key("stop").Label("停止生成").Style(composerSendBtn, s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text),
 					s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() { m.Stop() }).Children(func() {
-					ui.Icon(icons.Square()).Style(s.Width(14), s.Height(14))
+					ui.Icon(icons.Square()).Style(s.Width(12), s.Height(12))
 				})
 			}, func() {
 				ui.PrimaryButton("").Key("send").Label("发送").
@@ -1827,10 +1857,90 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 					DimDisabled(false).
 					Style(composerSendBtn, s.Disabled(s.Background(s.Palette.Accent.Alpha(0.3)), s.TextColor(s.Palette.Accent))).
 					OnClick(func() { m.Send(feed) }).Children(func() {
-					ui.Icon(icons.ArrowUp()).Label("发送图标").Style(s.Width(18), s.Height(18), s.NoShrink(true))
+					ui.Icon(icons.ArrowUp()).Label("发送图标").Style(s.Width(16), s.Height(16), s.NoShrink(true))
 				})
 			})
 		})
+		composerResizeHandle(m, &composerEl)
+	})
+}
+
+// composerResizeHandle 是输入框上边缘的拖动条：按住上下拖动调整输入框高度，
+// 双击恢复按内容自动伸缩。拖动上限同时受窗口高度约束，避免盖住标题栏。
+func composerResizeHandle(m *Model, composerEl *ui.Element) {
+	if m.ComposerHeight == nil {
+		return
+	}
+	c := ui.Current()
+	dragging := ui.NewSignal(false)
+	var startY, startH float32
+	ui.Box().Label("调整输入框高度").Tooltip("上下拖动调整输入框高度，双击恢复默认").
+		Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(8),
+			s.Cursor(s.CursorResizeRow), s.Background(s.Transparent),
+		).OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			if ev.Clicks >= 2 {
+				dragging.Set(false)
+				m.ComposerHeight.Set(0)
+				return
+			}
+			startY = ev.Window.Y
+			startH = m.ComposerHeight.Peek()
+			if startH <= 0 {
+				startH = composerEl.Bounds().H
+			}
+			dragging.Set(true)
+		case ui.PointerMove:
+			if !dragging.Peek() {
+				return
+			}
+			maxH := min(maxComposerHeight, c.Size().Peek().Height-160)
+			if maxH < minComposerHeight {
+				maxH = minComposerHeight
+			}
+			h := startH - (ev.Window.Y - startY)
+			m.ComposerHeight.Set(min(max(h, minComposerHeight), maxH))
+		case ui.PointerRelease, ui.PointerCancel:
+			dragging.Set(false)
+		}
+	})
+}
+
+// thinkingToggle 是输入框底部、添加照片按钮旁的思考模式开关。默认开启，
+// 与模型默认行为一致；关闭后本轮请求会带上供应商的关闭思考参数。
+// 开关本身不显示文字，悬浮时展示下一步操作提示。状态只影响之后发送的
+// 轮次，已在运行或等待审批的轮次沿用发送时的设置。
+func thinkingToggle(m *Model) {
+	if m.Thinking == nil {
+		return
+	}
+	ui.ToggleBase(m.Thinking).Key("toggle-thinking").Label("思考模式开关").
+		Tooltip(func() string {
+			if m.Thinking.Get() {
+				return "关闭思考模式"
+			}
+			return "开启思考模式"
+		}).
+		Style(composerThinkingTrack,
+			s.Justify(func() s.Alignment {
+				if m.Thinking.Get() {
+					return s.End
+				}
+				return s.Start
+			}),
+			s.Background(func() s.Color {
+				if m.Thinking.Get() {
+					return s.Palette.Accent.Alpha(0.45)
+				}
+				return uikit.SwitchOff
+			}),
+		).Children(func() {
+		ui.Box().Style(composerThinkingThumb)
 	})
 }
 
@@ -1858,7 +1968,7 @@ func modelSelector(m *Model) {
 					}
 					return "选择模型"
 				}).Style(s.SingleLine(true), s.MaxWidth(200))
-				ui.Icon(icons.ChevronDown()).Style(s.Width(12), s.Height(12), s.NoShrink(true))
+				ui.Icon(icons.ChevronDown()).Style(s.Width(10), s.Height(10), s.NoShrink(true))
 			})
 		sel.Popup(func(panel ui.Element) {
 			panel.Style(composerModelMenu)
@@ -1912,9 +2022,9 @@ func (m *Model) activeModelConnection() (llm.Connection, bool) {
 }
 
 var (
-	composerSendBtn   = s.Of(s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(999), s.Padding(s.Pad(0)), s.FontSize(18), s.FontWeight(s.Bold))
+	composerSendBtn   = s.Of(s.Width(34), s.Height(34), s.NoShrink(true), s.Radius(999), s.Padding(s.Pad(0)), s.FontSize(16), s.FontWeight(s.Bold))
 	composerAttachBtn = s.Of(
-		s.Width(36), s.Height(36), s.NoShrink(true), s.Padding(s.Pad(0)), s.Radius(999),
+		s.Width(30), s.Height(30), s.NoShrink(true), s.Padding(s.Pad(0)), s.Radius(999),
 		s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 		s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
@@ -1926,10 +2036,16 @@ var (
 		s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
 	)
-	composerModelBtn = s.Of(
-		s.Height(36), s.MaxWidth(240), s.Padding(s.Pad(0, 10)), s.Gap(4), s.Radius(10),
+	composerThinkingTrack = s.Of(
+		s.Width(32), s.Height(18), s.Radius(999), s.Padding(2),
+		s.Direction(s.Horizontal), s.Align(s.Center), s.BorderWidth(0),
+		s.Cursor(s.CursorPointer), s.Disabled(s.Opacity(0.45)),
+	)
+	composerThinkingThumb = s.Of(s.Width(14), s.Height(14), s.Radius(999), s.Background(uikit.White), s.NoShrink(true))
+	composerModelBtn      = s.Of(
+		s.Height(30), s.MaxWidth(240), s.Padding(s.Pad(0, 8)), s.Gap(3), s.Radius(8),
 		s.Background(s.Transparent), s.BorderWidth(0),
-		s.TextColor(s.Palette.TextMuted), s.FontSize(13), s.FontWeight(s.Medium),
+		s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.FontWeight(s.Medium),
 		s.Cursor(s.CursorPointer),
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),

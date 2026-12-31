@@ -205,6 +205,86 @@ func TestEmptyChatComposerIsCenteredAndTaller(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+// 输入框上边缘可上下拖动调整高度，双击恢复自动伸缩；拖动受最小高度约束。
+func TestComposerResizeHandleAdjustsHeight(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	turn := NewTurn("resize-1", "问题 0")
+	turn.Final.Set("回答 0")
+	turn.Status.Set(TurnCompleted)
+	m.Current().Turns.Set([]*Turn{turn})
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	composer, ok := tt.Find("聊天输入框")
+	if !ok {
+		t.Fatal("找不到聊天输入框")
+	}
+	area, ok := tt.Find("问点什么")
+	if !ok {
+		t.Fatal("找不到输入区")
+	}
+	handle, ok := tt.Find("调整输入框高度")
+	if !ok {
+		t.Fatal("找不到输入框高度拖动条")
+	}
+	from := ui.Point{X: handle.X + handle.W/2, Y: handle.Y + handle.H/2}
+	tt.Drag(from, ui.Point{X: from.X, Y: from.Y - 80})
+	tt.Frame()
+
+	grown, ok := tt.Find("聊天输入框")
+	if !ok {
+		t.Fatal("拖动后找不到聊天输入框")
+	}
+	if grown.H < composer.H+70 {
+		t.Fatalf("向上拖动后输入框应变高：拖动前 %.1f，拖动后 %.1f", composer.H, grown.H)
+	}
+	if math.Abs(float64((grown.Y+grown.H)-(composer.Y+composer.H))) > 1 {
+		t.Fatalf("输入框底边应保持贴底：拖动前 %v，拖动后 %v", composer.Y+composer.H, grown.Y+grown.H)
+	}
+	grownArea, ok := tt.Find("问点什么")
+	if !ok {
+		t.Fatal("拖动后找不到输入区")
+	}
+	if grownArea.H < area.H+50 {
+		t.Fatalf("拖动变高后输入区应跟着变高：拖动前 %.1f，拖动后 %.1f", area.H, grownArea.H)
+	}
+
+	// 双击上边缘恢复按内容自动伸缩。
+	handle, ok = tt.Find("调整输入框高度")
+	if !ok {
+		t.Fatal("拖动后找不到输入框高度拖动条")
+	}
+	p := ui.Point{X: handle.X + handle.W/2, Y: handle.Y + handle.H/2}
+	tt.PressButton(p, 0, 2)
+	tt.ReleaseButton(p, 0)
+	tt.Frame()
+	reset, ok := tt.Find("聊天输入框")
+	if !ok {
+		t.Fatal("双击后找不到聊天输入框")
+	}
+	if math.Abs(float64(reset.H-composer.H)) > 1 {
+		t.Fatalf("双击应恢复默认高度：期望 %.1f，实际 %.1f", composer.H, reset.H)
+	}
+
+	// 向下拖到低于最小高度时停在下限。
+	handle, ok = tt.Find("调整输入框高度")
+	if !ok {
+		t.Fatal("恢复后找不到输入框高度拖动条")
+	}
+	from = ui.Point{X: handle.X + handle.W/2, Y: handle.Y + handle.H/2}
+	tt.Drag(from, ui.Point{X: from.X, Y: from.Y + 400})
+	tt.Frame()
+	shrunk, ok := tt.Find("聊天输入框")
+	if !ok {
+		t.Fatal("拖动后找不到聊天输入框")
+	}
+	if math.Abs(float64(shrunk.H-minComposerHeight)) > 1 {
+		t.Fatalf("输入框高度应限制在下限 %.0f，实际 %.1f", minComposerHeight, shrunk.H)
+	}
+	uitest.CheckClean(t, tt)
+}
+
 // 用户提问气泡用浅琥珀底 + 正文色文字，不用实心强调色，避免长对话里出现大面积色块。
 func TestUserBubbleUsesSoftAccentAndTextColor(t *testing.T) {
 	prompt := "这是一条用户提问"

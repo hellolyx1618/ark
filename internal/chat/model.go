@@ -82,6 +82,11 @@ type Model struct {
 
 	Draft       *ui.Signal[string]
 	Attachments *ui.Signal[[]ImageAttachment]
+	// Thinking 是输入框的思考模式开关，默认开启，与模型默认行为一致；
+	// 关闭后本轮请求会带上供应商的关闭思考参数。
+	Thinking *ui.Signal[bool]
+	// ComposerHeight 是用户拖拽输入框上边缘设置的高度；0 表示按内容自动伸缩。
+	ComposerHeight *ui.Signal[float32]
 
 	// pendingFocusBody 是发送后要把焦点移过去的回答正文对应的轮次；
 	// 该轮正文第一次挂载时消费。
@@ -160,6 +165,8 @@ func NewModel(deps Deps) *Model {
 		modelSwitcher:    deps.ModelSwitcher,
 		Draft:            ui.NewSignal(""),
 		Attachments:      ui.NewSignalFunc([]ImageAttachment{}, attachmentsEqual),
+		Thinking:         ui.NewSignal(true),
+		ComposerHeight:   ui.NewSignal(float32(0)),
 		modelPick:        ui.NewSignal(""),
 		ContextUsed:      ui.NewSignal(int64(0)),
 		ContextBreakdown: ui.NewSignal[*domain.ContextUsageBreakdown](nil),
@@ -573,7 +580,12 @@ func (m *Model) Send(feed *chatFeed) {
 		s.Title.Set(fallback)
 	}
 
+	thinking := agent.ThinkingDefault
+	if !m.Thinking.Peek() {
+		thinking = agent.ThinkingOff
+	}
 	turn := NewTurn(newTurnID(), q)
+	turn.Thinking = thinking
 	turn.Attachments.Set(append([]ImageAttachment{}, attachments...))
 	// 这一轮的回答正文挂载时自动接住焦点。
 	m.pendingFocusBody = turn
@@ -602,7 +614,7 @@ func (m *Model) Send(feed *chatFeed) {
 		for _, att := range attachments {
 			parts = append(parts, att.inputPart())
 		}
-		m.realAnswer(c, s, turn, agent.RunInput{Parts: parts})
+		m.realAnswer(c, s, turn, agent.RunInput{Parts: parts, Thinking: thinking})
 		return
 	}
 	if m.photos != nil {

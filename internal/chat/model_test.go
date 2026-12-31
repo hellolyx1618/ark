@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,6 +190,112 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestThinkingToggleControlsRunInput(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("ARK_ROOT_DIR", dataDir)
+
+	meta := agentagui.NewSessionMetaEvent(agentagui.SessionMeta{SessionID: "session-1", Title: "思考开关"})
+	answer := func(runID, msgID, text string) []events.Event {
+		return []events.Event{
+			events.NewRunStartedEvent("session-1", runID),
+			events.NewTextMessageStartEvent(msgID, events.WithRole("assistant")),
+			events.NewTextMessageContentEvent(msgID, text),
+			events.NewTextMessageEndEvent(msgID),
+			events.NewRunFinishedEventWithOptions("session-1", runID, events.WithSuccessOutcome()),
+		}
+	}
+	first := append([]events.Event{meta}, answer("run-1", "msg-1", "回答一")...)
+	second := answer("run-2", "msg-2", "回答二")
+	runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
+	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if !tt.Checked("思考模式开关") {
+		t.Fatal("思考模式默认应开启")
+	}
+	attach, ok := tt.Find("添加照片")
+	if !ok {
+		t.Fatal("找不到添加照片按钮")
+	}
+	thinking, ok := tt.Find("思考模式开关")
+	if !ok {
+		t.Fatal("找不到思考模式开关")
+	}
+	if thinking.X <= attach.X {
+		t.Fatalf("思考模式开关应位于添加照片按钮右侧：添加照片 %+v，开关 %+v", attach, thinking)
+	}
+	if math.Abs(float64((thinking.Y+thinking.H/2)-(attach.Y+attach.H/2))) > 1 {
+		t.Fatalf("思考模式开关应与添加照片按钮同一行：添加照片 %+v，开关 %+v", attach, thinking)
+	}
+	if err := tt.Hover("思考模式开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("关闭思考模式") {
+		t.Fatalf("开启时悬浮应提示关闭思考模式，当前文本：%v", tt.Texts())
+	}
+	if err := tt.Click("思考模式开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
+	tt.Frame()
+	if tt.Checked("思考模式开关") || m.Thinking.Peek() {
+		t.Fatal("点击后思考模式应关闭")
+	}
+	if err := tt.Hover("思考模式开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("开启思考模式") {
+		t.Fatalf("关闭时悬浮应提示开启思考模式，当前文本：%v", tt.Texts())
+	}
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
+	tt.Frame()
+
+	if err := tt.Focus("问点什么"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("你好")
+	tt.Frame()
+	if err := tt.Click("发送"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		turns := m.Current().Turns.Peek()
+		return len(turns) == 1 && turns[0].Status.Peek() == TurnCompleted
+	})
+	in, ok := runner.inputAt(0)
+	if !ok || in.Thinking != agent.ThinkingOff {
+		t.Fatalf("关闭思考后 RunInput.Thinking = %v，期望 ThinkingOff", in.Thinking)
+	}
+
+	if err := tt.Click("思考模式开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Focus("问点什么"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("再问")
+	tt.Frame()
+	if err := tt.Click("发送"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.WaitUntil(t, tt, func() bool {
+		turns := m.Current().Turns.Peek()
+		return len(turns) == 2 && turns[1].Status.Peek() == TurnCompleted
+	})
+	in, ok = runner.inputAt(1)
+	if !ok || in.Thinking != agent.ThinkingDefault {
+		t.Fatalf("重新开启思考后 RunInput.Thinking = %v，期望 ThinkingDefault", in.Thinking)
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("ARK_ROOT_DIR", dataDir)
@@ -227,6 +334,7 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 	}
 	runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
 	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
+	m.Thinking.Set(false)
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -247,6 +355,10 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 		turns := s.Turns.Peek()
 		return len(turns) == 1 && turns[0].Status.Peek() == TurnWaitingApproval
 	})
+
+	if in, ok := runner.inputAt(0); !ok || in.Thinking != agent.ThinkingOff {
+		t.Fatalf("关闭思考的轮次应带 ThinkingOff：%+v", in)
+	}
 
 	s := m.Current()
 	turn := s.Turns.Peek()[0]
@@ -302,6 +414,9 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 	}
 	if in.SessionID != "session-1" || len(in.Resume) != 1 {
 		t.Fatalf("恢复请求不正确：%+v", in)
+	}
+	if in.Thinking != agent.ThinkingOff {
+		t.Fatalf("审批恢复应沿用本轮发送时的思考模式：%v", in.Thinking)
 	}
 	entry := in.Resume[0]
 	if entry.InterruptID != "intr-1" || entry.Status != types.ResumeStatusResolved {

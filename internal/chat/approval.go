@@ -320,5 +320,5 @@ func (m *Model) resumeTurn(c *ui.Context, s *Session, turn *Turn, entries []type
 	turn.PendingInterrupts.Set(nil)
 	turn.Status.Set(TurnRunning)
 	s.Running.Set(true)
-	m.streamTurn(c, s, turn, agent.RunInput{SessionID: s.ID, Resume: entries})
+	m.streamTurn(c, s, turn, agent.RunInput{SessionID: s.ID, Thinking: turn.Thinking, Resume: entries})
 }
