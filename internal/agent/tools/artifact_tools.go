@@ -105,7 +105,7 @@ func (*loadArtifactsTool) Declaration() *genai.FunctionDeclaration {
 			Properties: map[string]*genai.Schema{
 				arktool.DisplayArgName: {
 					Type:        "STRING",
-					Description: "一句话中文用途，仅界面展示",
+					Description: arktool.DisplayArgDescription,
 				},
 				"artifact_names": {
 					Type:        "ARRAY",

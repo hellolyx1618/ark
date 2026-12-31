@@ -120,8 +120,8 @@ func TestManagedToolStripsDisplayArgsBeforeApproval(t *testing.T) {
 }
 
 type displayAliasArgs struct {
-	Command     string `json:"command"`
-	Description string `json:"_description,omitempty"`
+	Command string `json:"command"`
+	Purpose string `json:"purpose,omitempty"`
 }
 
 type displayAliasResult struct {
@@ -129,7 +129,7 @@ type displayAliasResult struct {
 }
 
 // 模型把展示用途写成 description 时，内置工具的入参校验不应因此失败：
-// ManagedTool 在进入 functiontool 校验前把它归一为 _description。
+// ManagedTool 在进入 functiontool 校验前把它归一为 purpose。
 func TestManagedToolNormalizesDescriptionAliasForBuiltin(t *testing.T) {
 	var got displayAliasArgs
 	tl, err := NewFunctionTool(functiontool.Config{Name: "run_command"}, func(_ agent.Context, args displayAliasArgs) (displayAliasResult, error) {
@@ -143,17 +143,17 @@ func TestManagedToolNormalizesDescriptionAliasForBuiltin(t *testing.T) {
 	if _, err := tl.Run(ctx, map[string]any{"command": "ls", "description": "检查文件"}); err != nil {
 		t.Fatalf("description 别名不应导致调用失败：%v", err)
 	}
-	if got.Command != "ls" || got.Description != "检查文件" {
-		t.Fatalf("description 应归一为 _description：%+v", got)
+	if got.Command != "ls" || got.Purpose != "检查文件" {
+		t.Fatalf("description 应归一为 purpose：%+v", got)
 	}
 
-	// 已有 _description 时保留原值，只丢掉多余的 description。
+	// 已有 purpose 时保留原值，只丢掉多余的 description。
 	got = displayAliasArgs{}
 	if _, err := tl.Run(ctx, map[string]any{"command": "ls", DisplayArgName: "原有用途", "description": "别名"}); err != nil {
 		t.Fatalf("同时提供两者时应正常调用：%v", err)
 	}
-	if got.Description != "原有用途" {
-		t.Fatalf("已有 _description 应保留，实际 %+v", got)
+	if got.Purpose != "原有用途" {
+		t.Fatalf("已有 purpose 应保留，实际 %+v", got)
 	}
 }
 

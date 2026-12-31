@@ -350,8 +350,8 @@ func TestBuiltinToolsDeclareDisplayDescription(t *testing.T) {
 		if err := json.Unmarshal(raw, &schema); err != nil {
 			t.Fatal(err)
 		}
-		if schema.Properties[arktool.DisplayArgName].Description == "" {
-			t.Errorf("%s 的入参 schema 缺少展示字段 %s：%s", tl.Name(), arktool.DisplayArgName, raw)
+		if schema.Properties[arktool.DisplayArgName].Description != arktool.DisplayArgDescription {
+			t.Errorf("%s 的入参 schema 展示字段说明应与统一引导一致：%s", tl.Name(), raw)
 		}
 	}
 }

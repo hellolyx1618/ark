@@ -28,36 +28,53 @@ import (
 )
 
 // DisplayArgName 是宿主给所有工具（内置与 MCP）约定的展示用入参名。
-// 下划线前缀避免与远端 MCP 工具自身的参数撞名；模型填一句简短用途，
-// 宿主只用它渲染工具行，不参与执行与审批，转发给 MCP 服务端前剥离。
-const DisplayArgName = "_description"
+// 用 purpose 而不是 description 避免与常见业务参数撞名；不带下划线前缀，
+// 避免模型误以为其他参数也要加下划线。
+const DisplayArgName = "purpose"
+
+// DisplayArgDescription 是展示字段的 schema 说明，内置工具、手写 schema 与
+// MCP 注入共用同一段引导。
+const DisplayArgDescription = "可选；一句简短中文用途，仅界面展示。"
+
+// DisplayArgAliases 是模型可能沿用的习惯写法。工具 schema 未声明这些字段时，
+// ManagedTool 在入参校验前把它们归一为 DisplayArgName，界面读取工具行用途时
+// 也兼容这些写法。
+var DisplayArgAliases = []string{"description"}
 
 // normalizeDisplayAlias 兼容模型把展示用途写成 description 的情况：
-// 工具声明了 _description 而未声明 description 时，把 description 归一为
-// _description，避免被函数入参 JSON Schema 判成未知字段，让整次调用失败。
-// 自身声明了 description 参数的工具（如部分 MCP 工具）保持原样。
+// 工具声明了 purpose 而未声明 description 时，把 description 归一为 purpose，
+// 避免被函数入参 JSON Schema 判成未知字段，让整次调用失败；已有 purpose 时保留
+// 原值，只丢掉别名。自身声明了 description 参数的工具（如部分 MCP 工具）保持原样。
 func normalizeDisplayAlias(decl *genai.FunctionDeclaration, args any) any {
 	m, ok := args.(map[string]any)
-	if !ok || decl == nil {
+	if !ok || decl == nil || !schemaHasField(decl, DisplayArgName) {
 		return args
 	}
-	raw, ok := m["description"]
-	if !ok {
-		return args
-	}
-	if !schemaHasField(decl, DisplayArgName) || schemaHasField(decl, "description") {
-		return args
-	}
-	clone := make(map[string]any, len(m))
-	for k, v := range m {
-		if k != "description" {
-			clone[k] = v
+	var clone map[string]any
+	for _, alias := range DisplayArgAliases {
+		if schemaHasField(decl, alias) {
+			continue
 		}
-	}
-	if _, exists := clone[DisplayArgName]; !exists {
+		raw, exists := m[alias]
+		if !exists {
+			continue
+		}
+		if clone == nil {
+			clone = make(map[string]any, len(m))
+			for k, v := range m {
+				clone[k] = v
+			}
+		}
+		delete(clone, alias)
+		if _, exists := clone[DisplayArgName]; exists {
+			continue
+		}
 		if text, ok := raw.(string); ok && strings.TrimSpace(text) != "" {
 			clone[DisplayArgName] = text
 		}
+	}
+	if clone == nil {
+		return args
 	}
 	return clone
 }

@@ -64,10 +64,10 @@ func (s *serverToolset) Tools(_ agent.ReadonlyContext) ([]adktool.Tool, error) {
 	return out, nil
 }
 
-// mcpDisplayArg 与内置工具共用宿主约定的私有展示字段名，避免与远端参数撞名。
+// mcpDisplayArg 与内置工具共用宿主约定的展示字段名，避免与远端常见参数撞名。
 const mcpDisplayArg = arktool.DisplayArgName
 
-const mcpDisplayArgSchema = "一句话中文用途，仅界面展示"
+const mcpDisplayArgSchema = arktool.DisplayArgDescription
 
 // exposedTool 让一个 MCP 工具以 <serverID>_<raw> 的名字暴露给模型。
 // 真正的执行治理（审批/超时/重试）由外层的 ManagedTool 负责。

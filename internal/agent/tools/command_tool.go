@@ -446,7 +446,7 @@ func CommandTools(deps CommandDeps) Group {
 			"会话目录内普通命令不需要审批；删除类命令及目录外命令先请求用户批准，批准前不运行。" +
 			"无 stdin；timeout_seconds 默认 120、最大 600；stdout/stderr 各约 16KB，超出标记 stdout_truncated、stderr_truncated。" +
 			"文件操作优先用 read_file 等文件工具，不要用 run_command 绕过路径限制或审批。" +
-			"_description 可选，一句简短中文用途，仅界面展示。",
+			"purpose 可选，一句简短中文用途，仅界面展示。",
 	}, t.RunCommand, writeMeta())
 	return b.group()
 }

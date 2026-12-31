@@ -90,10 +90,11 @@ func stripToolProvenance(raw string) string {
 	return stripToolDetailFields(raw, domain.ToolOutputProvenanceKey)
 }
 
-// stripToolDisplayArg 移除入参里的展示用 _description。
+// stripToolDisplayArg 移除入参里的展示用字段（purpose 及其兼容别名）。
 // 该字段只用于工具行描述，界面详情的「输入」里不需要重复出现。
 func stripToolDisplayArg(raw string) string {
-	return stripToolDetailFields(raw, arktool.DisplayArgName)
+	keys := append([]string{arktool.DisplayArgName}, arktool.DisplayArgAliases...)
+	return stripToolDetailFields(raw, keys...)
 }
 
 func argText(args map[string]any, key string) string {

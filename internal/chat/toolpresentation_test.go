@@ -26,7 +26,7 @@ func toolRowDetailText(row toolRow) string {
 
 func TestMCPToolNamePresentation(t *testing.T) {
 	row := presentToolRow("mcp__github__get_me",
-		`{"_description":"查看个人信息","include":"email"}`,
+		`{"purpose":"查看个人信息","include":"email"}`,
 		`{"output":{"login":"hellolyx1618"}}`)
 	if row.Name != "MCP · github / get_me" || row.Arg != "查看个人信息" || row.Outcome != "" {
 		t.Errorf("MCP 工具行 = %+v，期望只有名称与用途描述", row)
@@ -305,35 +305,35 @@ func TestToolRowDescriptionPriorityAndFileQuantification(t *testing.T) {
 		{
 			name:    "time photo description",
 			tool:    domain.ToolQueryPhotosByTime,
-			args:    `{"_description":"找去年夏天的照片","start":"2024-06-01T00:00:00+08:00","end":"2024-08-31T23:59:00+08:00"}`,
+			args:    `{"purpose":"找去年夏天的照片","start":"2024-06-01T00:00:00+08:00","end":"2024-08-31T23:59:00+08:00"}`,
 			raw:     `[{"id":1,"caption":"海边"}]`,
 			wantArg: "找去年夏天的照片", wantOutcome: "找到 1 张照片",
 		},
 		{
 			name:    "read file with description",
 			tool:    domain.ToolReadFile,
-			args:    `{"_description":"查看笔记内容","path":"/Users/example/notes.md"}`,
+			args:    `{"purpose":"查看笔记内容","path":"/Users/example/notes.md"}`,
 			raw:     `{"path":"/Users/example/notes.md","content":"abc","size":3}`,
 			wantArg: "查看笔记内容", wantFile: "/Users/example/notes.md", wantOutcome: "已读取 3 字符",
 		},
 		{
 			name:    "edit file with description",
 			tool:    domain.ToolEditFile,
-			args:    `{"_description":"修正两处标题","path":"/Users/example/notes.md"}`,
+			args:    `{"purpose":"修正两处标题","path":"/Users/example/notes.md"}`,
 			raw:     `{"path":"/Users/example/notes.md","replacements":2,"size":8}`,
 			wantArg: "修正两处标题", wantFile: "/Users/example/notes.md", wantOutcome: "已编辑 2 处",
 		},
 		{
 			name:    "write file with description",
 			tool:    domain.ToolWriteFile,
-			args:    `{"_description":"写入周报","path":"/Users/example/report.md"}`,
+			args:    `{"purpose":"写入周报","path":"/Users/example/report.md"}`,
 			raw:     `{"path":"/Users/example/report.md","size":8}`,
 			wantArg: "写入周报", wantFile: "/Users/example/report.md", wantOutcome: "已保存",
 		},
 		{
 			name:    "unknown tool with description",
 			tool:    "custom_tool",
-			args:    `{"_description":"同步数据"}`,
+			args:    `{"purpose":"同步数据"}`,
 			raw:     `{"output":{"message":"完成"}}`,
 			wantArg: "同步数据", wantOutcome: "完成",
 		},

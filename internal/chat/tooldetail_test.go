@@ -38,9 +38,9 @@ func TestToolPrimaryArg(t *testing.T) {
 		{"glob", domain.ToolGlob, `{"pattern":"*.md"}`, ""},
 		{"grep", domain.ToolGrep, `{"pattern":"TODO"}`, ""},
 		{"command", domain.ToolRunCommand, `{"command":"git status --short","cwd":"/x"}`, ""},
-		{"command description", domain.ToolRunCommand, `{"command":"git status --short","_description":"查看工作区改动","cwd":"/x"}`, "查看工作区改动"},
-		{"command blank description", domain.ToolRunCommand, `{"command":"git status --short","_description":"  "}`, ""},
-		{"command long description", domain.ToolRunCommand, `{"command":"git status --short","_description":"` + strings.Repeat("说明", 30) + `"}`, strings.Repeat("说明", 19) + "说…"},
+		{"command description", domain.ToolRunCommand, `{"command":"git status --short","purpose":"查看工作区改动","cwd":"/x"}`, "查看工作区改动"},
+		{"command blank description", domain.ToolRunCommand, `{"command":"git status --short","purpose":"  "}`, ""},
+		{"command long description", domain.ToolRunCommand, `{"command":"git status --short","purpose":"` + strings.Repeat("说明", 30) + `"}`, strings.Repeat("说明", 19) + "说…"},
 		{"image", domain.ToolGenerateImage, `{"prompt":"一只橘猫"}`, ""},
 		{"load skill", domain.ToolLoadSkill, `{"name":"weekly-report"}`, ""},
 		{"load skill resource", domain.ToolLoadSkillResource, `{"skill_name":"weekly-report","resource_path":"references/template.md"}`, ""},
@@ -58,7 +58,7 @@ func TestToolPrimaryArg(t *testing.T) {
 }
 
 func TestMCPToolPrimaryArgUsesDescription(t *testing.T) {
-	if got, want := toolPrimaryArg("mcp__github__get_me", `{"_description":"查看个人信息","include":"email"}`), "查看个人信息"; got != want {
+	if got, want := toolPrimaryArg("mcp__github__get_me", `{"purpose":"查看个人信息","include":"email"}`), "查看个人信息"; got != want {
 		t.Errorf("MCP 主要参数 = %q，想要 %q", got, want)
 	}
 	if got := toolPrimaryArg("mcp__github__get_me", `{"include":"email"}`); got != "" {
@@ -84,10 +84,10 @@ func TestStripToolProvenance(t *testing.T) {
 }
 
 func TestStripToolDisplayArg(t *testing.T) {
-	raw := `{"_description":"在 md 中查 TODO","glob":"*.md","max_results":3,"pattern":"TODO"}`
+	raw := `{"purpose":"在 md 中查 TODO","glob":"*.md","max_results":3,"pattern":"TODO"}`
 	got := stripToolDisplayArg(raw)
-	if strings.Contains(got, "_description") {
-		t.Fatalf("展示用 _description 应被移除：%s", got)
+	if strings.Contains(got, "purpose") {
+		t.Fatalf("展示用 purpose 应被移除：%s", got)
 	}
 	for _, want := range []string{`"glob":"*.md"`, `"max_results":3`, `"pattern":"TODO"`} {
 		if !strings.Contains(got, want) {
@@ -101,7 +101,7 @@ func TestToolDetailHidesDisplayArg(t *testing.T) {
 	step := NewStep("tools-1", StepTools, "执行过程")
 	act := NewActivity("call-1", domain.ToolGrep)
 	act.Name = toolDisplayName(domain.ToolGrep)
-	act.Args.Set(`{"_description":"在 md 中查 TODO","glob":"*.md","max_results":3,"pattern":"TODO"}`)
+	act.Args.Set(`{"purpose":"在 md 中查 TODO","glob":"*.md","max_results":3,"pattern":"TODO"}`)
 	act.Result.Set(`{"count":0,"path":"/x","_provenance":{"source":"tool","tool":"grep","trust":"untrusted"}}`)
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})
@@ -119,7 +119,7 @@ func TestToolDetailHidesDisplayArg(t *testing.T) {
 			t.Errorf("详情面板里应显示 %q，当前文本：%v", want, tt.Texts())
 		}
 	}
-	if tt.HasText(`"_description"`) || tt.HasText(`"_provenance"`) {
+	if tt.HasText(`"purpose"`) || tt.HasText(`"_provenance"`) {
 		t.Fatalf("详情面板不应显示宿主元数据：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
@@ -402,7 +402,7 @@ func TestActivityFileNameNotInGeneratedFilesIsSilent(t *testing.T) {
 func TestFileToolRowShowsDescriptionFileNameAndOutcome(t *testing.T) {
 	turn := readFileToolTurn(`{"content":"文件内容","path":"/tmp/note.md","size":12,"total_size":12}`)
 	act := turn.Steps.Get()[0].Activities.Get()[0]
-	act.Args.Set(`{"_description":"查看人设内容","path":"/tmp/note.md"}`)
+	act.Args.Set(`{"purpose":"查看人设内容","path":"/tmp/note.md"}`)
 	tt, closeTester := showToolDetails(t, turn)
 	defer closeTester()
 	for _, want := range []string{"查看人设内容", "note.md", "已读取 4 字符"} {
@@ -584,7 +584,7 @@ func TestMCPToolRowHidesResultSummary(t *testing.T) {
 	step := NewStep("tools-1", StepTools, "执行过程")
 	act := NewActivity("call-1", "mcp__github__get_me")
 	act.Name = toolDisplayName(act.Action)
-	act.Args.Set(`{"_description":"查看个人信息","include":"email"}`)
+	act.Args.Set(`{"purpose":"查看个人信息","include":"email"}`)
 	act.Result.Set(raw)
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})

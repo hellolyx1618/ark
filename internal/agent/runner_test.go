@@ -748,7 +748,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		t.Error("edit_memory 不应注册为专用工具")
 	}
 	commandDesc := descriptions["run_command"]
-	for _, want := range []string{"shell", "不需要审批", "先请求用户批准", "cwd", "timeout_seconds", "_description", "最大 600", "exit_code", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
+	for _, want := range []string{"shell", "不需要审批", "先请求用户批准", "cwd", "timeout_seconds", "purpose", "最大 600", "exit_code", "stderr", "16KB", "stdout_truncated", "read_file", "不要用 run_command 绕过"} {
 		if !strings.Contains(commandDesc, want) {
 			t.Errorf("run_command 描述应包含 %q：%q", want, commandDesc)
 		}
@@ -775,7 +775,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		if err := json.Unmarshal(raw, &schema); err != nil {
 			t.Fatal(err)
 		}
-		if schema.Properties["_description"].Description == "" {
+		if schema.Properties["purpose"].Description == "" {
 			t.Errorf("run_command 入参 schema 应包含展示字段说明：%s", raw)
 		}
 	}

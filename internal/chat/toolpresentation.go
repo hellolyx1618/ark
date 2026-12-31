@@ -18,7 +18,7 @@ import (
 // toolRow 是工具行折叠态一次算出的展示文本：动作名、用途描述、文件路径、量化结果。
 type toolRow struct {
 	Name    string
-	Arg     string // 模型填的 _description 优先；缺省时回退到简短参数
+	Arg     string // 模型填的 purpose 优先；缺省时回退到简短参数
 	File    string // 文件工具的完整路径，用于行内显示文件名并打开右侧栏
 	Outcome string // 结构化量化结果或错误；为空则不显示
 }
@@ -58,7 +58,7 @@ var toolPresenters = map[string]toolPresenter{
 	domain.ToolLoadSkillResource:    {name: "读取技能资源", outcome: summarizeLoadSkillResourceResult},
 }
 
-// fallbackArg 在缺少 _description 时只回退结构化、低歧义的参数：
+// fallbackArg 在缺少展示用途时只回退结构化、低歧义的参数：
 // 时间区间与路径，其余留给动作名和量化结果，不靠猜测参数优先级。
 func fallbackArg(args map[string]any) string {
 	if start, end := argText(args, "start"), argText(args, "end"); start != "" || end != "" {
@@ -124,6 +124,19 @@ type importTaskSummary struct {
 	Total  int    `json:"total"`
 }
 
+// displayArgText 读取模型填写的展示用途，兼容 description 习惯写法。
+func displayArgText(args map[string]any) string {
+	if text := argText(args, arktool.DisplayArgName); text != "" {
+		return text
+	}
+	for _, alias := range arktool.DisplayArgAliases {
+		if text := argText(args, alias); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
 // presentToolRow 一次求出工具行的展示文本：用途描述优先，文件工具另给路径与量化结果。
 func presentToolRow(action, argsRaw, resultRaw string) toolRow {
 	p := presenterFor(action)
@@ -136,7 +149,7 @@ func presentToolRow(action, argsRaw, resultRaw string) toolRow {
 		dec := json.NewDecoder(strings.NewReader(argsRaw))
 		dec.UseNumber()
 		if dec.Decode(&args) == nil {
-			row.Arg = briefText(argText(args, arktool.DisplayArgName), 40)
+			row.Arg = briefText(displayArgText(args), 40)
 			if row.Arg == "" {
 				row.Arg = fallbackArg(args)
 			}
