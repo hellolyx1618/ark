@@ -7,7 +7,7 @@ import (
 
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 
-	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // contextUsageMetrics 是输入框右下角上下文提示的展示口径。
@@ -18,10 +18,10 @@ type contextUsageMetrics struct {
 	Window    int64
 	Ratio     float64
 	HasRatio  bool
-	Breakdown *agentagui.ContextUsageBreakdown
+	Breakdown *domain.ContextUsageBreakdown
 }
 
-func contextUsageMetricsOf(used, window int64, bd *agentagui.ContextUsageBreakdown) contextUsageMetrics {
+func contextUsageMetricsOf(used, window int64, bd *domain.ContextUsageBreakdown) contextUsageMetrics {
 	m := contextUsageMetrics{Used: used, Window: window, Breakdown: bd}
 	if used > 0 && window > 0 {
 		m.Ratio = float64(used) / float64(window)

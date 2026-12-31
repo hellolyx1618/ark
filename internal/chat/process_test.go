@@ -80,7 +80,7 @@ func TestFormatElapsed(t *testing.T) {
 }
 
 func TestProcessStaysOpenWhileRunningAndCollapsesAfterCompletion(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	turn := newProcessTestTurn()
 	sess.Turns.Set([]*Turn{turn})
@@ -127,7 +127,7 @@ func TestProcessStaysOpenWhileRunningAndCollapsesAfterCompletion(t *testing.T) {
 }
 
 func TestThinkingRowRevealsChevronOnHover(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := newProcessTestTurn()
 	turn.Started = time.Unix(1_700_000_000, 0)
 	turn.Ended = turn.Started.Add(18 * time.Second)
@@ -184,7 +184,7 @@ func TestThinkingRowRevealsChevronOnHover(t *testing.T) {
 }
 
 func TestThinkingRowOpensWhileRunning(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := newProcessTestTurn()
 	turn.Started = time.Unix(1_700_000_000, 0)
 	turn.Status.Set(TurnRunning)
@@ -218,7 +218,7 @@ func TestThinkingRowOpensWhileRunning(t *testing.T) {
 }
 
 func TestThinkingDetailShowsMarkdownAsPlainText(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := newProcessTestTurn()
 	think := turn.Steps.Peek()[0].Activities.Peek()[0]
 	think.Detail.Set("## 计划\n**重点**：先检索")
@@ -245,7 +245,7 @@ func TestThinkingDetailShowsMarkdownAsPlainText(t *testing.T) {
 }
 
 func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := NewTurn("t1", "帮我改一下笔记")
 	read := NewActivity("read-1", "read_file")
 	read.Name = "读文件"
@@ -346,7 +346,7 @@ func selectAndCopyText(t *testing.T, tt *ui.Tester, text string) string {
 }
 
 func TestProcessSummaryTextCanBeSelectedAndCopied(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := newProcessTestTurn()
 	turn.Started = time.Unix(1_700_000_000, 0)
 	turn.Ended = turn.Started.Add(18 * time.Second)
@@ -375,7 +375,7 @@ func TestProcessSummaryTextCanBeSelectedAndCopied(t *testing.T) {
 }
 
 func TestProcessStepTextCanBeSelectedAndCopied(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := newProcessTestTurn()
 	turn.Started = time.Unix(1_700_000_000, 0)
 	turn.Ended = turn.Started.Add(18 * time.Second)
@@ -433,7 +433,7 @@ func runningProcessSummary(tt *ui.Tester) string {
 
 func TestRunningProcessSummarySelectionSurvivesClockTick(t *testing.T) {
 	base := time.Unix(1_700_000_000, 0)
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := newProcessTestTurn()
 	turn.Started = base.Add(-12 * time.Second)
 	turn.Status.Set(TurnRunning)

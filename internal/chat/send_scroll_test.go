@@ -24,7 +24,7 @@ func TestSendInExistingSessionShowsNewTurn(t *testing.T) {
 		events.NewTextMessageEndEvent("msg-1"),
 		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
 	}}}
-	m := NewModel(nil, nil, runner, nil, testPaths(t))
+	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 
 	// 新会话才会在首问时换 ID；这里直接以已有会话为当前会话，
 	// 这样发送不会重建整个对话视图，能覆盖真实使用中的滚动路径。

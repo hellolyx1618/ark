@@ -24,9 +24,11 @@ type langfuseFileConfig struct {
 	ServiceName string `json:"serviceName"`
 }
 
-// setupLangfuse 从 ~/.myark/langfuse.json 读取 Langfuse 凭据。文件不存在或
-// 公钥/密钥为空时返回 nil，表示未接入、静默禁用。
-func setupLangfuse(path string) ([]*plugin.Plugin, func(context.Context) error, error) {
+// SetupLangfuse 从 ~/.myark/langfuse.json 读取 Langfuse 凭据并接入追踪。
+// 文件不存在或公钥/密钥为空时返回 nil 插件与 nil shutdown，表示未接入、静默禁用。
+// 接入成功时 Setup 会启动批量导出协程并注册全局 OTel 提供者，调用方应在退出时
+// 调用 shutdown。
+func SetupLangfuse(path string) ([]*plugin.Plugin, func(context.Context) error, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -63,34 +65,4 @@ func setupLangfuse(path string) ([]*plugin.Plugin, func(context.Context) error, 
 		return nil, nil, fmt.Errorf("ark/agent: 接入 Langfuse 失败：%w", err)
 	}
 	return pluginCfg.Plugins, shutdown, nil
-}
-
-// enableLangfuse 在构造 Runner 时按配置文件接入 Langfuse 追踪。凭据未配置时是
-// 空操作；接入成功后才把追踪插件并入每轮对话的 runner。NewRunner 只调用一次，
-// 因为 Setup 会启动批量导出协程并注册全局 OTel 提供者。
-func (r *Runner) enableLangfuse() error {
-	if r == nil || strings.TrimSpace(r.paths.RootDir) == "" {
-		return nil
-	}
-	plugs, shutdown, err := setupLangfuse(r.paths.LangfuseConfigFile())
-	if err != nil {
-		return err
-	}
-	r.langfusePlugins = plugs
-	r.langfuseShutdown = shutdown
-	return nil
-}
-
-// Shutdown 刷新并关闭 Langfuse 追踪导出；未接入时是空操作。
-func (r *Runner) Shutdown(ctx context.Context) error {
-	if r == nil {
-		return nil
-	}
-	r.snapshotsMu.Lock()
-	r.snapshots = nil
-	r.snapshotsMu.Unlock()
-	if r.langfuseShutdown == nil {
-		return nil
-	}
-	return r.langfuseShutdown(ctx)
 }

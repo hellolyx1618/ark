@@ -2,7 +2,7 @@ package chat
 
 import (
 	"fmt"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -11,7 +11,7 @@ import (
 )
 
 func TestCloseFileTabsAndReopenFromFile(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	a := fileSidebarTestFile("file-a", "a.txt", "/tmp/a.txt", "a内容")
 	b := fileSidebarTestFile("file-b", "b.txt", "/tmp/b.txt", "b内容")
@@ -98,7 +98,7 @@ func TestCloseFileTabsAndReopenFromFile(t *testing.T) {
 }
 
 func TestSidebarTabsShowFileIconsAndScrollByArrows(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
 	files := make([]*GeneratedFile, 0, 6)
@@ -165,10 +165,10 @@ func TestSidebarTabsShowFileIconsAndScrollByArrows(t *testing.T) {
 }
 
 func TestClosePhotoTabAndReopenFromResults(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
-	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
+	addPhotoResultActivity(t, turn, "call-1", []domain.PhotoHit{{ID: 7, Caption: "海边日落"}})
 	turn.Status.Set(TurnCompleted)
 	s.Turns.Set([]*Turn{turn})
 	s.Files.Set([]*GeneratedFile{fileSidebarTestFile("file-a", "a.txt", "/tmp/a.txt", "文件内容")})
@@ -218,10 +218,10 @@ func TestClosePhotoTabAndReopenFromResults(t *testing.T) {
 }
 
 func TestClosingOnlyPhotoTabHidesSidebar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
-	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
+	addPhotoResultActivity(t, turn, "call-1", []domain.PhotoHit{{ID: 7, Caption: "海边日落"}})
 	turn.Status.Set(TurnCompleted)
 	s.Turns.Set([]*Turn{turn})
 	m.Sessions.Set([]*Session{s})
@@ -275,7 +275,7 @@ func TestClosingOnlyPhotoTabHidesSidebar(t *testing.T) {
 
 // 右上角的侧栏入口始终显示；没有可打开的页签时也能展开空侧栏并再次收起。
 func TestSidebarToggleAlwaysVisibleAndOpensEmptyPanel(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -317,7 +317,7 @@ func TestSidebarToggleAlwaysVisibleAndOpensEmptyPanel(t *testing.T) {
 
 // 开始新对话时回到默认两栏布局，不保留上一个会话打开的右侧栏。
 func TestStartNewChatClosesRightSidebar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	m.sidebarOpen.Set(true)
 	m.startNewChat()
 	if m.sidebarOpen.Peek() {

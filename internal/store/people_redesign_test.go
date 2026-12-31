@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func TestListPeopleRedesignFields(t *testing.T) {
@@ -12,15 +12,15 @@ func TestListPeopleRedesignFields(t *testing.T) {
 	day1 := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 10, 9, 40, 0, 0, time.UTC)
 
-	firstID, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: "/photos/first.jpg", TsStart: &day1, People: []string{"妈妈"}}, testPhotoVector())
+	firstID, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: "/photos/first.jpg", TsStart: &day1, People: []string{"妈妈"}}, testPhotoVector())
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondID, err := st.Photos.AddPhotoWithFaces(ctx, model.Photo{
+	secondID, err := st.Photos.AddPhotoWithFaces(ctx, domain.Photo{
 		OriginPath: "/photos/second.jpg", TsStart: &day2, People: []string{"妈妈"},
-	}, testPhotoVector(), []model.Face{
-		{Embedding: faceVector(), Box: [4]int{10, 10, 20, 20}, ModelVersion: model.FaceEmbeddingModelVersion},
-		{Embedding: faceVector(), Box: [4]int{50, 50, 60, 80}, ModelVersion: model.FaceEmbeddingModelVersion},
+	}, testPhotoVector(), []domain.Face{
+		{Embedding: faceVector(), Box: [4]int{10, 10, 20, 20}, ModelVersion: domain.FaceEmbeddingModelVersion},
+		{Embedding: faceVector(), Box: [4]int{50, 50, 60, 80}, ModelVersion: domain.FaceEmbeddingModelVersion},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,22 +80,22 @@ func TestListPeopleRedesignFields(t *testing.T) {
 }
 
 func faceVector() []float32 {
-	v := make([]float32, model.FaceEmbeddingDim)
+	v := make([]float32, domain.FaceEmbeddingDim)
 	v[0] = 1
 	return v
 }
 
 func TestUndoPeopleMergeRestoresBeforeState(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	first, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: "/photos/shared.jpg", People: []string{"妈妈", "爸爸"}}, testPhotoVector())
+	first, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: "/photos/shared.jpg", People: []string{"妈妈", "爸爸"}}, testPhotoVector())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: "/photos/mom.jpg", People: []string{"妈妈"}}, testPhotoVector()); err != nil {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: "/photos/mom.jpg", People: []string{"妈妈"}}, testPhotoVector()); err != nil {
 		t.Fatal(err)
 	}
-	third, err := st.Photos.AddPhotoWithFaces(ctx, model.Photo{OriginPath: "/photos/dad.jpg", People: []string{"爸爸"}},
-		testPhotoVector(), []model.Face{{Embedding: faceVector(), Box: [4]int{1, 2, 3, 4}, ModelVersion: model.FaceEmbeddingModelVersion}})
+	third, err := st.Photos.AddPhotoWithFaces(ctx, domain.Photo{OriginPath: "/photos/dad.jpg", People: []string{"爸爸"}},
+		testPhotoVector(), []domain.Face{{Embedding: faceVector(), Box: [4]int{1, 2, 3, 4}, ModelVersion: domain.FaceEmbeddingModelVersion}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +177,11 @@ func TestUndoPeopleMergeRestoresBeforeState(t *testing.T) {
 func TestListPeopleTogetherPicksMostFrequent(t *testing.T) {
 	st, ctx := newClusterStore(t)
 	for i := 0; i < 2; i++ {
-		if _, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: "/photos/pair.jpg", People: []string{"妈妈", "爸爸"}}, testPhotoVector()); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: "/photos/pair.jpg", People: []string{"妈妈", "爸爸"}}, testPhotoVector()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: "/photos/solo.jpg", People: []string{"妈妈"}}, testPhotoVector()); err != nil {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: "/photos/solo.jpg", People: []string{"妈妈"}}, testPhotoVector()); err != nil {
 		t.Fatal(err)
 	}
 	people, _ := st.Photos.ListPeople(ctx)
@@ -196,7 +196,7 @@ func TestListPeopleTogetherPicksMostFrequent(t *testing.T) {
 
 func TestListPeopleTogetherExcludesTrash(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	id, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: "/photos/pair.jpg", People: []string{"妈妈", "爸爸"}}, testPhotoVector())
+	id, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: "/photos/pair.jpg", People: []string{"妈妈", "爸爸"}}, testPhotoVector())
 	if err != nil {
 		t.Fatal(err)
 	}

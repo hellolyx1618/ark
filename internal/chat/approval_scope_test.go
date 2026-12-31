@@ -9,8 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -67,7 +67,7 @@ func TestApprovalScopeButtons(t *testing.T) {
 				events.NewRunFinishedEventWithOptions("session-"+tc.name, "run-2", events.WithSuccessOutcome()),
 			}
 			runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
-			m := NewModel(nil, nil, runner, nil, testPaths(t))
+			m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 			tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 			defer tt.Close()
 			tt.Frame()
@@ -136,7 +136,7 @@ func TestApprovalConfirmLine(t *testing.T) {
 	}{
 		{
 			name:   "command_only",
-			action: agenttools.ToolRunCommand,
+			action: domain.ToolRunCommand,
 			detail: "运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\nrm -f /tmp/a.md\n\n工作目录：/tmp\n超时：120 秒",
 			want:   "rm -f /tmp/a.md",
 		},

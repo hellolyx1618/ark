@@ -47,7 +47,7 @@ func TestFormatRelativeTimeYesterdayJustAfterMidnight(t *testing.T) {
 }
 
 func TestTouchSessionUpdatesTimeAndOrder(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	first := NewSession("s1", "第一")
 	second := NewSession("s2", "第二")
 	third := NewSession("s3", "第三")
@@ -74,7 +74,7 @@ func sessionTitles(sessions []*Session) []string {
 }
 
 func TestSidebarShowsRelativeActivityTime(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	now := time.Now()
 	recent := NewSession("recent", "你好")
 	recent.UpdatedAt.Set(now.Add(-10 * time.Second))

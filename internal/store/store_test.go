@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/hellolyx1618/ark/internal/config"
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func TestInitWithRootPaths(t *testing.T) {
@@ -107,7 +107,7 @@ func TestSchemaAppliesWithVec0(t *testing.T) {
 	}
 	defer insert.Close()
 	vec := func(fill float64) string {
-		parts := make([]string, model.EmbeddingDim)
+		parts := make([]string, domain.EmbeddingDim)
 		for i := range parts {
 			parts[i] = "0.1"
 		}
@@ -149,7 +149,7 @@ func TestAddPhotoAndSearchPhotos(t *testing.T) {
 	ctx := context.Background()
 
 	axis := func(i int) []float32 {
-		v := make([]float32, model.EmbeddingDim)
+		v := make([]float32, domain.EmbeddingDim)
 		v[i] = 1
 		return v
 	}
@@ -157,7 +157,7 @@ func TestAddPhotoAndSearchPhotos(t *testing.T) {
 		t.Helper()
 		when := time.Date(2023, 7, 14, 18, 30, 0, 0, time.FixedZone("CST", 8*3600))
 		lat, lng := 36.06, 120.32
-		id, err := st.Photos.AddPhoto(ctx, model.Photo{
+		id, err := st.Photos.AddPhoto(ctx, domain.Photo{
 			OriginPath: "/photos/a.jpg", TsStart: &when,
 			Latitude: &lat, Longitude: &lng, PlaceName: "青岛栈桥",
 			Caption: caption, OCRText: "栈桥", Tags: []string{"海边", "日落"},
@@ -180,7 +180,7 @@ func TestAddPhotoAndSearchPhotos(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	query := make([]float32, model.EmbeddingDim)
+	query := make([]float32, domain.EmbeddingDim)
 	// 最接近第二张照片，其次是第一张，最后是第三张。
 	query[1], query[0] = 0.5, 0.25
 	got, err := st.Photos.SearchPhotos(ctx, query, 10)
@@ -221,7 +221,7 @@ func TestAddPhotoAndSearchPhotos(t *testing.T) {
 		t.Fatalf("limit = 2 时应返回 2 条： %+v %v", idsOf(limited), err)
 	}
 
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{}, make([]float32, 8)); err != ErrBadVector {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{}, make([]float32, 8)); err != ErrBadVector {
 		t.Errorf("维度不符的向量应报 ErrBadVector，实际 %v", err)
 	}
 	if _, err := st.Photos.SearchPhotos(ctx, make([]float32, 8), 5); err != ErrBadVector {
@@ -229,7 +229,7 @@ func TestAddPhotoAndSearchPhotos(t *testing.T) {
 	}
 	nan := axis(0)
 	nan[3] = float32(math.NaN())
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{}, nan); err == nil {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{}, nan); err == nil {
 		t.Error("含 NaN 的向量应被拒绝")
 	}
 }
@@ -242,14 +242,14 @@ func TestSearchPhotosRelevantFiltersWeakMatches(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 	axis := func(i int) []float32 {
-		v := make([]float32, model.EmbeddingDim)
+		v := make([]float32, domain.EmbeddingDim)
 		v[i] = 1
 		return v
 	}
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "相关内容"}, axis(0)); err != nil {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: "相关内容"}, axis(0)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "无关内容"}, axis(10)); err != nil {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: "无关内容"}, axis(10)); err != nil {
 		t.Fatal(err)
 	}
 	all, err := st.Photos.SearchPhotos(ctx, axis(0), 10)
@@ -270,13 +270,13 @@ func TestListPhotosOrdersByShootingTime(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 	vector := func() []float32 {
-		v := make([]float32, model.EmbeddingDim)
+		v := make([]float32, domain.EmbeddingDim)
 		v[0] = 1
 		return v
 	}
 	newer := time.Date(2024, 1, 2, 9, 0, 0, 0, time.UTC)
 	older := time.Date(2023, 7, 14, 18, 30, 0, 0, time.UTC)
-	for _, item := range []model.Photo{
+	for _, item := range []domain.Photo{
 		{Caption: "没有时间", OriginPath: "/photos/none.jpg"},
 		{Caption: "较早", TsStart: &older},
 		{Caption: "较新", TsStart: &newer},
@@ -303,7 +303,7 @@ func TestCountPhotosAndHasOriginPath(t *testing.T) {
 	ctx := context.Background()
 
 	axis := func() []float32 {
-		v := make([]float32, model.EmbeddingDim)
+		v := make([]float32, domain.EmbeddingDim)
 		v[0] = 1
 		return v
 	}
@@ -314,7 +314,7 @@ func TestCountPhotosAndHasOriginPath(t *testing.T) {
 		t.Fatalf("空库里不应有 /photos/a.jpg，实际 %v, %v", has, err)
 	}
 
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: "/photos/a.jpg"}, axis()); err != nil {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: "/photos/a.jpg"}, axis()); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := st.Photos.CountPhotos(ctx); err != nil || n != 1 {
@@ -336,13 +336,13 @@ func TestPeopleManagement(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 	axis := func() []float32 {
-		v := make([]float32, model.EmbeddingDim)
+		v := make([]float32, domain.EmbeddingDim)
 		v[0] = 1
 		return v
 	}
 	add := func(path string, people ...string) int64 {
 		t.Helper()
-		id, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: path, People: people}, axis())
+		id, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: path, People: people}, axis())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -426,7 +426,7 @@ func TestQueryTimelineOrdersByTimeAndHydratesPeople(t *testing.T) {
 	}
 	add := func(ts *time.Time, caption string, people ...string) int64 {
 		t.Helper()
-		id, err := st.Photos.AddPhoto(ctx, model.Photo{
+		id, err := st.Photos.AddPhoto(ctx, domain.Photo{
 			Caption: caption, TsStart: ts, People: people,
 		}, testPhotoVector())
 		if err != nil {
@@ -464,19 +464,19 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 	memoryVector := func() []float32 {
-		v := make([]float32, model.EmbeddingDim)
+		v := make([]float32, domain.EmbeddingDim)
 		v[0] = 1
 		return v
 	}
 	faceVector := func(first float32) []float32 {
-		v := make([]float32, model.FaceEmbeddingDim)
+		v := make([]float32, domain.FaceEmbeddingDim)
 		v[0], v[1] = first, 1-first
 		return v
 	}
 	add := func(path string, first float32) int64 {
 		t.Helper()
-		id, err := st.Photos.AddPhotoWithFaces(ctx, model.Photo{OriginPath: path},
-			memoryVector(), []model.Face{{Embedding: faceVector(first), Box: [4]int{1, 2, 3, 4}, ModelVersion: model.FaceEmbeddingModelVersion}})
+		id, err := st.Photos.AddPhotoWithFaces(ctx, domain.Photo{OriginPath: path},
+			memoryVector(), []domain.Face{{Embedding: faceVector(first), Box: [4]int{1, 2, 3, 4}, ModelVersion: domain.FaceEmbeddingModelVersion}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -488,11 +488,11 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	if err != nil || len(faces) != 3 {
 		t.Fatalf("应读出 3 张脸，实际 %+v, %v", faces, err)
 	}
-	if len(faces[0].Embedding) != model.FaceEmbeddingDim || faces[0].PhotoID != first ||
-		faces[0].ModelVersion != model.FaceEmbeddingModelVersion {
+	if len(faces[0].Embedding) != domain.FaceEmbeddingDim || faces[0].PhotoID != first ||
+		faces[0].ModelVersion != domain.FaceEmbeddingModelVersion {
 		t.Fatalf("人脸向量、条目 ID 或版本不符：%+v", faces[0])
 	}
-	assignments := []model.FaceAssignment{
+	assignments := []domain.FaceAssignment{
 		{FaceID: faces[0].ID, ClusterID: 0},
 		{FaceID: faces[1].ID, ClusterID: 0},
 		{FaceID: faces[2].ID, ClusterID: 1},
@@ -531,7 +531,7 @@ func TestFaceVectorsClusterIntoPeople(t *testing.T) {
 	}
 }
 
-func idsOf(items []model.Photo) []int64 {
+func idsOf(items []domain.Photo) []int64 {
 	ids := make([]int64, len(items))
 	for i, it := range items {
 		ids[i] = it.ID
@@ -550,18 +550,18 @@ func newClusterStore(t *testing.T) (*Store, context.Context) {
 }
 
 func testPhotoVector() []float32 {
-	v := make([]float32, model.EmbeddingDim)
+	v := make([]float32, domain.EmbeddingDim)
 	v[0] = 1
 	return v
 }
 
-func addTestFace(t *testing.T, st *Store, ctx context.Context, name, version string) model.FaceEmbedding {
+func addTestFace(t *testing.T, st *Store, ctx context.Context, name, version string) domain.FaceEmbedding {
 	t.Helper()
-	embedding := make([]float32, model.FaceEmbeddingDim)
+	embedding := make([]float32, domain.FaceEmbeddingDim)
 	embedding[0] = 1
-	item := model.Photo{OriginPath: "/photos/" + name + ".jpg"}
+	item := domain.Photo{OriginPath: "/photos/" + name + ".jpg"}
 	if _, err := st.Photos.AddPhotoWithFaces(ctx, item, testPhotoVector(),
-		[]model.Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}, ModelVersion: version}}); err != nil {
+		[]domain.Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}, ModelVersion: version}}); err != nil {
 		t.Fatal(err)
 	}
 	faces, err := st.Photos.ListFaceEmbeddings(ctx)
@@ -586,7 +586,7 @@ func facePersonID(t *testing.T, st *Store, ctx context.Context, faceID int64) sq
 	return sql.NullInt64{}
 }
 
-func personNamed(t *testing.T, st *Store, ctx context.Context, name string) model.Person {
+func personNamed(t *testing.T, st *Store, ctx context.Context, name string) domain.Person {
 	t.Helper()
 	people, err := st.Photos.ListPeople(ctx)
 	if err != nil {
@@ -598,14 +598,14 @@ func personNamed(t *testing.T, st *Store, ctx context.Context, name string) mode
 		}
 	}
 	t.Fatalf("找不到人物 %q：%+v", name, people)
-	return model.Person{}
+	return domain.Person{}
 }
 
 func TestApplyFaceClustersCreateNewPersonForUnknownCluster(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	face := addTestFace(t, st, ctx, "new", model.FaceEmbeddingModelVersion)
+	face := addTestFace(t, st, ctx, "new", domain.FaceEmbeddingModelVersion)
 
-	result, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{{FaceID: face.ID, ClusterID: 0}})
+	result, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{{FaceID: face.ID, ClusterID: 0}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,9 +620,9 @@ func TestApplyFaceClustersCreateNewPersonForUnknownCluster(t *testing.T) {
 
 func TestApplyFaceClustersInheritSinglePerson(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	first := addTestFace(t, st, ctx, "a", model.FaceEmbeddingModelVersion)
-	second := addTestFace(t, st, ctx, "b", model.FaceEmbeddingModelVersion)
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	first := addTestFace(t, st, ctx, "a", domain.FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", domain.FaceEmbeddingModelVersion)
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 0},
 		{FaceID: second.ID, ClusterID: 1},
 	}); err != nil {
@@ -636,9 +636,9 @@ func TestApplyFaceClustersInheritSinglePerson(t *testing.T) {
 	if err := st.Photos.RenamePerson(ctx, momID, "妈妈"); err != nil {
 		t.Fatal(err)
 	}
-	newFace := addTestFace(t, st, ctx, "c", model.FaceEmbeddingModelVersion)
+	newFace := addTestFace(t, st, ctx, "c", domain.FaceEmbeddingModelVersion)
 
-	result, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	result, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 7},
 		{FaceID: second.ID, ClusterID: 8},
 		{FaceID: newFace.ID, ClusterID: 7},
@@ -664,10 +664,10 @@ func TestApplyFaceClustersInheritSinglePerson(t *testing.T) {
 
 func TestApplyFaceClustersConflictKeepsExistingAssignments(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	first := addTestFace(t, st, ctx, "a", model.FaceEmbeddingModelVersion)
-	second := addTestFace(t, st, ctx, "b", model.FaceEmbeddingModelVersion)
-	third := addTestFace(t, st, ctx, "c", model.FaceEmbeddingModelVersion)
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	first := addTestFace(t, st, ctx, "a", domain.FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", domain.FaceEmbeddingModelVersion)
+	third := addTestFace(t, st, ctx, "c", domain.FaceEmbeddingModelVersion)
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 0},
 		{FaceID: second.ID, ClusterID: 1},
 		{FaceID: third.ID, ClusterID: 2},
@@ -679,9 +679,9 @@ func TestApplyFaceClustersConflictKeepsExistingAssignments(t *testing.T) {
 		facePersonID(t, st, ctx, second.ID),
 		facePersonID(t, st, ctx, third.ID),
 	}
-	unassigned := addTestFace(t, st, ctx, "d", model.FaceEmbeddingModelVersion)
+	unassigned := addTestFace(t, st, ctx, "d", domain.FaceEmbeddingModelVersion)
 
-	result, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	result, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 5},
 		{FaceID: second.ID, ClusterID: 5},
 		{FaceID: third.ID, ClusterID: 5},
@@ -694,7 +694,7 @@ func TestApplyFaceClustersConflictKeepsExistingAssignments(t *testing.T) {
 		[]int64{first.ID, second.ID, third.ID, unassigned.ID}) {
 		t.Fatalf("应报告一个冲突簇及全部冲突人脸：%+v", result)
 	}
-	after := []model.FaceEmbedding{first, second, third}
+	after := []domain.FaceEmbedding{first, second, third}
 	for i, face := range after {
 		if got := facePersonID(t, st, ctx, face.ID); got != before[i] {
 			t.Fatalf("冲突簇的旧脸 %d 不应被改写：%+v -> %+v", face.ID, before[i], got)
@@ -711,9 +711,9 @@ func TestApplyFaceClustersConflictKeepsExistingAssignments(t *testing.T) {
 
 func TestApplyFaceClustersSplitKeepsSamePerson(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	first := addTestFace(t, st, ctx, "a", model.FaceEmbeddingModelVersion)
-	second := addTestFace(t, st, ctx, "b", model.FaceEmbeddingModelVersion)
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	first := addTestFace(t, st, ctx, "a", domain.FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", domain.FaceEmbeddingModelVersion)
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 0},
 		{FaceID: second.ID, ClusterID: 0},
 	}); err != nil {
@@ -725,7 +725,7 @@ func TestApplyFaceClustersSplitKeepsSamePerson(t *testing.T) {
 	}
 	personID := people[0].ID
 
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 3},
 		{FaceID: second.ID, ClusterID: 4},
 	}); err != nil {
@@ -739,9 +739,9 @@ func TestApplyFaceClustersSplitKeepsSamePerson(t *testing.T) {
 
 func TestApplyFaceClustersIgnoreClusterLabelChange(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	first := addTestFace(t, st, ctx, "a", model.FaceEmbeddingModelVersion)
-	second := addTestFace(t, st, ctx, "b", model.FaceEmbeddingModelVersion)
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	first := addTestFace(t, st, ctx, "a", domain.FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", domain.FaceEmbeddingModelVersion)
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 10},
 		{FaceID: second.ID, ClusterID: 10},
 	}); err != nil {
@@ -756,7 +756,7 @@ func TestApplyFaceClustersIgnoreClusterLabelChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 99},
 		{FaceID: second.ID, ClusterID: 99},
 	}); err != nil {
@@ -778,10 +778,10 @@ func TestEmbeddingModelVersionWrittenOnInsert(t *testing.T) {
 
 func TestInsertFacesRejectsEmptyModelVersion(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	embedding := make([]float32, model.FaceEmbeddingDim)
+	embedding := make([]float32, domain.FaceEmbeddingDim)
 	embedding[0] = 1
-	_, err := st.Photos.AddPhotoWithFaces(ctx, model.Photo{OriginPath: "/photos/a.jpg"},
-		testPhotoVector(), []model.Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}}})
+	_, err := st.Photos.AddPhotoWithFaces(ctx, domain.Photo{OriginPath: "/photos/a.jpg"},
+		testPhotoVector(), []domain.Face{{Embedding: embedding, Box: [4]int{1, 2, 3, 4}}})
 	if err == nil || !strings.Contains(err.Error(), "版本") {
 		t.Fatalf("空模型版本应报错，实际 %v", err)
 	}
@@ -793,9 +793,9 @@ func TestInsertFacesRejectsEmptyModelVersion(t *testing.T) {
 
 func TestMergePeopleWithoutClusterTable(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	first := addTestFace(t, st, ctx, "a", model.FaceEmbeddingModelVersion)
-	second := addTestFace(t, st, ctx, "b", model.FaceEmbeddingModelVersion)
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	first := addTestFace(t, st, ctx, "a", domain.FaceEmbeddingModelVersion)
+	second := addTestFace(t, st, ctx, "b", domain.FaceEmbeddingModelVersion)
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 0},
 		{FaceID: second.ID, ClusterID: 1},
 	}); err != nil {

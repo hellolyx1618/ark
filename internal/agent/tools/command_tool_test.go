@@ -15,16 +15,14 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
 	"github.com/hellolyx1618/ark/internal/approval"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
-func commandTestTools(t *testing.T) (*Tools, *testServices, string) {
+func commandTestTools(t *testing.T) (*commandTools, *testServices, string) {
 	t.Helper()
-	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{
-		WorkspaceFiles: svc.WorkspaceFileService,
-		ContextFiles:   ps,
-		Paths:          testPaths(t),
-	})
+	svc, _, _ := newReadPolicyTestEnv(t)
+	tools := &commandTools{files: svc.WorkspaceFileService, guard: newTestGuard(t)}
 	dir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
@@ -40,15 +38,14 @@ func approvedCommandContext(sessionID string) *testToolContext {
 
 func TestRunCommandRegisteredAsWriteToolWithTimeout(t *testing.T) {
 	_, svc, _ := commandTestTools(t)
-	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService})
-	built, err := tools.Tools()
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog := mustCatalog(t, CommandTools(CommandDeps{
+		Files: svc.WorkspaceFileService, Approval: newTestGuard(t),
+	}))
+	built := catalog.All()
 	found := false
 	description := ""
 	for _, tool := range built {
-		if tool.Name() == ToolRunCommand {
+		if tool.Name() == domain.ToolRunCommand {
 			found = true
 			description = tool.Description()
 		}
@@ -56,7 +53,7 @@ func TestRunCommandRegisteredAsWriteToolWithTimeout(t *testing.T) {
 	if !found {
 		t.Fatal("有工作区文件服务时应注册 run_command")
 	}
-	meta := toolMetaByName(t, tools, ToolRunCommand)
+	meta := toolMetaByName(t, catalog, domain.ToolRunCommand)
 	if meta.ReadOnly {
 		t.Error("run_command 会修改本机状态，不能登记为只读工具")
 	}
@@ -132,7 +129,7 @@ func TestRunCommandOutsideSessionNeedsApproval(t *testing.T) {
 		t.Fatalf("应登记一条结构化审批 payload：%#v", ctx.payloads)
 	}
 	payload := ctx.payloads[0]
-	if payload["kind"] != ApprovalKindCommand || payload["command"] != args.Command ||
+	if payload["kind"] != domain.ApprovalKindCommand || payload["command"] != args.Command ||
 		payload["cwd"] != resolved.Path || payload["timeout_seconds"] != 120 {
 		t.Fatalf("审批 payload 不正确：%#v", payload)
 	}
@@ -406,8 +403,8 @@ func TestCommandNeedsApproval(t *testing.T) {
 		{`echo rm -f a`, false},
 		{`printf 'out'; printf 'err' >&2; exit 7`, false},
 	} {
-		if got := commandNeedsApproval(tc.command); got != tc.want {
-			t.Errorf("commandNeedsApproval(%q) = %v, want %v", tc.command, got, tc.want)
+		if got := domain.CommandNeedsApproval(tc.command); got != tc.want {
+			t.Errorf("domain.CommandNeedsApproval(%q) = %v, want %v", tc.command, got, tc.want)
 		}
 	}
 }
@@ -417,11 +414,8 @@ func TestRunCommandDestructiveNeedsApprovalInSessionDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{
-		WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
-		Paths: testPaths(t), Approval: guard,
-	})
+	svc, _, _ := newReadPolicyTestEnv(t)
+	tools := &commandTools{files: svc.WorkspaceFileService, guard: guard}
 	dir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
@@ -437,9 +431,9 @@ func TestRunCommandDestructiveNeedsApprovalInSessionDir(t *testing.T) {
 	if _, err := tools.RunCommand(ctx, args); err != nil {
 		t.Fatalf("会话目录内的删除命令应登记审批：%v", err)
 	}
-	assertApprovalRequest(t, ctx, ToolRunCommand)
+	assertApprovalRequest(t, ctx, domain.ToolRunCommand)
 	payload := ctx.payloads[0]
-	if payload["kind"] != ApprovalKindCommand || payload["command"] != command || payload["cwd"] != dir {
+	if payload["kind"] != domain.ApprovalKindCommand || payload["command"] != command || payload["cwd"] != dir {
 		t.Fatalf("审批 payload 不正确：%#v", payload)
 	}
 	if _, err := os.Stat(target); err != nil {
@@ -459,11 +453,8 @@ func TestRunCommandDestructiveAlwaysScopeIsCommandSpecific(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{
-		WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
-		Paths: testPaths(t), Approval: guard,
-	})
+	svc, _, _ := newReadPolicyTestEnv(t)
+	tools := &commandTools{files: svc.WorkspaceFileService, guard: guard}
 	dir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
@@ -473,11 +464,11 @@ func TestRunCommandDestructiveAlwaysScopeIsCommandSpecific(t *testing.T) {
 		t.Fatalf("始终允许后应执行删除：%v", err)
 	}
 	same := map[string]any{"command": command, "cwd": dir, "timeout_seconds": 120}
-	if got := guard.Evaluate("s2", ToolRunCommand, same); got != approval.DecisionAllow {
+	if got := guard.Evaluate("s2", domain.ToolRunCommand, same); got != approval.DecisionAllow {
 		t.Fatalf("同命令同目录 Evaluate = %v，期望 allow", got)
 	}
 	other := map[string]any{"command": "rm -f b.md", "cwd": dir, "timeout_seconds": 120}
-	if got := guard.Evaluate("s2", ToolRunCommand, other); got != approval.DecisionAsk {
+	if got := guard.Evaluate("s2", domain.ToolRunCommand, other); got != approval.DecisionAsk {
 		t.Fatalf("其他删除命令 Evaluate = %v，期望 ask", got)
 	}
 	next := newTestToolContext("s1")
@@ -494,11 +485,8 @@ func TestRunCommandAbsoluteTargetApprovalOmitsCwd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{
-		WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
-		Paths: testPaths(t), Approval: guard,
-	})
+	svc, _, _ := newReadPolicyTestEnv(t)
+	tools := &commandTools{files: svc.WorkspaceFileService, guard: guard}
 	dir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
@@ -514,7 +502,7 @@ func TestRunCommandAbsoluteTargetApprovalOmitsCwd(t *testing.T) {
 	if _, err := tools.RunCommand(ctx, args); err != nil {
 		t.Fatalf("删除命令应登记审批：%v", err)
 	}
-	assertApprovalRequest(t, ctx, ToolRunCommand)
+	assertApprovalRequest(t, ctx, domain.ToolRunCommand)
 	hint := ctx.hints[0]
 	if !strings.Contains(hint, command) || !strings.Contains(hint, "超时：120 秒") {
 		t.Fatalf("审批文案缺少命令或超时：%q", hint)
@@ -533,11 +521,11 @@ func TestRunCommandAbsoluteTargetApprovalOmitsCwd(t *testing.T) {
 		t.Fatalf("批准后目标文件应已删除：%v", err)
 	}
 	sameCommandOtherCwd := map[string]any{"command": command, "cwd": "/tmp/other", "timeout_seconds": 120}
-	if got := guard.Evaluate("s2", ToolRunCommand, sameCommandOtherCwd); got != approval.DecisionAllow {
+	if got := guard.Evaluate("s2", domain.ToolRunCommand, sameCommandOtherCwd); got != approval.DecisionAllow {
 		t.Fatalf("绝对路径命令换工作目录 Evaluate = %v，期望 allow", got)
 	}
 	other := map[string]any{"command": "rm -f other.md", "cwd": dir, "timeout_seconds": 120}
-	if got := guard.Evaluate("s2", ToolRunCommand, other); got != approval.DecisionAsk {
+	if got := guard.Evaluate("s2", domain.ToolRunCommand, other); got != approval.DecisionAsk {
 		t.Fatalf("其他删除命令 Evaluate = %v，期望 ask", got)
 	}
 }
@@ -557,21 +545,17 @@ func TestCommandCwdIsIrrelevant(t *testing.T) {
 		{command: "rm -f /tmp/a.md $(echo hi)", want: false},
 	}
 	for _, tc := range cases {
-		if got := CommandCwdIsIrrelevant(tc.command); got != tc.want {
-			t.Errorf("CommandCwdIsIrrelevant(%q) = %v, want %v", tc.command, got, tc.want)
+		if got := domain.CommandCwdIsIrrelevant(tc.command); got != tc.want {
+			t.Errorf("domain.CommandCwdIsIrrelevant(%q) = %v, want %v", tc.command, got, tc.want)
 		}
 	}
 }
 
 func TestCommandToolNotRegisteredWithoutWorkspaceFiles(t *testing.T) {
-	ps := newTestPersonal(t)
-	tools := NewTools(ToolDeps{ContextFiles: ps})
-	built, err := tools.Tools()
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog := mustCatalog(t, CommandTools(CommandDeps{Approval: newTestGuard(t)}))
+	built := catalog.All()
 	for _, tool := range built {
-		if tool.Name() == ToolRunCommand {
+		if tool.Name() == domain.ToolRunCommand {
 			t.Fatal("没有工作区文件服务时不应暴露 run_command")
 		}
 	}

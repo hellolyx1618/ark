@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -18,9 +18,9 @@ type SessionFileStore struct {
 
 // UpsertSessionFile 记录一个 Agent 生成/编辑过的会话文件。同一会话同一路径只保留
 // 一行：首次插入保留 id 与 created_at，后续编辑更新元数据与 updated_at。
-func (s *SessionFileStore) UpsertSessionFile(ctx context.Context, record model.SessionFile) (model.SessionFile, error) {
+func (s *SessionFileStore) UpsertSessionFile(ctx context.Context, record domain.SessionFile) (domain.SessionFile, error) {
 	if strings.TrimSpace(record.SessionID) == "" || strings.TrimSpace(record.Path) == "" || strings.TrimSpace(record.ID) == "" {
-		return model.SessionFile{}, errors.New("ark/store: 会话文件索引缺少必要字段")
+		return domain.SessionFile{}, errors.New("ark/store: 会话文件索引缺少必要字段")
 	}
 	now := utils.NowMillis()
 	if _, err := s.db.ExecContext(ctx, `
@@ -32,7 +32,7 @@ func (s *SessionFileStore) UpsertSessionFile(ctx context.Context, record model.S
 			size = excluded.size,
 			updated_at = excluded.updated_at
 	`, record.ID, record.SessionID, record.Path, record.Name, record.MimeType, record.Size, now, now); err != nil {
-		return model.SessionFile{}, fmt.Errorf("ark/store: 写入会话文件索引：%w", err)
+		return domain.SessionFile{}, fmt.Errorf("ark/store: 写入会话文件索引：%w", err)
 	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, session_id, path, name, mime_type, size, created_at, updated_at
@@ -42,7 +42,7 @@ func (s *SessionFileStore) UpsertSessionFile(ctx context.Context, record model.S
 }
 
 // SessionFiles 返回某个会话的 Agent 生成物索引，按首次生成时间升序。
-func (s *SessionFileStore) SessionFiles(ctx context.Context, sessionID string) ([]model.SessionFile, error) {
+func (s *SessionFileStore) SessionFiles(ctx context.Context, sessionID string) ([]domain.SessionFile, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, session_id, path, name, mime_type, size, created_at, updated_at
 		FROM agent_session_files WHERE session_id=? ORDER BY created_at, id
@@ -51,7 +51,7 @@ func (s *SessionFileStore) SessionFiles(ctx context.Context, sessionID string) (
 		return nil, err
 	}
 	defer rows.Close()
-	out := make([]model.SessionFile, 0)
+	out := make([]domain.SessionFile, 0)
 	for rows.Next() {
 		file, err := scanSessionFile(rows)
 		if err != nil {
@@ -68,11 +68,11 @@ func (s *SessionFileStore) DeleteSessionFiles(ctx context.Context, sessionID str
 	return err
 }
 
-func scanSessionFile(row interface{ Scan(...any) error }) (model.SessionFile, error) {
-	var file model.SessionFile
+func scanSessionFile(row interface{ Scan(...any) error }) (domain.SessionFile, error) {
+	var file domain.SessionFile
 	var createdAt, updatedAt int64
 	if err := row.Scan(&file.ID, &file.SessionID, &file.Path, &file.Name, &file.MimeType, &file.Size, &createdAt, &updatedAt); err != nil {
-		return model.SessionFile{}, err
+		return domain.SessionFile{}, err
 	}
 	file.CreatedAt, file.UpdatedAt = utils.FromMillis(createdAt), utils.FromMillis(updatedAt)
 	return file, nil

@@ -16,7 +16,7 @@ func fileSidebarTestFile(id, name, path, content string) *GeneratedFile {
 }
 
 func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	m.sidebarOpen.Set(true) // 本用例只看打开后的展示；默认关闭由点击文件的用例覆盖
 	s := NewSession("s1", "测试")
 	a := fileSidebarTestFile("file-a", "a.txt", "/Users/example/MyArk/session/a.txt", "当前内容")
@@ -94,7 +94,7 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 }
 
 func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := NewSession("s1", "测试")
 	a := fileSidebarTestFile("file-a", "a.txt", "/Users/example/MyArk/session/a.txt", "a内容")
 	b := fileSidebarTestFile("file-b", "b.txt", "/Users/example/MyArk/session/b.txt", "b内容")
@@ -141,7 +141,7 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 }
 
 func TestDeliverablesAppearAfterTurnCompletes(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := NewSession("s1", "测试")
 	f := fileSidebarTestFile("file-a", "note-4.md", "/Users/example/MyArk/session/note-4.md", "内容")
 	s.Files.Set([]*GeneratedFile{f})
@@ -191,7 +191,7 @@ func TestDeliverablesAppearAfterTurnCompletes(t *testing.T) {
 }
 
 func TestFileSidebarDividerDrag(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
 	f := fileSidebarTestFile("file-a", "a.txt", "/Users/example/MyArk/session/a.txt", "a内容")
@@ -227,7 +227,7 @@ func TestFileSidebarDividerDrag(t *testing.T) {
 }
 
 func TestFileSidebarRendersMarkdownPreview(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
 	content := "# 结婚照拍摄日记\n\n**日期：2026-12-10**\n\n第一段。\n\n---\n\n- 第一项\n- 第二项\n"
@@ -259,7 +259,7 @@ func TestFileSidebarRendersMarkdownPreview(t *testing.T) {
 }
 
 func TestFileSidebarKeepsPlainTextPreviewVerbatim(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	m.sidebarOpen.Set(true)
 	s := NewSession("s1", "测试")
 	content := "# 不是标题\n\n---\n"

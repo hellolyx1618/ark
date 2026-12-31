@@ -6,17 +6,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/chat"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/importer"
-	"github.com/hellolyx1618/ark/internal/media"
-	"github.com/hellolyx1618/ark/internal/people"
 	"github.com/hellolyx1618/ark/internal/service"
-	"github.com/hellolyx1618/ark/internal/settings"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
-	"github.com/hellolyx1618/ark/internal/thumbs"
 	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
@@ -88,23 +82,15 @@ func newTestApp(svc *testServices, ps *contextfiles.Store) *App {
 		settingsSvc = svc.SettingsService
 		local = svc.LocalModelService
 	}
-	cache := thumbs.New(photos)
 	paths, _ := config.Load()
-	ready := false
-	if local != nil {
-		state, _ := local.LocalServiceStatus()
-		ready = state == sidecar.StateReady
-	}
-	sidecarReady := ui.NewSignal(ready)
 	return New(Deps{
-		LocalModels: local,
-		Sidecar:     sidecarReady,
-		Thumbs:      cache,
-		Chat:        chat.NewModel(photos, conversations, nil, cache, paths),
-		Media:       media.NewModel(photos, cache),
-		People:      people.NewModel(photos, ps, cache),
-		Importer:    importer.NewModel(imports, photos, local, sidecarReady),
-		Settings:    settings.NewModel(settingsSvc, local, ps, sidecarReady),
+		LocalModels:     local,
+		Photos:          photos,
+		Conversations:   conversations,
+		Imports:         imports,
+		Personal:        ps,
+		Paths:           paths,
+		SettingsService: settingsSvc,
 	})
 }
 

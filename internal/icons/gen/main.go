@@ -22,7 +22,7 @@ import (
 	"go/format"
 	"hash"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,9 +53,6 @@ type icon struct {
 }
 
 func main() {
-	log.SetFlags(0)
-	log.SetPrefix("lucidegen: ")
-
 	version := flag.String("version", defaultVersion, "lucide-static release to download")
 	src := flag.String("src", "", "directory of Lucide SVG files instead of downloading")
 	out := flag.String("out", "icons_gen.go", "generated Go source")
@@ -75,31 +72,37 @@ func main() {
 		icons, err = loadRemote(ctx, &http.Client{}, *version)
 	}
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("lucidegen 失败", "err", err)
+		os.Exit(1)
 	}
 
 	icons, err = prepareIcons(icons)
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("lucidegen 失败", "err", err)
+		os.Exit(1)
 	}
 	source, err := renderIcons(*version, icons)
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("lucidegen 失败", "err", err)
+		os.Exit(1)
 	}
 	if err := writeFile(*out, source); err != nil {
-		log.Fatal(err)
+		slog.Error("lucidegen 失败", "err", err)
+		os.Exit(1)
 	}
 	if *testOut != "" {
 		tests, err := renderTests(*version, icons)
 		if err != nil {
-			log.Fatal(err)
+			slog.Error("lucidegen 失败", "err", err)
+			os.Exit(1)
 		}
 		if err := writeFile(*testOut, tests); err != nil {
-			log.Fatal(err)
+			slog.Error("lucidegen 失败", "err", err)
+			os.Exit(1)
 		}
 	}
 
-	log.Printf("generated %d icons from lucide-static v%s into %s", len(icons), *version, *out)
+	slog.Info("generated icons", "count", len(icons), "version", *version, "out", *out)
 }
 
 func loadDir(dir string) ([]icon, error) {

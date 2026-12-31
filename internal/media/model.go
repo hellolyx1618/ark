@@ -12,14 +12,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/thumbs"
 )
 
 // Item 是媒体库里的一条记录。
-type Item = model.Photo
+type Item = domain.Photo
 
 // Model 是媒体库模块的状态。app 持有它并把 View 接到路由上。
 type Model struct {

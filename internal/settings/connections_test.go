@@ -31,7 +31,7 @@ func TestNewModelLoadsMultipleConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := NewModel(svc, nil, nil, ui.NewSignal(false))
+	m := NewModel(Deps{Settings: svc, Sidecar: ui.NewSignal(false)})
 	if got := len(m.Connections.Peek()); got != 2 {
 		t.Fatalf("连接数 = %d，期望 2", got)
 	}
@@ -85,7 +85,7 @@ func TestNewModelLoadsSingleConnectionWithoutActiveID(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	m := NewModel(svc, nil, nil, ui.NewSignal(false))
+	m := NewModel(Deps{Settings: svc, Sidecar: ui.NewSignal(false)})
 	if got := len(m.Connections.Peek()); got != 1 {
 		t.Fatalf("已保存的连接应被载入，实际 %d 条", got)
 	}
@@ -100,7 +100,7 @@ func TestNewModelLoadsSingleConnectionWithoutActiveID(t *testing.T) {
 
 func TestStartNewConnectionUsesPresetAndIsUnsaved(t *testing.T) {
 	svc := newSettingsServiceForTest(t)
-	m := NewModel(svc, nil, nil, ui.NewSignal(false))
+	m := NewModel(Deps{Settings: svc, Sidecar: ui.NewSignal(false)})
 	m.startNewConnection()
 	if m.EditingConnection.Peek() != newConnectionID {
 		t.Errorf("新建草稿的编辑 ID = %q", m.EditingConnection.Peek())

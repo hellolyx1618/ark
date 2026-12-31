@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -671,18 +671,18 @@ func (g *Guard) watchLoop(watcher *fsnotify.Watcher, done chan struct{}) {
 			if !ok {
 				return
 			}
-			log.Printf("ark/approval: 白名单监听出错：%v", err)
+			slog.Warn("ark/approval: 白名单监听出错", "err", err)
 		case <-timerC:
 			timerC = nil
 			if err := g.Reload(); err != nil {
-				log.Printf("ark/approval: 重新加载白名单失败，继续使用旧规则：%v", err)
+				slog.Warn("ark/approval: 重新加载白名单失败，继续使用旧规则", "err", err)
 			}
 		}
 	}
 }
 
 // Close 停止文件监听并等待监听协程退出。
-func (g *Guard) Close() {
+func (g *Guard) Close() error {
 	g.mu.Lock()
 	watcher := g.watcher
 	done := g.done
@@ -690,12 +690,14 @@ func (g *Guard) Close() {
 	g.done = nil
 	g.mu.Unlock()
 
+	var err error
 	if watcher != nil {
-		_ = watcher.Close()
+		err = watcher.Close()
 	}
 	if done != nil {
 		<-done
 	}
+	return err
 }
 
 // saveLocked 通过写入临时文件再 Rename 的方式实现原子落盘，防止崩溃损坏配置

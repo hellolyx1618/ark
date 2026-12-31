@@ -18,7 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
@@ -94,8 +94,8 @@ func readUserFileFromPath(source, rawSource string) (UserFileData, error) {
 	if !info.Mode().IsRegular() {
 		return UserFileData{}, fmt.Errorf("ark/service: 只能读取普通文件：%s", rawSource)
 	}
-	if info.Size() > int64(model.MaxFileSize) {
-		return UserFileData{}, fmt.Errorf("ark/service: 文件超过 %d 字节上限", model.MaxFileSize)
+	if info.Size() > int64(domain.MaxFileSize) {
+		return UserFileData{}, fmt.Errorf("ark/service: 文件超过 %d 字节上限", domain.MaxFileSize)
 	}
 	data, err := os.ReadFile(source)
 	if err != nil {
@@ -385,7 +385,7 @@ func writeUserFileToTarget(target, rawTarget string, src io.Reader, overwrite bo
 		return UserFileResult{}, fmt.Errorf("ark/service: 创建临时文件：%w", err)
 	}
 	hasher := sha256.New()
-	limit := int64(model.MaxFileSize)
+	limit := int64(domain.MaxFileSize)
 	size, copyErr := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(src, limit+1))
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil {
@@ -452,7 +452,7 @@ func (s *WorkspaceFileService) indexSessionFile(ctx context.Context, sessionID s
 	if err != nil {
 		return fmt.Errorf("ark/service: 生成会话文件 ID：%w", err)
 	}
-	record, err := s.files.UpsertSessionFile(ctx, model.SessionFile{
+	record, err := s.files.UpsertSessionFile(ctx, domain.SessionFile{
 		ID:        id,
 		SessionID: sessionID,
 		Path:      result.Path,
@@ -521,24 +521,22 @@ func resolveUserPath(base, raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	target := filepath.Clean(raw)
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(baseAbs, target)
-	}
-	if target == baseAbs || !withinUserBase(baseAbs, target) {
-		return "", fmt.Errorf("%w：%s", errOutsideSessionDir, raw)
-	}
+	// 先解析目录符号链接，避免用户传入的真实路径（macOS 下 /var 即 /private/var）
+	// 与未解析的会话目录字符串比较而被误判为越界。
 	resolvedBase, err := resolveExistingDir(baseAbs)
 	if err != nil {
 		return "", err
 	}
-	parent := filepath.Dir(target)
-	resolvedParent, err := resolveExistingDir(parent)
+	target := filepath.Clean(raw)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(baseAbs, target)
+	}
+	resolvedParent, err := resolveExistingDir(filepath.Dir(target))
 	if err != nil {
 		return "", err
 	}
 	if !withinUserBase(resolvedBase, resolvedParent) {
-		return "", fmt.Errorf("%w（经符号链接越界）：%s", errOutsideSessionDir, raw)
+		return "", fmt.Errorf("%w：%s", errOutsideSessionDir, raw)
 	}
 	target = filepath.Join(resolvedParent, filepath.Base(target))
 	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {

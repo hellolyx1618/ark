@@ -10,7 +10,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func toolKey(id string) string { return strings.TrimPrefix(id, "tool-") }
@@ -330,7 +330,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			act.FileDiff.Set(diff)
 		}
 		if isPhotoToolName(name) {
-			act.Photos.Set(agenttools.PhotoHitsFromResult([]byte(e.Content)))
+			act.Photos.Set(domain.PhotoHitsFromResult([]byte(e.Content)))
 		}
 		// 工具结果只给出 agent_session_files 的文件 ID。
 		if ref, ok := toolResultFileRef(e.Content); ok {
@@ -372,7 +372,7 @@ func terminalLastPromptTokens(ev events.Event) int64 {
 	if base == nil || base.Metadata == nil {
 		return 0
 	}
-	switch v := base.Metadata[agentagui.LastPromptTokensMetadataKey].(type) {
+	switch v := base.Metadata[domain.LastPromptTokensMetadataKey].(type) {
 	case int64:
 		return v
 	case float64:
@@ -385,7 +385,7 @@ func terminalLastPromptTokens(ev events.Event) int64 {
 }
 
 // terminalContextBreakdown 从终态事件元数据里取最近一次请求的三部分估算。
-func terminalContextBreakdown(ev events.Event) *agentagui.ContextUsageBreakdown {
+func terminalContextBreakdown(ev events.Event) *domain.ContextUsageBreakdown {
 	base := ev.GetBaseEvent()
 	if base == nil {
 		return nil

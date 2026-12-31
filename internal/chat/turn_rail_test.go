@@ -22,7 +22,7 @@ func TestTurnRailJumpsToTurnAndMarksActive(t *testing.T) {
 			name = "dark"
 		}
 		t.Run(name, func(t *testing.T) {
-			m := NewModel(nil, nil, nil, nil, testPaths(t))
+			m := NewModel(Deps{Paths: testPaths(t)})
 			var turns []*Turn
 			for i := 0; i < 6; i++ {
 				turn := NewTurn(fmt.Sprintf("t%d", i), fmt.Sprintf("第%d轮提问", i+1))
@@ -122,7 +122,7 @@ func TestTurnRailJumpsToTurnAndMarksActive(t *testing.T) {
 // 刻度线只有 3 像素高，用户点击时很容易偏离线的中心；
 // 整条刻度栏在纵向不应有「点了没反应」的死区，轻微偏离也应落到最近的轮次。
 func TestTurnRailClickTolerance(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	var turns []*Turn
 	for i := 0; i < 6; i++ {
 		turn := NewTurn(fmt.Sprintf("t%d", i), fmt.Sprintf("第%d轮提问", i+1))
@@ -203,7 +203,7 @@ func TestTurnRailClickTolerance(t *testing.T) {
 // 只有两个刻度且对话内容全部放得下时没有滚动空间，
 // 点击第一条也应把高亮移到点击的刻度上。
 func TestTurnRailTwoShortTurns(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turns := []*Turn{NewTurn("t0", "第1轮提问"), NewTurn("t1", "第2轮提问")}
 	turns[0].Final.Set("短回答一")
 	turns[0].Status.Set(TurnCompleted)
@@ -254,7 +254,7 @@ func TestTurnRailTwoShortTurns(t *testing.T) {
 // 各轮高度差别很大时，高亮应跟着点击/滚动到的实际轮次走，
 // 而不是按滚动比例估算落到相邻刻度。
 func TestTurnRailActiveMatchesUnevenTurns(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	var turns []*Turn
 	for i := 0; i < 6; i++ {
 		turn := NewTurn(fmt.Sprintf("t%d", i), fmt.Sprintf("第%d轮提问", i+1))
@@ -289,7 +289,7 @@ func TestTurnRailActiveMatchesUnevenTurns(t *testing.T) {
 // 滚到底部后点击倒数第二个刻度：即使最后一轮很长且随后继续增长，
 // 也应跳到倒数第二轮并停在那里，不被末尾跟随拉回底部。
 func TestTurnRailSecondLastTickStaysPut(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	var turns []*Turn
 	for i := 0; i < 6; i++ {
 		turn := NewTurn(fmt.Sprintf("t%d", i), fmt.Sprintf("第%d轮提问", i+1))

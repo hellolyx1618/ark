@@ -1,7 +1,7 @@
 package chat
 
 import (
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"testing"
 	"time"
 
@@ -15,10 +15,10 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	act := NewActivity("call-1", "query_photos_by_content")
 	act.Name = "照片检索"
 	act.Detail.Set("找到 3 张照片")
-	act.Photos.Set([]agenttools.PhotoHit{{ID: 7, Caption: "海边日落", People: []string{"人物甲"}}})
-	act.FileDiff.Set(&agenttools.FileDiff{
+	act.Photos.Set([]domain.PhotoHit{{ID: 7, Caption: "海边日落", People: []string{"人物甲"}}})
+	act.FileDiff.Set(&domain.FileDiff{
 		Path: "/tmp/note.md", Added: 1, Deleted: 1,
-		Lines: []agenttools.FileDiffLine{{Op: agenttools.DiffOpAdded, Text: "新内容", NewLine: 1}},
+		Lines: []domain.FileDiffLine{{Op: domain.DiffOpAdded, Text: "新内容", NewLine: 1}},
 	})
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})

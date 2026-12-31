@@ -14,6 +14,8 @@ import (
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func newReadPolicyTestEnv(t *testing.T) (*testServices, string, *contextfiles.Store) {
@@ -43,7 +45,7 @@ func writeReadPolicyFile(t *testing.T, path, content string) {
 
 func TestReadFilePolicy(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	ctx := newTestToolContext("s1")
 
 	homeFile := filepath.Join(root, "notes", "readme.txt")
@@ -59,7 +61,7 @@ func TestReadFilePolicy(t *testing.T) {
 		filepath.Join(root, ".myark", "langfuse.json"),
 		filepath.Join(root, "notes", "secret.pem"),
 	} {
-		writeReadPolicyFile(t, path, "secret")
+		// 敏感路径在打开文件前就被策略拒绝，无需先创建文件。
 		if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: path}); !errors.Is(err, errSensitiveRead) {
 			t.Errorf("%s 应被敏感路径策略拒绝，实际 %v", path, err)
 		}
@@ -83,7 +85,7 @@ func TestReadFilePolicy(t *testing.T) {
 
 func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	ctx := newTestToolContext("s1")
 	content := strings.Repeat("记a忆b", 3000)
 	path := filepath.Join(root, "large.txt")
@@ -129,7 +131,7 @@ func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 
 func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
 	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	ctx := newTestToolContext("s1")
 	dir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
@@ -156,7 +158,7 @@ func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
 
 func TestReadFileClampsMaxBytesAndPaginates(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	ctx := newTestToolContext("s1")
 	content := strings.Repeat("a", 100+service.DefaultReadBytes+100)
 	path := filepath.Join(root, "large.txt")
@@ -181,7 +183,7 @@ func TestReadFileClampsMaxBytesAndPaginates(t *testing.T) {
 
 func TestReadFileClampKeepsUTF8(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	ctx := newTestToolContext("s1")
 	path := filepath.Join(root, "large.txt")
 	writeReadPolicyFile(t, path, strings.Repeat("界", service.DefaultReadBytes))
@@ -198,10 +200,10 @@ func TestReadFileClampKeepsUTF8(t *testing.T) {
 	}
 }
 
-func newPersonaFileTools(t *testing.T) (*Tools, *contextfiles.Store) {
+func newPersonaFileTools(t *testing.T) (*fileTools, *contextfiles.Store) {
 	t.Helper()
 	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	return tools, ps
 }
 
@@ -226,10 +228,10 @@ func TestWriteIdentityShowsDiffAndRequiresApproval(t *testing.T) {
 	if len(ctx.hints) != 1 {
 		t.Fatalf("写入 IDENTITY.md 应先请求用户批准：%v", ctx.hints)
 	}
-	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != ApprovalKindFileDiff {
+	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != domain.ApprovalKindFileDiff {
 		t.Fatalf("审批 payload 应携带结构化 diff：%#v", ctx.payloads)
 	}
-	if payloadDiff, ok := ctx.payloads[0]["diff"].(*FileDiff); !ok || payloadDiff == nil || payloadDiff.Path != path {
+	if payloadDiff, ok := ctx.payloads[0]["diff"].(*domain.FileDiff); !ok || payloadDiff == nil || payloadDiff.Path != path {
 		t.Fatalf("审批 payload 的 diff 不正确：%#v", ctx.payloads[0]["diff"])
 	}
 	hint := ctx.hints[0]
@@ -254,7 +256,7 @@ func TestWriteIdentityShowsDiffAndRequiresApproval(t *testing.T) {
 	if got, err := ps.Read(contextfiles.Identity); err != nil || got != after {
 		t.Fatalf("批准后应写入新内容：%q / %v", got, err)
 	}
-	if got, ok := approved.actions.StateDelta[FileDiffStateKey].(*FileDiff); !ok || got.CallID != "call-write-1" || got.Added != 1 {
+	if got, ok := approved.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff); !ok || got.CallID != "call-write-1" || got.Added != 1 {
 		t.Fatalf("成功写入后应通过 StateDelta 送出文件 diff：%#v", approved.actions.StateDelta)
 	}
 
@@ -284,7 +286,7 @@ func TestEditSoulShowsDiffAndRequiresApproval(t *testing.T) {
 	if res.Path != path || len(ctx.hints) != 1 {
 		t.Fatalf("编辑 SOUL.md 应先请求用户批准：%+v / %v", res, ctx.hints)
 	}
-	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != ApprovalKindFileDiff {
+	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != domain.ApprovalKindFileDiff {
 		t.Fatalf("审批 payload 应携带结构化 diff：%#v", ctx.payloads)
 	}
 	hint := ctx.hints[0]
@@ -311,7 +313,7 @@ func TestEditSoulShowsDiffAndRequiresApproval(t *testing.T) {
 	if got, err := ps.Read(contextfiles.Soul); err != nil || got != want {
 		t.Fatalf("批准后的 SOUL.md 不正确：%q / %v", got, err)
 	}
-	if got, ok := approved.actions.StateDelta[FileDiffStateKey].(*FileDiff); !ok || got.CallID != "call-edit-1" || got.Deleted != 1 || got.Added != 1 {
+	if got, ok := approved.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff); !ok || got.CallID != "call-edit-1" || got.Deleted != 1 || got.Added != 1 {
 		t.Fatalf("成功编辑后应通过 StateDelta 送出文件 diff：%#v", approved.actions.StateDelta)
 	}
 }
@@ -342,7 +344,7 @@ func TestFileToolsRejectUserAndMemoryWrites(t *testing.T) {
 
 func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
 	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps, Paths: testPaths(t)})
+	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	dir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
@@ -354,7 +356,7 @@ func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
 	if _, err := tools.WriteFile(writeCtx, WriteFileArgs{Path: path, Content: "one\ntwo\n"}); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := writeCtx.actions.StateDelta[FileDiffStateKey].(*FileDiff)
+	got, ok := writeCtx.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff)
 	if !ok || got == nil {
 		t.Fatalf("新建文件后应通过 StateDelta 送出 diff：%#v", writeCtx.actions.StateDelta)
 	}
@@ -367,7 +369,7 @@ func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
 	if _, err := tools.EditFile(editCtx, EditFileArgs{Path: path, Edits: []FileEdit{{Old: "two", New: "TWO"}}}); err != nil {
 		t.Fatal(err)
 	}
-	got, ok = editCtx.actions.StateDelta[FileDiffStateKey].(*FileDiff)
+	got, ok = editCtx.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff)
 	if !ok || got == nil {
 		t.Fatalf("编辑文件后应通过 StateDelta 送出 diff：%#v", editCtx.actions.StateDelta)
 	}
@@ -380,7 +382,7 @@ func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
 	if _, err := tools.WriteFile(rewriteCtx, WriteFileArgs{Path: path, Content: "one\nthree\n", Overwrite: true}); err != nil {
 		t.Fatal(err)
 	}
-	got, ok = rewriteCtx.actions.StateDelta[FileDiffStateKey].(*FileDiff)
+	got, ok = rewriteCtx.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff)
 	if !ok || got == nil || got.Added != 1 || got.Deleted != 1 {
 		t.Fatalf("覆盖已有文件也应展示前后差异：%#v", rewriteCtx.actions.StateDelta)
 	}
@@ -393,12 +395,12 @@ func TestEditFileApprovalScopeAlwaysPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tools := NewTools(ToolDeps{
-		WorkspaceFiles: svc.WorkspaceFileService,
-		ContextFiles:   ps,
-		Paths:          testPaths(t),
-		Approval:       guard,
-	})
+	tools := &fileTools{
+		files:    svc.WorkspaceFileService,
+		personal: ps,
+		paths:    testPaths(t),
+		guard:    guard,
+	}
 	before := "# 表达风格\n\n- 回答先给结论。\n- 不用 emoji。\n"
 	if err := ps.Write(contextfiles.Soul, before); err != nil {
 		t.Fatal(err)
@@ -416,7 +418,7 @@ func TestEditFileApprovalScopeAlwaysPersists(t *testing.T) {
 	if len(pendingCtx.payloads) != 1 {
 		t.Fatalf("审批 payload 数量 = %d", len(pendingCtx.payloads))
 	}
-	if pendingCtx.payloads[0]["tool_name"] != ToolEditFile {
+	if pendingCtx.payloads[0]["tool_name"] != domain.ToolEditFile {
 		t.Fatalf("审批 payload 缺少 tool_name：%#v", pendingCtx.payloads[0])
 	}
 	options, ok := pendingCtx.payloads[0]["options"].([]approval.Scope)
@@ -460,13 +462,13 @@ func TestEditFileApprovalScopeAlwaysPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reloaded.Evaluate("s3", ToolEditFile, map[string]any{"path": path}); got != approval.DecisionAllow {
+	if got := reloaded.Evaluate("s3", domain.ToolEditFile, map[string]any{"path": path}); got != approval.DecisionAllow {
 		t.Fatalf("重新加载 allowlist 后同路径 Evaluate = %v，期望 allow", got)
 	}
-	if got := reloaded.Evaluate("s3", ToolEditFile, map[string]any{"path": "/tmp/other.md"}); got != approval.DecisionAsk {
+	if got := reloaded.Evaluate("s3", domain.ToolEditFile, map[string]any{"path": "/tmp/other.md"}); got != approval.DecisionAsk {
 		t.Fatalf("重新加载 allowlist 后其他路径 Evaluate = %v，期望 ask", got)
 	}
-	if got := reloaded.Evaluate("s3", ToolEditFile, map[string]any{}); got != approval.DecisionAsk {
+	if got := reloaded.Evaluate("s3", domain.ToolEditFile, map[string]any{}); got != approval.DecisionAsk {
 		t.Fatalf("重新加载 allowlist 后无路径参数 Evaluate = %v，期望 ask", got)
 	}
 }

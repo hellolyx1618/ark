@@ -96,10 +96,10 @@ func TestChatComposerSwitchesModel(t *testing.T) {
 	})
 	tt.Frame()
 
-	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-v4-1-flash-261214" {
+	if got := a.Chat.ModelSwitcher().ActiveModelLabel().Peek(); got != "deepseek-v4-1-flash-261214" {
 		t.Errorf("切换后对话模块的模型 = %q", got)
 	}
-	if got := a.Chat.ModelSwitcher.ActiveProviderLabel().Peek(); got != "volcengine" {
+	if got := a.Chat.ModelSwitcher().ActiveProviderLabel().Peek(); got != "volcengine" {
 		t.Errorf("切换后对话模块的供应商 = %q", got)
 	}
 	active, err := llm.ActiveConnection(ctx, svc.SettingsService)
@@ -128,7 +128,7 @@ func TestChatComposerSwitchesModel(t *testing.T) {
 	if active, err := llm.ActiveConnection(ctx, svc.SettingsService); err != nil || active.Provider != llm.DeepSeek {
 		t.Errorf("切回后当前连接 = %+v / %v", active, err)
 	}
-	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-flash" {
+	if got := a.Chat.ModelSwitcher().ActiveModelLabel().Peek(); got != "deepseek-flash" {
 		t.Errorf("切回后对话模块的模型 = %q", got)
 	}
 	uitest.CheckClean(t, tt)

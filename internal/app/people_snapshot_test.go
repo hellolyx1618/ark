@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/uitest"
@@ -24,7 +24,7 @@ func seedPeopleSnapshotStore(t *testing.T) (*store.Store, *contextfiles.Store) {
 	add := func(name, file string, day time.Time) {
 		t.Helper()
 		path := writeTestPhoto(t, file)
-		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
+		if _, err := st.Photos.AddPhoto(ctx, domain.Photo{
 			OriginPath: path, TsStart: &day, People: []string{name},
 		}, sidecartest.Vector(3)); err != nil {
 			t.Fatal(err)

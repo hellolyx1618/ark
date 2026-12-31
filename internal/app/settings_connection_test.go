@@ -516,7 +516,7 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 	if active, err := llm.ActiveConnection(context.Background(), svc.SettingsService); err != nil || active.Provider != llm.DeepSeek {
 		t.Errorf("添加后当前连接 = %+v / %v，不应被新连接改写", active, err)
 	}
-	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-flash" {
+	if got := a.Chat.ModelSwitcher().ActiveModelLabel().Peek(); got != "deepseek-flash" {
 		t.Errorf("对话用量卡片的模型 = %q，期望仍是当前连接", got)
 	}
 	if _, ok := tt.Find("设为当前 火山方舟"); !ok {
@@ -541,10 +541,10 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 		active.APIKey != "sk-ark-1234567890" {
 		t.Errorf("切换后当前连接 = %+v，期望 %+v", active, added)
 	}
-	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-v4-1-flash-261214" {
+	if got := a.Chat.ModelSwitcher().ActiveModelLabel().Peek(); got != "deepseek-v4-1-flash-261214" {
 		t.Errorf("切换后对话用量卡片的模型 = %q", got)
 	}
-	if got := a.Chat.ModelSwitcher.ActiveProviderLabel().Peek(); got != "openai" {
+	if got := a.Chat.ModelSwitcher().ActiveProviderLabel().Peek(); got != "openai" {
 		t.Errorf("切换后对话用量卡片的供应商 = %q", got)
 	}
 	if !tt.HasText("当前使用") {
@@ -603,7 +603,7 @@ func TestSettingsMultipleConnectionsSaveSwitchAndDelete(t *testing.T) {
 	if err != nil || active.Provider != llm.DeepSeek || active.Model != "deepseek-flash" {
 		t.Errorf("删除当前连接后当前连接 = %+v / %v", active, err)
 	}
-	if got := a.Chat.ModelSwitcher.ActiveModelLabel().Peek(); got != "deepseek-flash" {
+	if got := a.Chat.ModelSwitcher().ActiveModelLabel().Peek(); got != "deepseek-flash" {
 		t.Errorf("删除后对话用量卡片的模型 = %q", got)
 	}
 	uitest.CheckClean(t, tt)

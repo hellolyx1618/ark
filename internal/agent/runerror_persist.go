@@ -2,12 +2,12 @@ package agent
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"time"
 
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -40,10 +40,10 @@ func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, m
 	defer cancel()
 
 	resp, getErr := r.sessions.Get(writeCtx, &session.GetRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: sessionID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: sessionID,
 	})
 	if getErr != nil {
-		log.Printf("ark/agent: 读取会话以保存终态错误失败（session=%s）：%v", sessionID, getErr)
+		slog.Warn("ark/agent: 读取会话以保存终态错误失败", "session", sessionID, "err", getErr)
 		return
 	}
 	if resp == nil || resp.Session == nil {
@@ -59,6 +59,6 @@ func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, m
 	event.ErrorCode = code
 	event.TurnComplete = true
 	if appendErr := r.sessions.AppendEvent(writeCtx, resp.Session, event); appendErr != nil {
-		log.Printf("ark/agent: 保存终态错误失败（session=%s）：%v", sessionID, appendErr)
+		slog.Warn("ark/agent: 保存终态错误失败", "session", sessionID, "err", appendErr)
 	}
 }

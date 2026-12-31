@@ -102,7 +102,7 @@ func TestManagedToolStripsDisplayArgsBeforeApproval(t *testing.T) {
 			return m
 		},
 	}
-	wrapped := Wrap(inner, guard, nil)
+	wrapped := Wrap(inner, guard, nil, nil)
 	ctx := newTestContext(context.Background())
 	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
 
@@ -125,7 +125,7 @@ func TestManagedToolBlocksProtectedPolicyPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &testTool{name: "mcp_files_write"}
-	wrapped := Wrap(inner, guard, nil)
+	wrapped := Wrap(inner, guard, nil, nil)
 	ctx := newTestContext(context.Background())
 
 	if _, err := wrapped.Run(ctx, map[string]any{"path": path, "content": "{}"}); !errors.Is(err, adktool.ErrConfirmationRejected) {
@@ -142,7 +142,7 @@ func TestManagedToolRequestsApprovalBeforeRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &testTool{name: "mcp_photos_search"}
-	wrapped := Wrap(inner, guard, nil)
+	wrapped := Wrap(inner, guard, nil, nil)
 	ctx := newTestContext(context.Background())
 
 	_, err = wrapped.Run(ctx, map[string]any{"q": "cat"})
@@ -163,7 +163,7 @@ func TestManagedToolRejectedDoesNotRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &testTool{name: "mcp_photos_delete"}
-	wrapped := Wrap(inner, guard, nil)
+	wrapped := Wrap(inner, guard, nil, nil)
 	ctx := newTestContext(context.Background())
 	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: false}
 
@@ -182,7 +182,7 @@ func TestManagedToolApprovedRunsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &testTool{name: "mcp_photos_search"}
-	wrapped := Wrap(inner, guard, nil)
+	wrapped := Wrap(inner, guard, nil, nil)
 	ctx := newTestContext(context.Background())
 	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
 
@@ -211,7 +211,7 @@ func TestManagedToolAllowRuleSkipsConfirmation(t *testing.T) {
 	}
 	inner := &testTool{name: "mcp_photos_search"}
 	meta := ToolMeta{Timeout: time.Second}
-	wrapped := Wrap(inner, guard, &meta)
+	wrapped := Wrap(inner, guard, &meta, nil)
 	ctx := newTestContext(context.Background())
 
 	if _, err := wrapped.Run(ctx, nil); err != nil {
@@ -231,7 +231,7 @@ func TestManagedToolReadOnlyDoesNotSkipApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &testTool{name: "mcp_photos_search"}
-	wrapped := Wrap(inner, guard, &ToolMeta{ReadOnly: true, Timeout: time.Second})
+	wrapped := Wrap(inner, guard, &ToolMeta{ReadOnly: true, Timeout: time.Second}, nil)
 	ctx := newTestContext(context.Background())
 
 	if _, err := wrapped.Run(ctx, nil); !errors.Is(err, adktool.ErrConfirmationRequired) {
@@ -244,7 +244,7 @@ func TestManagedToolReadOnlyDoesNotSkipApproval(t *testing.T) {
 
 func TestManagedToolProcessRequestPacksWrapper(t *testing.T) {
 	inner := &testTool{name: "mcp_photos_search"}
-	wrapped := Wrap(inner, nil, nil)
+	wrapped := Wrap(inner, nil, nil, nil)
 	req := &model.LLMRequest{}
 	if err := wrapped.ProcessRequest(nil, req); err != nil {
 		t.Fatalf("ProcessRequest error = %v", err)
@@ -270,7 +270,7 @@ func TestManagedToolTimeout(t *testing.T) {
 		},
 	}
 	meta := ToolMeta{Timeout: 20 * time.Millisecond}
-	wrapped := Wrap(inner, nil, &meta)
+	wrapped := Wrap(inner, nil, &meta, nil)
 	ctx := newTestContext(context.Background())
 
 	_, err := wrapped.Run(ctx, nil)
@@ -298,7 +298,7 @@ func TestManagedToolRetriesReadOnly(t *testing.T) {
 			Backoff:     time.Millisecond,
 		},
 	}
-	wrapped := Wrap(inner, nil, &meta)
+	wrapped := Wrap(inner, nil, &meta, nil)
 	ctx := newTestContext(context.Background())
 
 	result, err := wrapped.Run(ctx, nil)
@@ -364,7 +364,7 @@ func TestManagedToolApprovalScopeAlwaysPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &testTool{name: "mcp_photos_search"}
-	wrapped := Wrap(inner, guard, &ToolMeta{Timeout: time.Second})
+	wrapped := Wrap(inner, guard, &ToolMeta{Timeout: time.Second}, nil)
 	ctx := newTestContext(context.Background())
 	ctx.confirmation = &toolconfirmation.ToolConfirmation{
 		Confirmed: true,
@@ -421,7 +421,7 @@ func (t *nonDeclaredTool) ProcessRequest(_ agent.Context, req *model.LLMRequest)
 
 func TestManagedToolProcessRequestPassesThroughWithoutDeclaration(t *testing.T) {
 	inner := &nonDeclaredTool{name: "google_search"}
-	wrapped := Wrap(inner, nil, nil)
+	wrapped := Wrap(inner, nil, nil, nil)
 	req := &model.LLMRequest{}
 	if err := wrapped.ProcessRequest(nil, req); err != nil {
 		t.Fatalf("ProcessRequest error = %v", err)
@@ -450,7 +450,7 @@ func TestManagedToolDenyOnlyPrecheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &testTool{name: "run_command"}
-	wrapped := Wrap(inner, guard, &ToolMeta{Approval: ApprovalDenyOnly})
+	wrapped := Wrap(inner, guard, &ToolMeta{Approval: ApprovalDenyOnly}, nil)
 
 	denied := newTestContext(context.Background())
 	if _, err := wrapped.Run(denied, map[string]any{"command": "rm -rf /tmp/x"}); !errors.Is(err, adktool.ErrConfirmationRejected) {

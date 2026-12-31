@@ -1,7 +1,7 @@
 package chat
 
 import (
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,8 +47,8 @@ const sessionTimeSlotWidth float32 = 60
 func View(m *Model) {
 	feed := &chatFeed{scroll: ui.NewScrollState()}
 	m.feed = feed
-	if m.ModelSwitcher != nil && m.modelPick != nil {
-		if current := m.ModelSwitcher.CurrentConnection(); current != nil {
+	if m.modelSwitcher != nil && m.modelPick != nil {
+		if current := m.modelSwitcher.CurrentConnection(); current != nil {
 			// 设置页或输入框切换成功后，选择器跟随真正生效的连接。
 			ui.Watch(current.Get, func(id, prev string) {
 				if m.modelPick.Peek() != id {
@@ -704,7 +704,7 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 			if line := approvalConfirmLine(act); line != "" {
 				lineStyle := []s.Attr{s.Grow(1), s.MinWidth(0), s.FontSize(13), s.LineHeight(1.5),
 					s.BreakAll(true), s.TextColor(s.Palette.Text)}
-				if act.Action == agenttools.ToolRunCommand {
+				if act.Action == domain.ToolRunCommand {
 					lineStyle = append(lineStyle, s.Font("monospace"))
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -1120,13 +1120,13 @@ func toolDetailPanel(turn *Turn, act *ActivityState) {
 		return
 	}
 	switch act.Action {
-	case agenttools.ToolRunCommand:
+	case domain.ToolRunCommand:
 		ui.Show(func() bool { return rejectedApprovalForActivity(turn, act) == nil }, func() {
 			commandToolDetailPanel(turn, act)
 		}, func() {
 			genericToolDetailPanel(turn, act)
 		})
-	case agenttools.ToolListSkills:
+	case domain.ToolListSkills:
 		ui.Dynamic(func() {
 			if skills, ok := parseSkillsXML([]byte(toolResultText(act))); ok {
 				skillsDetailPanel(skills)
@@ -1250,7 +1250,7 @@ func rejectedApprovalDetailView(approval *ActivityState) {
 		if detail == "" {
 			return
 		}
-		if approval.Action == agenttools.ToolRunCommand {
+		if approval.Action == domain.ToolRunCommand {
 			if info, ok := parseCommandApprovalDetail(detail); ok {
 				commandApprovalDetailView(info, true)
 				return
@@ -1269,39 +1269,39 @@ func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
 		return icons.Square(), "步骤中断图标"
 	}
 	switch action {
-	case agenttools.ToolQueryPhotosByContent:
+	case domain.ToolQueryPhotosByContent:
 		return icons.Images(), "照片检索图标"
-	case agenttools.ToolQueryPhotosByTime:
+	case domain.ToolQueryPhotosByTime:
 		return icons.CalendarSearch(), "按时间查照片图标"
-	case agenttools.ToolQueryPhotosByPeople:
+	case domain.ToolQueryPhotosByPeople:
 		return icons.UserSearch(), "按人物找照片图标"
-	case agenttools.ToolQueryPhotosByPlace:
+	case domain.ToolQueryPhotosByPlace:
 		return icons.MapPinSearch(), "按地点找照片图标"
-	case agenttools.ToolReadFile:
+	case domain.ToolReadFile:
 		return icons.FileText(), "读文件图标"
-	case agenttools.ToolEditFile:
+	case domain.ToolEditFile:
 		return icons.SquarePen(), "编辑文件图标"
-	case agenttools.ToolWriteFile:
+	case domain.ToolWriteFile:
 		return icons.FilePen(), "写文件图标"
-	case agenttools.ToolListDirectory:
+	case domain.ToolListDirectory:
 		return icons.FolderTree(), "目录图标"
-	case agenttools.ToolGlob:
+	case domain.ToolGlob:
 		return icons.FolderSearch(), "文件检索图标"
-	case agenttools.ToolGrep:
+	case domain.ToolGrep:
 		return icons.SearchCode(), "内容检索图标"
-	case agenttools.ToolGenerateImage:
+	case domain.ToolGenerateImage:
 		return icons.Image(), "生成图片图标"
-	case agenttools.ToolCreateImportTask:
+	case domain.ToolCreateImportTask:
 		return icons.FolderInput(), "创建导入任务图标"
-	case agenttools.ToolGetImportTask:
+	case domain.ToolGetImportTask:
 		return icons.ListChecks(), "查询导入任务图标"
-	case agenttools.ToolListImportTasks:
+	case domain.ToolListImportTasks:
 		return icons.ListTodo(), "导入任务列表图标"
-	case agenttools.ToolCancelImportTask:
+	case domain.ToolCancelImportTask:
 		return icons.CircleX(), "取消导入任务图标"
-	case agenttools.ToolRetryImportTask:
+	case domain.ToolRetryImportTask:
 		return icons.RotateCcw(), "重试导入任务图标"
-	case agenttools.ToolRunCommand, "bash", "shell":
+	case domain.ToolRunCommand, "bash", "shell":
 		return icons.Terminal(), "命令图标"
 	default:
 		return icons.Wrench(), "工具图标"
@@ -1609,16 +1609,16 @@ func usageProviderModel(m *Model, usage []events.TokenUsage) string {
 			models = append(models, u.Model)
 		}
 	}
-	if m != nil && m.ModelSwitcher != nil {
+	if m != nil && m.modelSwitcher != nil {
 		if len(providers) == 0 {
-			if sig := m.ModelSwitcher.ActiveProviderLabel(); sig != nil {
+			if sig := m.modelSwitcher.ActiveProviderLabel(); sig != nil {
 				if v := strings.TrimSpace(sig.Peek()); v != "" {
 					providers = []string{v}
 				}
 			}
 		}
 		if len(models) == 0 {
-			if sig := m.ModelSwitcher.ActiveModelLabel(); sig != nil {
+			if sig := m.modelSwitcher.ActiveModelLabel(); sig != nil {
 				if v := strings.TrimSpace(sig.Peek()); v != "" {
 					models = []string{v}
 				}
@@ -1804,7 +1804,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 // modelSelector 是输入框底部的模型切换。它列出设置里保存的连接，选择后
 // 复用「设为当前」的逻辑；真正生效的连接由 ModelSwitcher 的当前连接信号驱动。
 func modelSelector(m *Model) {
-	sw := m.ModelSwitcher
+	sw := m.modelSwitcher
 	if sw == nil || m.modelPick == nil {
 		return
 	}
@@ -1861,11 +1861,11 @@ func modelSelector(m *Model) {
 
 // activeModelConnection 返回当前生效的连接；选择器的触发按钮用它显示名称。
 func (m *Model) activeModelConnection() (llm.Connection, bool) {
-	if m.ModelSwitcher == nil {
+	if m.modelSwitcher == nil {
 		return llm.Connection{}, false
 	}
-	connections := m.ModelSwitcher.ConnectionList()
-	current := m.ModelSwitcher.CurrentConnection()
+	connections := m.modelSwitcher.ConnectionList()
+	current := m.modelSwitcher.CurrentConnection()
 	if connections == nil || current == nil {
 		return llm.Connection{}, false
 	}

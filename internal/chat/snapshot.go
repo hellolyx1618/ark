@@ -7,21 +7,21 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // ActivitySnapshot 是 ActivityState 的纯值快照，不含界面信号。
 type ActivitySnapshot struct {
-	ID         string                `json:"id"`
-	Action     string                `json:"action"`
-	Name       string                `json:"name,omitempty"`
-	Detail     string                `json:"detail"`
-	Status     string                `json:"status"`
-	Decision   string                `json:"decision"`
-	FileIDs    []string              `json:"fileIds"`
-	Photos     []agenttools.PhotoHit `json:"photos,omitempty"`
-	FileDiff   *agenttools.FileDiff  `json:"fileDiff,omitempty"`
-	ToolCallID string                `json:"toolCallId,omitempty"`
+	ID         string            `json:"id"`
+	Action     string            `json:"action"`
+	Name       string            `json:"name,omitempty"`
+	Detail     string            `json:"detail"`
+	Status     string            `json:"status"`
+	Decision   string            `json:"decision"`
+	FileIDs    []string          `json:"fileIds"`
+	Photos     []domain.PhotoHit `json:"photos,omitempty"`
+	FileDiff   *domain.FileDiff  `json:"fileDiff,omitempty"`
+	ToolCallID string            `json:"toolCallId,omitempty"`
 }
 
 // StepSnapshot 是 StepState 的纯值快照。
@@ -91,12 +91,12 @@ func (a *ActivityState) ToSnapshot() ActivitySnapshot {
 	}
 }
 
-func cloneFileDiff(diff *agenttools.FileDiff) *agenttools.FileDiff {
+func cloneFileDiff(diff *domain.FileDiff) *domain.FileDiff {
 	if diff == nil {
 		return nil
 	}
 	out := *diff
-	out.Lines = append([]agenttools.FileDiffLine(nil), diff.Lines...)
+	out.Lines = append([]domain.FileDiffLine(nil), diff.Lines...)
 	return &out
 }
 

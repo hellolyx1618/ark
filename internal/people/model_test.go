@@ -32,7 +32,7 @@ func ptrDay(d int) *time.Time {
 }
 
 func TestVisibleRespectsTabsSearchAndSort(t *testing.T) {
-	m := NewModel(nil, nil, nil)
+	m := NewModel(Deps{})
 	m.Items.Set([]Item{
 		{ID: 1, Name: "小林", Count: 9, LastPhotoAt: ptrDay(20)},
 		{ID: 2, Name: "人物 A", Count: 3, LastPhotoAt: ptrDay(10)},

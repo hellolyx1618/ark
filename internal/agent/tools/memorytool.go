@@ -11,6 +11,8 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // MemoryArgs 是 memory 工具的入参。target 默认 memory；old_text 是定位条目的唯一原文片段。
@@ -31,14 +33,19 @@ type MemoryResult struct {
 	Message string `json:"message,omitempty"`
 }
 
+type memoryTools struct {
+	personal PersonalFiles
+	guard    *approval.Guard
+}
+
 // Memory 是长期记忆与用户档案的专用写入工具。
 //
 // 它只做 add / replace / remove，操作对象是 contextfiles.Store 里的 MEMORY.md 或
 // USER.md。replace/remove 用 old_text 在目标文件里定位唯一一条顶层 Markdown
 // 列表项，并整条替换/删除；写回仍走 contextfiles.Store 的字符上限与原子替换。
 // 每次写盘前展示修改前后 diff 并请求用户批准；批准前不写盘。
-func (t *Tools) Memory(ctx agent.Context, args MemoryArgs) (MemoryResult, error) {
-	if t == nil || t.contextFiles == nil {
+func (t *memoryTools) Memory(ctx agent.Context, args MemoryArgs) (MemoryResult, error) {
+	if t == nil || t.personal == nil {
 		return MemoryResult{}, ErrNotImplemented
 	}
 	target := strings.ToLower(strings.TrimSpace(args.Target))
@@ -56,7 +63,7 @@ func (t *Tools) Memory(ctx agent.Context, args MemoryArgs) (MemoryResult, error)
 		return MemoryResult{}, fmt.Errorf("%w：target 只能是 memory 或 user", ErrInvalidArgs)
 	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
-	content, err := t.contextFiles.Read(file)
+	content, err := t.personal.Read(file)
 	if err != nil {
 		return MemoryResult{}, err
 	}
@@ -97,15 +104,14 @@ func (t *Tools) Memory(ctx agent.Context, args MemoryArgs) (MemoryResult, error)
 	if utf8.RuneCountInString(next) > limit {
 		return MemoryResult{}, memoryTooLongError(file, content, limit, nil)
 	}
-	diff := buildFileDiff(t.contextFiles.Path(file), content, next)
+	diff := buildFileDiff(t.personal.Path(file), content, next)
 	note := memoryApprovalNote(action, file)
-	approved, pending, err := t.checkApproval(
-		ctx, ToolMemory,
+	approved, pending, err := checkApproval(ctx, t.guard, domain.ToolMemory,
 		map[string]any{"action": action, "target": target, "old_text": args.OldText, "content": args.Content},
 		note+"\n\n"+approvalDiffText(content, next),
 		map[string]any{
-			"kind":   ApprovalKindFileDiff,
-			"path":   t.contextFiles.Path(file),
+			"kind":   domain.ApprovalKindFileDiff,
+			"path":   t.personal.Path(file),
 			"file":   string(file),
 			"target": target,
 			"action": action,
@@ -125,7 +131,7 @@ func (t *Tools) Memory(ctx agent.Context, args MemoryArgs) (MemoryResult, error)
 	if !approved {
 		return MemoryResult{}, fmt.Errorf("ark/tools: 用户拒绝了记忆写入：%s", file)
 	}
-	if err := t.contextFiles.Write(file, next); err != nil {
+	if err := t.personal.Write(file, next); err != nil {
 		if errors.Is(err, contextfiles.ErrTooLong) {
 			return MemoryResult{}, memoryTooLongError(file, content, limit, err)
 		}
@@ -217,12 +223,15 @@ func removeMemoryEntry(content string, entry contextfiles.MemoryEntry) string {
 	return next
 }
 
-func (t *Tools) registerMemoryTool() {
-	if t.contextFiles == nil {
-		return
+func MemoryTools(deps MemoryDeps) Group {
+	if deps.Personal == nil {
+		return NewGroup()
 	}
-	t.registerFunc(functiontool.Config{
-		Name:        ToolMemory,
+	t := &memoryTools{personal: deps.Personal, guard: deps.Approval}
+	b := newGroupBuilder(deps.Approval, deps.Policy)
+	b.addFunc(functiontool.Config{
+		Name:        domain.ToolMemory,
 		Description: "维护长期记忆和用户档案。每个条目是一条顶层 Markdown 列表项（含缩进子项，以“- ”开头）。action：add 追加；replace 用 old_text 全文唯一匹配定位一条，再整条替换为 content；remove 定位后删除整条。add 和 replace 的 content 必须是完整的单条顶层列表项；old_text 只需全文唯一且落在这条内。target 默认 memory（MEMORY.md），也可 user（USER.md）。文件有严格字符上限，超限会报错，不会自动截断或摘要；满了先 replace/remove 整合。只有用户明确要求“记住 / 修改 / 忘记”时才修改，不要主动写入。写入前展示 diff 并请求用户批准，批准前不会写入。",
-	}, t.Memory, writeOption())
+	}, t.Memory, writeMeta())
+	return b.group()
 }

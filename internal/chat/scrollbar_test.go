@@ -11,7 +11,7 @@ import (
 )
 
 func scrollbarTestModel(t *testing.T, turns int) *Model {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	list := make([]*Turn, 0, turns)
 	for i := 0; i < turns; i++ {

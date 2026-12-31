@@ -378,20 +378,3 @@ func (s *LocalModelService) cachedLocalModelsLocked(ready bool) []LocalModelView
 	}
 	return views
 }
-
-// SidecarState 是本地 Python 服务的状态。
-type SidecarState string
-
-const (
-	SidecarStopped    SidecarState = "stopped"
-	SidecarStarting   SidecarState = "starting"
-	SidecarReady      SidecarState = "ready"
-	SidecarRestarting SidecarState = "restarting" // 崩溃重启，或空闲回收后的重启窗口
-)
-
-// SidecarInfo 描述本地 Python 服务（单进程，127.0.0.1:8970）。
-type SidecarInfo struct {
-	State   SidecarState `json:"state"`
-	Address string       `json:"address"`
-	Role    string       `json:"role"` // P0 固定为 "all"
-}

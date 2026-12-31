@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
@@ -15,7 +15,7 @@ func TestPeoplePageTabsSearchAndKeyboard(t *testing.T) {
 	st, _ := seedPeopleStore(t)
 	defer st.Close()
 	if _, err := st.Photos.AddPhoto(context.Background(),
-		model.Photo{OriginPath: "/photos/c.jpg", People: []string{"人物 A"}}, sidecartest.Vector(3)); err != nil {
+		domain.Photo{OriginPath: "/photos/c.jpg", People: []string{"人物 A"}}, sidecartest.Vector(3)); err != nil {
 		t.Fatal(err)
 	}
 	a := newTestApp(newTestService(t, st, (&sidecartest.Fake{}).Start(t)), nil)

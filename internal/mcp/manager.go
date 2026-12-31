@@ -5,10 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -20,7 +19,6 @@ import (
 	"google.golang.org/adk/v2/tool/mcptoolset"
 
 	"github.com/hellolyx1618/ark/internal/approval"
-	"github.com/hellolyx1618/ark/internal/config"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
@@ -134,60 +132,56 @@ type Manager struct {
 	servers map[string]*serverState
 	wg      sync.WaitGroup
 
-	// guard 审批守卫；NewManager 默认创建一个不落盘的临时守卫，避免绕过审批。
+	// guard 审批守卫；MCP 工具执行经它审批，构造后不可替换。
 	guard *approval.Guard
 
-	// oauth 管理 OAuth 本地回调与凭据；只在显式 SetOAuthBroker 后可用。
+	// policy 动态超时策略，可为 nil。
+	policy arktool.PolicyProvider
+
+	// oauth 管理 OAuth 本地回调与凭据；未配置时禁用 OAuth。
 	oauth *OAuthBroker
 
 	// transportFor 是测试替身入口；生产环境为 nil，使用 buildTransport。
 	transportFor func(ServerSpec) (mcpsdk.Transport, error)
 }
 
-func NewManager(path string, guards ...*approval.Guard) *Manager {
-	var guard *approval.Guard
-	for _, g := range guards {
-		if g != nil {
-			guard = g
-			break
-		}
+// Option 配置 Manager 的构造参数；Manager 创建后这些依赖不再变化。
+type Option func(*Manager)
+
+// WithPolicyProvider 为 MCP 工具注入动态超时策略。
+func WithPolicyProvider(policy arktool.PolicyProvider) Option {
+	return func(m *Manager) {
+		m.policy = policy
 	}
-	if guard == nil {
-		// 未显式传入时，沿用与 mcp.json 同目录的 allowlist.json 持久化规则，
-		// 并保护同目录下的全部控制面文件。
-		paths := config.Paths{}
-		if path != "" {
-			paths.RootDir = filepath.Dir(path)
-		}
-		guard, _ = approval.NewGuard(paths.AllowlistFile(), approval.WithProtectedPaths(paths.ControlFiles()...))
+}
+
+// WithOAuthBroker 注入 OAuth 回调与凭据服务。
+func WithOAuthBroker(broker *OAuthBroker) Option {
+	return func(m *Manager) {
+		m.oauth = broker
 	}
-	return &Manager{
+}
+
+// WithTransport 替换传输构造，测试用它替代真实子进程或网络连接。
+func WithTransport(fn func(ServerSpec) (mcpsdk.Transport, error)) Option {
+	return func(m *Manager) {
+		m.transportFor = fn
+	}
+}
+
+func NewManager(path string, guard *approval.Guard, opts ...Option) *Manager {
+	m := &Manager{
 		path:    path,
 		cfg:     &Config{Version: 1, Servers: map[string]ServerSpec{}},
 		servers: map[string]*serverState{},
 		guard:   guard,
 	}
-}
-
-// SetGuard 替换全局审批守卫。应用启动时应直接把持久化 Guard 传给 NewManager；
-// 该方法是兼容入口，传入 nil 会被忽略。
-func (m *Manager) SetGuard(guard *approval.Guard) {
-	if m == nil || guard == nil {
-		return
+	for _, opt := range opts {
+		if opt != nil {
+			opt(m)
+		}
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.guard = guard
-}
-
-// SetOAuthBroker 注入 OAuth 回调与凭据服务；应在 Start 之前调用。
-func (m *Manager) SetOAuthBroker(broker *OAuthBroker) {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.oauth = broker
+	return m
 }
 
 // Start 读取 mcp.json 并异步连接所有 enabled server。
@@ -398,7 +392,7 @@ func (m *Manager) connect(ctx context.Context, st *serverState) {
 		m.cfg.Servers[st.id] = spec
 		st.spec = spec
 		if err := SaveConfig(m.path, m.cfg); err != nil {
-			log.Printf("ark/mcp: 写回首次工具列表失败：%v", err)
+			slog.Warn("ark/mcp: 写回首次工具列表失败", "err", err)
 		} else {
 			m.stamp = fileStampFor(m.path)
 		}
@@ -533,7 +527,7 @@ func (m *Manager) Snapshot() Snapshot {
 				}
 			}
 			ts := newServerToolset(id, st.baseTools, exposed, enabled)
-			snap.toolsets = append(snap.toolsets, arktool.WrapToolset(ts, m.guard))
+			snap.toolsets = append(snap.toolsets, arktool.WrapToolset(ts, m.guard, arktool.WithPolicyProvider(m.policy)))
 		}
 	}
 	snap.byID = make(map[string]ServerView, len(snap.servers))

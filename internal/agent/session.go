@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -11,7 +11,8 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // createSession 创建 ADK session 并写入标题，返回真实 session ID。
@@ -23,8 +24,8 @@ func (r *Runner) createSession(ctx context.Context, title string) (string, error
 		state["__session_metadata__"] = map[string]any{"displayName": title}
 	}
 	resp, err := r.sessions.Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName,
-		UserID:  model.AgentUserID,
+		AppName: domain.AgentAppName,
+		UserID:  domain.AgentUserID,
 		State:   state,
 	})
 	if err != nil {
@@ -34,8 +35,8 @@ func (r *Runner) createSession(ctx context.Context, title string) (string, error
 	if title != "" {
 		if err := r.conversations.RenameConversation(ctx, id, title); err != nil {
 			_ = r.sessions.Delete(ctx, &session.DeleteRequest{
-				AppName:   model.AgentAppName,
-				UserID:    model.AgentUserID,
+				AppName:   domain.AgentAppName,
+				UserID:    domain.AgentUserID,
 				SessionID: id,
 			})
 			return "", fmt.Errorf("ark/agent: 保存会话标题失败：%w", err)
@@ -67,7 +68,7 @@ func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string 
 	}
 	mdl, err := r.buildTitleModel(ctx)
 	if err != nil {
-		log.Printf("ark/agent: 构造会话标题模型失败：%v", err)
+		slog.Warn("ark/agent: 构造会话标题模型失败", "err", err)
 		return ""
 	}
 	temperature := float32(0.2)
@@ -85,7 +86,7 @@ func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string 
 	var title string
 	for resp, err := range mdl.GenerateContent(ctx, req, false) {
 		if err != nil {
-			log.Printf("ark/agent: 生成会话标题失败：%v", err)
+			slog.Warn("ark/agent: 生成会话标题失败", "err", err)
 			return ""
 		}
 		if resp == nil || resp.Partial || resp.ErrorMessage != "" {
@@ -95,25 +96,15 @@ func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string 
 	}
 	title = cleanSessionTitle(title)
 	if title == "" {
-		log.Printf("ark/agent: 会话标题模型没有返回可用正文，回退到截断标题")
+		slog.Warn("ark/agent: 会话标题模型没有返回可用正文，回退到截断标题")
 	}
 	return title
-}
-
-// DisplayNameFromQuery 生成不超过 20 字的兜底标题：超过 20 字取前 17 字加省略号。
-func DisplayNameFromQuery(query string) string {
-	text := strings.TrimSpace(query)
-	runes := []rune(text)
-	if len(runes) <= 20 {
-		return text
-	}
-	return string(runes[:17]) + "..."
 }
 
 // sessionTitle 确定首轮会话的标题：短问句直接用原句，长问句尝试让模型摘要，
 // 失败或超时则回退到截断标题。
 func (r *Runner) sessionTitle(ctx context.Context, query string) string {
-	title := DisplayNameFromQuery(query)
+	title := utils.ConversationTitleFromQuery(query)
 	if len([]rune(strings.TrimSpace(query))) <= 20 {
 		return title
 	}

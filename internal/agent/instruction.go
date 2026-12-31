@@ -2,7 +2,7 @@ package agent
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"strings"
 )
 
@@ -42,9 +42,9 @@ func (r *Runner) instruction(ctx context.Context) string {
 		blocks = append(blocks, r.contextFiles.PathsBlock(), r.contextFiles.ContextBlock())
 	}
 	if r.skills != nil {
-		block, err := r.skills.SkillsPromptBlock(ctx, r.SkillCapabilities())
+		block, err := r.skills.SkillsPromptBlock(ctx, r.skillCapabilities())
 		if err != nil {
-			log.Printf("ark/skill: 生成技能提示块失败：%v", err)
+			slog.Warn("ark/skill: 生成技能提示块失败", "err", err)
 		} else if block = strings.TrimSpace(block); block != "" {
 			blocks = append(blocks, block)
 		}
@@ -79,9 +79,10 @@ func (r *Runner) sessionInstruction(ctx context.Context, sessionID string) (stri
 	return snapshot, true
 }
 
-// ForgetSessionSnapshot 释放一个已删除会话的提示词快照。只应从会话删除成功后
-// 调用；同一会话内不会主动失效，否则刚写入的记忆会在下一轮直接改动提示词。
-func (r *Runner) ForgetSessionSnapshot(sessionID string) {
+// ClearSession 释放一个已删除会话的会话级状态（目前是系统提示词快照）。
+// 实现 service.SessionScoped；只应从会话删除成功后调用，既避免内存泄漏，
+// 也防止会话 ID 复用时沿用旧快照。
+func (r *Runner) ClearSession(sessionID string) {
 	if r == nil || sessionID == "" {
 		return
 	}

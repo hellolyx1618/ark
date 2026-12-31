@@ -7,12 +7,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // fileDiffView 画一份结构化文件 diff：顶部是增删统计，下面逐行渲染 +/- 与
 // 上下文。审批卡片和 write/edit 的展开详情共用这一份。
-func fileDiffView(diff *agenttools.FileDiff) {
+func fileDiffView(diff *domain.FileDiff) {
 	if diff == nil {
 		return
 	}
@@ -30,15 +30,15 @@ func fileDiffView(diff *agenttools.FileDiff) {
 	})
 }
 
-func fileDiffStatsText(diff *agenttools.FileDiff) string {
+func fileDiffStatsText(diff *domain.FileDiff) string {
 	if diff == nil {
 		return ""
 	}
 	return fmt.Sprintf("+%d −%d", diff.Added, diff.Deleted)
 }
 
-func fileDiffLineView(line agenttools.FileDiffLine) {
-	if line.Op == agenttools.DiffOpGap {
+func fileDiffLineView(line domain.FileDiffLine) {
+	if line.Op == domain.DiffOpGap {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(3, 10))).Children(func() {
 			ui.Text(line.Text).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Label("省略的未修改行")
 		})
@@ -51,17 +51,17 @@ func fileDiffLineView(line agenttools.FileDiffLine) {
 	textColor := s.Palette.Text
 	background := s.Transparent
 	switch line.Op {
-	case agenttools.DiffOpAdded:
+	case domain.DiffOpAdded:
 		marker = "+"
 		lineLabel = "新增行"
 		markerColor = s.Palette.Success
 		background = s.Palette.Success.Alpha(0.12)
-	case agenttools.DiffOpDeleted:
+	case domain.DiffOpDeleted:
 		marker = "−"
 		lineLabel = "删除行"
 		markerColor = s.Palette.Danger
 		background = s.Palette.Danger.Alpha(0.12)
-	case agenttools.DiffOpContext:
+	case domain.DiffOpContext:
 		textColor = s.Palette.TextMuted
 	default:
 		return

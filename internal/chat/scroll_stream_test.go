@@ -71,7 +71,7 @@ func TestStreamingDoesNotYankScrolledUpView(t *testing.T) {
 		},
 	}
 
-	m := NewModel(nil, nil, runner, nil, testPaths(t))
+	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	sess := m.Current()
 	turns := make([]*Turn, 0, 6)
 	for i := range 6 {

@@ -13,7 +13,7 @@ import (
 // 流式输出在思考结束到正文开始之间不应是一片静止：没有步骤正在输出时
 // 显示生成中提示，思考或工具正在输出时由步骤自己的旋转指示接管。
 func TestGeneratingStatusCoversStreamingGaps(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
@@ -96,7 +96,7 @@ func TestGeneratingStatusCoversStreamingGaps(t *testing.T) {
 }
 
 func TestCompactionReplacesBodyDivider(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)

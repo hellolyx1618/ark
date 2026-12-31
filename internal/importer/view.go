@@ -368,12 +368,12 @@ func taskDetail(m *Model) {
 				return taskSummaryLine(*t)
 			}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			ui.Spacer().Style(s.Grow(1))
-			ui.Show(func() bool { return m.ViewPhotos != nil && len(m.importedPhotoIDs()) > 0 }, func() {
+			ui.Show(func() bool { return m.viewPhotosFn != nil && len(m.importedPhotoIDs()) > 0 }, func() {
 				ui.PrimaryButton(func() string { return fmt.Sprintf("查看这 %d 张照片", len(m.importedPhotoIDs())) }).
 					Key("task-view-photos").Label("查看这次导入的照片").Style(primaryBtn).OnClick(func() {
 					ids := m.importedPhotoIDs()
-					if m.ViewPhotos != nil && len(ids) > 0 {
-						m.ViewPhotos(ids)
+					if m.viewPhotosFn != nil && len(ids) > 0 {
+						m.viewPhotosFn(ids)
 					}
 				})
 			})

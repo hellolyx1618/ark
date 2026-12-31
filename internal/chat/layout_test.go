@@ -15,7 +15,7 @@ import (
 
 // 轮次列表应限制在输入框上方并在其中滚动，不能把标题栏顶掉、把输入框挤出窗口。
 func TestChatFeedFitsWindowAndScrollsToOlderTurns(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	var turns []*Turn
 	for i := 0; i < 6; i++ {
@@ -66,7 +66,7 @@ func TestChatFeedFitsWindowAndScrollsToOlderTurns(t *testing.T) {
 func TestChatColumnAlignsWithComposer(t *testing.T) {
 	for _, width := range []float32{1200, 600} {
 		t.Run(fmt.Sprintf("width-%d", int(width)), func(t *testing.T) {
-			m := NewModel(nil, nil, nil, nil, testPaths(t))
+			m := NewModel(Deps{Paths: testPaths(t)})
 			sess := m.Current()
 			turn := NewTurn("t0", "问题 0")
 			turn.Final.Set("回答 0")
@@ -107,7 +107,7 @@ func TestChatColumnAlignsWithComposer(t *testing.T) {
 
 // 一轮内的提问和回答保持紧凑；相邻两轮之间则要有明显更大的空白。
 func TestChatTurnSpacingSeparatesTurns(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	prompts := []string{"第一轮的提问", "第二轮的提问"}
 	turns := make([]*Turn, 0, len(prompts))
@@ -157,7 +157,7 @@ func TestChatTurnSpacingSeparatesTurns(t *testing.T) {
 
 // 空草稿时发送按钮禁用，点击不会产生空消息；输入内容后按钮恢复可用。
 func TestSendDisabledWhileDraftEmpty(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -184,7 +184,7 @@ func TestSendDisabledWhileDraftEmpty(t *testing.T) {
 // 空白新会话的欢迎区和输入框应收窄居中，输入框比已有对话时更高。
 func TestEmptyChatComposerIsCenteredAndTaller(t *testing.T) {
 	const windowWidth, windowHeight float32 = 1400, 800
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), windowWidth, windowHeight, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -214,7 +214,7 @@ func TestUserBubbleUsesSoftAccentAndTextColor(t *testing.T) {
 			name = "dark"
 		}
 		t.Run(name, func(t *testing.T) {
-			m := NewModel(nil, nil, nil, nil, testPaths(t))
+			m := NewModel(Deps{Paths: testPaths(t)})
 			turn := NewTurn("bubble-1", prompt)
 			turn.Final.Set("回答")
 			turn.Status.Set(TurnCompleted)

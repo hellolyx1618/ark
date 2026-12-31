@@ -14,10 +14,12 @@ import (
 	"google.golang.org/adk/v2/session"
 
 	"github.com/hellolyx1618/ark/internal/agent"
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/llm"
-	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/utils"
@@ -188,17 +190,33 @@ func NewEnv(ctx context.Context, caseID string, fixture Fixture, opts ModelOptio
 		return nil, err
 	}
 
-	env.Runner = agent.NewRunner(agent.RunnerDeps{
-		Photos:         env.Photos,
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		return nil, fmt.Errorf("初始化评测审批守卫：%w", err)
+	}
+	policy := agent.NewPolicyService("", agent.DefaultRunPolicy())
+	catalog, err := agenttools.NewCatalog(
+		agenttools.PhotoTools(agenttools.PhotoDeps{Photos: env.Photos, Owners: env.ContextFiles, Approval: guard, Policy: policy}),
+		agenttools.FileTools(agenttools.FileDeps{Files: env.WorkspaceFiles, Personal: env.ContextFiles, Paths: env.Paths, Approval: guard, Policy: policy}),
+		agenttools.CommandTools(agenttools.CommandDeps{Files: env.WorkspaceFiles, Approval: guard, Policy: policy}),
+		agenttools.MemoryTools(agenttools.MemoryDeps{Personal: env.ContextFiles, Approval: guard, Policy: policy}),
+		agenttools.ImageTools(agenttools.ImageDeps{Files: env.WorkspaceFiles, Settings: env.Settings, Approval: guard, Policy: policy}),
+		agenttools.ImportTaskTools(agenttools.ImportTaskDeps{Imports: env.Imports, Approval: guard, Policy: policy}),
+		agenttools.ArtifactTools(agenttools.ArtifactDeps{Artifacts: artifacts, Approval: guard, Policy: policy}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("构造评测工具目录：%w", err)
+	}
+	env.Runner = agent.NewRunner(agent.Deps{
 		Conversations:  env.Conversations,
 		Sessions:       service.NewSessionService(env.Store),
 		Artifacts:      artifacts,
 		Settings:       env.Settings,
-		Imports:        env.Imports,
 		WorkspaceFiles: env.WorkspaceFiles,
 		Registry:       llm.NewRegistry(),
 		ContextFiles:   env.ContextFiles,
-		Paths:          env.Paths,
+		Catalog:        catalog,
+		Policy:         policy,
 	})
 
 	env.SessionID, err = utils.NewUUIDv7()
@@ -206,8 +224,8 @@ func NewEnv(ctx context.Context, caseID string, fixture Fixture, opts ModelOptio
 		return nil, err
 	}
 	if _, err := env.Conversations.SessionService().Create(ctx, &session.CreateRequest{
-		AppName:   model.AgentAppName,
-		UserID:    model.AgentUserID,
+		AppName:   domain.AgentAppName,
+		UserID:    domain.AgentUserID,
 		SessionID: env.SessionID,
 	}); err != nil {
 		return nil, fmt.Errorf("创建评测会话：%w", err)
@@ -343,7 +361,7 @@ func writeFixtureFile(sessionDir string, file FixtureFile) error {
 }
 
 func (e *Env) seedPhoto(ctx context.Context, fixture FixturePhoto) (int64, error) {
-	photo := model.Photo{
+	photo := domain.Photo{
 		OriginPath: fixture.OriginPath,
 		PlaceName:  fixture.Place,
 		Caption:    fixture.Caption,
@@ -366,7 +384,7 @@ func (e *Env) seedPhoto(ctx context.Context, fixture FixturePhoto) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	if len(vectors) != 1 || len(vectors[0]) != model.EmbeddingDim {
+	if len(vectors) != 1 || len(vectors[0]) != domain.EmbeddingDim {
 		return 0, errors.New("fixture embedder 返回了错误维度的向量")
 	}
 	return e.Store.Photos.AddPhoto(ctx, photo, vectors[0])
@@ -386,17 +404,12 @@ func (e *Env) Close() error {
 	if e == nil {
 		return nil
 	}
-	if e.Runner != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = e.Runner.Shutdown(ctx)
-		cancel()
-	}
-	if e.Imports != nil {
-		e.Imports.Close()
-	}
 	var err error
+	if e.Imports != nil {
+		err = errors.Join(err, e.Imports.Close())
+	}
 	if e.Store != nil {
-		err = e.Store.Close()
+		err = errors.Join(err, e.Store.Close())
 	}
 	if e.tempDir != "" {
 		if removeErr := os.RemoveAll(e.tempDir); err == nil {
@@ -416,7 +429,7 @@ type keywordEmbedder struct {
 }
 
 func newKeywordEmbedder(photos []FixturePhoto) (*keywordEmbedder, error) {
-	if len(photos) >= model.EmbeddingDim-1 {
+	if len(photos) >= domain.EmbeddingDim-1 {
 		return nil, fmt.Errorf("fixture photos 太多：%d", len(photos))
 	}
 	byKeyword := make(map[string][]int)
@@ -438,7 +451,7 @@ func newKeywordEmbedder(photos []FixturePhoto) (*keywordEmbedder, error) {
 func (e *keywordEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
 	out := make([][]float32, 0, len(texts))
 	for _, text := range texts {
-		vec := make([]float32, model.EmbeddingDim)
+		vec := make([]float32, domain.EmbeddingDim)
 		lower := strings.ToLower(text)
 		matched := make(map[int]bool)
 		for keyword, photoIndexes := range e.byKeyword {
@@ -450,7 +463,7 @@ func (e *keywordEmbedder) Embed(_ context.Context, texts []string) ([][]float32,
 			}
 		}
 		if len(matched) == 0 {
-			vec[model.EmbeddingDim-1] = 100
+			vec[domain.EmbeddingDim-1] = 100
 			out = append(out, vec)
 			continue
 		}

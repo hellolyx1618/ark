@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
@@ -39,13 +39,13 @@ func (k keywordEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 
 // axis 返回只有第 i 维为 1 的单位向量。
 func axis(i int) []float32 {
-	v := make([]float32, model.EmbeddingDim)
+	v := make([]float32, domain.EmbeddingDim)
 	v[i] = 1
 	return v
 }
 
 // newTestTools 建一个临时的媒体库，写入 items（描述 → 向量），并返回检索工具。
-func newTestTools(t *testing.T, emb service.Embedder, items map[string][]float32) *Tools {
+func newTestTools(t *testing.T, emb service.Embedder, items map[string][]float32) *photoTools {
 	t.Helper()
 	st, err := store.InitAt(filepath.Join(t.TempDir(), "ark.db"))
 	if err != nil {
@@ -53,12 +53,12 @@ func newTestTools(t *testing.T, emb service.Embedder, items map[string][]float32
 	}
 	t.Cleanup(func() { st.Close() })
 	for caption, vector := range items {
-		_, err := st.Photos.AddPhoto(context.Background(), model.Photo{Caption: caption}, vector)
+		_, err := st.Photos.AddPhoto(context.Background(), domain.Photo{Caption: caption}, vector)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	return NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, emb)})
+	return &photoTools{photos: service.NewPhotoService(st.Photos, nil, emb)}
 }
 
 var memories = map[string][]float32{
@@ -124,7 +124,7 @@ func TestQueryPeopleFindsNamedMemories(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := newTestToolContext("")
-	for _, item := range []model.Photo{
+	for _, item := range []domain.Photo{
 		{Caption: "和妈妈的合影", People: []string{"妈妈"}},
 		{Caption: "和爸爸的合影", People: []string{"爸爸"}},
 	} {
@@ -132,7 +132,7 @@ func TestQueryPeopleFindsNamedMemories(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
+	tools := &photoTools{photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})}
 	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "妈妈"})
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("query_photos_by_people 结果不符：%+v, %v", got, err)
@@ -153,7 +153,7 @@ func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
 		ts := time.Date(2026, time.March, 1, hour, 0, 0, 0, time.UTC)
 		return &ts
 	}
-	for _, item := range []model.Photo{
+	for _, item := range []domain.Photo{
 		{Caption: "早晨", TsStart: at(9)},
 		{Caption: "中午", TsStart: at(12)},
 		{Caption: "傍晚", TsStart: at(18)},
@@ -163,7 +163,7 @@ func TestQueryTimelineFindsTimeRangeAndRejectsBadArguments(t *testing.T) {
 		}
 	}
 
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
+	tools := &photoTools{photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})}
 	got, err := tools.QueryPhotoTimeline(ctx, QueryTimelineArgs{Start: "2026-03-01T09:00:00Z", End: "2026-03-01T12:00:00Z"})
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := newTestToolContext("")
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "和妈妈的合影", People: []string{"妈妈"}}, make([]float32, model.EmbeddingDim)); err != nil {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: "和妈妈的合影", People: []string{"妈妈"}}, make([]float32, domain.EmbeddingDim)); err != nil {
 		t.Fatal(err)
 	}
 	people, err := st.Photos.ListPeople(ctx)
@@ -203,7 +203,7 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 	if err := ps.Write(contextfiles.User, contextfiles.SetOwner("", ownerID, "妈妈")); err != nil {
 		t.Fatal(err)
 	}
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), ContextFiles: ps})
+	tools := &photoTools{photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{}), owners: ps}
 	got, err := tools.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"})
 	if err != nil || len(got) != 1 || got[0].Caption != "和妈妈的合影" {
 		t.Fatalf("“我”应解析成本人关联照片：%+v, %v", got, err)
@@ -216,7 +216,7 @@ func TestQueryPhotosByPersonResolvesMeFromPersonalFile(t *testing.T) {
 		t.Fatalf("失效的本人绑定应给出提示，实际 %v", err)
 	}
 
-	noPersonal := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})})
+	noPersonal := &photoTools{photos: service.NewPhotoService(st.Photos, nil, keywordEmbedder{})}
 	if _, err := noPersonal.QueryPhotosByPerson(ctx, QueryPeopleArgs{Name: "我"}); err == nil || !strings.Contains(err.Error(), "尚未配置") {
 		t.Fatalf("未注入 contextFiles 时应给出提示，实际 %v", err)
 	}
@@ -236,7 +236,7 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 	}
 	add := func(caption string, ts *time.Time, lat, lng *float64, placeName string, people ...string) {
 		t.Helper()
-		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
+		if _, err := st.Photos.AddPhoto(ctx, domain.Photo{
 			Caption: caption, TsStart: ts, Latitude: lat, Longitude: lng, PlaceName: placeName, People: people,
 		}, axis(0)); err != nil {
 			t.Fatal(err)
@@ -253,7 +253,7 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 	add("杭州但旧地点叫西安", at(2025, 1, 1), coordinate(30.2741), coordinate(120.1551), "西安", "爸爸")
 	add("没有坐标但旧地点叫西安", at(2025, 2, 1), nil, nil, "西安", "妈妈")
 
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, nil)})
+	tools := &photoTools{photos: service.NewPhotoService(st.Photos, nil, nil)}
 	got, err := tools.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "西安市"})
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 	if err := ps.Write(contextfiles.User, contextfiles.SetOwner("", ownerID, "妈妈")); err != nil {
 		t.Fatal(err)
 	}
-	withOwner := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, nil, nil), ContextFiles: ps})
+	withOwner := &photoTools{photos: service.NewPhotoService(st.Photos, nil, nil), owners: ps}
 	mine, err := withOwner.QueryPhotosByPlace(ctx, QueryPhotosByPlaceArgs{Place: "北京", People: []string{"我"}})
 	if err != nil || len(mine) != 1 || mine[0].Caption != "北京 海淀" {
 		t.Fatalf("北京 + 我 应解析为本人妈妈并命中海淀：%+v %v", mine, err)
@@ -391,7 +391,7 @@ func TestQueryPhotosByPlaceUsesCoordinatesAndOfflineBoundary(t *testing.T) {
 }
 
 func TestQueryPhotosByPlaceMissingService(t *testing.T) {
-	if _, err := (*Tools)(nil).QueryPhotosByPlace(newTestToolContext(""), QueryPhotosByPlaceArgs{Place: "西安市"}); err == nil {
+	if _, err := (*photoTools)(nil).QueryPhotosByPlace(newTestToolContext(""), QueryPhotosByPlaceArgs{Place: "西安市"}); err == nil {
 		t.Fatal("没有照片服务时应返回错误")
 	}
 }
@@ -434,12 +434,12 @@ func TestSearchPhotosWithRealSidecar(t *testing.T) {
 		t.Fatalf("记忆描述向量化失败：%v", err)
 	}
 	for i, caption := range captions {
-		if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: caption}, vectors[i]); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: caption}, vectors[i]); err != nil {
 			t.Fatalf("写入第 %d 条照片：%v", i, err)
 		}
 	}
 
-	tools := NewTools(ToolDeps{Photos: service.NewPhotoService(st.Photos, client, nil)})
+	tools := &photoTools{photos: service.NewPhotoService(st.Photos, client, nil)}
 	for query, want := range map[string]string{
 		"找找和妈妈的合照":   "青岛栈桥上和妈妈的合影，一共二十四张",
 		"我在办公室熬夜的经历": "深夜在办公室加班改方案，桌上放着咖啡",

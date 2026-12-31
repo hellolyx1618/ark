@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -27,7 +27,7 @@ func seedMediaMapStore(t *testing.T) *store.Store {
 	add := func(file string, day time.Time, lat, lng *float64, caption string) {
 		t.Helper()
 		path := writeTestPhoto(t, file)
-		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
+		if _, err := st.Photos.AddPhoto(ctx, domain.Photo{
 			OriginPath: path, TsStart: &day, Latitude: lat, Longitude: lng, Caption: caption,
 		}, sidecartest.Vector(3)); err != nil {
 			t.Fatal(err)

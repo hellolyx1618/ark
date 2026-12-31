@@ -7,9 +7,8 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 /**
@@ -107,11 +106,11 @@ type ActivityState struct {
 	Result     *ui.Signal[string] // 工具返回原文；展开详情时格式化成 JSON
 	Detail     *ui.Signal[string] // 思考活动的推理文本或审批活动的说明；工具行展示由 toolPresenter 从 Args/Result 派生
 	Status     *ui.Signal[ActivityStatus]
-	Decision   *ui.Signal[ApprovalDecision]      // 仅审批 Activity 使用
-	FileIDs    *ui.Signal[[]string]              // 该活动产生的生成物文件 ID
-	Photos     *ui.Signal[[]agenttools.PhotoHit] // 照片检索命中的证据；只由结果事件写入
-	FileDiff   *ui.Signal[*agenttools.FileDiff]  // write/edit 的结构化文件差异；审批与工具详情共用
-	ToolCallID string                            // 审批 Activity 对应的原始工具调用 ID
+	Decision   *ui.Signal[ApprovalDecision]  // 仅审批 Activity 使用
+	FileIDs    *ui.Signal[[]string]          // 该活动产生的生成物文件 ID
+	Photos     *ui.Signal[[]domain.PhotoHit] // 照片检索命中的证据；只由结果事件写入
+	FileDiff   *ui.Signal[*domain.FileDiff]  // write/edit 的结构化文件差异；审批与工具详情共用
+	ToolCallID string                        // 审批 Activity 对应的原始工具调用 ID
 	// ApprovalScopes 是审批请求支持的授权范围；nil 表示旧式审批，仅支持单次批准。
 	ApprovalScopes []approval.Scope
 	// ApprovalConstraints 是本会话允许/始终允许将落盘的参数约束，仅用于卡片展示。
@@ -130,8 +129,8 @@ func NewActivity(id, action string) *ActivityState {
 		Status:   ui.NewSignal(ActivityRunning),
 		Decision: ui.NewSignal(ApprovalPending),
 		FileIDs:  ui.NewSignalFunc([]string{}, nil),
-		Photos:   ui.NewSignalFunc([]agenttools.PhotoHit{}, nil),
-		FileDiff: ui.NewSignal[*agenttools.FileDiff](nil),
+		Photos:   ui.NewSignalFunc([]domain.PhotoHit{}, nil),
+		FileDiff: ui.NewSignal[*domain.FileDiff](nil),
 	}
 }
 
@@ -264,7 +263,7 @@ type Session struct {
 	// Files 是 agent_session_files 索引的当前生成物，每个文件一行，无版本。
 	Files *ui.Signal[[]*GeneratedFile]
 	// ContextBreakdown 是最近一次模型请求的三部分上下文估算；nil 表示无分项。
-	ContextBreakdown *agentagui.ContextUsageBreakdown
+	ContextBreakdown *domain.ContextUsageBreakdown
 	cancel           context.CancelFunc
 }
 

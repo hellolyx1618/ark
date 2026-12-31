@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // TestSchemaTimeColumnsAreIntegerMillis 锁定时间存储约定：库里所有时间列都是
@@ -89,9 +89,9 @@ func TestPhotoTsStartRoundTripsAsUTCMillis(t *testing.T) {
 
 	zone := time.FixedZone("UTC+8", 8*3600)
 	when := time.Date(2024, 3, 5, 18, 30, 0, 123000000, zone)
-	vector := make([]float32, model.EmbeddingDim)
+	vector := make([]float32, domain.EmbeddingDim)
 	vector[0] = 1
-	id, err := st.Photos.AddPhoto(ctx, model.Photo{OriginPath: "/photos/time.jpg", TsStart: &when}, vector)
+	id, err := st.Photos.AddPhoto(ctx, domain.Photo{OriginPath: "/photos/time.jpg", TsStart: &when}, vector)
 	if err != nil {
 		t.Fatal(err)
 	}

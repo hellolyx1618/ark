@@ -37,7 +37,7 @@ func TestNewModelUpgradesSavedLegacyDeepSeekDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := NewModel(svc, nil, nil, ui.NewSignal(false))
+	m := NewModel(Deps{Settings: svc, Sidecar: ui.NewSignal(false)})
 	if got := m.Model.Peek(); got != "deepseek-flash" {
 		t.Errorf("旧默认模型应显示为 deepseek-flash，实际 %q", got)
 	}
@@ -62,7 +62,7 @@ func TestNewModelKeepsCustomModelName(t *testing.T) {
 	if err := llm.SetActiveConnection(ctx, svc, llm.DefaultConnectionID); err != nil {
 		t.Fatal(err)
 	}
-	m := NewModel(svc, nil, nil, ui.NewSignal(false))
+	m := NewModel(Deps{Settings: svc, Sidecar: ui.NewSignal(false)})
 	if got := m.Model.Peek(); got != "deepseek-v4-pro" {
 		t.Errorf("用户选定的模型不应被改写，实际 %q", got)
 	}

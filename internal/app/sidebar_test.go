@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -30,7 +30,7 @@ func TestSidebarSessionListScrollsWhenExpanded(t *testing.T) {
 	for i := 0; i < 24; i++ {
 		id := fmt.Sprintf("session-%02d", i)
 		created, err := svc.Create(ctx, &session.CreateRequest{
-			AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: id,
+			AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: id,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -99,7 +99,7 @@ func TestSidebarSelectionVisualStates(t *testing.T) {
 			svc := service.NewSessionService(st)
 			for _, title := range []string{"会话 A", "会话 B"} {
 				created, err := svc.Create(ctx, &session.CreateRequest{
-					AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: title,
+					AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: title,
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -171,7 +171,7 @@ func TestSidebarGroupSpacing(t *testing.T) {
 	ctx := context.Background()
 	svc := service.NewSessionService(st)
 	created, err := svc.Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: "s1",
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: "s1",
 	})
 	if err != nil {
 		t.Fatal(err)

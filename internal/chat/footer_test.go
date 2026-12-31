@@ -8,7 +8,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
@@ -52,8 +52,10 @@ func usageDetailTestTurn() *Turn {
 
 // 回答操作栏排成一行：复制、赞、踩、用量和时间；分享暂不提供，也不再展示模型名和完整 token 文案。
 func TestReplyFooterUsesCompactActionBar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
-	m.ModelSwitcher = &testModelSwitcher{modelLabel: ui.NewSignal("deepseek-v4-flash")}
+	m := NewModel(Deps{
+		Paths:         testPaths(t),
+		ModelSwitcher: &testModelSwitcher{modelLabel: ui.NewSignal("deepseek-v4-flash")},
+	})
 	turn := replyFooterTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 
@@ -105,7 +107,7 @@ func TestReplyFooterUsesCompactActionBar(t *testing.T) {
 }
 
 func TestReplyFooterActions(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := replyFooterTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 
@@ -151,7 +153,7 @@ func TestReplyFooterActions(t *testing.T) {
 
 // 提问和回答的复制按钮使用同一套 30 像素热区、16 像素图标和对勾反馈，不再让提问侧多出“已复制”文字。
 func TestPromptAndReplyCopyButtonsMatch(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := replyFooterTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 
@@ -218,11 +220,13 @@ func TestFormatTokenCount(t *testing.T) {
 }
 
 func TestReplyFooterUsageDetailCard(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
-	m.ModelSwitcher = &testModelSwitcher{
-		modelLabel:    ui.NewSignal("deepseek-flash"),
-		providerLabel: ui.NewSignal("deepseek"),
-	}
+	m := NewModel(Deps{
+		Paths: testPaths(t),
+		ModelSwitcher: &testModelSwitcher{
+			modelLabel:    ui.NewSignal("deepseek-flash"),
+			providerLabel: ui.NewSignal("deepseek"),
+		},
+	})
 	turn := usageDetailTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 
@@ -259,7 +263,7 @@ func TestReplyFooterUsageDetailCard(t *testing.T) {
 }
 
 func TestUsageDetailLongModelStaysSingleLineWithTooltip(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := usageDetailTestTurn()
 	usage := turn.Usage.Get()
 	usage[0].Provider = "volchengine"
@@ -293,7 +297,7 @@ func TestUsageDetailLongModelStaysSingleLineWithTooltip(t *testing.T) {
 }
 
 func TestReplyFooterUsageDetailCardClickToggles(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := usageDetailTestTurn()
 	m.Current().Turns.Set([]*Turn{turn})
 
@@ -329,7 +333,7 @@ func TestMessageTimesUseLocalZoneAndReplyFinish(t *testing.T) {
 		t.Fatalf("UTC 时间应按本地时区显示为 09:30，实际 %q", got)
 	}
 
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := replyFooterTestTurn()
 	turn.Started = started
 	turn.Ended = ended
@@ -361,13 +365,15 @@ func TestMessageTimesUseLocalZoneAndReplyFinish(t *testing.T) {
 }
 
 func contextUsageTestModel(t *testing.T) *Model {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
-	m.ModelSwitcher = &testModelSwitcher{
-		connections: ui.NewSignalFunc([]llm.Connection{{ID: "default", Name: "demo", ContextWindow: 1_000_000}}, nil),
-		current:     ui.NewSignal("default"),
-	}
+	m := NewModel(Deps{
+		Paths: testPaths(t),
+		ModelSwitcher: &testModelSwitcher{
+			connections: ui.NewSignalFunc([]llm.Connection{{ID: "default", Name: "demo", ContextWindow: 1_000_000}}, nil),
+			current:     ui.NewSignal("default"),
+		},
+	})
 	m.ContextUsed.Set(190_000)
-	m.ContextBreakdown.Set(&agentagui.ContextUsageBreakdown{System: 1_700, Tools: 11_800, Messages: 176_500})
+	m.ContextBreakdown.Set(&domain.ContextUsageBreakdown{System: 1_700, Tools: 11_800, Messages: 176_500})
 	return m
 }
 
@@ -450,7 +456,7 @@ func TestComposerContextUsageBadgeNeedsWindowAndUsage(t *testing.T) {
 		t.Fatalf("没有请求用量时不应显示上下文徽标：%v", tt.Texts())
 	}
 	m.ContextUsed.Set(190_000)
-	m.ModelSwitcher.(*testModelSwitcher).connections.Update(func([]llm.Connection) []llm.Connection {
+	m.ModelSwitcher().(*testModelSwitcher).connections.Update(func([]llm.Connection) []llm.Connection {
 		return []llm.Connection{{ID: "default", Name: "demo", ContextWindow: 0}}
 	})
 	tt.Frame()

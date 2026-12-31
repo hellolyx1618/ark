@@ -13,13 +13,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/thumbs"
 )
 
 // Item 是一个人物。
-type Item = model.Person
+type Item = domain.Person
 
 // 人物页的筛选标签与排序方式。
 const (
@@ -59,17 +59,28 @@ type Model struct {
 	// renameInput 是当前行内改名的输入框，View 里用来在改名模式打开后聚焦它。
 	renameInput ui.Element
 
-	// OpenMedia 由 app 注入：点开某个人物时进入媒体库并加上人物筛选。
+	// openMedia 在构造时由装配层注入：点开某个人物时进入媒体库并加上人物筛选。
 	// 为 nil 时模块只改自己的状态，不做路由。
+	openMedia func(name string)
+}
+
+// Deps 是人物模块的依赖。Photos 与 Personal 都可以为 nil：
+// 没有照片服务时不能聚类，没有个人目录时不能设本人。
+type Deps struct {
+	Photos    *service.PhotoService
+	Personal  *contextfiles.Store
+	Thumbs    *thumbs.Cache
 	OpenMedia func(name string)
 }
 
-// NewModel 创建人物模块。photos 与 ps 都可以为 nil：没有照片服务时不能聚类，没有个人目录时不能设本人。
-func NewModel(photos *service.PhotoService, ps *contextfiles.Store, cache *thumbs.Cache) *Model {
+// NewModel 创建人物模块。
+func NewModel(deps Deps) *Model {
+	photos, ps, cache := deps.Photos, deps.Personal, deps.Thumbs
 	return &Model{
 		photos:       photos,
 		contextFiles: ps,
 		thumbs:       cache,
+		openMedia:    deps.OpenMedia,
 		Items:        ui.NewSignalFunc([]Item(nil), sameItems),
 		Ignored:      ui.NewSignalFunc([]Item(nil), sameItems),
 		MeID:         ui.NewSignal(int64(0)),
@@ -254,8 +265,8 @@ func (m *Model) clearQuery() {
 }
 
 func (m *Model) openPerson(name string) {
-	if m.OpenMedia != nil {
-		m.OpenMedia(name)
+	if m.openMedia != nil {
+		m.openMedia(name)
 	}
 }
 
@@ -435,7 +446,7 @@ func (m *Model) confirmMerge() {
 }
 
 // undoMerge 把刚从合并提示里点“撤销”的合并还原。
-func (m *Model) undoMerge(c *ui.Context, undo *model.PeopleMergeUndo) {
+func (m *Model) undoMerge(c *ui.Context, undo *domain.PeopleMergeUndo) {
 	if undo == nil || m.photos == nil {
 		return
 	}

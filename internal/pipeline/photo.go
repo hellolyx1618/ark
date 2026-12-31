@@ -1,3 +1,4 @@
+// Package pipeline 负责把照片加工成媒体库记录。
 package pipeline
 
 import (
@@ -6,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -33,26 +34,26 @@ type Photo struct {
 //
 // 照片不存在或无法读取时返回包装了 sidecar.ErrRejected 的错误，这类照片应标记为失败；
 // 本地服务暂不可用时返回包装了 sidecar.ErrUnavailable 的错误，可以稍后重试。
-func ProcessPhoto(ctx context.Context, st *store.PhotoStore, client *sidecar.Client, photo Photo) (model.Photo, error) {
+func ProcessPhoto(ctx context.Context, st *store.PhotoStore, client *sidecar.Client, photo Photo) (domain.Photo, error) {
 	if strings.TrimSpace(photo.Path) == "" {
-		return model.Photo{}, fmt.Errorf("ark/pipeline: 照片路径为空：%w", sidecar.ErrRejected)
+		return domain.Photo{}, fmt.Errorf("ark/pipeline: 照片路径为空：%w", sidecar.ErrRejected)
 	}
 	result, err := client.ProcessPhoto(ctx, sidecar.ProcessPhotoRequest{Path: photo.Path})
 	if err != nil {
-		return model.Photo{}, fmt.Errorf("ark/pipeline: 加工照片 %s：%w", photo.Path, err)
+		return domain.Photo{}, fmt.Errorf("ark/pipeline: 加工照片 %s：%w", photo.Path, err)
 	}
 	if strings.TrimSpace(result.Caption) == "" {
-		return model.Photo{}, fmt.Errorf("ark/pipeline: 加工照片 %s：本地服务没有返回画面描述", photo.Path)
+		return domain.Photo{}, fmt.Errorf("ark/pipeline: 加工照片 %s：本地服务没有返回画面描述", photo.Path)
 	}
 	// 用来检索的文本：画面描述，加上照片里认出来的文字（招牌、票据）。
 	text := strings.TrimSpace(result.Caption + "\n" + result.OCRText)
 	vectors, err := client.Embed(ctx, []string{text}, sidecar.PriorityIndex)
 	if err != nil {
-		return model.Photo{}, fmt.Errorf("ark/pipeline: 描述向量化：%w", err)
+		return domain.Photo{}, fmt.Errorf("ark/pipeline: 描述向量化：%w", err)
 	}
-	if len(vectors) != 1 || len(vectors[0]) != model.EmbeddingDim {
-		return model.Photo{}, fmt.Errorf("ark/pipeline: 嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个",
-			model.EmbeddingDim, len(vectors))
+	if len(vectors) != 1 || len(vectors[0]) != domain.EmbeddingDim {
+		return domain.Photo{}, fmt.Errorf("ark/pipeline: 嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个",
+			domain.EmbeddingDim, len(vectors))
 	}
 	// 调用方显式传入的信息优先；为空时用 sidecar 从 EXIF 解析出的结果补齐。
 	takenAt, latitude, longitude := photo.TakenAt, photo.Latitude, photo.Longitude
@@ -65,7 +66,7 @@ func ProcessPhoto(ctx context.Context, st *store.PhotoStore, client *sidecar.Cli
 	if longitude == nil {
 		longitude = result.Longitude
 	}
-	stored := model.Photo{
+	stored := domain.Photo{
 		OriginPath:   photo.Path,
 		TsStart:      takenAt,
 		Latitude:     latitude,
@@ -77,13 +78,13 @@ func ProcessPhoto(ctx context.Context, st *store.PhotoStore, client *sidecar.Cli
 		ImportTaskID: photo.TaskID,
 		ImportItemID: photo.ImportItemID,
 	}
-	faces := make([]model.Face, 0, len(result.Faces))
+	faces := make([]domain.Face, 0, len(result.Faces))
 	for _, face := range result.Faces {
-		faces = append(faces, model.Face{Embedding: face.Embedding, Box: face.Box, ModelVersion: model.FaceEmbeddingModelVersion})
+		faces = append(faces, domain.Face{Embedding: face.Embedding, Box: face.Box, ModelVersion: domain.FaceEmbeddingModelVersion})
 	}
 	id, err := st.AddPhotoWithFaces(ctx, stored, vectors[0], faces)
 	if err != nil {
-		return model.Photo{}, fmt.Errorf("ark/pipeline: 写入照片：%w", err)
+		return domain.Photo{}, fmt.Errorf("ark/pipeline: 写入照片：%w", err)
 	}
 	stored.ID = id
 	return stored, nil

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 
 	_ "modernc.org/sqlite"     // 驱动锁定：纯 Go、无 cgo
 	_ "modernc.org/sqlite/vec" // sqlite-vec：空导入自动注册 vec0；代价是不可用 RegisterPageCache
@@ -19,12 +19,9 @@ import (
 //go:embed schema.sql
 var schemaFS embed.FS
 
-// ErrNotImplemented 表示该方法在当前骨架阶段尚未实现。
-var ErrNotImplemented = errors.New("ark/store: 尚未实现（当前为框架骨架）")
-
 // ErrBadVector 表示向量的维度与锁定的 EmbeddingDim 不一致。
 // 向量空间一旦建库不可更换：遇到维度不符的向量应报错，而不是写入后检索不到。
-var ErrBadVector = fmt.Errorf("ark/store: 向量维度应为 %d", model.EmbeddingDim)
+var ErrBadVector = fmt.Errorf("ark/store: 向量维度应为 %d", domain.EmbeddingDim)
 
 // Store 是存储层的组合根：负责连接、schema 和生命周期，
 // 各领域的数据访问通过命名字段上的具体 Store 使用，不向调用方提升全部方法。

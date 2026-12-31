@@ -10,12 +10,47 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
 )
+
+func newTestGuard(t *testing.T) *approval.Guard {
+	t.Helper()
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return guard
+}
+
+func mustCatalog(t *testing.T, groups ...Group) *Catalog {
+	t.Helper()
+	catalog, err := NewCatalog(groups...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
+// newFullTestCatalog 用空壳服务构造覆盖全部领域的 Catalog，供注册、元数据与体积测试使用。
+func newFullTestCatalog(t *testing.T, guard *approval.Guard, paths config.Paths) *Catalog {
+	t.Helper()
+	personal := &contextfiles.Store{}
+	files := new(service.WorkspaceFileService)
+	return mustCatalog(t,
+		PhotoTools(PhotoDeps{Photos: new(service.PhotoService), Approval: guard}),
+		FileTools(FileDeps{Files: files, Personal: personal, Paths: paths, Approval: guard}),
+		CommandTools(CommandDeps{Files: files, Approval: guard}),
+		MemoryTools(MemoryDeps{Personal: personal, Approval: guard}),
+		ImageTools(ImageDeps{Files: files, Settings: new(service.SettingsService), Approval: guard}),
+		ImportTaskTools(ImportTaskDeps{Imports: new(service.ImportService), Approval: guard}),
+		ArtifactTools(ArtifactDeps{Artifacts: new(service.ArtifactService), Approval: guard}),
+	)
+}
 
 type testServices struct {
 	*service.PhotoService
@@ -141,13 +176,9 @@ func (c *testToolContext) RequestConfirmation(hint string, payload any) error {
 }
 
 // toolMetaByName 在测试里从工具自身携带的 MetaProvider 读取元数据。
-func toolMetaByName(t *testing.T, tools *Tools, name string) ToolMeta {
+func toolMetaByName(t *testing.T, catalog *Catalog, name string) ToolMeta {
 	t.Helper()
-	built, err := tools.Tools()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tl := range built {
+	for _, tl := range catalog.All() {
 		if tl.Name() != name {
 			continue
 		}

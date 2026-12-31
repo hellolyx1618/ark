@@ -20,11 +20,6 @@ func sameDeep[T any](a, b T) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-func (m *Model) SetExtensionPaths(mcpPath, skillsDir string) {
-	m.mcpPath = mcpPath
-	m.skillsDir = skillsDir
-}
-
 // OpenSkillsDir 在系统文件管理器中打开技能目录；目录不存在时先创建。
 func (m *Model) OpenSkillsDir() {
 	if m.skillsDir == "" {
@@ -192,14 +187,11 @@ func (m *Model) refreshExtensions(c *ui.Context) {
 }
 
 func (m *Model) skillCapabilities() skill.Capabilities {
-	if m.skillCaps != nil {
-		return m.skillCaps()
-	}
-	var caps skill.Capabilities
+	var mcpProvider skill.MCPProvider
 	if m.mcp != nil {
-		caps.MCPProvider = m.mcp
+		mcpProvider = m.mcp
 	}
-	return caps
+	return skill.Capabilities{ToolProvider: m.skillTools, MCPProvider: mcpProvider}
 }
 
 // refreshExtensionsNow 在 UI 操作完成后立即刷新信号，不等后台轮询。

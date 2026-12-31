@@ -17,15 +17,16 @@ import (
 // 它匹配规则，并在恢复阶段由工具重新构造同一条约束；工具执行仍使用原始入参。
 // pending=true 表示审批已发出，调用方必须立刻返回，等待 ADK 用同样的参数重试。
 // constraints 为 nil 时 session/always 决策会被 Guard 拒绝落盘（fail-closed）。
-func (t *Tools) checkApproval(
+func checkApproval(
 	ctx adkagent.Context,
+	guard *approval.Guard,
 	toolName string,
 	args any,
 	hint string,
 	payload map[string]any,
 	constraints *approval.Constraints,
 ) (approved, pending bool, err error) {
-	if t == nil || t.approval == nil {
+	if guard == nil {
 		return false, false, errors.New("ark/tools: 审批守卫未初始化")
 	}
 	opts := []approval.CheckOption{
@@ -35,7 +36,7 @@ func (t *Tools) checkApproval(
 	if constraints != nil {
 		opts = append(opts, approval.WithConstraints(constraints))
 	}
-	err = approval.CheckApproval(ctx, t.approval, toolName, args, opts...)
+	err = approval.CheckApproval(ctx, guard, toolName, args, opts...)
 	switch {
 	case err == nil:
 		return true, false, nil

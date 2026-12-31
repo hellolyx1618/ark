@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
 // MergePeopleWithUndo 与 MergePeople 相同，另外返回合并前的快照。
 // 快照只在内存里用来撤销刚刚完成的合并。
-func (s *PhotoStore) MergePeopleWithUndo(ctx context.Context, fromIDs []int64, toID int64) (*model.PeopleMergeUndo, error) {
+func (s *PhotoStore) MergePeopleWithUndo(ctx context.Context, fromIDs []int64, toID int64) (*domain.PeopleMergeUndo, error) {
 	undo, err := s.snapshotPeopleMerge(ctx, fromIDs, toID)
 	if err != nil {
 		return nil, err
@@ -24,14 +24,14 @@ func (s *PhotoStore) MergePeopleWithUndo(ctx context.Context, fromIDs []int64, t
 	return undo, nil
 }
 
-func (s *PhotoStore) snapshotPeopleMerge(ctx context.Context, fromIDs []int64, toID int64) (*model.PeopleMergeUndo, error) {
+func (s *PhotoStore) snapshotPeopleMerge(ctx context.Context, fromIDs []int64, toID int64) (*domain.PeopleMergeUndo, error) {
 	from := make([]int64, 0, len(fromIDs))
 	for _, id := range fromIDs {
 		if id > 0 && id != toID && !containsInt64(from, id) {
 			from = append(from, id)
 		}
 	}
-	undo := &model.PeopleMergeUndo{ToID: toID}
+	undo := &domain.PeopleMergeUndo{ToID: toID}
 	if len(from) == 0 {
 		return undo, nil
 	}
@@ -46,7 +46,7 @@ func (s *PhotoStore) snapshotPeopleMerge(ctx context.Context, fromIDs []int64, t
 		return nil, fmt.Errorf("ark/store: 读取合并快照人物：%w", err)
 	}
 	for rows.Next() {
-		var p model.PeopleMergePerson
+		var p domain.PeopleMergePerson
 		var created, updated sql.NullInt64
 		if err := rows.Scan(&p.ID, &p.Name, &p.FaceCount, &p.Ignored, &created, &updated); err != nil {
 			rows.Close()
@@ -65,7 +65,7 @@ func (s *PhotoStore) snapshotPeopleMerge(ctx context.Context, fromIDs []int64, t
 	}
 	for rows.Next() {
 		var photo, video sql.NullInt64
-		var link model.PeopleMergeLink
+		var link domain.PeopleMergeLink
 		if err := rows.Scan(&link.PersonID, &photo, &video, &link.FromFaces); err != nil {
 			rows.Close()
 			return nil, err
@@ -82,7 +82,7 @@ func (s *PhotoStore) snapshotPeopleMerge(ctx context.Context, fromIDs []int64, t
 		return nil, fmt.Errorf("ark/store: 读取合并快照人脸：%w", err)
 	}
 	for rows.Next() {
-		var face model.PeopleMergeFace
+		var face domain.PeopleMergeFace
 		if err := rows.Scan(&face.ID, &face.PersonID); err != nil {
 			rows.Close()
 			return nil, err
@@ -112,7 +112,7 @@ func (s *PhotoStore) snapshotPeopleMerge(ctx context.Context, fromIDs []int64, t
 }
 
 // UndoPeopleMerge 把刚完成的一次合并还原：恢复源人物、原来的照片关联和人脸归属。
-func (s *PhotoStore) UndoPeopleMerge(ctx context.Context, undo *model.PeopleMergeUndo) error {
+func (s *PhotoStore) UndoPeopleMerge(ctx context.Context, undo *domain.PeopleMergeUndo) error {
 	if undo == nil || undo.ToID <= 0 {
 		return errors.New("ark/store: 无可撤销的人物合并")
 	}

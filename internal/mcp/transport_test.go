@@ -114,7 +114,7 @@ func TestManagerConnectsWithHeaderToken(t *testing.T) {
 	if err := SaveConfig(cfgPath, cfg); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(cfgPath)
+	m := NewManager(cfgPath, testGuard(t))
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

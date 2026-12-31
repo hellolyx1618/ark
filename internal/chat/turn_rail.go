@@ -115,7 +115,7 @@ func turnRailTick(m *Model, feed *chatFeed, item railItem, hovered, selected *ui
 	emphasized := func() bool {
 		return active() || hovered.Get() == item.Index
 	}
-	ui.Box().Label("轮次 " + strconv.Itoa(item.Index+1) + "：" + uikit.Truncate(item.Prompt, 16)).
+	ui.Box().Label("轮次 "+strconv.Itoa(item.Index+1)+"："+uikit.Truncate(item.Prompt, 16)).
 		Tooltip(func() string { return uikit.Truncate(item.Prompt, 40) }).
 		Style(s.Width(turnRailWidth), s.Height(turnRailRowHeight), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 		ui.Box().Label("轮次刻度线").Style(

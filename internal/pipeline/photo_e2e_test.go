@@ -10,13 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
-	adkagent "google.golang.org/adk/v2/agent"
-	"google.golang.org/adk/v2/tool/toolconfirmation"
-
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/pipeline"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
@@ -77,7 +72,7 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 		t.Fatalf("记忆描述向量化失败：%v", err)
 	}
 	for i, caption := range distractors {
-		if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: caption}, vectors[i]); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: caption}, vectors[i]); err != nil {
 			t.Fatalf("写入第 %d 条照片：%v", i, err)
 		}
 	}
@@ -88,8 +83,8 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 	}
 	t.Logf("生成的记忆：%+v", mustFind(t, st, photo.ID))
 
-	tools := agenttools.NewTools(agenttools.ToolDeps{Photos: service.NewPhotoService(st.Photos, client, nil)})
-	got, err := tools.SearchPhotos(pipelineToolContext{base: ctx}, agenttools.SearchPhotosArgs{Query: query})
+	photos := service.NewPhotoService(st.Photos, client, nil)
+	got, err := photos.Search(ctx, query, 0)
 	if err != nil {
 		t.Fatalf("检索 %q：%v", query, err)
 	}
@@ -102,26 +97,8 @@ func TestImportPhotoWithRealSidecar(t *testing.T) {
 	}
 }
 
-// pipelineToolContext 让测试直接用 context.Context 调用工具方法。
-type pipelineToolContext struct {
-	adkagent.Context
-	base context.Context
-}
-
-func (c pipelineToolContext) Deadline() (time.Time, bool) { return c.base.Deadline() }
-func (c pipelineToolContext) Done() <-chan struct{}       { return c.base.Done() }
-func (c pipelineToolContext) Err() error                  { return c.base.Err() }
-func (c pipelineToolContext) Value(key any) any           { return c.base.Value(key) }
-
-func (pipelineToolContext) SessionID() string      { return "" }
-func (pipelineToolContext) FunctionCallID() string { return "" }
-func (pipelineToolContext) ToolConfirmation() *toolconfirmation.ToolConfirmation {
-	return nil
-}
-func (pipelineToolContext) RequestConfirmation(string, any) error { return nil }
-
 // mustFind 按 ID 取回条目，取不到时让测试失败。
-func mustFind(t *testing.T, st *store.Store, id int64) model.Photo {
+func mustFind(t *testing.T, st *store.Store, id int64) domain.Photo {
 	t.Helper()
 	rows, err := st.Photos.SearchPhotos(context.Background(), sidecartest.Vector(0), 100)
 	if err != nil {
@@ -133,7 +110,7 @@ func mustFind(t *testing.T, st *store.Store, id int64) model.Photo {
 		}
 	}
 	t.Fatalf("没有取回条目 %d", id)
-	return model.Photo{}
+	return domain.Photo{}
 }
 
 // writeDrawing 生成一张简单的画：浅蓝天空、绿色地面、红色圆形、棕色方块和三角形屋顶。

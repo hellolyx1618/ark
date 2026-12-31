@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -25,14 +25,14 @@ type PhotoStore struct {
 }
 
 // AddPhoto 写入一张照片及其向量，返回新照片的 ID。向量维度必须等于 EmbeddingDim。
-func (s *PhotoStore) AddPhoto(ctx context.Context, photo model.Photo, vector []float32) (int64, error) {
+func (s *PhotoStore) AddPhoto(ctx context.Context, photo domain.Photo, vector []float32) (int64, error) {
 	return s.AddPhotoWithFaces(ctx, photo, vector, nil)
 }
 
 // AddPhotoWithFaces 与 AddPhoto 相同，同时保存这张照片里检测到的人脸向量。
 // 人脸也要么和照片一起写成功，要么一起失败，不留下半条记录。
-func (s *PhotoStore) AddPhotoWithFaces(ctx context.Context, photo model.Photo, vector []float32, faces []model.Face) (int64, error) {
-	if len(vector) != model.EmbeddingDim {
+func (s *PhotoStore) AddPhotoWithFaces(ctx context.Context, photo domain.Photo, vector []float32, faces []domain.Face) (int64, error) {
+	if len(vector) != domain.EmbeddingDim {
 		return 0, ErrBadVector
 	}
 	for _, v := range vector {
@@ -89,19 +89,19 @@ func (s *PhotoStore) AddPhotoWithFaces(ctx context.Context, photo model.Photo, v
 
 // SearchPhotos 按查询向量做 KNN 语义检索，并回填对应的照片条目。
 // 这是不带相关性阈值的基础查询，供端到端测试核对排序使用；limit 小于 1 时按 1 处理。
-func (s *PhotoStore) SearchPhotos(ctx context.Context, queryVec []float32, limit int) ([]model.Photo, error) {
+func (s *PhotoStore) SearchPhotos(ctx context.Context, queryVec []float32, limit int) ([]domain.Photo, error) {
 	return s.searchPhotos(ctx, queryVec, limit, math.Inf(1))
 }
 
 // SearchPhotosRelevant 与 SearchPhotos 相同，但会丢弃距离超过 MaxRelevantDistance 的结果。
 // 面向用户的检索应使用这个方法，避免问候之类无关问句也命中最近的一张照片。
-func (s *PhotoStore) SearchPhotosRelevant(ctx context.Context, queryVec []float32, limit int) ([]model.Photo, error) {
-	return s.searchPhotos(ctx, queryVec, limit, model.MaxRelevantDistance)
+func (s *PhotoStore) SearchPhotosRelevant(ctx context.Context, queryVec []float32, limit int) ([]domain.Photo, error) {
+	return s.searchPhotos(ctx, queryVec, limit, domain.MaxRelevantDistance)
 }
 
 // searchPhotos 是先取最近邻再按 ID 回填条目的两阶段查询。
-func (s *PhotoStore) searchPhotos(ctx context.Context, queryVec []float32, limit int, maxDistance float64) ([]model.Photo, error) {
-	if len(queryVec) != model.EmbeddingDim {
+func (s *PhotoStore) searchPhotos(ctx context.Context, queryVec []float32, limit int, maxDistance float64) ([]domain.Photo, error) {
+	if len(queryVec) != domain.EmbeddingDim {
 		return nil, ErrBadVector
 	}
 	limit = max(limit, 1)
@@ -141,14 +141,14 @@ func (s *PhotoStore) searchPhotos(ctx context.Context, queryVec []float32, limit
 		return nil, err
 	}
 	// photosByIDs 不保证顺序，这里按检索得到的相似度顺序重排。
-	slices.SortFunc(items, func(a, b model.Photo) int {
+	slices.SortFunc(items, func(a, b domain.Photo) int {
 		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
 	})
 	return items, nil
 }
 
 // QueryPhotoTimeline 返回时间范围内的照片条目，按时间升序。
-func (s *PhotoStore) QueryPhotoTimeline(ctx context.Context, start, end time.Time) ([]model.Photo, error) {
+func (s *PhotoStore) QueryPhotoTimeline(ctx context.Context, start, end time.Time) ([]domain.Photo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM source_photos
 		WHERE ts_start BETWEEN ? AND ?
 		ORDER BY ts_start, id`, utils.ToMillis(start), utils.ToMillis(end))
@@ -180,14 +180,14 @@ func (s *PhotoStore) QueryPhotoTimeline(ctx context.Context, start, end time.Tim
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(items, func(a, b model.Photo) int {
+	slices.SortFunc(items, func(a, b domain.Photo) int {
 		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
 	})
 	return items, nil
 }
 
 // QueryPhotosByPerson 返回与指定人物关联的照片条目，按时间倒序。
-func (s *PhotoStore) QueryPhotosByPerson(ctx context.Context, person string) ([]model.Photo, error) {
+func (s *PhotoStore) QueryPhotosByPerson(ctx context.Context, person string) ([]domain.Photo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT mi.id FROM source_photos mi
 		JOIN source_people mp ON mp.photo_id = mi.id
 		JOIN people p ON p.id = mp.person_id
@@ -221,7 +221,7 @@ func (s *PhotoStore) QueryPhotosByPerson(ctx context.Context, person string) ([]
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(items, func(a, b model.Photo) int {
+	slices.SortFunc(items, func(a, b domain.Photo) int {
 		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
 	})
 	return items, nil
@@ -239,7 +239,7 @@ func (s *PhotoStore) CountPhotos(ctx context.Context) (int64, error) {
 
 // ListPhotos 按拍摄时间倒序列出全部照片；没有时间的排在后面，同时间的按 ID 倒序。
 // 时间轴等浏览视图在这里取原始数据，再按界面需要的维度分组和筛选。
-func (s *PhotoStore) ListPhotos(ctx context.Context) ([]model.Photo, error) {
+func (s *PhotoStore) ListPhotos(ctx context.Context) ([]domain.Photo, error) {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT id FROM source_photos ORDER BY ts_start IS NULL, ts_start DESC, id DESC")
 	if err != nil {
@@ -270,7 +270,7 @@ func (s *PhotoStore) ListPhotos(ctx context.Context) ([]model.Photo, error) {
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(items, func(a, b model.Photo) int {
+	slices.SortFunc(items, func(a, b domain.Photo) int {
 		return slices.Index(ids, a.ID) - slices.Index(ids, b.ID)
 	})
 	return items, nil
@@ -288,7 +288,7 @@ func (s *PhotoStore) HasPhotoOriginPath(ctx context.Context, originPath string) 
 }
 
 // photosByIDs 按 ID 取照片，并带上关联的人物名称。
-func (s *PhotoStore) photosByIDs(ctx context.Context, ids []int64) ([]model.Photo, error) {
+func (s *PhotoStore) photosByIDs(ctx context.Context, ids []int64) ([]domain.Photo, error) {
 	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, len(ids))
 	for i, id := range ids {
@@ -303,10 +303,10 @@ func (s *PhotoStore) photosByIDs(ctx context.Context, ids []int64) ([]model.Phot
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 读取照片：%w", err)
 	}
-	photos := make([]model.Photo, 0, len(ids))
+	photos := make([]domain.Photo, 0, len(ids))
 	byID := map[int64]int{}
 	for rows.Next() {
-		var photo model.Photo
+		var photo domain.Photo
 		var originPath, placeName, caption, ocrText, tags, captionModel sql.NullString
 		var importTaskID sql.NullString
 		var importItemID sql.NullInt64
@@ -382,16 +382,16 @@ func (s *PhotoStore) peopleFor(ctx context.Context, ids []int64) (map[int64][]st
 }
 
 // ListPeople 返回人物页可见的人物，按关联照片数倒序。被忽略的人物不返回。
-func (s *PhotoStore) ListPeople(ctx context.Context) ([]model.Person, error) {
+func (s *PhotoStore) ListPeople(ctx context.Context) ([]domain.Person, error) {
 	return s.listPeople(ctx, false)
 }
 
 // ListIgnoredPeople 返回被忽略的人物，供人物页的“已忽略”列表恢复。
-func (s *PhotoStore) ListIgnoredPeople(ctx context.Context) ([]model.Person, error) {
+func (s *PhotoStore) ListIgnoredPeople(ctx context.Context) ([]domain.Person, error) {
 	return s.listPeople(ctx, true)
 }
 
-func (s *PhotoStore) listPeople(ctx context.Context, ignored bool) ([]model.Person, error) {
+func (s *PhotoStore) listPeople(ctx context.Context, ignored bool) ([]domain.Person, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.name, COUNT(mp.photo_id),
 		COALESCE((SELECT mi.id FROM source_people m2
 			JOIN source_photos mi ON mi.id = m2.photo_id
@@ -417,9 +417,9 @@ func (s *PhotoStore) listPeople(ctx context.Context, ignored bool) ([]model.Pers
 		return nil, fmt.Errorf("ark/store: 列出人物：%w", err)
 	}
 	defer rows.Close()
-	var out []model.Person
+	var out []domain.Person
 	for rows.Next() {
-		var p model.Person
+		var p domain.Person
 		var repID sql.NullInt64
 		var repPath sql.NullString
 		var last sql.NullInt64
@@ -444,7 +444,7 @@ func (s *PhotoStore) listPeople(ctx context.Context, ignored bool) ([]model.Pers
 }
 
 // fillTogether 给人物补上“最常同框的人”。忽略的人与已移入最近删除的照片不参与。
-func (s *PhotoStore) fillTogether(ctx context.Context, people []model.Person) error {
+func (s *PhotoStore) fillTogether(ctx context.Context, people []domain.Person) error {
 	if len(people) == 0 {
 		return nil
 	}
@@ -487,7 +487,7 @@ func (s *PhotoStore) fillTogether(ctx context.Context, people []model.Person) er
 
 // fillRepresentativeFaceBoxes 给已查出的每个人物补上代表照片中最大的人脸检测框。
 // 框以原图像素记；页面用它把方形头像的取景对到脸上。
-func (s *PhotoStore) fillRepresentativeFaceBoxes(ctx context.Context, people []model.Person) error {
+func (s *PhotoStore) fillRepresentativeFaceBoxes(ctx context.Context, people []domain.Person) error {
 	if len(people) == 0 {
 		return nil
 	}
@@ -648,7 +648,7 @@ func setPhotoPeopleTx(ctx context.Context, tx *sql.Tx, itemID int64, names []str
 }
 
 // insertPhotoFacesTx 在事务里保存一张照片的人脸向量与检测框。
-func insertPhotoFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []model.Face) error {
+func insertPhotoFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []domain.Face) error {
 	for _, face := range faces {
 		if strings.TrimSpace(face.ModelVersion) == "" {
 			return errors.New("ark/store: 人脸向量版本不能为空")
@@ -666,15 +666,15 @@ func insertPhotoFacesTx(ctx context.Context, tx *sql.Tx, itemID int64, faces []m
 }
 
 // ListFaceEmbeddings 返回全库人脸向量，顺序稳定（按 ID 升序），供聚类使用。
-func (s *PhotoStore) ListFaceEmbeddings(ctx context.Context) ([]model.FaceEmbedding, error) {
+func (s *PhotoStore) ListFaceEmbeddings(ctx context.Context) ([]domain.FaceEmbedding, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT id, photo_id, person_id, embedding, embedding_model_version FROM people_faces ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("ark/store: 读取人脸向量：%w", err)
 	}
 	defer rows.Close()
-	var out []model.FaceEmbedding
+	var out []domain.FaceEmbedding
 	for rows.Next() {
-		var face model.FaceEmbedding
+		var face domain.FaceEmbedding
 		var blob []byte
 		if err := rows.Scan(&face.ID, &face.PhotoID, &face.PersonID, &blob, &face.ModelVersion); err != nil {
 			return nil, err
@@ -700,8 +700,8 @@ func sortedClusterKeys(clusters map[int64][]int64) []int64 {
 
 // ApplyFaceClusters 用聚类结果回填人物：簇内旧人物决定继承、新建或冲突跳过。
 // cluster_id 只用于本次分组，不再作为人物身份。
-func (s *PhotoStore) ApplyFaceClusters(ctx context.Context, assignments []model.FaceAssignment) (model.ReclusterResult, error) {
-	result := model.ReclusterResult{}
+func (s *PhotoStore) ApplyFaceClusters(ctx context.Context, assignments []domain.FaceAssignment) (domain.ReclusterResult, error) {
+	result := domain.ReclusterResult{}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
@@ -891,8 +891,8 @@ func rebuildFacePeopleTx(ctx context.Context, tx *sql.Tx, itemIDs []int64) error
 
 // faceBlob 把人脸向量编码成小端 float32 序列。
 func faceBlob(vector []float32) ([]byte, error) {
-	if len(vector) != model.FaceEmbeddingDim {
-		return nil, fmt.Errorf("ark/store: 人脸向量应为 %d 维，实际 %d 维", model.FaceEmbeddingDim, len(vector))
+	if len(vector) != domain.FaceEmbeddingDim {
+		return nil, fmt.Errorf("ark/store: 人脸向量应为 %d 维，实际 %d 维", domain.FaceEmbeddingDim, len(vector))
 	}
 	for _, v := range vector {
 		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
@@ -908,10 +908,10 @@ func faceBlob(vector []float32) ([]byte, error) {
 
 // decodeFaceBlob 读取小端 float32 序列；维度不对的库不被静默接受。
 func decodeFaceBlob(blob []byte) ([]float32, error) {
-	if len(blob) != model.FaceEmbeddingDim*4 {
-		return nil, fmt.Errorf("ark/store: 人脸向量长度应为 %d 字节，实际 %d", model.FaceEmbeddingDim*4, len(blob))
+	if len(blob) != domain.FaceEmbeddingDim*4 {
+		return nil, fmt.Errorf("ark/store: 人脸向量长度应为 %d 字节，实际 %d", domain.FaceEmbeddingDim*4, len(blob))
 	}
-	vector := make([]float32, model.FaceEmbeddingDim)
+	vector := make([]float32, domain.FaceEmbeddingDim)
 	if err := binary.Read(bytes.NewReader(blob), binary.LittleEndian, &vector); err != nil {
 		return nil, err
 	}

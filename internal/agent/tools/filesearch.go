@@ -18,28 +18,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/service"
 )
 
-const (
-	// 单次递归检索的遍历上限，避免在主目录里失控。
-	maxSearchEntries   = 4000
-	maxSearchFiles     = 2000
-	maxSearchFileBytes = 1 << 20
-	maxSearchLineRunes = 240
-
-	defaultSearchResults = 50
-	maxGrepResults       = 100
-	defaultGlobResults   = 100
-	maxGlobResults       = 200
-	maxDirectoryEntries  = 200
-)
-
-var errSearchLimit = errors.New("ark/tools: 检索达到上限")
-
-// searchSkippedDirs 参考 core-agent / ripgrep 的默认排除集：这些目录即使
-// include_hidden=true 也不遍历，避免仓库元数据与依赖目录拖慢或污染检索。
-var searchSkippedDirs = map[string]bool{
-	".git": true, ".svn": true, ".hg": true, ".cache": true,
-	"node_modules": true, "vendor": true,
-}
+// ---------- 目录与文本检索 ----------
 
 type ListDirectoryArgs struct {
 	DisplayArgs
@@ -103,17 +82,40 @@ type GrepFilesResult struct {
 	Truncated     bool        `json:"truncated,omitempty"`
 }
 
+const (
+	// 单次递归检索的遍历上限，避免在主目录里失控。
+	maxSearchEntries   = 4000
+	maxSearchFiles     = 2000
+	maxSearchFileBytes = 1 << 20
+	maxSearchLineRunes = 240
+
+	defaultSearchResults = 50
+	maxGrepResults       = 100
+	defaultGlobResults   = 100
+	maxGlobResults       = 200
+	maxDirectoryEntries  = 200
+)
+
+var errSearchLimit = errors.New("ark/tools: 检索达到上限")
+
+// searchSkippedDirs 参考 core-agent / ripgrep 的默认排除集：这些目录即使
+// include_hidden=true 也不遍历，避免仓库元数据与依赖目录拖慢或污染检索。
+var searchSkippedDirs = map[string]bool{
+	".git": true, ".svn": true, ".hg": true, ".cache": true,
+	"node_modules": true, "vendor": true,
+}
+
 // resolveSearchPath 解析检索起点：省略 path 时默认当前会话目录；显式给出时
 // 与 read_file 一样只接受会话目录或用户主目录内的绝对路径，并拒绝敏感位置。
 // allowFile 为 true 时允许 path 指向单个普通文件（grep 单文件模式）。
-func (t *Tools) resolveSearchPath(ctx agent.Context, raw string, allowFile bool) (string, error) {
-	workspaceFiles, _ := t.fileDeps()
-	if workspaceFiles == nil {
+func (t *fileTools) resolveSearchPath(ctx agent.Context, raw string, allowFile bool) (string, error) {
+	files := t.files
+	if files == nil {
 		return "", service.ErrNotImplemented
 	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		dir, err := workspaceFiles.SessionDir(ctx.SessionID())
+		dir, err := files.SessionDir(ctx.SessionID())
 		if err != nil {
 			return "", err
 		}
@@ -125,7 +127,7 @@ func (t *Tools) resolveSearchPath(ctx agent.Context, raw string, allowFile bool)
 	if !filepath.IsAbs(raw) {
 		return "", fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, raw)
 	}
-	resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), raw)
+	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), raw)
 	if err != nil {
 		return "", err
 	}
@@ -147,7 +149,7 @@ func (t *Tools) resolveSearchPath(ctx agent.Context, raw string, allowFile bool)
 
 // searchEntryAllowed 报告遍历中的条目是否因排除目录、隐藏或敏感策略需要跳过。
 // 调用方对目录返回 filepath.SkipDir，对文件只返回 nil。
-func (t *Tools) searchEntryAllowed(name, fullPath string, isDir, includeHidden bool) bool {
+func (t *fileTools) searchEntryAllowed(name, fullPath string, isDir, includeHidden bool) bool {
 	if isDir && searchSkippedDirs[name] {
 		return true
 	}
@@ -158,7 +160,7 @@ func (t *Tools) searchEntryAllowed(name, fullPath string, isDir, includeHidden b
 }
 
 // ListDirectory 列出指定目录的直接子项，目录排在文件前，按名称排序。
-func (t *Tools) ListDirectory(ctx agent.Context, args ListDirectoryArgs) (ListDirectoryResult, error) {
+func (t *fileTools) ListDirectory(ctx agent.Context, args ListDirectoryArgs) (ListDirectoryResult, error) {
 	root, err := t.resolveSearchPath(ctx, args.Path, false)
 	if err != nil {
 		return ListDirectoryResult{}, err
@@ -205,7 +207,7 @@ func (t *Tools) ListDirectory(ctx agent.Context, args ListDirectoryArgs) (ListDi
 
 // GlobFiles 按文件名模式递归查找文件。pattern 不含 "/" 时匹配文件名，
 // 含 "/" 时匹配相对检索根目录的路径，支持 "**" 匹配任意层级目录。
-func (t *Tools) GlobFiles(ctx agent.Context, args GlobFilesArgs) (GlobFilesResult, error) {
+func (t *fileTools) GlobFiles(ctx agent.Context, args GlobFilesArgs) (GlobFilesResult, error) {
 	root, err := t.resolveSearchPath(ctx, args.Path, false)
 	if err != nil {
 		return GlobFilesResult{}, err
@@ -243,7 +245,7 @@ func (t *Tools) GlobFiles(ctx agent.Context, args GlobFilesArgs) (GlobFilesResul
 
 // GrepFiles 在检索路径内按正则或字面量逐行查找文本，只读取 UTF-8 文本文件，
 // 跳过二进制、超过上限的文件与敏感/隐藏路径；path 指向单个文件时只检索该文件。
-func (t *Tools) GrepFiles(ctx agent.Context, args GrepFilesArgs) (GrepFilesResult, error) {
+func (t *fileTools) GrepFiles(ctx agent.Context, args GrepFilesArgs) (GrepFilesResult, error) {
 	root, err := t.resolveSearchPath(ctx, args.Path, true)
 	if err != nil {
 		return GrepFilesResult{}, err
@@ -448,7 +450,7 @@ func clipMatchLine(line string) string {
 
 // walkSearchFiles 按字典序递归遍历 root 下的普通文件，跳过符号链接、隐藏项、
 // 敏感路径与非常规文件；visit 返回 errSearchLimit 或达到遍历上限时提前结束。
-func (t *Tools) walkSearchFiles(ctx agent.Context, root string, includeHidden bool, visit func(string) error) error {
+func (t *fileTools) walkSearchFiles(ctx agent.Context, root string, includeHidden bool, visit func(string) error) error {
 	entries := 0
 	files := 0
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {

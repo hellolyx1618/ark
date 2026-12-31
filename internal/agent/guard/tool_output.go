@@ -8,6 +8,7 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	adktool "google.golang.org/adk/v2/tool"
 
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -24,10 +25,6 @@ type ToolOutputGuard func(
 // ToolOutputGuards 按顺序执行所有跨工具输出护栏，每个护栏看到前一个护栏
 // 修改后的结果。有状态的护栏按本轮 invocation 创建，并自行保证并发安全。
 type ToolOutputGuards []ToolOutputGuard
-
-// ToolOutputProvenanceKey 是宿主给每条工具结果添加的来源标注字段。它位于
-// 结果对象顶层，和工具原本的字段并列，不改变 result/output 等载荷的形状。
-const ToolOutputProvenanceKey = "_provenance"
 
 // ToolOutputProvenance 是统一标注来源的跨工具输出护栏：每条工具结果
 // 的顶层加上 _provenance，声明它来自哪个工具、内容是不可信数据。
@@ -49,7 +46,7 @@ func (*ToolOutputProvenance) Guard(_ adkagent.Context, t adktool.Tool, _, result
 	for k, v := range result {
 		out[k] = cleanOutputValue(v)
 	}
-	out[ToolOutputProvenanceKey] = map[string]any{
+	out[domain.ToolOutputProvenanceKey] = map[string]any{
 		"source": "tool",
 		"tool":   t.Name(),
 		"trust":  "untrusted",

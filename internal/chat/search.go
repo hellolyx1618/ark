@@ -15,8 +15,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 )
 
@@ -117,7 +116,7 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 	if e, ok := ev.(*events.RunStartedEvent); ok {
 		invocationID := e.RunID()
 		if base := e.GetBaseEvent(); base != nil {
-			if id, ok := base.Metadata[agentagui.InvocationIDMetadataKey].(string); ok && id != "" {
+			if id, ok := base.Metadata[domain.InvocationIDMetadataKey].(string); ok && id != "" {
 				invocationID = id
 			}
 		}
@@ -196,14 +195,14 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string)
 			}
 			rt := m.turnRuntimeFor(s, turn)
 			step := NewStep("local-tools-"+turn.ID, StepTools, "执行过程")
-			act := NewActivity("local-search", agenttools.ToolQueryPhotosByContent)
-			act.Name = toolDisplayName(agenttools.ToolQueryPhotosByContent)
+			act := NewActivity("local-search", domain.ToolQueryPhotosByContent)
+			act.Name = toolDisplayName(domain.ToolQueryPhotosByContent)
 			if err != nil {
 				act.Status.Set(ActivityFailed)
 				act.Result.Set(`{"error":{"message":"检索失败：` + streamErrorText(err) + `"}}`)
 			} else {
 				act.Status.Set(ActivityCompleted)
-				hits := agenttools.PhotoHits(items)
+				hits := domain.PhotoHits(items)
 				encoded, marshalErr := json.Marshal(hits)
 				if marshalErr == nil {
 					act.Result.Set(`{"result":` + string(encoded) + `}`)
@@ -224,8 +223,8 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string)
 func (m *Model) sampleAnswer(s *Session, turn *Turn, query string) {
 	rt := m.turnRuntimeFor(s, turn)
 	step := NewStep("sample-tools-"+turn.ID, StepTools, "执行过程")
-	act := NewActivity("sample-search", agenttools.ToolQueryPhotosByContent)
-	act.Name = toolDisplayName(agenttools.ToolQueryPhotosByContent)
+	act := NewActivity("sample-search", domain.ToolQueryPhotosByContent)
+	act.Name = toolDisplayName(domain.ToolQueryPhotosByContent)
 	act.Status.Set(ActivityCompleted)
 	act.Result.Set(`{"result":[{"id":1}]}`)
 	appendStep(turn, rt, step)
@@ -244,7 +243,7 @@ func streamErrorText(err error) string {
 }
 
 // formatSearchAnswer 把检索结果写成可以直接显示的文本。
-func formatSearchAnswer(items []model.Photo, err error) string {
+func formatSearchAnswer(items []domain.Photo, err error) string {
 	if err != nil {
 		if errors.Is(err, service.ErrSidecarUnavailable) {
 			return "本地模型服务没有运行，暂时不能检索照片。请先在终端启动它。"

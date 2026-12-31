@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -51,8 +51,8 @@ func assertUUIDv7(t *testing.T, id string) {
 func newSession(t *testing.T, st *store.Store, ctx context.Context, title string) string {
 	t.Helper()
 	resp, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName,
-		UserID:  model.AgentUserID,
+		AppName: domain.AgentAppName,
+		UserID:  domain.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)

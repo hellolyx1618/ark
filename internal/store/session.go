@@ -13,7 +13,7 @@ import (
 
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -35,23 +35,23 @@ func (s *SessionStore) SetConversationTitle(ctx context.Context, id, title strin
 	}
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE agent_sessions SET title=? WHERE app_name=? AND user_id=? AND id=?`,
-		title, model.AgentAppName, model.AgentUserID, id)
+		title, domain.AgentAppName, domain.AgentUserID, id)
 	return err
 }
 
 // ListConversations 按最近活动顺序返回会话。
-func (s *SessionStore) ListConversations(ctx context.Context) ([]model.Conversation, error) {
+func (s *SessionStore) ListConversations(ctx context.Context) ([]domain.Conversation, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, title, create_time, update_time FROM agent_sessions
 		 WHERE app_name=? AND user_id=? ORDER BY update_time DESC, id DESC`,
-		model.AgentAppName, model.AgentUserID)
+		domain.AgentAppName, domain.AgentUserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []model.Conversation
+	var out []domain.Conversation
 	for rows.Next() {
-		var c model.Conversation
+		var c domain.Conversation
 		var createdAt, updatedAt int64
 		if err := rows.Scan(&c.ID, &c.Title, &createdAt, &updatedAt); err != nil {
 			return nil, err

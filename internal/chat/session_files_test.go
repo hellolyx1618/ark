@@ -39,7 +39,7 @@ func TestLoadSessionFilesUsesIndexOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	m.conversations = conversations
 	s := NewSession("s1", "测试")
 	m.sessionsByID[s.ID] = s

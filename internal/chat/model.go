@@ -10,9 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
-	"github.com/hellolyx1618/ark/internal/agent"
-	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/thumbs"
@@ -59,16 +58,17 @@ type Model struct {
 	*State
 	photos        *service.PhotoService
 	conversations *service.ConversationService
+	sessions      Sessions
 	runner        Runner
 	thumbs        *thumbs.Cache
 	paths         config.Paths
 
-	// 由 app 注入的跨模块协作。
-	Navigate   func()
-	OnChatPage func() bool
-	// ModelSwitcher 提供当前模型/提供方标签、连接列表与切换动作；
+	// 由 app 构造时注入的跨模块协作。
+	navigateFn   func()
+	onChatPageFn func() bool
+	// modelSwitcher 提供当前模型/提供方标签、连接列表与切换动作；
 	// 标签仅供用量明细卡片在历史轮次缺少逐轮值时兜底展示。
-	ModelSwitcher ModelSwitcher
+	modelSwitcher ModelSwitcher
 	// modelPick 是模型选择器的选中值。它跟随真正生效的连接，选择新连接
 	// 时等待设置保存成功后才更新。
 	modelPick *ui.Signal[string]
@@ -77,7 +77,7 @@ type Model struct {
 	// ContextUsed 是最近一次模型请求上报的输入 token，用于计算上下文窗口占比。
 	ContextUsed *ui.Signal[int64]
 	// ContextBreakdown 是最近一次模型请求的三部分上下文估算；nil 表示无分项。
-	ContextBreakdown *ui.Signal[*agentagui.ContextUsageBreakdown]
+	ContextBreakdown *ui.Signal[*domain.ContextUsageBreakdown]
 
 	Draft *ui.Signal[string]
 
@@ -123,19 +123,43 @@ type Model struct {
 	fileContentAttempted map[string]bool
 }
 
-// NewModel 创建 chat 模块。svc 与 runner 都可以为 nil：为 nil 时走示例回答或本地检索降级路径。
-func NewModel(photos *service.PhotoService, conversations *service.ConversationService, runner Runner, cache *thumbs.Cache, paths config.Paths) *Model {
+// Sessions 是会话删除入口，通常由 service.SessionManager 实现。
+type Sessions interface {
+	Delete(ctx context.Context, sessionID string) error
+}
+
+// Deps 是 chat 模块的依赖。Photos、Conversations、Runner、Sessions 都可以为 nil：
+// 为 nil 时走示例回答或本地检索降级路径。
+type Deps struct {
+	Photos        *service.PhotoService
+	Conversations *service.ConversationService
+	Sessions      Sessions
+	Runner        Runner
+	Thumbs        *thumbs.Cache
+	Paths         config.Paths
+	// 跨模块协作由装配层在构造时注入。
+	Navigate      func()
+	OnChatPage    func() bool
+	ModelSwitcher ModelSwitcher
+}
+
+// NewModel 创建 chat 模块。
+func NewModel(deps Deps) *Model {
 	m := &Model{
 		State:            NewState(),
-		photos:           photos,
-		conversations:    conversations,
-		runner:           runner,
-		thumbs:           cache,
-		paths:            paths,
+		photos:           deps.Photos,
+		conversations:    deps.Conversations,
+		sessions:         deps.Sessions,
+		runner:           deps.Runner,
+		thumbs:           deps.Thumbs,
+		paths:            deps.Paths,
+		navigateFn:       deps.Navigate,
+		onChatPageFn:     deps.OnChatPage,
+		modelSwitcher:    deps.ModelSwitcher,
 		Draft:            ui.NewSignal(""),
 		modelPick:        ui.NewSignal(""),
 		ContextUsed:      ui.NewSignal(int64(0)),
-		ContextBreakdown: ui.NewSignal[*agentagui.ContextUsageBreakdown](nil),
+		ContextBreakdown: ui.NewSignal[*domain.ContextUsageBreakdown](nil),
 		turnBodies:       make(map[*Turn]ui.Element),
 		showAll:          ui.NewSignal(false),
 		renamingID:       ui.NewSignal(""),
@@ -250,17 +274,20 @@ func (m *Model) syncContextUsage(s *Session) {
 }
 
 func (m *Model) navigate() {
-	if m.Navigate != nil {
-		m.Navigate()
+	if m.navigateFn != nil {
+		m.navigateFn()
 	}
 }
 
 func (m *Model) onChatPage() bool {
-	if m.OnChatPage == nil {
+	if m.onChatPageFn == nil {
 		return true
 	}
-	return m.OnChatPage()
+	return m.onChatPageFn()
 }
+
+// ModelSwitcher 返回装配时注入的模型/连接状态入口；未注入时为 nil。
+func (m *Model) ModelSwitcher() ModelSwitcher { return m.modelSwitcher }
 
 // runtimeFor 返回会话的运行时索引，不存在时按当前 Turns/Files 建立。
 func (m *Model) runtimeFor(s *Session) *sessionRuntime {
@@ -404,19 +431,13 @@ func (m *Model) deleteSession(id string) {
 	c := ui.Current()
 	go func() {
 		var err error
-		if id != draftSessionID && m.conversations != nil {
-			err = m.conversations.DeleteConversation(context.Background(), id)
+		if id != draftSessionID && m.sessions != nil {
+			err = m.sessions.Delete(context.Background(), id)
 		}
 		c.Post(func() {
 			if err != nil {
 				c.Toast("删除失败：" + err.Error())
 				return
-			}
-			if forgetter, ok := m.runner.(interface{ ForgetSessionSnapshot(string) }); ok {
-				forgetter.ForgetSessionSnapshot(id)
-			}
-			if forgetter, ok := m.runner.(interface{ ForgetSessionApproval(string) }); ok {
-				forgetter.ForgetSessionApproval(id)
 			}
 			m.removeSession(id)
 			c.Toast("已删除会话")
@@ -540,7 +561,7 @@ func (m *Model) Send(feed *chatFeed) {
 	realAgent := m.runner != nil
 	// 草稿会话的真实标题由 agent 的 session_meta 回传；其余情况立即用问句兜底。
 	if s.Title.Peek() == "新对话" && (!realAgent || s.ID != draftSessionID) {
-		s.Title.Set(agent.DisplayNameFromQuery(q))
+		s.Title.Set(utils.ConversationTitleFromQuery(q))
 	}
 
 	turn := NewTurn(newTurnID(), q)

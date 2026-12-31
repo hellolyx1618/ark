@@ -39,7 +39,7 @@ type Model struct {
 	registry     *llm.Registry
 	skills       *skill.Service
 	mcp          *mcp.Manager
-	skillCaps    func() skill.Capabilities
+	skillTools   skill.ToolProvider
 	mcpPath      string
 	skillsDir    string
 
@@ -124,9 +124,24 @@ type Model struct {
 	skipProviderPreset string
 }
 
-// NewModel 创建设置模块。settings、local 与 ps 都可以为 nil：没有服务时对应设置不落库，
-// 没有人设目录时助手人设页不可用。sidecar 是 app 持有的共享就绪信号。
-func NewModel(settings *service.SettingsService, local *service.LocalModelService, ps *contextfiles.Store, sidecarReady *ui.Signal[bool]) *Model {
+// Deps 是设置模块的全部依赖。Settings、Local 与 Personal 都可以为 nil：
+// 没有服务时对应设置不落库，没有人设目录时助手人设页不可用。
+type Deps struct {
+	Settings   *service.SettingsService
+	Local      *service.LocalModelService
+	Personal   *contextfiles.Store
+	Sidecar    *ui.Signal[bool]
+	Skills     *skill.Service
+	MCP        *mcp.Manager
+	SkillTools skill.ToolProvider
+	MCPPath    string
+	SkillsDir  string
+}
+
+// NewModel 创建设置模块。sidecar 是 app 持有的共享就绪信号。
+func NewModel(deps Deps) *Model {
+	settings, local, ps := deps.Settings, deps.Local, deps.Personal
+	sidecarReady := deps.Sidecar
 	ctx := context.Background()
 	hfEndpoint := ""
 	registry := llm.NewRegistry()
@@ -177,12 +192,12 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 			}
 		}
 	}
-	localModels := []service.LocalModelView(nil)
 	localState := sidecar.StateStopped
 	var localServiceErr error
 	localJobs := map[string]service.LocalDownloadJob{}
 	if local != nil {
-		localModels, _ = local.ListLocalModels(ctx)
+		// 模型清单依赖 sidecar HTTP，由设置页的 startRefresh 在后台拉取，
+		// 避免启动阶段在主线程等待 sidecar。
 		localState, localServiceErr = local.LocalServiceStatus()
 		localJobs = local.LocalDownloadJobs()
 	}
@@ -195,6 +210,11 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		local:             local,
 		contextFiles:      ps,
 		registry:          registry,
+		skills:            deps.Skills,
+		mcp:               deps.MCP,
+		skillTools:        deps.SkillTools,
+		mcpPath:           deps.MCPPath,
+		skillsDir:         deps.SkillsDir,
 		Sidecar:           sidecarReady,
 		Provider:          ui.NewSignal(string(active.Provider)),
 		APIKey:            ui.NewSignal(active.APIKey),
@@ -226,7 +246,7 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		Soul:          ui.NewSignal(""),
 		PersonalMsg:   ui.NewSignal(""),
 		Memory:        memory.NewModel(ps),
-		LocalModels:   ui.NewSignalFunc(localModels, sameLocalModels),
+		LocalModels:   ui.NewSignalFunc([]service.LocalModelView(nil), sameLocalModels),
 		LocalOp:       ui.NewSignal(LocalModelOp{}),
 		ServiceState:  ui.NewSignal(localState),
 		ServiceError:  ui.NewSignal(localErrText),
@@ -263,13 +283,6 @@ func NewModel(settings *service.SettingsService, local *service.LocalModelServic
 		MCPFileText:         ui.NewSignal(""),
 		MCPFileErr:          ui.NewSignal(""),
 	}
-}
-
-// SetExtensions 注入 MCP 管理器、技能服务和技能能力提供器。供运行时组装方调用。
-func (m *Model) SetExtensions(skills *skill.Service, mcpManager *mcp.Manager, caps func() skill.Capabilities) {
-	m.skills = skills
-	m.mcp = mcpManager
-	m.skillCaps = caps
 }
 
 // startRefresh 启动本地模型与服务状态的轮询；视图构建时调用一次。

@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
-	"github.com/hellolyx1618/ark/internal/uikit"
 	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/uikit"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 

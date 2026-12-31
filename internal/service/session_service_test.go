@@ -10,7 +10,7 @@ import (
 	"google.golang.org/adk/v2/session/sessiontestsuite"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -230,8 +230,8 @@ func TestAgentEventsCascadeDelete(t *testing.T) {
 	ctx := testUUIDContext()
 
 	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName,
-		UserID:  model.AgentUserID,
+		AppName: domain.AgentAppName,
+		UserID:  domain.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -249,8 +249,8 @@ func TestAgentEventsCascadeDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := svc.Delete(ctx, &session.DeleteRequest{
-		AppName:   model.AgentAppName,
-		UserID:    model.AgentUserID,
+		AppName:   domain.AgentAppName,
+		UserID:    domain.AgentUserID,
 		SessionID: created.Session.ID(),
 	}); err != nil {
 		t.Fatal(err)
@@ -273,8 +273,8 @@ func TestAppendEventKeepsCallerIDAndFillsMissingOne(t *testing.T) {
 	ctx := testUUIDContext()
 
 	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName,
-		UserID:  model.AgentUserID,
+		AppName: domain.AgentAppName,
+		UserID:  domain.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -346,8 +346,8 @@ func TestAppendEventFillsADKColumns(t *testing.T) {
 	ctx := testUUIDContext()
 
 	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName,
-		UserID:  model.AgentUserID,
+		AppName: domain.AgentAppName,
+		UserID:  domain.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -446,7 +446,7 @@ func TestAppendEventFillsADKColumns(t *testing.T) {
 	}
 
 	snap, err := service.NewSessionService(st).Get(ctx, &session.GetRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: created.Session.ID(),
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: created.Session.ID(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -481,8 +481,8 @@ func TestAgentEventsOrderByTimestampThenID(t *testing.T) {
 	defer st.Close()
 	ctx := testUUIDContext()
 	created, err := service.NewSessionService(st).Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName,
-		UserID:  model.AgentUserID,
+		AppName: domain.AgentAppName,
+		UserID:  domain.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -503,7 +503,7 @@ func TestAgentEventsOrderByTimestampThenID(t *testing.T) {
 		}
 	}
 	snap, err := service.NewSessionService(st).Get(ctx, &session.GetRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: created.Session.ID(),
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: created.Session.ID(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -528,8 +528,8 @@ func TestAgentEventTimestampsAreUTCMillis(t *testing.T) {
 	ctx := testUUIDContext()
 	svc := service.NewSessionService(st)
 	created, err := svc.Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName,
-		UserID:  model.AgentUserID,
+		AppName: domain.AgentAppName,
+		UserID:  domain.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -563,7 +563,7 @@ func TestAgentEventTimestampsAreUTCMillis(t *testing.T) {
 	}
 
 	all, err := svc.Get(ctx, &session.GetRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: created.Session.ID(),
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: created.Session.ID(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -578,7 +578,7 @@ func TestAgentEventTimestampsAreUTCMillis(t *testing.T) {
 
 	// After 为带时区的 ts2，库里存的是 UTC 毫秒整数：只有 >= ts2 的事件应被返回。
 	after, err := svc.Get(ctx, &session.GetRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: created.Session.ID(),
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: created.Session.ID(),
 		After: ts2,
 	})
 	if err != nil {

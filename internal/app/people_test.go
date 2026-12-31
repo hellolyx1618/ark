@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/uitest"
@@ -29,7 +29,7 @@ func seedPeopleStore(t *testing.T) (*store.Store, int64) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for _, item := range []model.Photo{
+	for _, item := range []domain.Photo{
 		{OriginPath: "/photos/a.jpg", Caption: "和妈妈的合影", People: []string{"妈妈"}},
 		{OriginPath: "/photos/b.jpg", Caption: "和爸爸的合影", People: []string{"爸爸"}},
 	} {
@@ -59,9 +59,9 @@ func seedFaceStore(t *testing.T) *store.Store {
 	ctx := context.Background()
 	memoryVector := sidecartest.Vector(3)
 	for _, path := range []string{"/photos/a.jpg", "/photos/b.jpg"} {
-		face := model.Face{Embedding: sidecartest.FaceVector(1), Box: [4]int{1, 2, 3, 4}, ModelVersion: model.FaceEmbeddingModelVersion}
-		if _, err := st.Photos.AddPhotoWithFaces(ctx, model.Photo{OriginPath: path},
-			memoryVector, []model.Face{face}); err != nil {
+		face := domain.Face{Embedding: sidecartest.FaceVector(1), Box: [4]int{1, 2, 3, 4}, ModelVersion: domain.FaceEmbeddingModelVersion}
+		if _, err := st.Photos.AddPhotoWithFaces(ctx, domain.Photo{OriginPath: path},
+			memoryVector, []domain.Face{face}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -164,7 +164,7 @@ func TestPeoplePageShowsConflictNotice(t *testing.T) {
 	if err != nil || len(faces) != 2 {
 		t.Fatalf("应有两个人脸：%+v, %v", faces, err)
 	}
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: faces[0].ID, ClusterID: 0},
 		{FaceID: faces[1].ID, ClusterID: 1},
 	}); err != nil {

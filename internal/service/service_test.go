@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/hellolyx1618/ark/internal/config"
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
@@ -213,7 +213,7 @@ func TestSearchUsesQueryPriorityAndReturnsMemories(t *testing.T) {
 	svc, st := newService(t, fake)
 	ctx := context.Background()
 	for _, caption := range []string{"海边日落，两人并肩坐在礁石上", "深夜在办公室加班"} {
-		if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: caption}, sidecartest.Vector(3)); err != nil {
+		if _, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: caption}, sidecartest.Vector(3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -243,7 +243,7 @@ func TestSearchFiltersWeakMatches(t *testing.T) {
 	fake := &sidecartest.Fake{EmbedVector: sidecartest.Vector(9)}
 	svc, st := newService(t, fake)
 	ctx := context.Background()
-	if _, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "婚纱照"}, sidecartest.Vector(3)); err != nil {
+	if _, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: "婚纱照"}, sidecartest.Vector(3)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := svc.Search(ctx, "hi", 5)
@@ -272,11 +272,11 @@ func TestStatusCountsMemories(t *testing.T) {
 	}
 }
 
-func addFaceForService(t *testing.T, st *store.Store, path, version string) model.FaceEmbedding {
+func addFaceForService(t *testing.T, st *store.Store, path, version string) domain.FaceEmbedding {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := st.Photos.AddPhotoWithFaces(ctx, model.Photo{OriginPath: path},
-		sidecartest.Vector(3), []model.Face{{
+	if _, err := st.Photos.AddPhotoWithFaces(ctx, domain.Photo{OriginPath: path},
+		sidecartest.Vector(3), []domain.Face{{
 			Embedding: sidecartest.FaceVector(1), Box: [4]int{1, 2, 3, 4}, ModelVersion: version,
 		}}); err != nil {
 		t.Fatal(err)
@@ -292,7 +292,7 @@ func TestReclusterFacesRejectsMixedModelVersions(t *testing.T) {
 	fake := &sidecartest.Fake{Clusters: []int{0, 0}}
 	svc, st := newService(t, fake)
 	ctx := context.Background()
-	addFaceForService(t, st, "/photos/a.jpg", model.FaceEmbeddingModelVersion)
+	addFaceForService(t, st, "/photos/a.jpg", domain.FaceEmbeddingModelVersion)
 	addFaceForService(t, st, "/photos/b.jpg", "other-version")
 
 	_, err := svc.ReclusterFaces(ctx)
@@ -312,10 +312,10 @@ func TestReclusterFacesReportsConflicts(t *testing.T) {
 	fake := &sidecartest.Fake{Clusters: []int{0, 0, 0}}
 	svc, st := newService(t, fake)
 	ctx := context.Background()
-	first := addFaceForService(t, st, "/photos/a.jpg", model.FaceEmbeddingModelVersion)
-	second := addFaceForService(t, st, "/photos/b.jpg", model.FaceEmbeddingModelVersion)
-	third := addFaceForService(t, st, "/photos/c.jpg", model.FaceEmbeddingModelVersion)
-	if _, err := st.Photos.ApplyFaceClusters(ctx, []model.FaceAssignment{
+	first := addFaceForService(t, st, "/photos/a.jpg", domain.FaceEmbeddingModelVersion)
+	second := addFaceForService(t, st, "/photos/b.jpg", domain.FaceEmbeddingModelVersion)
+	third := addFaceForService(t, st, "/photos/c.jpg", domain.FaceEmbeddingModelVersion)
+	if _, err := st.Photos.ApplyFaceClusters(ctx, []domain.FaceAssignment{
 		{FaceID: first.ID, ClusterID: 0},
 		{FaceID: second.ID, ClusterID: 1},
 		{FaceID: third.ID, ClusterID: 2},

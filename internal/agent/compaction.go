@@ -99,7 +99,7 @@ package agent
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session/compaction"
@@ -172,7 +172,7 @@ func (r *Runner) compactionConfig(ctx context.Context, mdl adkmodel.LLM, policy 
 	}
 	conn, err := llm.ActiveConnection(ctx, r.settings)
 	if err != nil {
-		log.Printf("ark/agent: 读取当前连接失败，跳过上下文压缩：%v", err)
+		slog.Warn("ark/agent: 读取当前连接失败，跳过上下文压缩", "err", err)
 		return nil, nil
 	}
 	return compactionConfigForWindow(conn.ContextWindow, policy, mdl)

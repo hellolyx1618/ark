@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -105,7 +105,7 @@ func (s *PhotoService) PhotoCount() int64 {
 }
 
 // ListPhotos 返回全部照片，供媒体页的时间轴等浏览视图使用。
-func (s *PhotoService) ListPhotos(ctx context.Context) ([]model.Photo, error) {
+func (s *PhotoService) ListPhotos(ctx context.Context) ([]domain.Photo, error) {
 	return s.photos.ListPhotos(ctx)
 }
 
@@ -125,17 +125,17 @@ func (s *PhotoService) RestorePhotos(ctx context.Context, ids []int64) error {
 }
 
 // ListTrashedPhotos 返回最近删除里的照片。
-func (s *PhotoService) ListTrashedPhotos(ctx context.Context) ([]model.Photo, error) {
+func (s *PhotoService) ListTrashedPhotos(ctx context.Context) ([]domain.Photo, error) {
 	return s.photos.ListTrashedPhotos(ctx)
 }
 
 // ListPeople 返回人物页可见的人物。
-func (s *PhotoService) ListPeople(ctx context.Context) ([]model.Person, error) {
+func (s *PhotoService) ListPeople(ctx context.Context) ([]domain.Person, error) {
 	return s.photos.ListPeople(ctx)
 }
 
 // ListIgnoredPeople 返回被忽略的人物，供人物页的“已忽略”列表恢复。
-func (s *PhotoService) ListIgnoredPeople(ctx context.Context) ([]model.Person, error) {
+func (s *PhotoService) ListIgnoredPeople(ctx context.Context) ([]domain.Person, error) {
 	return s.photos.ListIgnoredPeople(ctx)
 }
 
@@ -155,12 +155,12 @@ func (s *PhotoService) IgnorePerson(ctx context.Context, id int64, ignored bool)
 }
 
 // MergePeopleWithUndo 合并人物并返回可撤销的快照。
-func (s *PhotoService) MergePeopleWithUndo(ctx context.Context, fromIDs []int64, toID int64) (*model.PeopleMergeUndo, error) {
+func (s *PhotoService) MergePeopleWithUndo(ctx context.Context, fromIDs []int64, toID int64) (*domain.PeopleMergeUndo, error) {
 	return s.photos.MergePeopleWithUndo(ctx, fromIDs, toID)
 }
 
 // UndoPeopleMerge 撤销刚才的合并。
-func (s *PhotoService) UndoPeopleMerge(ctx context.Context, undo *model.PeopleMergeUndo) error {
+func (s *PhotoService) UndoPeopleMerge(ctx context.Context, undo *domain.PeopleMergeUndo) error {
 	return s.photos.UndoPeopleMerge(ctx, undo)
 }
 
@@ -176,8 +176,8 @@ func (s *PhotoService) SetPhotoPeople(ctx context.Context, itemID int64, names [
 
 // ReclusterFaces 对全库人脸向量重新聚类，并回填人物关联。
 // 没有人脸时返回空结果；版本混用直接报错；本地服务不可用时返回包装了 ErrSidecarUnavailable 的错误。
-func (s *PhotoService) ReclusterFaces(ctx context.Context) (model.ReclusterResult, error) {
-	var result model.ReclusterResult
+func (s *PhotoService) ReclusterFaces(ctx context.Context) (domain.ReclusterResult, error) {
+	var result domain.ReclusterResult
 	faces, err := s.photos.ListFaceEmbeddings(ctx)
 	if err != nil {
 		return result, err
@@ -205,27 +205,27 @@ func (s *PhotoService) ReclusterFaces(ctx context.Context) (model.ReclusterResul
 		}
 		return result, fmt.Errorf("人脸聚类失败：%w", err)
 	}
-	assignments := make([]model.FaceAssignment, len(faces))
+	assignments := make([]domain.FaceAssignment, len(faces))
 	for i, cluster := range clusters {
 		if cluster < 0 {
 			return result, fmt.Errorf("人脸聚类返回了无效簇编号 %d", cluster)
 		}
-		assignments[i] = model.FaceAssignment{FaceID: faces[i].ID, ClusterID: int64(cluster)}
+		assignments[i] = domain.FaceAssignment{FaceID: faces[i].ID, ClusterID: int64(cluster)}
 	}
 	result, err = s.photos.ApplyFaceClusters(ctx, assignments)
 	if err != nil {
-		return model.ReclusterResult{}, err
+		return domain.ReclusterResult{}, err
 	}
 	return result, nil
 }
 
 // PhotosForPerson 返回某位人物关联的全部照片。
-func (s *PhotoService) PhotosForPerson(ctx context.Context, name string) ([]model.Photo, error) {
+func (s *PhotoService) PhotosForPerson(ctx context.Context, name string) ([]domain.Photo, error) {
 	return s.photos.QueryPhotosByPerson(ctx, name)
 }
 
 // QueryPhotoTimeline 返回时间范围内的照片，按时间升序。
-func (s *PhotoService) QueryPhotoTimeline(ctx context.Context, start, end time.Time) ([]model.Photo, error) {
+func (s *PhotoService) QueryPhotoTimeline(ctx context.Context, start, end time.Time) ([]domain.Photo, error) {
 	return s.photos.QueryPhotoTimeline(ctx, start, end)
 }
 
@@ -236,7 +236,7 @@ func (s *PhotoService) HasPhotoOriginPath(ctx context.Context, originPath string
 
 // Search 用问句检索照片库：校验问句与条数，按查询优先级向量化，再做 sqlite-vec KNN。
 // 界面和 Agent 工具走同一条路径；本地服务没有运行时返回包装了 ErrSidecarUnavailable 的错误。
-func (s *PhotoService) Search(ctx context.Context, query string, limit int) ([]model.Photo, error) {
+func (s *PhotoService) Search(ctx context.Context, query string, limit int) ([]domain.Photo, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, ErrInvalidSearchArgs
@@ -259,8 +259,8 @@ func (s *PhotoService) Search(ctx context.Context, query string, limit int) ([]m
 	if err != nil {
 		return nil, fmt.Errorf("问句向量化失败：%w", err)
 	}
-	if len(vectors) != 1 || len(vectors[0]) != model.EmbeddingDim {
-		return nil, fmt.Errorf("嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个", model.EmbeddingDim, len(vectors))
+	if len(vectors) != 1 || len(vectors[0]) != domain.EmbeddingDim {
+		return nil, fmt.Errorf("嵌入服务应返回 1 个 %d 维向量，实际得到 %d 个", domain.EmbeddingDim, len(vectors))
 	}
 	return s.photos.SearchPhotosRelevant(ctx, vectors[0], limit)
 }

@@ -2,7 +2,6 @@ package tool
 
 import (
 	"io"
-	"time"
 
 	"github.com/hellolyx1618/ark/internal/approval"
 
@@ -19,6 +18,7 @@ type ManagedToolset struct {
 	guard       *approval.Guard
 	defaultMeta ToolMeta
 	resolver    MetaResolver
+	policy      PolicyProvider
 }
 
 var (
@@ -43,6 +43,13 @@ func WithMetaResolver(fn MetaResolver) ToolsetOption {
 	}
 }
 
+// WithPolicyProvider 设置工具集下工具的运行时超时策略提供方。
+func WithPolicyProvider(policy PolicyProvider) ToolsetOption {
+	return func(m *ManagedToolset) {
+		m.policy = policy
+	}
+}
+
 // WrapToolset 将任意 adktool.Toolset（例如 mcptoolset）升级为受统一治理的
 // ManagedToolset。传入 nil 返回 nil；重复包装同一个工具集直接复用原包装。
 func WrapToolset(ts adktool.Toolset, guard *approval.Guard, opts ...ToolsetOption) *ManagedToolset {
@@ -57,7 +64,7 @@ func WrapToolset(ts adktool.Toolset, guard *approval.Guard, opts ...ToolsetOptio
 		guard: guard,
 		defaultMeta: ToolMeta{
 			ReadOnly: false, // 外部工具默认非只读，确保首次调用触发审批确认
-			Timeout:  30 * time.Second,
+			Timeout:  DefaultTimeout,
 		},
 	}
 	for _, opt := range opts {
@@ -115,7 +122,7 @@ func (m *ManagedToolset) Tools(ctx agent.ReadonlyContext) ([]adktool.Tool, error
 		}
 
 		// 3. 统一套上 ManagedTool 包装器
-		managed = append(managed, Wrap(t, m.guard, &meta))
+		managed = append(managed, Wrap(t, m.guard, &meta, m.policy))
 	}
 
 	return managed, nil

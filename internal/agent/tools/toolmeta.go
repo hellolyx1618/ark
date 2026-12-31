@@ -6,6 +6,8 @@ import (
 	adktool "google.golang.org/adk/v2/tool"
 
 	arktool "github.com/hellolyx1618/ark/internal/tool"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 const defaultRetryBackoff = 100 * time.Millisecond
@@ -47,75 +49,56 @@ func readOnlyMeta() ToolMeta {
 // writeMeta 返回写工具的默认元数据：不自动重试。写操作可能已有副作用。
 func writeMeta() ToolMeta { return ToolMeta{} }
 
-// readOnlyOption / writeOption 是注册只读/写工具时使用的元数据选项。
-func readOnlyOption() Option { return WithMeta(readOnlyMeta()) }
-func writeOption() Option    { return WithMeta(writeMeta()) }
+// 内置工具的默认超时。按阻塞风险分档：外部 I/O 最长，文件/artifact 次之，其余本地工具兜底。
+const (
+	// DefaultToolTimeout 是 policy.json 中 tool_timeout 的默认值，也是未单独列出工具的默认超时。
+	DefaultToolTimeout = arktool.DefaultTimeout
 
-// Option 修改 built-in 工具构建时使用的 ToolMeta。
-type Option func(*ToolMeta)
+	timeoutGenerateImage = 5*time.Minute + 30*time.Second
+	timeoutPhotoContent  = 2*time.Minute + 30*time.Second
+	timeoutLoadArtifacts = time.Minute
+	timeoutLocal         = arktool.DefaultTimeout
+	timeoutRunCommand    = MaxCommandTimeout + 30*time.Second
+)
 
-// WithMeta 整体替换元数据。
-func WithMeta(meta ToolMeta) Option {
-	return func(m *ToolMeta) {
-		*m = meta
-	}
+// defaultToolTimeouts 是内置工具按阻塞风险的默认超时，既是工具自身代码默认，
+// 也是 policy.json 首次写入 tool_timeouts 的内容。
+var defaultToolTimeouts = map[string]time.Duration{
+	domain.ToolGenerateImage:        timeoutGenerateImage,
+	domain.ToolQueryPhotosByContent: timeoutPhotoContent,
+	domain.ToolQueryPhotosByTime:    timeoutLocal,
+	domain.ToolQueryPhotosByPeople:  timeoutLocal,
+	domain.ToolQueryPhotosByPlace:   timeoutLocal,
+	domain.ToolReadFile:             timeoutLocal,
+	domain.ToolWriteFile:            timeoutLocal,
+	domain.ToolEditFile:             timeoutLocal,
+	domain.ToolListDirectory:        timeoutLocal,
+	domain.ToolGlob:                 timeoutLocal,
+	domain.ToolGrep:                 timeoutLocal,
+	domain.ToolRunCommand:           timeoutRunCommand,
+	domain.ToolMemory:               timeoutLocal,
+	domain.ToolCreateImportTask:     timeoutLocal,
+	domain.ToolGetImportTask:        timeoutLocal,
+	domain.ToolListImportTasks:      timeoutLocal,
+	domain.ToolCancelImportTask:     timeoutLocal,
+	domain.ToolRetryImportTask:      timeoutLocal,
+	domain.ToolListArtifacts:        timeoutLocal,
+	domain.ToolLoadArtifacts:        timeoutLoadArtifacts,
 }
 
-// WithReadOnly 设置工具是否只读。
-func WithReadOnly(readOnly bool) Option {
-	return func(m *ToolMeta) {
-		m.ReadOnly = readOnly
+// DefaultTimeouts 返回内置工具默认超时的副本，供 policy.json 默认值与首次写入使用。
+func DefaultTimeouts() map[string]time.Duration {
+	out := make(map[string]time.Duration, len(defaultToolTimeouts))
+	for name, d := range defaultToolTimeouts {
+		out[name] = d
 	}
+	return out
 }
 
-// WithRetry 整体替换重试策略。
-func WithRetry(policy RetryPolicy) Option {
-	return func(m *ToolMeta) {
-		m.Retry = policy
+// resolveToolTimeout 在 provider 非空时解析生效超时，否则返回代码默认。
+func resolveToolTimeout(provider arktool.PolicyProvider, name string, codeDefault time.Duration) time.Duration {
+	if provider == nil {
+		return codeDefault
 	}
-}
-
-// WithMaxRetries 设置额外重试次数（0 表示不重试）。
-func WithMaxRetries(n int) Option {
-	return func(m *ToolMeta) {
-		if n <= 0 {
-			m.Retry.MaxAttempts = 1
-			return
-		}
-		m.Retry.MaxAttempts = n + 1
-	}
-}
-
-// WithBackoff 设置重试退避时间。
-func WithBackoff(backoff time.Duration) Option {
-	return func(m *ToolMeta) {
-		m.Retry.Backoff = backoff
-	}
-}
-
-// WithClassifier 设置错误分类器。
-func WithClassifier(classifier ErrorClassifier) Option {
-	return func(m *ToolMeta) {
-		m.Retry.Retryable = classifier
-	}
-}
-
-// WithTimeout 设置单次工具调用的总时限（含内部重试与退避）；0 表示不限时。
-func WithTimeout(timeout time.Duration) Option {
-	return func(m *ToolMeta) {
-		m.Timeout = timeout
-	}
-}
-
-// resolveMeta 应用 opts，并兜底补全默认错误分类器。
-func resolveMeta(meta ToolMeta, opts []Option) ToolMeta {
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&meta)
-		}
-	}
-	if meta.Retry.Retryable == nil {
-		meta.Retry.Retryable = DefaultClassifier
-	}
-	return meta
+	return provider.ResolveTimeout(name, codeDefault)
 }

@@ -30,11 +30,10 @@ import (
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
-	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/llm"
-	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/skill"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -45,7 +44,7 @@ type fakeEmbedder struct{}
 func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
 	out := make([][]float32, len(texts))
 	for i := range out {
-		out[i] = make([]float32, model.EmbeddingDim)
+		out[i] = make([]float32, domain.EmbeddingDim)
 		out[i][0] = 1
 	}
 	return out, nil
@@ -53,6 +52,11 @@ func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error
 
 // testToolContext 给直接调用工具方法的测试提供会话与人工确认能力。
 // 嵌入的 agent.Context 仅用于满足接口；测试只会走下面显式实现的方法。
+type toolCallTrace struct {
+	hints    []string
+	payloads []map[string]any
+}
+
 type testToolContext struct {
 	agent.Context
 	base         context.Context
@@ -60,18 +64,28 @@ type testToolContext struct {
 	callID       string
 	confirmation *toolconfirmation.ToolConfirmation
 	actions      *session.EventActions
-	hints        []string
-	payloads     []map[string]any
+	trace        *toolCallTrace
 }
 
 func newTestToolContext(sessionID string) *testToolContext {
-	return &testToolContext{base: context.Background(), sessionID: sessionID}
+	return &testToolContext{
+		base:      context.Background(),
+		sessionID: sessionID,
+		trace:     &toolCallTrace{},
+	}
 }
 
 func (c *testToolContext) Deadline() (time.Time, bool) { return c.base.Deadline() }
 func (c *testToolContext) Done() <-chan struct{}       { return c.base.Done() }
 func (c *testToolContext) Err() error                  { return c.base.Err() }
 func (c *testToolContext) Value(key any) any           { return c.base.Value(key) }
+
+func (c *testToolContext) WithAgentTimeout(timeout time.Duration) (agent.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(c.base, timeout)
+	clone := *c
+	clone.base = ctx
+	return &clone, cancel
+}
 
 func (c *testToolContext) SessionID() string { return c.sessionID }
 
@@ -89,9 +103,9 @@ func (c *testToolContext) ToolConfirmation() *toolconfirmation.ToolConfirmation 
 }
 
 func (c *testToolContext) RequestConfirmation(hint string, payload any) error {
-	c.hints = append(c.hints, hint)
+	c.trace.hints = append(c.trace.hints, hint)
 	if m, ok := payload.(map[string]any); ok {
-		c.payloads = append(c.payloads, m)
+		c.trace.payloads = append(c.trace.payloads, m)
 	}
 	return nil
 }
@@ -658,17 +672,18 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 }
 
 func TestToolDescriptionsRouteFiles(t *testing.T) {
-	catalog := agenttools.NewTools(agenttools.ToolDeps{
-		Photos:         new(service.PhotoService),
-		Imports:        new(service.ImportService),
-		WorkspaceFiles: new(service.WorkspaceFileService),
-		ContextFiles:   new(contextfiles.Store),
-		Settings:       new(service.SettingsService),
-	})
-	tools, err := catalog.Tools()
-	if err != nil {
-		t.Fatal(err)
-	}
+	personal := new(contextfiles.Store)
+	files := new(service.WorkspaceFileService)
+	guard := newTestGuard(t)
+	catalog := newTestCatalog(t,
+		agenttools.PhotoTools(agenttools.PhotoDeps{Photos: new(service.PhotoService), Approval: guard}),
+		agenttools.FileTools(agenttools.FileDeps{Files: files, Personal: personal, Approval: guard}),
+		agenttools.CommandTools(agenttools.CommandDeps{Files: files, Approval: guard}),
+		agenttools.MemoryTools(agenttools.MemoryDeps{Personal: personal, Approval: guard}),
+		agenttools.ImageTools(agenttools.ImageDeps{Files: files, Settings: new(service.SettingsService), Approval: guard}),
+		agenttools.ImportTaskTools(agenttools.ImportTaskDeps{Imports: new(service.ImportService), Approval: guard}),
+	)
+	tools := catalog.All()
 	descriptions := make(map[string]string, len(tools))
 	names := make([]string, 0, len(tools))
 	for _, tl := range tools {
@@ -791,7 +806,9 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
-	tools := agenttools.NewTools(agenttools.ToolDeps{WorkspaceFiles: svc.WorkspaceFileService})
+	catalog := newTestCatalog(t, agenttools.FileTools(agenttools.FileDeps{
+		Files: svc.WorkspaceFileService, Approval: newTestGuard(t),
+	}))
 	ctx := newTestToolContext("s1")
 
 	target := filepath.Join(root, "notes", "report.md")
@@ -804,19 +821,23 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	target = filepath.Join(resolvedDir, filepath.Base(target))
 	pendingCtx := newTestToolContext("s1")
-	res, err := tools.WriteFile(pendingCtx, agenttools.WriteFileArgs{Path: target, Content: "hello"})
+	res, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, pendingCtx, domain.ToolWriteFile, map[string]any{
+		"path": target, "content": "hello",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Path != target || len(pendingCtx.hints) != 1 {
-		t.Fatalf("会话目录外首次写入应请求用户确认：%+v / %v", res, pendingCtx.hints)
+	if res.Path != target || len(pendingCtx.trace.hints) != 1 {
+		t.Fatalf("会话目录外首次写入应请求用户确认：%+v / %v", res, pendingCtx.trace.hints)
 	}
 	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("用户确认前不应写入文件：%v", err)
 	}
 	approvedCtx := newTestToolContext("s1")
 	approvedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
-	res, err = tools.WriteFile(approvedCtx, agenttools.WriteFileArgs{Path: target, Content: "hello"})
+	res, err = runCatalogTool[agenttools.WriteFileResult](t, catalog, approvedCtx, domain.ToolWriteFile, map[string]any{
+		"path": target, "content": "hello",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -831,7 +852,9 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res2, err := tools.WriteFile(approvedCtx, agenttools.WriteFileArgs{Path: other, Content: "world"})
+	res2, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, approvedCtx, domain.ToolWriteFile, map[string]any{
+		"path": other, "content": "world",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -840,21 +863,24 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 
 	// 编辑会话目录外的文件同样需要确认，确认前不读取也不修改。
-	editArgs := agenttools.EditFileArgs{Path: target, Edits: []agenttools.FileEdit{{Old: "hello", New: "hi"}}}
+	editArgs := map[string]any{
+		"path":  target,
+		"edits": []map[string]any{{"old": "hello", "new": "hi"}},
+	}
 	editPendingCtx := newTestToolContext("s1")
-	pendingEdit, err := tools.EditFile(editPendingCtx, editArgs)
+	pendingEdit, err := runCatalogTool[agenttools.EditFileResult](t, catalog, editPendingCtx, domain.ToolEditFile, editArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pendingEdit.Path != target || len(editPendingCtx.hints) != 1 {
-		t.Fatalf("会话目录外首次编辑应请求用户确认：%+v / %v", pendingEdit, editPendingCtx.hints)
+	if pendingEdit.Path != target || len(editPendingCtx.trace.hints) != 1 {
+		t.Fatalf("会话目录外首次编辑应请求用户确认：%+v / %v", pendingEdit, editPendingCtx.trace.hints)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "hello" {
 		t.Fatalf("用户确认前不应修改文件：%q / %v", got, err)
 	}
 	editApprovedCtx := newTestToolContext("s1")
 	editApprovedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
-	edited, err := tools.EditFile(editApprovedCtx, editArgs)
+	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, editApprovedCtx, domain.ToolEditFile, editArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,19 +889,19 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 
 	outside := t.TempDir()
-	if _, err := tools.WriteFile(ctx, agenttools.WriteFileArgs{
-		Path: filepath.Join(outside, "report.md"), Content: "bad",
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+		"path": filepath.Join(outside, "report.md"), "content": "bad",
 	}); err == nil {
 		t.Error("主目录之外的绝对路径应拒绝")
 	}
-	if _, err := tools.WriteFile(ctx, agenttools.WriteFileArgs{
-		Path: "notes/relative.md", Content: "bad",
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+		"path": "notes/relative.md", "content": "bad",
 	}); !errors.Is(err, agenttools.ErrInvalidArgs) {
 		t.Errorf("相对路径应拒绝，实际 %v", err)
 	}
-	if _, err := tools.EditFile(ctx, agenttools.EditFileArgs{
-		Path:  filepath.Join(outside, "report.md"),
-		Edits: []agenttools.FileEdit{{Old: "a", New: "b"}},
+	if _, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+		"path":  filepath.Join(outside, "report.md"),
+		"edits": []map[string]any{{"old": "a", "new": "b"}},
 	}); err == nil {
 		t.Error("主目录之外的编辑路径应拒绝")
 	}
@@ -959,7 +985,7 @@ func TestInstructionAppendsSkillsPromptBlock(t *testing.T) {
 	ps := newTestPersonal(t)
 	r := &Runner{contextFiles: ps, skills: skills}
 	ctx := context.Background()
-	block, err := skills.SkillsPromptBlock(ctx, r.SkillCapabilities())
+	block, err := skills.SkillsPromptBlock(ctx, r.skillCapabilities())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -998,7 +1024,7 @@ func TestInstructionFreezesMemorySnapshotPerSession(t *testing.T) {
 	if got := r.instructionForSession(ctx, "s2"); !strings.Contains(got, "- 新记忆") || strings.Contains(got, "- 旧记忆") {
 		t.Error("新会话应读取当前的 MEMORY.md")
 	}
-	r.ForgetSessionSnapshot("s1")
+	r.ClearSession("s1")
 	if got := r.instructionForSession(ctx, "s1"); !strings.Contains(got, "- 新记忆") {
 		t.Error("删除会话释放快照后，同 ID 再次进入应重新读取当前文件")
 	}
@@ -1091,14 +1117,16 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
 	ps := newTestPersonalAt(t, root)
-	tools := agenttools.NewTools(agenttools.ToolDeps{WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps})
+	catalog := newTestCatalog(t, agenttools.FileTools(agenttools.FileDeps{
+		Files: svc.WorkspaceFileService, Personal: ps, Approval: newTestGuard(t),
+	}))
 	ctx := newTestToolContext("s1")
 	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true} // 本测试关注通用文件工具，审批由 tools 包测试覆盖
 	path := ps.Path(contextfiles.Soul)
 	content := "- 回答先给结论\n"
 
-	res, err := tools.WriteFile(ctx, agenttools.WriteFileArgs{
-		Path: path, Content: content, Overwrite: true,
+	res, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+		"path": path, "content": content, "overwrite": true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1106,13 +1134,13 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if res.Path != path || res.FileID != "" {
 		t.Fatalf("个人状态更新不应登记生成物：%+v", res)
 	}
-	read, err := tools.ReadFile(ctx, agenttools.ReadFileArgs{Path: path})
+	read, err := runCatalogTool[agenttools.ReadFileResult](t, catalog, ctx, domain.ToolReadFile, map[string]any{"path": path})
 	if err != nil || read.Content != content || read.Path != path {
 		t.Fatalf("通用工具读取个人文件失败：%+v, %v", read, err)
 	}
-	edited, err := tools.EditFile(ctx, agenttools.EditFileArgs{
-		Path:  path,
-		Edits: []agenttools.FileEdit{{Old: "回答先给结论", New: "回答先给结论，再补依据"}},
+	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+		"path":  path,
+		"edits": []map[string]any{{"old": "回答先给结论", "new": "回答先给结论，再补依据"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1120,16 +1148,18 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if edited.Replacements != 1 || edited.FileID != "" {
 		t.Fatalf("个人文件局部编辑结果不正确：%+v", edited)
 	}
-	read, err = tools.ReadFile(ctx, agenttools.ReadFileArgs{Path: path})
+	read, err = runCatalogTool[agenttools.ReadFileResult](t, catalog, ctx, domain.ToolReadFile, map[string]any{"path": path})
 	if err != nil || read.Content != "- 回答先给结论，再补依据\n" {
 		t.Fatalf("个人文件局部编辑未生效：%+v, %v", read, err)
 	}
-	if _, err := tools.WriteFile(ctx, agenttools.WriteFileArgs{Path: path, Content: "新内容"}); err == nil {
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+		"path": path, "content": "新内容",
+	}); err == nil {
 		t.Error("默认不应覆盖已有个人文件")
 	}
 	long := strings.Repeat("字", contextfiles.SoulLimit+1)
-	if _, err := tools.WriteFile(ctx, agenttools.WriteFileArgs{
-		Path: path, Content: long, Overwrite: true,
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+		"path": path, "content": long, "overwrite": true,
 	}); !errors.Is(err, contextfiles.ErrTooLong) {
 		t.Errorf("超限内容应报 ErrTooLong，实际 %v", err)
 	}
@@ -1137,7 +1167,9 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 
 func TestEditFileExactReplacementRules(t *testing.T) {
 	ps := newTestPersonal(t)
-	tools := agenttools.NewTools(agenttools.ToolDeps{ContextFiles: ps})
+	catalog := newTestCatalog(t, agenttools.FileTools(agenttools.FileDeps{
+		Personal: ps, Approval: newTestGuard(t),
+	}))
 	ctx := newTestToolContext("")
 	ctx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true} // 本测试关注替换规则，审批由 tools 包测试覆盖
 	path := ps.Path(contextfiles.Soul)
@@ -1145,20 +1177,22 @@ func TestEditFileExactReplacementRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, edits := range [][]agenttools.FileEdit{
-		{{Old: "Go", New: "Rust"}},
-		{{Old: "缺失", New: "Rust"}},
-		{{Old: "Go", New: "Go"}},
-		{{Old: "", New: "Rust"}},
+	for _, edits := range [][]map[string]any{
+		{{"old": "Go", "new": "Rust"}},
+		{{"old": "缺失", "new": "Rust"}},
+		{{"old": "Go", "new": "Go"}},
+		{{"old": "", "new": "Rust"}},
 	} {
-		if _, err := tools.EditFile(ctx, agenttools.EditFileArgs{Path: path, Edits: edits}); !errors.Is(err, agenttools.ErrInvalidArgs) {
+		if _, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+			"path": path, "edits": edits,
+		}); !errors.Is(err, agenttools.ErrInvalidArgs) {
 			t.Errorf("精确替换规则应拒绝 %+v，实际 %v", edits, err)
 		}
 	}
 
-	edited, err := tools.EditFile(ctx, agenttools.EditFileArgs{
-		Path:  path,
-		Edits: []agenttools.FileEdit{{Old: "Go", New: "Rust", ReplaceAll: true}},
+	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+		"path":  path,
+		"edits": []map[string]any{{"old": "Go", "new": "Rust", "replace_all": true}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1180,7 +1214,9 @@ func TestEditGeneratedFileUpdatesIndex(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	svc := newTestService(t, st, nil)
-	tools := agenttools.NewTools(agenttools.ToolDeps{WorkspaceFiles: svc.WorkspaceFileService})
+	catalog := newTestCatalog(t, agenttools.FileTools(agenttools.FileDeps{
+		Files: svc.WorkspaceFileService, Approval: newTestGuard(t),
+	}))
 	ctx := newTestToolContext("s1")
 
 	dir, err := st.Workspaces.WorkspaceDir("s1")
@@ -1188,14 +1224,14 @@ func TestEditGeneratedFileUpdatesIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "notes", "a.md")
-	if _, err := tools.WriteFile(ctx, agenttools.WriteFileArgs{
-		Path: path, Content: "alpha\nbeta\n",
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+		"path": path, "content": "alpha\nbeta\n",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	edited, err := tools.EditFile(ctx, agenttools.EditFileArgs{
-		Path:  path,
-		Edits: []agenttools.FileEdit{{Old: "beta", New: "gamma"}},
+	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+		"path":  path,
+		"edits": []map[string]any{{"old": "beta", "new": "gamma"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1336,7 +1372,7 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	if !ok {
 		t.Fatalf("首事件应为 RUN_STARTED，实际 %T", evs[0])
 	}
-	invocationID, _ := start.BaseEvent.Metadata[agentagui.InvocationIDMetadataKey].(string)
+	invocationID, _ := start.BaseEvent.Metadata[domain.InvocationIDMetadataKey].(string)
 	if invocationID == "" {
 		t.Fatal("RUN_STARTED 应携带 ADK invocation ID 元数据")
 	}
@@ -1365,7 +1401,7 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	if rstart.RunID() == start.RunID() {
 		t.Fatalf("恢复是新 run，runId 不应复用：%q", rstart.RunID())
 	}
-	rinvocationID, _ := rstart.BaseEvent.Metadata[agentagui.InvocationIDMetadataKey].(string)
+	rinvocationID, _ := rstart.BaseEvent.Metadata[domain.InvocationIDMetadataKey].(string)
 	if rinvocationID != invocationID {
 		t.Fatalf("恢复轮应复用 ADK invocationID：得到 %q，期望 %q", rinvocationID, invocationID)
 	}
@@ -1784,7 +1820,7 @@ func TestStreamGeneratesUUIDv7EventIDs(t *testing.T) {
 	}
 
 	snap, err := service.NewSessionService(st).Get(ctx, &session.GetRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: convID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: convID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1827,7 +1863,7 @@ func (m *artifactLoadModel) GenerateContent(_ context.Context, req *adkmodel.LLM
 			yield(&adkmodel.LLMResponse{
 				Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
 					FunctionCall: &genai.FunctionCall{
-						ID: "call_load_artifact", Name: agenttools.ToolLoadArtifacts,
+						ID: "call_load_artifact", Name: domain.ToolLoadArtifacts,
 						Args: map[string]any{"artifact_names": []string{"notes.txt"}},
 					},
 				}}},
@@ -1865,7 +1901,7 @@ func TestLoadArtifactsAppendsContentToNextModelRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := service.NewArtifactService(st).Save(ctx, &artifact.SaveRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: convID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: convID,
 		FileName: "notes.txt", Part: genai.NewPartFromText(body),
 	}); err != nil {
 		t.Fatal(err)
@@ -2219,26 +2255,9 @@ func TestBuildToolsetsWithoutExtensions(t *testing.T) {
 	}
 }
 
-func TestForgetSessionApproval(t *testing.T) {
-	guard, err := approval.NewGuard("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := approval.RuleScope{Constraints: &approval.Constraints{ArgExact: map[string]any{"path": "/tmp/a.md"}}}
-	if err := guard.RecordDecision(approval.ActionAllow, approval.ScopeSession, "s1", "write_file", scope); err != nil {
-		t.Fatal(err)
-	}
-	r := &Runner{approval: guard}
-	args := map[string]any{"path": "/tmp/a.md"}
-	if got := guard.Evaluate("s1", "write_file", args); got != approval.DecisionAllow {
-		t.Fatalf("清理前 = %v, want allow", got)
-	}
-	r.ForgetSessionApproval("s1")
-	if got := guard.Evaluate("s1", "write_file", args); got != approval.DecisionAsk {
-		t.Fatalf("清理后 = %v, want ask", got)
-	}
-	// 空 ID 与 nil guard 均不应 panic。
-	r.ForgetSessionApproval("")
-	(&Runner{}).ForgetSessionApproval("s1")
-	(*Runner)(nil).ForgetSessionApproval("s1")
+func TestClearSessionNilSafe(t *testing.T) {
+	(&Runner{}).ClearSession("s1")
+	(&Runner{}).ClearSession("")
+	var nilRunner *Runner
+	nilRunner.ClearSession("s1")
 }

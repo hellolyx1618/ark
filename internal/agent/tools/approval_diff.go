@@ -5,41 +5,9 @@ import (
 	"strings"
 
 	"github.com/hellolyx1618/ark/internal/utils"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
-
-// FileDiff 是写入/编辑文件后给界面展示的结构化逐行差异。
-// Lines 只保留变化行和前后各两行上下文，空档用 Op=DiffOpGap 的占位行表示。
-type FileDiff struct {
-	Path    string         `json:"path,omitempty"`
-	CallID  string         `json:"callId,omitempty"`
-	Added   int            `json:"added"`
-	Deleted int            `json:"deleted"`
-	Lines   []FileDiffLine `json:"lines,omitempty"`
-}
-
-// FileDiffLine 是 FileDiff 里的一行。Op 取 DiffOp* 常量；Gap 行只有 Text。
-type FileDiffLine struct {
-	Op      string `json:"op"`
-	Text    string `json:"text,omitempty"`
-	OldLine int    `json:"oldLine,omitempty"`
-	NewLine int    `json:"newLine,omitempty"`
-}
-
-const (
-	DiffOpContext = "ctx"
-	DiffOpAdded   = "add"
-	DiffOpDeleted = "del"
-	DiffOpGap     = "gap"
-)
-
-// ApprovalKindFileDiff 是 Agent 设定文件审批 payload 的 kind 值；chat 只对
-// 这种 payload 解析并渲染结构化 diff。
-const ApprovalKindFileDiff = "file_diff"
-
-// FileDiffStateKey 是 write/edit 成功后经 ctx.Actions().StateDelta 传给 AG-UI
-// 转换层的内部键。转换层把它移到 ToolCallResultEvent.Metadata 后不再下发普通
-// state delta，避免它在 UI 状态里多出一项。
-const FileDiffStateKey = "ui_file_diff"
 
 // approvalDiffLine 是审批 diff 里的一行：op 为 ' '（未变）、'-'（删除）、'+'（新增）。
 type approvalDiffLine struct {
@@ -49,12 +17,12 @@ type approvalDiffLine struct {
 
 // buildFileDiff 把 before/after 的逐行差异整理成界面用的 FileDiff。
 // 只有内容不同才返回非 nil；Added/Deleted 是全文的增减行数，不受上下文裁剪影响。
-func buildFileDiff(path, before, after string) *FileDiff {
+func buildFileDiff(path, before, after string) *domain.FileDiff {
 	if before == after {
 		return nil
 	}
 	ops := lineDiff(approvalSplitLines(before), approvalSplitLines(after))
-	diff := &FileDiff{Path: path}
+	diff := &domain.FileDiff{Path: path}
 
 	const contextLines = 2
 	include := make([]bool, len(ops))
@@ -89,26 +57,26 @@ func buildFileDiff(path, before, after string) *FileDiff {
 	oldNo, newNo := 0, 0
 	lastIncluded := -1
 	for i, op := range ops {
-		var line FileDiffLine
+		var line domain.FileDiffLine
 		switch op.op {
 		case ' ':
 			oldNo++
 			newNo++
-			line = FileDiffLine{Op: DiffOpContext, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo, NewLine: newNo}
+			line = domain.FileDiffLine{Op: domain.DiffOpContext, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo, NewLine: newNo}
 		case '-':
 			oldNo++
-			line = FileDiffLine{Op: DiffOpDeleted, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo}
+			line = domain.FileDiffLine{Op: domain.DiffOpDeleted, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo}
 		case '+':
 			newNo++
-			line = FileDiffLine{Op: DiffOpAdded, Text: utils.CleanInvisibleText(op.text), NewLine: newNo}
+			line = domain.FileDiffLine{Op: domain.DiffOpAdded, Text: utils.CleanInvisibleText(op.text), NewLine: newNo}
 		}
 		if !include[i] {
 			continue
 		}
 		if lastIncluded >= 0 && i > lastIncluded+1 {
 			gap := i - lastIncluded - 1
-			diff.Lines = append(diff.Lines, FileDiffLine{
-				Op:   DiffOpGap,
+			diff.Lines = append(diff.Lines, domain.FileDiffLine{
+				Op:   domain.DiffOpGap,
 				Text: "⋯ " + strconv.Itoa(gap) + " 行未修改",
 			})
 		}
@@ -133,13 +101,13 @@ func approvalDiffText(before, after string) string {
 	b.WriteString("--- 修改前\n+++ 修改后\n")
 	for _, line := range diff.Lines {
 		switch line.Op {
-		case DiffOpGap:
+		case domain.DiffOpGap:
 			b.WriteString("…\n")
-		case DiffOpContext:
+		case domain.DiffOpContext:
 			b.WriteString("  " + line.Text + "\n")
-		case DiffOpAdded:
+		case domain.DiffOpAdded:
 			b.WriteString("+ " + line.Text + "\n")
-		case DiffOpDeleted:
+		case domain.DiffOpDeleted:
 			b.WriteString("- " + line.Text + "\n")
 		}
 	}

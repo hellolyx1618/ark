@@ -31,7 +31,7 @@ func TestSessionMetaKeepsOpenSessionWhenDraftExists(t *testing.T) {
 		batch("测试会话", "hi8", "我在。", "run-2", "inv-2"),
 		batch("测试会话", "hi9", "随时说。", "run-3", "inv-3"),
 	}}
-	m := NewModel(nil, nil, runner, nil, testPaths(t))
+	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()

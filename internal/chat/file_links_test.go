@@ -131,7 +131,7 @@ func TestExplicitFilePathLinkOpensSidebar(t *testing.T) {
 	if err != nil || home == "" {
 		t.Skip("当前环境没有用户主目录")
 	}
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	path := filepath.Join(home, "MyArk", "2026-12-19-15-22-55", "note.md")
 	file := NewGeneratedFile("file-1", path, "note.md", "text/markdown", 10, false)
@@ -148,7 +148,7 @@ func TestExplicitFilePathLinkOpensSidebar(t *testing.T) {
 // TestGeneratedFilePathLinkOpensSidebar 通过实际渲染后的可访问链接点击，
 // 确认正文里的文件地址会选中文件并展开右侧生成物栏。
 func TestGeneratedFilePathLinkOpensSidebar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	path := "/tmp/My Ark/2026-12-19-15-22-55/我的_笔记.md"
 	file := NewGeneratedFile("file-1", path, "我的_笔记.md", "text/markdown", 10, false)
@@ -186,7 +186,7 @@ func TestGeneratedFilePathLinkOpensSidebar(t *testing.T) {
 }
 
 func TestGeneratedFileCodePathLinkOpensSidebar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	path := "/tmp/MyArk/2026-12-19-15-22-55/note.md"
 	file := NewGeneratedFile("file-1", path, "note.md", "text/markdown", 10, false)
@@ -227,10 +227,10 @@ func TestExistingWorkspaceFileLinkOpensSidebar(t *testing.T) {
 	if err := os.WriteFile(path, []byte("run_command works"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := NewModel(nil, nil, nil, nil, config.Paths{
+	m := NewModel(Deps{Paths: config.Paths{
 		RootDir:      filepath.Join(root, ".myark"),
 		WorkspaceDir: workspace,
-	})
+	}})
 	sess := m.Current()
 	turn := NewTurn("t1", "问题")
 	turn.Final.Set("写入位置：`" + path + "`（就是当前会话目录）")
@@ -279,7 +279,7 @@ func TestExistingWorkspaceFileWithSpacesLinkOpensSidebar(t *testing.T) {
 	if err := os.WriteFile(path, []byte("空格路径内容"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := NewModel(nil, nil, nil, nil, config.Paths{RootDir: filepath.Join(root, ".myark"), WorkspaceDir: workspace})
+	m := NewModel(Deps{Paths: config.Paths{RootDir: filepath.Join(root, ".myark"), WorkspaceDir: workspace}})
 	sess := m.Current()
 	turn := NewTurn("t1", "问题")
 	turn.Final.Set("结果在 `" + path + "`。")
@@ -305,7 +305,7 @@ func TestExistingWorkspaceFileWithSpacesLinkOpensSidebar(t *testing.T) {
 }
 
 func TestExternalMarkdownLinkStillOpens(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	turn := NewTurn("t1", "问题")
 	turn.Final.Set("参考 [文档](https://example.com/guide)。")

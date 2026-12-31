@@ -9,7 +9,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
-	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -353,11 +353,11 @@ func (s *Service) scan(ctx context.Context, caps Capabilities) ([]entry, []View,
 	if s.settings != nil {
 		raw, err := s.settings.GetSetting(ctx, SettingDisabled)
 		if err != nil {
-			log.Printf("ark/skill: 读取 %s 失败：%v", SettingDisabled, err)
+			slog.Warn("ark/skill: 读取设置失败", "setting", SettingDisabled, "err", err)
 		} else {
 			parsed, parseErr := parseDisabled(raw)
 			if parseErr != nil {
-				log.Printf("ark/skill: %s 格式错误，按未关闭处理：%v", SettingDisabled, parseErr)
+				slog.Warn("ark/skill: 设置格式错误，按未关闭处理", "setting", SettingDisabled, "err", parseErr)
 			} else {
 				disabled = parsed
 			}

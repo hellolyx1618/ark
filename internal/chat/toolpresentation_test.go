@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // toolRowDetailText 按界面顺序拼出动作名之外的展示文本。
@@ -40,7 +40,7 @@ func TestMCPToolNamePresentation(t *testing.T) {
 
 func TestSummarizeTruncatedReadFile(t *testing.T) {
 	raw := `{"path":"/Users/example/notes.md","content":"abc","size":40960,"total_size":1048576,"truncated":true,"next_offset":40960}`
-	row := presentToolRow(agenttools.ToolReadFile, `{"path":"/Users/example/notes.md"}`, raw)
+	row := presentToolRow(domain.ToolReadFile, `{"path":"/Users/example/notes.md"}`, raw)
 	if got, want := toolRowDetailText(row), "notes.md · 已读取 40.0 KB / 共 1.0 MB（已截断）"; got != want {
 		t.Errorf("truncated read row = %q, want %q", got, want)
 	}
@@ -59,21 +59,21 @@ func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 	}{
 		{
 			name: "read",
-			tool: agenttools.ToolReadFile,
+			tool: domain.ToolReadFile,
 			args: `{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`,
 			want: "2026-12-21-notes.md · 已读取 3 字符",
 		},
 		{
 			name: "edit",
-			tool: agenttools.ToolEditFile,
+			tool: domain.ToolEditFile,
 			args: `{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`,
 			want: "2026-12-21-notes.md · 已编辑 1 处",
 		},
 		{
 			name: "write",
-			tool: agenttools.ToolWriteFile,
+			tool: domain.ToolWriteFile,
 			args: `{"path":"/Users/example/MyArk/report.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/report.md","size":8}`,
 			want: "report.md · 已保存",
@@ -193,7 +193,7 @@ escape
 		{"error", `{"error":{"message":"扫描失败"}}`, "错误：扫描失败"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := summarizeToolResult(agenttools.ToolListSkills, tc.raw); got != tc.want {
+			if got := summarizeToolResult(domain.ToolListSkills, tc.raw); got != tc.want {
 				t.Errorf("list_skills 摘要 = %q，想要 %q", got, tc.want)
 			}
 		})
@@ -203,10 +203,10 @@ escape
 		skills[1].Description != "描述里有 <script> 标签" {
 		t.Fatalf("技能清单解析结果 = %+v, ok=%v", skills, ok)
 	}
-	if got := summarizeToolResult(agenttools.ToolLoadSkill, `{"result":{"skill_name":"weekly-report","instructions":"..."}}`); got != "已加载 weekly-report" {
+	if got := summarizeToolResult(domain.ToolLoadSkill, `{"result":{"skill_name":"weekly-report","instructions":"..."}}`); got != "已加载 weekly-report" {
 		t.Errorf("load_skill 摘要 = %q", got)
 	}
-	if got := summarizeToolResult(agenttools.ToolLoadSkillResource,
+	if got := summarizeToolResult(domain.ToolLoadSkillResource,
 		`{"result":{"skill_name":"weekly-report","path":"references/template.md","content":"..."}}`); got != "已读取 references/template.md" {
 		t.Errorf("load_skill_resource 摘要 = %q", got)
 	}
@@ -304,28 +304,28 @@ func TestToolRowDescriptionPriorityAndFileQuantification(t *testing.T) {
 	}{
 		{
 			name:    "time photo description",
-			tool:    agenttools.ToolQueryPhotosByTime,
+			tool:    domain.ToolQueryPhotosByTime,
 			args:    `{"_description":"找去年夏天的照片","start":"2024-06-01T00:00:00+08:00","end":"2024-08-31T23:59:00+08:00"}`,
 			raw:     `[{"id":1,"caption":"海边"}]`,
 			wantArg: "找去年夏天的照片", wantOutcome: "找到 1 张照片",
 		},
 		{
 			name:    "read file with description",
-			tool:    agenttools.ToolReadFile,
+			tool:    domain.ToolReadFile,
 			args:    `{"_description":"查看笔记内容","path":"/Users/example/notes.md"}`,
 			raw:     `{"path":"/Users/example/notes.md","content":"abc","size":3}`,
 			wantArg: "查看笔记内容", wantFile: "/Users/example/notes.md", wantOutcome: "已读取 3 字符",
 		},
 		{
 			name:    "edit file with description",
-			tool:    agenttools.ToolEditFile,
+			tool:    domain.ToolEditFile,
 			args:    `{"_description":"修正两处标题","path":"/Users/example/notes.md"}`,
 			raw:     `{"path":"/Users/example/notes.md","replacements":2,"size":8}`,
 			wantArg: "修正两处标题", wantFile: "/Users/example/notes.md", wantOutcome: "已编辑 2 处",
 		},
 		{
 			name:    "write file with description",
-			tool:    agenttools.ToolWriteFile,
+			tool:    domain.ToolWriteFile,
 			args:    `{"_description":"写入周报","path":"/Users/example/report.md"}`,
 			raw:     `{"path":"/Users/example/report.md","size":8}`,
 			wantArg: "写入周报", wantFile: "/Users/example/report.md", wantOutcome: "已保存",

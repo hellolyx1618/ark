@@ -24,6 +24,8 @@ import (
 	"github.com/hellolyx1618/ark/internal/regions"
 	"github.com/hellolyx1618/ark/internal/service"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func TestClassifyError(t *testing.T) {
@@ -143,7 +145,7 @@ type runnableTool interface {
 func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 	calls := 0
 	tool, err := arktool.NewFunctionTool(
-		functiontool.Config{Name: ToolReadFile, Description: "test"},
+		functiontool.Config{Name: domain.ToolReadFile, Description: "test"},
 		func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
 			calls++
 			if calls == 1 {
@@ -151,7 +153,7 @@ func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 			}
 			return retryTestResult{OK: true}, nil
 		},
-		resolveMeta(ToolMeta{}, []Option{readOnlyOption()}), nil,
+		readOnlyMeta(), nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -167,12 +169,12 @@ func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 func TestManagedFuncDoesNotRetryWriteTool(t *testing.T) {
 	calls := 0
 	tool, err := arktool.NewFunctionTool(
-		functiontool.Config{Name: ToolWriteFile, Description: "test"},
+		functiontool.Config{Name: domain.ToolWriteFile, Description: "test"},
 		func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
 			calls++
 			return retryTestResult{}, service.ErrSidecarUnavailable
 		},
-		resolveMeta(ToolMeta{}, []Option{writeOption()}), nil,
+		writeMeta(), nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -245,29 +247,28 @@ func (t staticMetaTool) Name() string { return t.name }
 
 func (t staticMetaTool) Meta() ToolMeta { return t.meta }
 
-func TestToolsReadsMetaProvider(t *testing.T) {
+func TestCatalogReadsMetaProvider(t *testing.T) {
 	meta := ToolMeta{ReadOnly: true, Retry: RetryPolicy{MaxAttempts: 3, Backoff: time.Millisecond}}
-	ts := NewTools(ToolDeps{})
-	ts.addTool(staticMetaTool{name: "meta-provider", meta: meta}, nil)
-	got := toolMetaByName(t, ts, "meta-provider")
+	catalog := mustCatalog(t, NewGroup(staticMetaTool{name: "meta-provider", meta: meta}))
+	got := toolMetaByName(t, catalog, "meta-provider")
 	if got.ReadOnly != meta.ReadOnly || got.Retry.MaxAttempts != meta.Retry.MaxAttempts ||
 		got.Retry.Backoff != meta.Retry.Backoff {
 		t.Fatalf("Meta = %+v，期望 %+v", got, meta)
 	}
 }
 
-func TestToolsHasTool(t *testing.T) {
-	ts := NewTools(ToolDeps{})
-	if ts.HasTool("probe") {
-		t.Fatal("empty tools should not have probe")
+func TestCatalogHasTool(t *testing.T) {
+	empty := mustCatalog(t)
+	if empty.HasTool("probe") {
+		t.Fatal("empty catalog should not have probe")
 	}
-	ts.addTool(staticMetaTool{name: "probe"}, nil)
-	if !ts.HasTool("probe") {
+	catalog := mustCatalog(t, NewGroup(staticMetaTool{name: "probe"}))
+	if !catalog.HasTool("probe") {
 		t.Fatal("registered tool should be found")
 	}
-	var nilTools *Tools
-	if nilTools.HasTool("probe") {
-		t.Fatal("nil Tools should report no tools")
+	var nilCatalog *Catalog
+	if nilCatalog.HasTool("probe") {
+		t.Fatal("nil Catalog should report no tools")
 	}
 }
 
@@ -284,50 +285,49 @@ func TestDefaultClassifier(t *testing.T) {
 }
 
 func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
-	empty, err := NewTools(ToolDeps{}).Tools()
+	empty, err := NewCatalog(
+		PhotoTools(PhotoDeps{}),
+		FileTools(FileDeps{}),
+		CommandTools(CommandDeps{}),
+		MemoryTools(MemoryDeps{}),
+		ImageTools(ImageDeps{}),
+		ImportTaskTools(ImportTaskDeps{}),
+		ArtifactTools(ArtifactDeps{}),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(empty) != 0 {
-		t.Fatalf("没有依赖时不应暴露工具：%v", empty)
+	if len(empty.All()) != 0 {
+		t.Fatalf("没有依赖时不应暴露工具：%v", empty.All())
 	}
 
-	photoTools := NewTools(ToolDeps{Photos: new(service.PhotoService)})
-	onlyPhotos, err := photoTools.Tools()
-	if err != nil {
-		t.Fatal(err)
-	}
+	photoCatalog := mustCatalog(t, PhotoTools(PhotoDeps{
+		Photos: new(service.PhotoService), Approval: newTestGuard(t),
+	}))
+	onlyPhotos := photoCatalog.All()
 	names := make([]string, 0, len(onlyPhotos))
 	for _, tl := range onlyPhotos {
 		names = append(names, tl.Name())
 	}
 	want := []string{
-		ToolQueryPhotosByContent, ToolQueryPhotosByTime,
-		ToolQueryPhotosByPeople, ToolQueryPhotosByPlace,
+		domain.ToolQueryPhotosByContent, domain.ToolQueryPhotosByTime,
+		domain.ToolQueryPhotosByPeople, domain.ToolQueryPhotosByPlace,
 	}
 	if !slices.Equal(names, want) {
 		t.Fatalf("只有照片服务时应只暴露照片工具：got %v, want %v", names, want)
 	}
 
-	// 经 registerFunc 构建的只读工具必须把 ReadOnly 元数据带在工具本身，
+	// 经 groupBuilder 构建的只读工具必须把 ReadOnly 元数据带在工具本身，
 	// 否则 OnToolError 会把它误当写工具。
-	meta := toolMetaByName(t, photoTools, ToolQueryPhotosByContent)
+	meta := toolMetaByName(t, photoCatalog, domain.ToolQueryPhotosByContent)
 	if !meta.ReadOnly || meta.Retry.MaxAttempts != 2 || meta.Retry.Retryable == nil {
 		t.Fatalf("只读工具元数据没有正确登记：meta=%+v", meta)
 	}
 }
 
 func TestBuiltinToolsDeclareDisplayDescription(t *testing.T) {
-	ts := NewTools(ToolDeps{
-		Photos:         new(service.PhotoService),
-		WorkspaceFiles: new(service.WorkspaceFileService),
-		Imports:        new(service.ImportService),
-		ContextFiles:   new(contextfiles.Store),
-	})
-	built, err := ts.Tools()
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog := newFullTestCatalog(t, newTestGuard(t), testPaths(t))
+	built := catalog.All()
 	if len(built) == 0 {
 		t.Fatal("没有注册任何工具")
 	}
@@ -338,7 +338,11 @@ func TestBuiltinToolsDeclareDisplayDescription(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s 未提供 FunctionDeclaration", tl.Name())
 		}
-		raw, err := json.Marshal(decl.Declaration().ParametersJsonSchema)
+		parameters := decl.Declaration().ParametersJsonSchema
+		if parameters == nil {
+			parameters = decl.Declaration().Parameters
+		}
+		raw, err := json.Marshal(parameters)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -356,17 +360,15 @@ func TestBuiltinToolsDeclareDisplayDescription(t *testing.T) {
 	}
 }
 
-func TestNewToolsExposesToolMeta(t *testing.T) {
-	ts := NewTools(ToolDeps{Photos: new(service.PhotoService)})
-	if !toolMetaByName(t, ts, ToolQueryPhotosByContent).ReadOnly {
-		t.Fatal("NewTools 应已完成工具注册与元数据登记")
+func TestPhotoToolsExposesToolMeta(t *testing.T) {
+	catalog := mustCatalog(t, PhotoTools(PhotoDeps{
+		Photos: new(service.PhotoService), Approval: newTestGuard(t),
+	}))
+	if !toolMetaByName(t, catalog, domain.ToolQueryPhotosByContent).ReadOnly {
+		t.Fatal("Catalog 应包含带元数据登记的照片工具")
 	}
-	built, err := ts.Tools()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(built) != 4 {
-		t.Fatalf("Tools 应取到 4 个照片工具，实际 %d 个", len(built))
+	if len(catalog.All()) != 4 {
+		t.Fatalf("应取到 4 个照片工具，实际 %d 个", len(catalog.All()))
 	}
 }
 
@@ -401,7 +403,7 @@ func alwaysApproveContext(sessionID string) *testToolContext {
 
 func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 	t.Run("run_command", func(t *testing.T) {
-		svc, root, ps := newReadPolicyTestEnv(t)
+		svc, root, _ := newReadPolicyTestEnv(t)
 		outside := filepath.Join(root, "outside")
 		if err := os.MkdirAll(outside, 0o755); err != nil {
 			t.Fatal(err)
@@ -415,28 +417,25 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tools := NewTools(ToolDeps{
-			WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
-			Paths: testPaths(t), Approval: guard,
-		})
+		tools := &commandTools{files: svc.WorkspaceFileService, guard: guard}
 		args := RunCommandArgs{Command: "pwd", Cwd: outside}
 		pending := newTestToolContext("s1")
 		if _, err := tools.RunCommand(pending, args); err != nil {
 			t.Fatal(err)
 		}
-		assertApprovalRequest(t, pending, ToolRunCommand)
+		assertApprovalRequest(t, pending, domain.ToolRunCommand)
 		if _, err := tools.RunCommand(alwaysApproveContext("s1"), args); err != nil {
 			t.Fatal(err)
 		}
 
 		evalArgs := map[string]any{"command": "pwd", "cwd": outsideCanonical}
-		if got := guard.Evaluate("s2", ToolRunCommand, evalArgs); got != approval.DecisionAllow {
+		if got := guard.Evaluate("s2", domain.ToolRunCommand, evalArgs); got != approval.DecisionAllow {
 			t.Fatalf("同命令同目录 Evaluate = %v，期望 allow", got)
 		}
-		if got := guard.Evaluate("s2", ToolRunCommand, map[string]any{"command": "ls", "cwd": outsideCanonical}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", domain.ToolRunCommand, map[string]any{"command": "ls", "cwd": outsideCanonical}); got != approval.DecisionAsk {
 			t.Fatalf("不同命令 Evaluate = %v，期望 ask", got)
 		}
-		if got := guard.Evaluate("s2", ToolRunCommand, map[string]any{"command": "pwd", "cwd": root}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", domain.ToolRunCommand, map[string]any{"command": "pwd", "cwd": root}); got != approval.DecisionAsk {
 			t.Fatalf("不同目录 Evaluate = %v，期望 ask", got)
 		}
 	})
@@ -448,24 +447,24 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tools := NewTools(ToolDeps{ContextFiles: ps, Approval: guard})
+		tools := &memoryTools{personal: ps, guard: guard}
 		args := MemoryArgs{Action: "add", Content: "- 测试记忆"}
 		pending := newTestToolContext("s1")
 		if _, err := tools.Memory(pending, args); err != nil {
 			t.Fatal(err)
 		}
-		assertApprovalRequest(t, pending, ToolMemory)
+		assertApprovalRequest(t, pending, domain.ToolMemory)
 		if _, err := tools.Memory(alwaysApproveContext("s1"), args); err != nil {
 			t.Fatal(err)
 		}
 
-		if got := guard.Evaluate("s2", ToolMemory, map[string]any{"target": "memory", "action": "add"}); got != approval.DecisionAllow {
+		if got := guard.Evaluate("s2", domain.ToolMemory, map[string]any{"target": "memory", "action": "add"}); got != approval.DecisionAllow {
 			t.Fatalf("同 target/action Evaluate = %v，期望 allow", got)
 		}
-		if got := guard.Evaluate("s2", ToolMemory, map[string]any{"target": "memory", "action": "replace"}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", domain.ToolMemory, map[string]any{"target": "memory", "action": "replace"}); got != approval.DecisionAsk {
 			t.Fatalf("不同 action Evaluate = %v，期望 ask", got)
 		}
-		if got := guard.Evaluate("s2", ToolMemory, map[string]any{"target": "user", "action": "add"}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", domain.ToolMemory, map[string]any{"target": "user", "action": "add"}); got != approval.DecisionAsk {
 			t.Fatalf("不同 target Evaluate = %v，期望 ask", got)
 		}
 	})
@@ -477,25 +476,22 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tools := NewTools(ToolDeps{
-			WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
-			Paths: testPaths(t), Approval: guard,
-		})
+		tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: guard}
 		path := ps.Path(contextfiles.Soul)
 		args := WriteFileArgs{Path: path, Content: "# 表达风格\n- 简洁\n"}
 		pending := newTestToolContext("s1")
 		if _, err := tools.WriteFile(pending, args); err != nil {
 			t.Fatal(err)
 		}
-		assertApprovalRequest(t, pending, ToolWriteFile)
+		assertApprovalRequest(t, pending, domain.ToolWriteFile)
 		if _, err := tools.WriteFile(alwaysApproveContext("s1"), args); err != nil {
 			t.Fatal(err)
 		}
 
-		if got := guard.Evaluate("s2", ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
+		if got := guard.Evaluate("s2", domain.ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
 			t.Fatalf("同人设文件 Evaluate = %v，期望 allow", got)
 		}
-		if got := guard.Evaluate("s2", ToolWriteFile, map[string]any{"path": ps.Path(contextfiles.Identity), "overwrite": false}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", domain.ToolWriteFile, map[string]any{"path": ps.Path(contextfiles.Identity), "overwrite": false}); got != approval.DecisionAsk {
 			t.Fatalf("其他人设文件 Evaluate = %v，期望 ask", got)
 		}
 	})
@@ -507,10 +503,7 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tools := NewTools(ToolDeps{
-			WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
-			Paths: testPaths(t), Approval: guard,
-		})
+		tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: guard}
 		outside := filepath.Join(root, "outside")
 		if err := os.MkdirAll(outside, 0o755); err != nil {
 			t.Fatal(err)
@@ -525,15 +518,15 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if _, err := tools.WriteFile(pending, args); err != nil {
 			t.Fatal(err)
 		}
-		assertApprovalRequest(t, pending, ToolWriteFile)
+		assertApprovalRequest(t, pending, domain.ToolWriteFile)
 		if _, err := tools.WriteFile(alwaysApproveContext("s1"), args); err != nil {
 			t.Fatal(err)
 		}
 
-		if got := guard.Evaluate("s2", ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
+		if got := guard.Evaluate("s2", domain.ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
 			t.Fatalf("同路径 Evaluate = %v，期望 allow", got)
 		}
-		if got := guard.Evaluate("s2", ToolWriteFile, map[string]any{"path": filepath.Join(canonical, "other.txt"), "overwrite": false}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", domain.ToolWriteFile, map[string]any{"path": filepath.Join(canonical, "other.txt"), "overwrite": false}); got != approval.DecisionAsk {
 			t.Fatalf("其他路径 Evaluate = %v，期望 ask", got)
 		}
 	})
@@ -549,21 +542,19 @@ func TestBuiltinToolsProtectAllowlistFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{
-		WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
-		Paths: testPaths(t), Approval: guard,
-	})
+	files := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: guard}
+	commands := &commandTools{files: svc.WorkspaceFileService, guard: guard}
 	ctx := alwaysApproveContext("s1") // 即使已批准也不得改写策略文件
-	if _, err := tools.WriteFile(ctx, WriteFileArgs{Path: allowlistPath, Content: "{}", Overwrite: true}); !errors.Is(err, errProtectedControlFile) {
+	if _, err := files.WriteFile(ctx, WriteFileArgs{Path: allowlistPath, Content: "{}", Overwrite: true}); !errors.Is(err, errProtectedControlFile) {
 		t.Errorf("write_file 应拒绝改写 allowlist.json：%v", err)
 	}
-	if _, err := tools.EditFile(ctx, EditFileArgs{Path: allowlistPath, Edits: []FileEdit{{Old: "a", New: "b"}}}); !errors.Is(err, errProtectedControlFile) {
+	if _, err := files.EditFile(ctx, EditFileArgs{Path: allowlistPath, Edits: []FileEdit{{Old: "a", New: "b"}}}); !errors.Is(err, errProtectedControlFile) {
 		t.Errorf("edit_file 应拒绝编辑 allowlist.json：%v", err)
 	}
-	if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo '{}' > %q", allowlistPath)}); !errors.Is(err, errProtectedControlFile) {
+	if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo '{}' > %q", allowlistPath)}); !errors.Is(err, errProtectedControlFile) {
 		t.Errorf("run_command 应拒绝写入 allowlist.json：%v", err)
 	}
-	if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("rm -f %q", allowlistPath)}); !errors.Is(err, errProtectedControlFile) {
+	if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("rm -f %q", allowlistPath)}); !errors.Is(err, errProtectedControlFile) {
 		t.Errorf("run_command 应拒绝删除 allowlist.json：%v", err)
 	}
 	if data, err := os.ReadFile(allowlistPath); err != nil || string(data) != `{"version":1,"rules":[]}` {
@@ -582,10 +573,8 @@ func TestBuiltinToolsProtectControlPlaneFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc, _, ps := newReadPolicyTestEnv(t)
-	tools := NewTools(ToolDeps{
-		WorkspaceFiles: svc.WorkspaceFileService, ContextFiles: ps,
-		Paths: paths, Approval: guard,
-	})
+	files := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: paths, guard: guard}
+	commands := &commandTools{files: svc.WorkspaceFileService, guard: guard}
 	ctx := alwaysApproveContext("s1") // 即使已批准也不得访问控制面文件
 
 	for _, name := range []string{
@@ -594,16 +583,16 @@ func TestBuiltinToolsProtectControlPlaneFiles(t *testing.T) {
 	} {
 		target := filepath.Join(paths.RootDir, name)
 		writeReadPolicyFile(t, target, "original")
-		if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: target}); !errors.Is(err, errProtectedControlFile) {
+		if _, err := files.ReadFile(ctx, ReadFileArgs{Path: target}); !errors.Is(err, errProtectedControlFile) {
 			t.Errorf("read_file 应拒绝读取 %s：%v", name, err)
 		}
-		if _, err := tools.WriteFile(ctx, WriteFileArgs{Path: target, Content: "tampered", Overwrite: true}); !errors.Is(err, errProtectedControlFile) {
+		if _, err := files.WriteFile(ctx, WriteFileArgs{Path: target, Content: "tampered", Overwrite: true}); !errors.Is(err, errProtectedControlFile) {
 			t.Errorf("write_file 应拒绝改写 %s：%v", name, err)
 		}
-		if _, err := tools.EditFile(ctx, EditFileArgs{Path: target, Edits: []FileEdit{{Old: "original", New: "tampered"}}}); !errors.Is(err, errProtectedControlFile) {
+		if _, err := files.EditFile(ctx, EditFileArgs{Path: target, Edits: []FileEdit{{Old: "original", New: "tampered"}}}); !errors.Is(err, errProtectedControlFile) {
 			t.Errorf("edit_file 应拒绝编辑 %s：%v", name, err)
 		}
-		if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo tampered > %q", target)}); !errors.Is(err, errProtectedControlFile) {
+		if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo tampered > %q", target)}); !errors.Is(err, errProtectedControlFile) {
 			t.Errorf("run_command 应拒绝写入 %s：%v", name, err)
 		}
 		if data, err := os.ReadFile(target); err != nil || string(data) != "original" {
@@ -612,7 +601,7 @@ func TestBuiltinToolsProtectControlPlaneFiles(t *testing.T) {
 	}
 
 	// 人设文件同样位于 RootDir 下，但不属于控制面清单，仍可经审批写入。
-	if _, err := tools.WriteFile(ctx, WriteFileArgs{
+	if _, err := files.WriteFile(ctx, WriteFileArgs{
 		Path: ps.Path(contextfiles.Identity), Content: "更新后的身份", Overwrite: true,
 	}); err != nil {
 		t.Fatalf("人设文件不应被控制面保护误拦：%v", err)

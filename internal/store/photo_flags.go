@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -72,7 +72,7 @@ func (s *PhotoStore) RestorePhotos(ctx context.Context, ids []int64) error {
 }
 
 // ListTrashedPhotos 按移入最近删除的时间倒序返回照片；不含未删除的照片。
-func (s *PhotoStore) ListTrashedPhotos(ctx context.Context) ([]model.Photo, error) {
+func (s *PhotoStore) ListTrashedPhotos(ctx context.Context) ([]domain.Photo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id FROM source_photos p
 		JOIN photo_flags f ON f.photo_id = p.id
 		WHERE f.deleted_at IS NOT NULL

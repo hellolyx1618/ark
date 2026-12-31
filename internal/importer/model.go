@@ -38,12 +38,12 @@ type Model struct {
 	PickPhotos    func() ([]string, error) // 弹出照片文件多选框；测试里替换成直接返回路径的函数
 	PickFolders   func() ([]string, error) // 弹出文件夹多选框；测试里替换成直接返回路径的函数
 
-	// ViewSource 由 app 注入：查看 Agent 创建的任务来源时打开对应会话。
+	// viewSourceFn 在构造时由装配层注入：查看 Agent 创建的任务来源时打开对应会话。
 	// 为 nil 时按钮只收起，不做路由。
-	ViewSource func(threadID string)
-	// ViewPhotos 由 app 注入：把刚导入成功的照片带进媒体库的时间轴。
+	viewSourceFn func(threadID string)
+	// viewPhotosFn 在构造时由装配层注入：把刚导入成功的照片带进媒体库的时间轴。
 	// 为 nil 时“查看已导入的照片”入口不显示。
-	ViewPhotos func(ids []int64)
+	viewPhotosFn func(ids []int64)
 
 	// 以下字段只在主线程读写，不需要信号。
 	subscribed bool // 已经订阅 Service 的任务事件
@@ -51,9 +51,21 @@ type Model struct {
 	picking    bool // 文件选择框已经打开，还没有返回
 }
 
-// NewModel 创建导入模块。imports 为 nil 时不能创建任务，页面只显示空态。
-// sidecar 是 app 持有的共享就绪信号。
-func NewModel(imports *service.ImportService, photos *service.PhotoService, local *service.LocalModelService, sidecar *ui.Signal[bool]) *Model {
+// Deps 是导入模块的依赖。Imports 为 nil 时不能创建任务，页面只显示空态。
+// Sidecar 是 app 持有的共享就绪信号。
+type Deps struct {
+	Imports    *service.ImportService
+	Photos     *service.PhotoService
+	Local      *service.LocalModelService
+	Sidecar    *ui.Signal[bool]
+	ViewSource func(threadID string)
+	ViewPhotos func(ids []int64)
+}
+
+// NewModel 创建导入模块。
+func NewModel(deps Deps) *Model {
+	imports, photos, local := deps.Imports, deps.Photos, deps.Local
+	sidecar := deps.Sidecar
 	ctx := context.Background()
 	var photoCount int64
 	var tasks []service.ImportTask
@@ -76,6 +88,8 @@ func NewModel(imports *service.ImportService, photos *service.PhotoService, loca
 		photos:        photos,
 		local:         local,
 		Sidecar:       sidecar,
+		viewSourceFn:  deps.ViewSource,
+		viewPhotosFn:  deps.ViewPhotos,
 		MediaCount:    ui.NewSignal(photoCount),
 		Tasks:         ui.NewSignalFunc(tasks, sameTasks),
 		Items:         ui.NewSignalFunc([]service.ImportTaskItem(nil), sameItems),
@@ -365,10 +379,10 @@ func (m *Model) createTask() {
 
 func (m *Model) viewSource() {
 	t := m.activeTask()
-	if t == nil || t.SourceRef == "" || m.ViewSource == nil {
+	if t == nil || t.SourceRef == "" || m.viewSourceFn == nil {
 		return
 	}
-	m.ViewSource(strings.SplitN(t.SourceRef, ":", 2)[0])
+	m.viewSourceFn(strings.SplitN(t.SourceRef, ":", 2)[0])
 }
 
 // ---------- 侧栏读数 ----------

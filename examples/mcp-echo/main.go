@@ -11,8 +11,8 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"log"
+	"log/slog"
+	"os"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -56,6 +56,7 @@ func main() {
 	})
 
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
-		log.Fatal(fmt.Sprintf("ark-mcp-echo: %v", err))
+		slog.Error("ark-mcp-echo 运行失败", "err", err)
+		os.Exit(1)
 	}
 }

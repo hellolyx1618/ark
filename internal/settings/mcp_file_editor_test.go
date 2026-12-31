@@ -14,8 +14,7 @@ func TestMCPFileEditorSavesValidJSON(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"version":1,"servers":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := NewModel(nil, nil, nil, ui.NewSignal(false))
-	m.SetExtensionPaths(path, "")
+	m := NewModel(Deps{MCPPath: path, Sidecar: ui.NewSignal(false)})
 	m.Tab.Set(4)
 	m.ExtTab.Set(1)
 	m.OpenMCPFile()
@@ -42,8 +41,7 @@ func TestMCPFileEditorRejectsInvalidJSON(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := NewModel(nil, nil, nil, ui.NewSignal(false))
-	m.SetExtensionPaths(path, "")
+	m := NewModel(Deps{MCPPath: path, Sidecar: ui.NewSignal(false)})
 	m.Tab.Set(4)
 	m.ExtTab.Set(1)
 	m.OpenMCPFile()

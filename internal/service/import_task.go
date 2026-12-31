@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/pipeline"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -25,26 +25,26 @@ import (
 
 // 任务与明细类型直接复用 Store 的定义，手动导入与 Agent 导入共用同一个 task_id 空间。
 type (
-	ImportTask     = model.ImportTask
-	ImportTaskItem = model.ImportTaskItem
+	ImportTask     = domain.ImportTask
+	ImportTaskItem = domain.ImportTaskItem
 )
 
 // 状态常量转发自 Store，避免 GUI 再依赖 store 包。
 const (
-	StoreTaskQueued    = model.ImportTaskQueued
-	StoreTaskRunning   = model.ImportTaskRunning
-	StoreTaskPaused    = model.ImportTaskPaused
-	StoreTaskSucceeded = model.ImportTaskSucceeded
-	StoreTaskPartial   = model.ImportTaskPartial
-	StoreTaskFailed    = model.ImportTaskFailed
-	StoreTaskCanceled  = model.ImportTaskCanceled
+	StoreTaskQueued    = domain.ImportTaskQueued
+	StoreTaskRunning   = domain.ImportTaskRunning
+	StoreTaskPaused    = domain.ImportTaskPaused
+	StoreTaskSucceeded = domain.ImportTaskSucceeded
+	StoreTaskPartial   = domain.ImportTaskPartial
+	StoreTaskFailed    = domain.ImportTaskFailed
+	StoreTaskCanceled  = domain.ImportTaskCanceled
 
-	StoreItemPending   = model.ImportItemPending
-	StoreItemRunning   = model.ImportItemRunning
-	StoreItemSucceeded = model.ImportItemSucceeded
-	StoreItemFailed    = model.ImportItemFailed
-	StoreItemSkipped   = model.ImportItemSkipped
-	StoreItemCanceled  = model.ImportItemCanceled
+	StoreItemPending   = domain.ImportItemPending
+	StoreItemRunning   = domain.ImportItemRunning
+	StoreItemSucceeded = domain.ImportItemSucceeded
+	StoreItemFailed    = domain.ImportItemFailed
+	StoreItemSkipped   = domain.ImportItemSkipped
+	StoreItemCanceled  = domain.ImportItemCanceled
 )
 
 // ImportSource 描述任务来源。agent 场景用 SessionID/ToolCallID 生成 source_ref 供 GUI 回跳。
@@ -117,9 +117,9 @@ func NewImportService(
 }
 
 // Close 取消正在执行的任务并关闭所有订阅。应用退出时可以安全调用多次。
-func (m *ImportService) Close() {
+func (m *ImportService) Close() error {
 	if m == nil {
-		return
+		return nil
 	}
 	m.mu.Lock()
 	for id, cancel := range m.cancels {
@@ -134,6 +134,7 @@ func (m *ImportService) Close() {
 	m.subs = make(map[string]map[uint64]*importSubscription)
 	m.runningID = ""
 	m.mu.Unlock()
+	return nil
 }
 
 var imageExts = map[string]bool{
@@ -259,7 +260,7 @@ func (m *ImportService) CreateImportTask(ctx context.Context, paths []string, so
 		SourceKind:  kind,
 		SourceRef:   sourceRef(source),
 		Paths:       paths,
-		Status:      model.ImportTaskQueued,
+		Status:      domain.ImportTaskQueued,
 		OptionsJSON: string(options),
 	}, items)
 	if err != nil {
@@ -288,7 +289,7 @@ func (m *ImportService) StartImportTask(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if task.Status != model.ImportTaskQueued {
+	if task.Status != domain.ImportTaskQueued {
 		return fmt.Errorf("任务 %s 当前状态 %s 不能开始", id, task.Status)
 	}
 	m.publish(ImportTaskEvent{Type: "snapshot", TaskID: id, Task: taskSnapshot(task)})
@@ -301,10 +302,10 @@ func (m *ImportService) PauseImportTask(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if task.Status != model.ImportTaskRunning {
+	if task.Status != domain.ImportTaskRunning {
 		return fmt.Errorf("任务 %s 当前状态 %s 不能暂停", id, task.Status)
 	}
-	task.Status = model.ImportTaskPaused
+	task.Status = domain.ImportTaskPaused
 	if err := m.importTasks.SaveImportTask(ctx, task); err != nil {
 		return err
 	}
@@ -317,10 +318,10 @@ func (m *ImportService) ResumeImportTask(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if task.Status != model.ImportTaskPaused {
+	if task.Status != domain.ImportTaskPaused {
 		return fmt.Errorf("任务 %s 当前状态 %s 不能继续", id, task.Status)
 	}
-	task.Status = model.ImportTaskQueued
+	task.Status = domain.ImportTaskQueued
 	if err := m.importTasks.SaveImportTask(ctx, task); err != nil {
 		return err
 	}
@@ -335,7 +336,7 @@ func (m *ImportService) CancelImportTask(ctx context.Context, id string) error {
 		return err
 	}
 	switch task.Status {
-	case model.ImportTaskQueued, model.ImportTaskRunning, model.ImportTaskPaused:
+	case domain.ImportTaskQueued, domain.ImportTaskRunning, domain.ImportTaskPaused:
 	default:
 		return fmt.Errorf("任务 %s 当前状态 %s 不能取消", id, task.Status)
 	}
@@ -348,7 +349,7 @@ func (m *ImportService) CancelImportTask(ctx context.Context, id string) error {
 	if err := m.importTasks.CancelPendingImportItems(ctx, id); err != nil {
 		return err
 	}
-	task.Status = model.ImportTaskCanceled
+	task.Status = domain.ImportTaskCanceled
 	task.CurrentPath = ""
 	task.FinishedAt = time.Now().UTC()
 	if err := m.importTasks.SaveImportTask(ctx, task); err != nil {
@@ -364,7 +365,7 @@ func (m *ImportService) RetryImportTask(ctx context.Context, id string, itemIDs 
 	if err != nil {
 		return err
 	}
-	if task.Status != model.ImportTaskFailed && task.Status != model.ImportTaskPartial {
+	if task.Status != domain.ImportTaskFailed && task.Status != domain.ImportTaskPartial {
 		return fmt.Errorf("任务 %s 当前状态 %s 没有可重试的失败项", id, task.Status)
 	}
 	if len(itemIDs) > 0 {
@@ -378,10 +379,10 @@ func (m *ImportService) RetryImportTask(ctx context.Context, id string, itemIDs 
 		}
 		for _, itemID := range itemIDs {
 			it, ok := byID[itemID]
-			if !ok || it.State != model.ImportItemFailed {
+			if !ok || it.State != domain.ImportItemFailed {
 				continue
 			}
-			it.State, it.Error, it.RetryCount = model.ImportItemPending, "", it.RetryCount+1
+			it.State, it.Error, it.RetryCount = domain.ImportItemPending, "", it.RetryCount+1
 			if err := m.importTasks.SaveImportTaskItem(ctx, it); err != nil {
 				return err
 			}
@@ -392,7 +393,7 @@ func (m *ImportService) RetryImportTask(ctx context.Context, id string, itemIDs 
 	if err := m.refreshTaskCounts(ctx, &task); err != nil {
 		return err
 	}
-	task.Status = model.ImportTaskQueued
+	task.Status = domain.ImportTaskQueued
 	task.Error, task.FinishedAt = "", time.Time{}
 	if err := m.importTasks.SaveImportTask(ctx, task); err != nil {
 		return err
@@ -416,7 +417,7 @@ func (m *ImportService) IgnoreFailedImportItems(ctx context.Context, id string) 
 	if err == nil {
 		if refreshErr := m.refreshTaskCounts(ctx, &task); refreshErr == nil {
 			if task.Failed == 0 {
-				task.Status, task.FinishedAt = model.ImportTaskSucceeded, time.Now().UTC()
+				task.Status, task.FinishedAt = domain.ImportTaskSucceeded, time.Now().UTC()
 			}
 			_ = m.importTasks.SaveImportTask(ctx, task)
 			m.publish(ImportTaskEvent{Type: "terminal", TaskID: id, Task: taskSnapshot(task)})
@@ -454,7 +455,7 @@ func (m *ImportService) ImportPaths(ctx context.Context, paths []string, onProgr
 		case seen:
 			progress.State = ImportSkipped
 		default:
-			var item model.Photo
+			var item domain.Photo
 			item, err = pipeline.ProcessPhoto(ctx, m.photoStore, m.client, pipeline.Photo{Path: source})
 			switch {
 			case err == nil:
@@ -574,7 +575,7 @@ func (m *ImportService) kick() {
 	}
 	var next *ImportTask
 	for i := range tasks {
-		if tasks[i].Status == model.ImportTaskQueued {
+		if tasks[i].Status == domain.ImportTaskQueued {
 			next = &tasks[i]
 			break
 		}
@@ -608,7 +609,7 @@ func (m *ImportService) run(taskID string) {
 	if err != nil {
 		return
 	}
-	task.Status, task.Error = model.ImportTaskRunning, ""
+	task.Status, task.Error = domain.ImportTaskRunning, ""
 	if task.StartedAt.IsZero() {
 		task.StartedAt = time.Now().UTC()
 	}
@@ -626,10 +627,10 @@ func (m *ImportService) run(taskID string) {
 			break
 		}
 		current, err := m.importTasks.GetImportTask(ctx, taskID)
-		if err != nil || current.Status == model.ImportTaskPaused || current.Status == model.ImportTaskCanceled {
+		if err != nil || current.Status == domain.ImportTaskPaused || current.Status == domain.ImportTaskCanceled {
 			break
 		}
-		item.State, item.Stage, item.Error = model.ImportItemRunning, "scan", ""
+		item.State, item.Stage, item.Error = domain.ImportItemRunning, "scan", ""
 		if err := m.importTasks.SaveImportTaskItem(ctx, item); err != nil {
 			break
 		}
@@ -643,7 +644,7 @@ func (m *ImportService) run(taskID string) {
 		if err := m.importTasks.SaveImportTaskItem(ctx, item); err != nil {
 			break
 		}
-		if errors.Is(ctx.Err(), context.Canceled) || item.State == model.ImportItemCanceled {
+		if errors.Is(ctx.Err(), context.Canceled) || item.State == domain.ImportItemCanceled {
 			break
 		}
 		if err := m.refreshTaskCounts(ctx, &task); err != nil {
@@ -661,7 +662,7 @@ func (m *ImportService) run(taskID string) {
 		return
 	}
 	switch final.Status {
-	case model.ImportTaskCanceled, model.ImportTaskPaused:
+	case domain.ImportTaskCanceled, domain.ImportTaskPaused:
 	default:
 		if err := m.refreshTaskCounts(ctx, &final); err != nil {
 			return
@@ -700,23 +701,23 @@ func (m *ImportService) processImportItem(ctx context.Context, taskID string, it
 	}
 	switch {
 	case prepareErr != nil:
-		item.State, item.Error = model.ImportItemFailed, prepareErr.Error()
+		item.State, item.Error = domain.ImportItemFailed, prepareErr.Error()
 	case err != nil:
-		item.State, item.Error = model.ImportItemFailed, err.Error()
+		item.State, item.Error = domain.ImportItemFailed, err.Error()
 	case seen:
-		item.State, item.Stage, item.Error = model.ImportItemSkipped, "store", ""
+		item.State, item.Stage, item.Error = domain.ImportItemSkipped, "store", ""
 	case ctx.Err() != nil:
-		item.State, item.Stage = model.ImportItemCanceled, ""
+		item.State, item.Stage = domain.ImportItemCanceled, ""
 	default:
 		result, err := pipeline.ProcessPhoto(ctx, m.photoStore, m.client, pipeline.Photo{
 			Path: source, TaskID: taskID, ImportItemID: item.ID,
 		})
 		switch {
 		case err == nil:
-			item.State, item.Stage = model.ImportItemSucceeded, "store"
+			item.State, item.Stage = domain.ImportItemSucceeded, "store"
 			item.PhotoID, item.Error = result.ID, ""
 		case errors.Is(err, sidecar.ErrUnavailable):
-			item.State, item.Error = model.ImportItemFailed, err.Error()
+			item.State, item.Error = domain.ImportItemFailed, err.Error()
 			task, taskErr := m.importTasks.GetImportTask(ctx, taskID)
 			if taskErr == nil {
 				task.Error = err.Error()
@@ -725,9 +726,9 @@ func (m *ImportService) processImportItem(ctx context.Context, taskID string, it
 			_ = m.importTasks.CancelPendingImportItems(ctx, taskID)
 			return item
 		case ctx.Err() != nil:
-			item.State, item.Stage = model.ImportItemCanceled, ""
+			item.State, item.Stage = domain.ImportItemCanceled, ""
 		default:
-			item.State, item.Error = model.ImportItemFailed, err.Error()
+			item.State, item.Error = domain.ImportItemFailed, err.Error()
 		}
 	}
 	return item
@@ -741,13 +742,13 @@ func (m *ImportService) refreshTaskCounts(ctx context.Context, task *ImportTask)
 	task.Total, task.Done, task.Success, task.Failed, task.Skipped = len(items), 0, 0, 0, 0
 	for _, item := range items {
 		switch item.State {
-		case model.ImportItemSucceeded:
+		case domain.ImportItemSucceeded:
 			task.Success++
 			task.Done++
-		case model.ImportItemFailed:
+		case domain.ImportItemFailed:
 			task.Failed++
 			task.Done++
-		case model.ImportItemSkipped:
+		case domain.ImportItemSkipped:
 			task.Skipped++
 			task.Done++
 		}
@@ -757,18 +758,18 @@ func (m *ImportService) refreshTaskCounts(ctx context.Context, task *ImportTask)
 
 func (m *ImportService) finishStatus(task ImportTask) string {
 	if task.Failed == 0 {
-		return model.ImportTaskSucceeded
+		return domain.ImportTaskSucceeded
 	}
 	if task.Success == 0 && task.Skipped == 0 {
-		return model.ImportTaskFailed
+		return domain.ImportTaskFailed
 	}
-	return model.ImportTaskPartial
+	return domain.ImportTaskPartial
 }
 
-func (m *ImportService) reclusterFaces(ctx context.Context) (model.ReclusterResult, error) {
+func (m *ImportService) reclusterFaces(ctx context.Context) (domain.ReclusterResult, error) {
 	// 一批任务只做一次全库聚类。
 	if m.photos == nil {
-		return model.ReclusterResult{}, nil
+		return domain.ReclusterResult{}, nil
 	}
 	return m.photos.ReclusterFaces(ctx)
 }

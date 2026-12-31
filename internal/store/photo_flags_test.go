@@ -5,14 +5,14 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func addFlagTestPhotos(t *testing.T, st *Store, ctx context.Context) []int64 {
 	t.Helper()
 	ids := make([]int64, 0, 3)
 	for _, caption := range []string{"第一张", "第二张", "第三张"} {
-		id, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: caption}, testPhotoVector())
+		id, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: caption}, testPhotoVector())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,11 +115,11 @@ func TestPhotoTrashHidesAndRestoreReturns(t *testing.T) {
 
 func TestPhotoTrashExcludesPeopleQueries(t *testing.T) {
 	st, ctx := newClusterStore(t)
-	one, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "合影", People: []string{"妈妈", "爸爸"}}, testPhotoVector())
+	one, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: "合影", People: []string{"妈妈", "爸爸"}}, testPhotoVector())
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := st.Photos.AddPhoto(ctx, model.Photo{Caption: "妈妈", People: []string{"妈妈"}}, testPhotoVector())
+	two, err := st.Photos.AddPhoto(ctx, domain.Photo{Caption: "妈妈", People: []string{"妈妈"}}, testPhotoVector())
 	if err != nil {
 		t.Fatal(err)
 	}

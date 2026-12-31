@@ -1,4 +1,4 @@
-// Package service 是应用的服务层与跨进程事件的定义。
+// Package service 是应用的服务层。
 package service
 
 import (
@@ -91,3 +91,12 @@ const (
 	ImportFailed  = "failed"  // 加工失败，Error 里是原因
 	ImportSkipped = "skipped" // 之前导入过，这次跳过
 )
+
+// ImportProgressPayload 描述单个文件的加工结果。
+type ImportProgressPayload struct {
+	Path    string `json:"path"`
+	ItemID  int64  `json:"itemId"`
+	State   string `json:"state"`             // done | failed | skipped
+	Error   string `json:"error,omitempty"`   // 失败原因，state 为 failed 时有值
+	Caption string `json:"caption,omitempty"` // 入库的画面描述，state 为 done 时有值
+}

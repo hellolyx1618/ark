@@ -5,26 +5,16 @@ import (
 	"testing"
 
 	"google.golang.org/genai"
-
-	"github.com/hellolyx1618/ark/internal/contextfiles"
-	"github.com/hellolyx1618/ark/internal/service"
 )
 
 // TestToolDefinitionsStayCompact 防止工具描述继续膨胀。工具定义会随每轮
 // 模型请求重复发送，新增文案前先合并已有规则，确实需要加长时同步提高预算并
 // 在评审里说明原因。
 func TestToolDefinitionsStayCompact(t *testing.T) {
-	catalog := NewTools(ToolDeps{
-		Photos:         new(service.PhotoService),
-		Imports:        new(service.ImportService),
-		WorkspaceFiles: new(service.WorkspaceFileService),
-		ContextFiles:   &contextfiles.Store{},
-		Settings:       new(service.SettingsService),
-		Artifacts:      new(service.ArtifactService),
-	})
-	tools, err := catalog.Tools()
-	if err != nil {
-		t.Fatal(err)
+	catalog := newFullTestCatalog(t, newTestGuard(t), testPaths(t))
+	tools := catalog.All()
+	if len(tools) == 0 {
+		t.Fatal("没有注册任何工具")
 	}
 	total := 0
 	for _, tl := range tools {

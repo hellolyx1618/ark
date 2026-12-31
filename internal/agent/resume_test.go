@@ -10,7 +10,7 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func TestResumeContentBuildsConfirmationResponses(t *testing.T) {
@@ -88,7 +88,7 @@ func TestResumeContentRejectsBadPayloads(t *testing.T) {
 func TestValidateResumeRequiresAllPendingInterrupts(t *testing.T) {
 	ctx := context.Background()
 	sessions := session.InMemoryService()
-	req := &session.CreateRequest{AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: "s1"}
+	req := &session.CreateRequest{AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: "s1"}
 	if _, err := sessions.Create(ctx, req); err != nil {
 		t.Fatal(err)
 	}

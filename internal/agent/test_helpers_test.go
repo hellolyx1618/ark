@@ -1,11 +1,16 @@
 package agent
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
+	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
+	adktool "google.golang.org/adk/v2/tool"
 
+	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/llm"
@@ -23,24 +28,100 @@ type testServices struct {
 	*service.LocalModelService
 	*service.ArtifactService
 	paths    config.Paths
+	guard    *approval.Guard
 	sessions *service.ADKSessionService
 }
 
 func (s *testServices) Close() { s.ImportService.Close() }
 
-func (s *testServices) runnerDeps(registry *llm.Registry, ps *contextfiles.Store) RunnerDeps {
-	return RunnerDeps{
-		Photos:         s.PhotoService,
+func (s *testServices) runnerDeps(registry *llm.Registry, ps *contextfiles.Store) Deps {
+	policy := NewPolicyService("", DefaultRunPolicy())
+	var (
+		personal agenttools.PersonalFiles
+		owners   agenttools.OwnerLookup
+	)
+	if ps != nil {
+		personal = ps
+		owners = ps
+	}
+	catalog, err := agenttools.NewCatalog(
+		agenttools.PhotoTools(agenttools.PhotoDeps{Photos: s.PhotoService, Owners: owners, Approval: s.guard, Policy: policy}),
+		agenttools.FileTools(agenttools.FileDeps{Files: s.WorkspaceFileService, Personal: personal, Paths: s.paths, Approval: s.guard, Policy: policy}),
+		agenttools.CommandTools(agenttools.CommandDeps{Files: s.WorkspaceFileService, Approval: s.guard, Policy: policy}),
+		agenttools.MemoryTools(agenttools.MemoryDeps{Personal: personal, Approval: s.guard, Policy: policy}),
+		agenttools.ImageTools(agenttools.ImageDeps{Files: s.WorkspaceFileService, Settings: s.SettingsService, Approval: s.guard, Policy: policy}),
+		agenttools.ImportTaskTools(agenttools.ImportTaskDeps{Imports: s.ImportService, Approval: s.guard, Policy: policy}),
+		agenttools.ArtifactTools(agenttools.ArtifactDeps{Artifacts: s.ArtifactService, Approval: s.guard, Policy: policy}),
+	)
+	if err != nil {
+		panic(err)
+	}
+	return Deps{
 		Conversations:  s.ConversationService,
 		Sessions:       s.sessions,
 		Artifacts:      s.ArtifactService,
 		Settings:       s.SettingsService,
-		Imports:        s.ImportService,
 		WorkspaceFiles: s.WorkspaceFileService,
 		Registry:       registry,
 		ContextFiles:   ps,
-		Paths:          s.paths,
+		Catalog:        catalog,
+		Policy:         policy,
 	}
+}
+
+func newTestGuard(t *testing.T) *approval.Guard {
+	t.Helper()
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return guard
+}
+
+func newTestCatalog(t *testing.T, groups ...agenttools.Group) *agenttools.Catalog {
+	t.Helper()
+	catalog, err := agenttools.NewCatalog(groups...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
+func catalogTool(t *testing.T, catalog *agenttools.Catalog, name string) adktool.Tool {
+	t.Helper()
+	for _, tl := range catalog.All() {
+		if tl.Name() == name {
+			return tl
+		}
+	}
+	t.Fatalf("tool %q not found", name)
+	return nil
+}
+
+type runnableTool interface {
+	Run(agent.Context, any) (map[string]any, error)
+}
+
+// runCatalogTool 通过公开的 Tool.Run 入口执行内置工具，再把结果解码回合约结构体。
+func runCatalogTool[T any](t *testing.T, catalog *agenttools.Catalog, ctx agent.Context, name string, args map[string]any) (T, error) {
+	t.Helper()
+	var out T
+	tl, ok := catalogTool(t, catalog, name).(runnableTool)
+	if !ok {
+		t.Fatalf("tool %q is not runnable", name)
+	}
+	raw, err := tl.Run(ctx, args)
+	if err != nil {
+		return out, err
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out, nil
 }
 
 func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, photos *service.PhotoService) *testServices {
@@ -49,6 +130,10 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 		photos.SetOriginalsDir(filepath.Join(t.TempDir(), "originals"))
 	}
 	paths, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := approval.NewGuard("", approval.WithProtectedPaths(paths.ControlFiles()...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +155,7 @@ func newTestServices(t *testing.T, st *store.Store, client *sidecar.Client, phot
 		LocalModelService:    service.NewLocalModelService(client, nil, paths),
 		ArtifactService:      service.NewArtifactService(st),
 		paths:                paths,
+		guard:                guard,
 		sessions:             sessions,
 	}
 }

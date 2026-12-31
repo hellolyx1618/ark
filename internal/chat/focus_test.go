@@ -13,7 +13,7 @@ import (
 
 // 输入提问并发送后，键盘焦点应落到对话正文上，输入框不再持有焦点。
 func TestSendFocusesChatBody(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -33,7 +33,7 @@ func TestSendFocusesChatBody(t *testing.T) {
 
 // 聚焦到回答正文时不能把列表从最新内容处拽走；长回答的结尾仍应在输入框上方可见。
 func TestFocusingProcessingBodyKeepsAnswerVisible(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	turn := NewTurn("live", "hi")
 	var body strings.Builder
@@ -70,7 +70,7 @@ func TestFocusingProcessingBodyKeepsAnswerVisible(t *testing.T) {
 
 // 正文获得焦点后，方向键和翻页键可以直接滚动阅读。
 func TestFocusedChatBodyScrollsWithKeys(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	turns := make([]*Turn, 0, 12)
 	for i := range 12 {
@@ -108,7 +108,7 @@ func TestFileLinkKeepsFocusInChatBody(t *testing.T) {
 			name = "from input"
 		}
 		t.Run(name, func(t *testing.T) {
-			m := NewModel(nil, nil, nil, nil, testPaths(t))
+			m := NewModel(Deps{Paths: testPaths(t)})
 			sess := m.Current()
 			path := "/tmp/My Ark/2026-12-19-15-22-55/note.md"
 			file := NewGeneratedFile("file-1", path, "note.md", "text/markdown", 10, false)
@@ -155,7 +155,7 @@ func TestFileLinkKeepsFocusInChatBody(t *testing.T) {
 
 // 点击正文里的文件链接展开侧栏时，对话列表不能滚到底部，刚点的链接应留在原地。
 func TestFileLinkKeepsScrollPosition(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	path := "/tmp/My Ark/2026-12-19-15-22-55/note.md"
 	file := NewGeneratedFile("file-1", path, "note.md", "text/markdown", 10, false)

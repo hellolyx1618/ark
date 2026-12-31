@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hellolyx1618/ark/internal/agent/guard"
+	"github.com/hellolyx1618/ark/internal/agent/tools"
 )
 
 // RunPolicy 是单轮运行的预算。字段为零时不启用对应预算；PolicyService 会填入默认值。
@@ -24,6 +25,10 @@ type RunPolicy struct {
 	MaxTotalTokens int
 	// ToolBudget 是工具调用与输出护栏的限制，对应策略文件里的 tool_ 前缀字段。
 	ToolBudget guard.ToolBudgetPolicy
+	// ToolTimeout 是策略文件里的 tool_timeout：未单独列出工具的默认超时；0 表示不设。
+	ToolTimeout time.Duration
+	// ToolTimeouts 是策略文件里的 tool_timeouts：按工具名覆盖超时；0 表示不限时。
+	ToolTimeouts map[string]time.Duration
 
 	// CompactionThresholdRatio 是触发上下文压缩的窗口占比；<=0 关闭压缩。
 	CompactionThresholdRatio float64
@@ -62,6 +67,8 @@ func defaultRunPolicy() RunPolicy {
 		MaxLLMCalls:                 DefaultMaxLLMCalls,
 		MaxTotalTokens:              DefaultMaxTotalTokens,
 		ToolBudget:                  guard.DefaultToolBudgetPolicy(),
+		ToolTimeout:                 tools.DefaultToolTimeout,
+		ToolTimeouts:                tools.DefaultTimeouts(),
 		CompactionThresholdRatio:    DefaultCompactionThresholdRatio,
 		CompactionFallbackThreshold: DefaultCompactionFallbackThreshold,
 		CompactionMinThreshold:      DefaultCompactionMinThreshold,
@@ -70,49 +77,38 @@ func defaultRunPolicy() RunPolicy {
 	}
 }
 
+// ResolveTimeout 按 tool_timeouts[name] > tool_timeout > codeDefault 求工具生效超时。
+// 0 表示不限时；审批等待不计入超时由 ManagedTool 在审批之后再计时实现。
+// 该值是实时查询的：policy.json 热加载后下一次工具调用即使用新值。
+func (p RunPolicy) ResolveTimeout(name string, codeDefault time.Duration) time.Duration {
+	if v, ok := p.ToolTimeouts[name]; ok {
+		return v
+	}
+	if p.ToolTimeout > 0 {
+		return p.ToolTimeout
+	}
+	return codeDefault
+}
+
 // runPolicyFile 是 ~/.myark/policy.json 的平铺结构，键名与 RunPolicy 字段一一对应：
 // tool_ 前缀对应 ToolBudget，compaction_ 前缀对应压缩配置。所有字段都可省略，
 // 省略时沿用代码默认值；指针用于区分“没配置”和“显式配成 0”。
 // tool_max_output_bytes 同时接受整数字节与带单位字符串（如 "128kb"、"1mb"）。
 type runPolicyFile struct {
-	WallClock                    string        `json:"wall_clock"`
-	MaxLLMCalls                  *int          `json:"max_llm_calls"`
-	MaxTotalTokens               *int          `json:"max_total_tokens"`
-	ToolMaxCalls                 *int          `json:"tool_max_calls"`
-	ToolMaxSameCall              *int          `json:"tool_max_same_call"`
-	ToolMaxErrorStreak           *int          `json:"tool_max_error_streak"`
-	ToolMaxOutputBytes           byteSizeValue `json:"tool_max_output_bytes"`
-	CompactionThresholdRatio     *float64      `json:"compaction_threshold_ratio"`
-	CompactionFallbackThreshold  *int          `json:"compaction_fallback_threshold"`
-	CompactionMinThreshold       *int          `json:"compaction_min_threshold"`
-	CompactionEventRetentionSize *int          `json:"compaction_event_retention_size"`
-	CompactionSummaryTimeout     string        `json:"compaction_summary_timeout"`
-}
-
-// legacyRunPolicyFile 是旧版分组格式（run / tool / compaction），仅用于读时迁移。
-type legacyRunPolicyFile struct {
-	Run        legacyRunSettingsFile        `json:"run"`
-	Tool       legacyToolSettingsFile       `json:"tool"`
-	Compaction legacyCompactionSettingsFile `json:"compaction"`
-}
-
-type legacyRunSettingsFile struct {
-	WallClock   string `json:"wall_clock"`
-	MaxLLMCalls *int   `json:"max_llm_calls"`
-}
-
-type legacyToolSettingsFile struct {
-	MaxCalls       *int `json:"max_calls"`
-	MaxSameCall    *int `json:"max_same_call"`
-	MaxErrorStreak *int `json:"max_error_streak"`
-	MaxOutputBytes *int `json:"max_output_bytes"`
-}
-
-type legacyCompactionSettingsFile struct {
-	ThresholdRatio *float64 `json:"threshold_ratio"`
-	MinThreshold   *int     `json:"min_threshold"`
-	RetentionSize  *int     `json:"event_retention_size"`
-	SummaryTimeout string   `json:"summary_timeout"`
+	WallClock                    string            `json:"wall_clock"`
+	MaxLLMCalls                  *int              `json:"max_llm_calls"`
+	MaxTotalTokens               *int              `json:"max_total_tokens"`
+	ToolMaxCalls                 *int              `json:"tool_max_calls"`
+	ToolMaxSameCall              *int              `json:"tool_max_same_call"`
+	ToolMaxErrorStreak           *int              `json:"tool_max_error_streak"`
+	ToolMaxOutputBytes           byteSizeValue     `json:"tool_max_output_bytes"`
+	ToolTimeout                  string            `json:"tool_timeout"`
+	ToolTimeouts                 map[string]string `json:"tool_timeouts"`
+	CompactionThresholdRatio     *float64          `json:"compaction_threshold_ratio"`
+	CompactionFallbackThreshold  *int              `json:"compaction_fallback_threshold"`
+	CompactionMinThreshold       *int              `json:"compaction_min_threshold"`
+	CompactionEventRetentionSize *int              `json:"compaction_event_retention_size"`
+	CompactionSummaryTimeout     string            `json:"compaction_summary_timeout"`
 }
 
 func parseRunPolicy(data []byte, defaults RunPolicy) (RunPolicy, error) {
@@ -167,6 +163,28 @@ func parseRunPolicy(data []byte, defaults RunPolicy) (RunPolicy, error) {
 	if file.ToolMaxOutputBytes.set {
 		policy.ToolBudget.MaxOutputBytes = file.ToolMaxOutputBytes.bytes
 	}
+	if timeout := strings.TrimSpace(file.ToolTimeout); timeout != "" {
+		d, err := time.ParseDuration(timeout)
+		if err != nil || d < 0 {
+			return RunPolicy{}, fmt.Errorf("tool_timeout 不合法：%q", file.ToolTimeout)
+		}
+		policy.ToolTimeout = d
+	}
+	if file.ToolTimeouts != nil {
+		timeouts := make(map[string]time.Duration, len(file.ToolTimeouts))
+		for name, raw := range file.ToolTimeouts {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				return RunPolicy{}, errors.New("tool_timeouts 的工具名不能为空")
+			}
+			d, err := time.ParseDuration(strings.TrimSpace(raw))
+			if err != nil || d < 0 {
+				return RunPolicy{}, fmt.Errorf("tool_timeouts.%s 不合法：%q", name, raw)
+			}
+			timeouts[name] = d
+		}
+		policy.ToolTimeouts = timeouts
+	}
 	if file.CompactionThresholdRatio != nil {
 		ratio := *file.CompactionThresholdRatio
 		if ratio < 0 || ratio > 1 {
@@ -200,35 +218,6 @@ func parseRunPolicy(data []byte, defaults RunPolicy) (RunPolicy, error) {
 		policy.SummaryTimeout = d
 	}
 	return policy, nil
-}
-
-// decodeLegacyRunPolicy 解析旧版分组格式；不是旧格式时 ok 为 false。
-func decodeLegacyRunPolicy(data []byte) (legacyRunPolicyFile, bool, error) {
-	var legacy legacyRunPolicyFile
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&legacy); err != nil {
-		return legacyRunPolicyFile{}, false, err
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return legacyRunPolicyFile{}, false, errors.New("JSON 末尾有多余内容")
-	}
-	return legacy, true, nil
-}
-
-func legacyToFlatRunPolicyFile(legacy legacyRunPolicyFile) runPolicyFile {
-	return runPolicyFile{
-		WallClock:                    legacy.Run.WallClock,
-		MaxLLMCalls:                  legacy.Run.MaxLLMCalls,
-		ToolMaxCalls:                 legacy.Tool.MaxCalls,
-		ToolMaxSameCall:              legacy.Tool.MaxSameCall,
-		ToolMaxErrorStreak:           legacy.Tool.MaxErrorStreak,
-		ToolMaxOutputBytes:           byteSizePtr(legacy.Tool.MaxOutputBytes),
-		CompactionThresholdRatio:     legacy.Compaction.ThresholdRatio,
-		CompactionMinThreshold:       legacy.Compaction.MinThreshold,
-		CompactionEventRetentionSize: legacy.Compaction.RetentionSize,
-		CompactionSummaryTimeout:     legacy.Compaction.SummaryTimeout,
-	}
 }
 
 // byteSizeValue 兼容 policy.json 里的整数字节与带单位字符串（按 1024 进制）。
@@ -271,13 +260,6 @@ func byteSizeOf(value int) byteSizeValue {
 	return byteSizeValue{set: true, bytes: value}
 }
 
-func byteSizePtr(value *int) byteSizeValue {
-	if value == nil {
-		return byteSizeValue{}
-	}
-	return byteSizeOf(*value)
-}
-
 // parseByteSize 解析整数字节或 "128kb" / "1mib" 这类带单位字符串，统一按 1024 进制。
 func parseByteSize(raw string) (int, error) {
 	s := strings.TrimSpace(raw)
@@ -317,6 +299,8 @@ func defaultRunPolicyFile(policy RunPolicy) runPolicyFile {
 		ToolMaxSameCall:              intPtr(policy.ToolBudget.MaxSameToolCall),
 		ToolMaxErrorStreak:           intPtr(policy.ToolBudget.MaxToolErrorStreak),
 		ToolMaxOutputBytes:           byteSizeOf(policy.ToolBudget.MaxOutputBytes),
+		ToolTimeout:                  policy.ToolTimeout.String(),
+		ToolTimeouts:                 durationStrings(policy.ToolTimeouts),
 		CompactionThresholdRatio:     floatPtr(policy.CompactionThresholdRatio),
 		CompactionFallbackThreshold:  intPtr(policy.CompactionFallbackThreshold),
 		CompactionMinThreshold:       intPtr(policy.CompactionMinThreshold),
@@ -327,6 +311,18 @@ func defaultRunPolicyFile(policy RunPolicy) runPolicyFile {
 
 func intPtr(value int) *int {
 	return &value
+}
+
+// durationStrings 把工具超时表序列化为 policy.json 的字符串时长。
+func durationStrings(values map[string]time.Duration) map[string]string {
+	if values == nil {
+		return nil
+	}
+	out := make(map[string]string, len(values))
+	for name, d := range values {
+		out[name] = d.String()
+	}
+	return out
 }
 
 func floatPtr(value float64) *float64 {

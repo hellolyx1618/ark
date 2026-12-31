@@ -7,6 +7,7 @@ import (
 	"iter"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/store"
 )
 
@@ -90,7 +91,7 @@ func runErrorEventOf(evs []events.Event) *events.RunErrorEvent {
 func storedSessionEvents(t *testing.T, r *Runner, sessionID string) []*session.Event {
 	t.Helper()
 	resp, err := r.sessions.Get(context.Background(), &session.GetRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: sessionID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: sessionID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -566,14 +567,14 @@ func TestParseRunPolicyRejectsInvalidValues(t *testing.T) {
 func TestLoadRunPolicyFallsBackToDefaults(t *testing.T) {
 	defaults := defaultRunPolicy()
 	path := filepath.Join(t.TempDir(), "policy.json")
-	if got := NewPolicyService(path, defaults).Snapshot(); got != defaults {
+	if got := NewPolicyService(path, defaults).Snapshot(); !reflect.DeepEqual(got, defaults) {
 		t.Fatalf("文件不存在时应使用默认值：%+v", got)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("文件不存在时应创建默认策略文件：%v", err)
 	}
-	if got, err := parseRunPolicy(data, defaults); err != nil || got != defaults {
+	if got, err := parseRunPolicy(data, defaults); err != nil || !reflect.DeepEqual(got, defaults) {
 		t.Fatalf("默认策略文件内容不正确：%+v / %v", got, err)
 	}
 	if err := os.WriteFile(path, []byte(`{"max_llm_calls":5}`), 0o600); err != nil {

@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/icons"
 )
 
@@ -69,11 +69,11 @@ func photoResultVisibleCount(available float32, total int) int {
 	return fit
 }
 
-func clonePhotoHits(in []agenttools.PhotoHit) []agenttools.PhotoHit {
+func clonePhotoHits(in []domain.PhotoHit) []domain.PhotoHit {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]agenttools.PhotoHit, len(in))
+	out := make([]domain.PhotoHit, len(in))
 	for i := range in {
 		out[i] = in[i]
 		out[i].People = append([]string(nil), in[i].People...)
@@ -81,7 +81,7 @@ func clonePhotoHits(in []agenttools.PhotoHit) []agenttools.PhotoHit {
 	return out
 }
 
-func photoHitKey(hit agenttools.PhotoHit) string {
+func photoHitKey(hit domain.PhotoHit) string {
 	if hit.ID != 0 {
 		return "id:" + strconv.FormatInt(hit.ID, 10)
 	}
@@ -93,11 +93,11 @@ func photoHitKey(hit agenttools.PhotoHit) string {
 
 // turnPhotoHits 汇总一轮内所有照片检索命中的照片，并按照片去重。
 // 多次工具调用可能返回同一张照片，主对话和侧栏都以这份结果为准。
-func turnPhotoHits(turn *Turn) []agenttools.PhotoHit {
+func turnPhotoHits(turn *Turn) []domain.PhotoHit {
 	if turn == nil || turn.Steps == nil {
 		return nil
 	}
-	var out []agenttools.PhotoHit
+	var out []domain.PhotoHit
 	seen := make(map[string]bool)
 	for _, step := range turn.Steps.Get() {
 		if step == nil || step.Activities == nil {
@@ -158,14 +158,14 @@ func (m *Model) photoSidebarTurn() *Turn {
 
 // photoSidebarSelection 返回照片页签展示的那一轮结果，以及选中的照片。
 // 选中照片只在它仍属于这一轮时有效。
-func (m *Model) photoSidebarSelection() ([]agenttools.PhotoHit, agenttools.PhotoHit, bool) {
+func (m *Model) photoSidebarSelection() ([]domain.PhotoHit, domain.PhotoHit, bool) {
 	chosen := m.photoSidebarTurn()
 	if chosen == nil {
-		return nil, agenttools.PhotoHit{}, false
+		return nil, domain.PhotoHit{}, false
 	}
 	hits := turnPhotoHits(chosen)
 	if len(hits) == 0 {
-		return nil, agenttools.PhotoHit{}, false
+		return nil, domain.PhotoHit{}, false
 	}
 	selectedID := m.photoSelectedID.Get()
 	if selectedID != 0 {
@@ -175,7 +175,7 @@ func (m *Model) photoSidebarSelection() ([]agenttools.PhotoHit, agenttools.Photo
 			}
 		}
 	}
-	return hits, agenttools.PhotoHit{}, false
+	return hits, domain.PhotoHit{}, false
 }
 
 func (m *Model) hasPhotoResults() bool {
@@ -236,7 +236,7 @@ func (m *Model) resetPhotoSidebarForSessionChange() {
 	}
 }
 
-func photoHitTitle(hit agenttools.PhotoHit) string {
+func photoHitTitle(hit domain.PhotoHit) string {
 	if caption := strings.TrimSpace(hit.Caption); caption != "" {
 		return caption
 	}
@@ -246,11 +246,11 @@ func photoHitTitle(hit agenttools.PhotoHit) string {
 	return "未命名照片"
 }
 
-func photoHitCardTitle(hit agenttools.PhotoHit) string {
+func photoHitCardTitle(hit domain.PhotoHit) string {
 	return briefText(photoHitTitle(hit), 56)
 }
 
-func photoHitMeta(hit agenttools.PhotoHit) string {
+func photoHitMeta(hit domain.PhotoHit) string {
 	parts := make([]string, 0, 2)
 	if ts := strings.TrimSpace(hit.TsStart); ts != "" {
 		parts = append(parts, ts)
@@ -261,21 +261,21 @@ func photoHitMeta(hit agenttools.PhotoHit) string {
 	return strings.Join(parts, " · ")
 }
 
-func photoHitGridMeta(hit agenttools.PhotoHit) string {
+func photoHitGridMeta(hit domain.PhotoHit) string {
 	if ts := strings.TrimSpace(hit.TsStart); ts != "" {
 		return ts
 	}
 	return strings.TrimSpace(hit.PlaceName)
 }
 
-func (m *Model) loadPhotoThumb(hit agenttools.PhotoHit) {
+func (m *Model) loadPhotoThumb(hit domain.PhotoHit) {
 	if m.thumbs == nil || hit.OriginPath == "" {
 		return
 	}
 	m.thumbs.Load(hit.OriginPath)
 }
 
-func photoThumbnail(m *Model, hit agenttools.PhotoHit, fit ui.Fit, label string) {
+func photoThumbnail(m *Model, hit domain.PhotoHit, fit ui.Fit, label string) {
 	ui.Box().Label(label).Style(
 		s.Width(s.Fill), s.AspectRatio(float32(4)/3), s.Radius(8), s.Overflow(s.Clip),
 		s.Background(s.Palette.SurfaceHover), s.NoShrink(true),
@@ -289,7 +289,7 @@ func photoThumbnail(m *Model, hit agenttools.PhotoHit, fit ui.Fit, label string)
 	})
 }
 
-func photoResultCard(m *Model, hit agenttools.PhotoHit, label string, compactMeta bool, onClick func()) {
+func photoResultCard(m *Model, hit domain.PhotoHit, label string, compactMeta bool, onClick func()) {
 	caption := strings.TrimSpace(hit.Caption)
 	ui.ButtonBase().Label(label).Style(photoResultCardStyle).OnClick(onClick).Children(func() {
 		photoThumbnail(m, hit, ui.Cover, fmt.Sprintf("照片 %d 的缩略图", hit.ID))
@@ -476,7 +476,7 @@ func photoSidebarBody(m *Model) {
 	})
 }
 
-func photoSidebarDetail(m *Model, hits []agenttools.PhotoHit, hit agenttools.PhotoHit) {
+func photoSidebarDetail(m *Model, hits []domain.PhotoHit, hit domain.PhotoHit) {
 	index := 0
 	for i := range hits {
 		if photoHitKey(hits[i]) == photoHitKey(hit) {

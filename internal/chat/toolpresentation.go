@@ -10,8 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	agentguard "github.com/hellolyx1618/ark/internal/agent/guard"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/mcp"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
@@ -26,7 +25,7 @@ type toolRow struct {
 
 // toolPresenter 只需声明中文动作名、是否是文件工具、以及结果如何量化。
 // 用途描述走统一规则，不为每个工具维护一套参数解析。
-// 以 agenttools.Tool* 常量为键；MCP 与未知工具走 presenterFor 的兜底分支。
+// 以 domain.Tool* 常量为键；MCP 与未知工具走 presenterFor 的兜底分支。
 type toolPresenter struct {
 	name    string
 	file    bool
@@ -34,29 +33,29 @@ type toolPresenter struct {
 }
 
 var toolPresenters = map[string]toolPresenter{
-	agenttools.ToolQueryPhotosByContent: {name: "照片语义检索", outcome: summarizePhotoResult},
-	agenttools.ToolQueryPhotosByTime:    {name: "按时间查照片", outcome: summarizePhotoResult},
-	agenttools.ToolQueryPhotosByPeople:  {name: "按人物找照片", outcome: summarizePhotoResult},
-	agenttools.ToolQueryPhotosByPlace:   {name: "按地点找照片", outcome: summarizePhotoResult},
-	agenttools.ToolReadFile:             {name: "读文件", file: true, outcome: summarizeReadFileResult},
-	agenttools.ToolEditFile:             {name: "编辑文件", file: true, outcome: summarizeEditFileResult},
-	agenttools.ToolWriteFile:            {name: "写文件", file: true, outcome: summarizeWriteFileResult},
-	agenttools.ToolListDirectory:        {name: "查看目录", outcome: summarizeListDirectoryResult},
-	agenttools.ToolGlob:                 {name: "按文件名查找", outcome: summarizeGlobFilesResult},
-	agenttools.ToolGrep:                 {name: "按内容检索", outcome: summarizeGrepFilesResult},
-	agenttools.ToolRunCommand:           {name: "运行命令", outcome: summarizeRunCommandResult},
-	agenttools.ToolGenerateImage:        {name: "生成图片", outcome: summarizeGenerateImageResult},
-	agenttools.ToolCreateImportTask:     {name: "创建导入任务", outcome: summarizeTaskResult},
-	agenttools.ToolGetImportTask:        {name: "查询导入任务", outcome: summarizeTaskResult},
-	agenttools.ToolListImportTasks:      {name: "导入任务列表", outcome: summarizeTaskResult},
-	agenttools.ToolCancelImportTask:     {name: "取消导入任务", outcome: summarizeTaskResult},
-	agenttools.ToolRetryImportTask:      {name: "重试导入任务", outcome: summarizeTaskResult},
-	agenttools.ToolListArtifacts:        {name: "文件列表", outcome: summarizeResult},
-	agenttools.ToolLoadArtifacts:        {name: "读取文件", outcome: summarizeResult},
-	agenttools.ToolMemory:               {name: "记忆", outcome: summarizeResult},
-	agenttools.ToolListSkills:           {name: "查看可用技能", outcome: summarizeListSkillsResult},
-	agenttools.ToolLoadSkill:            {name: "加载技能", outcome: summarizeLoadSkillResult},
-	agenttools.ToolLoadSkillResource:    {name: "读取技能资源", outcome: summarizeLoadSkillResourceResult},
+	domain.ToolQueryPhotosByContent: {name: "照片语义检索", outcome: summarizePhotoResult},
+	domain.ToolQueryPhotosByTime:    {name: "按时间查照片", outcome: summarizePhotoResult},
+	domain.ToolQueryPhotosByPeople:  {name: "按人物找照片", outcome: summarizePhotoResult},
+	domain.ToolQueryPhotosByPlace:   {name: "按地点找照片", outcome: summarizePhotoResult},
+	domain.ToolReadFile:             {name: "读文件", file: true, outcome: summarizeReadFileResult},
+	domain.ToolEditFile:             {name: "编辑文件", file: true, outcome: summarizeEditFileResult},
+	domain.ToolWriteFile:            {name: "写文件", file: true, outcome: summarizeWriteFileResult},
+	domain.ToolListDirectory:        {name: "查看目录", outcome: summarizeListDirectoryResult},
+	domain.ToolGlob:                 {name: "按文件名查找", outcome: summarizeGlobFilesResult},
+	domain.ToolGrep:                 {name: "按内容检索", outcome: summarizeGrepFilesResult},
+	domain.ToolRunCommand:           {name: "运行命令", outcome: summarizeRunCommandResult},
+	domain.ToolGenerateImage:        {name: "生成图片", outcome: summarizeGenerateImageResult},
+	domain.ToolCreateImportTask:     {name: "创建导入任务", outcome: summarizeTaskResult},
+	domain.ToolGetImportTask:        {name: "查询导入任务", outcome: summarizeTaskResult},
+	domain.ToolListImportTasks:      {name: "导入任务列表", outcome: summarizeTaskResult},
+	domain.ToolCancelImportTask:     {name: "取消导入任务", outcome: summarizeTaskResult},
+	domain.ToolRetryImportTask:      {name: "重试导入任务", outcome: summarizeTaskResult},
+	domain.ToolListArtifacts:        {name: "文件列表", outcome: summarizeResult},
+	domain.ToolLoadArtifacts:        {name: "读取文件", outcome: summarizeResult},
+	domain.ToolMemory:               {name: "记忆", outcome: summarizeResult},
+	domain.ToolListSkills:           {name: "查看可用技能", outcome: summarizeListSkillsResult},
+	domain.ToolLoadSkill:            {name: "加载技能", outcome: summarizeLoadSkillResult},
+	domain.ToolLoadSkillResource:    {name: "读取技能资源", outcome: summarizeLoadSkillResourceResult},
 }
 
 // fallbackArg 在缺少 _description 时只回退结构化、低歧义的参数：
@@ -79,6 +78,50 @@ func presenterFor(action string) toolPresenter {
 		return toolPresenter{name: "MCP · " + serverID + " / " + rawTool}
 	}
 	return toolPresenter{name: action, outcome: summarizeResult}
+}
+
+// 以下结果视图只包含工具行摘要所需的字段；工具入参与结果类型归 internal/agent/tools，
+// 界面按自己的展示需要解出字段子集，避免 chat 反向依赖工具实现包。
+type editFileResult struct {
+	Path         string `json:"path"`
+	Replacements int    `json:"replacements"`
+}
+
+type writeFileResult struct {
+	Path string `json:"path"`
+}
+
+type listDirectoryEntry struct {
+	IsDir bool `json:"is_dir"`
+}
+
+type listDirectoryResult struct {
+	Path      string               `json:"path"`
+	Entries   []listDirectoryEntry `json:"entries"`
+	Count     int                  `json:"count"`
+	Truncated bool                 `json:"truncated,omitempty"`
+}
+
+type globFilesResult struct {
+	Path      string `json:"path"`
+	Count     int    `json:"count"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+type grepFilesResult struct {
+	Path      string `json:"path"`
+	Count     int    `json:"count"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+type generateImageResult struct {
+	Path string `json:"path"`
+}
+
+type importTaskSummary struct {
+	TaskID string `json:"taskId"`
+	Status string `json:"status"`
+	Total  int    `json:"total"`
 }
 
 // presentToolRow 一次求出工具行的展示文本：用途描述优先，文件工具另给路径与量化结果。
@@ -128,8 +171,8 @@ func summarizeToolResult(name, raw string) string {
 // isPhotoToolName 报告该动作是否属于照片检索工具。
 func isPhotoToolName(name string) bool {
 	switch name {
-	case agenttools.ToolQueryPhotosByContent, agenttools.ToolQueryPhotosByTime,
-		agenttools.ToolQueryPhotosByPeople, agenttools.ToolQueryPhotosByPlace:
+	case domain.ToolQueryPhotosByContent, domain.ToolQueryPhotosByTime,
+		domain.ToolQueryPhotosByPeople, domain.ToolQueryPhotosByPlace:
 		return true
 	}
 	return false
@@ -241,7 +284,7 @@ func summarizePhotoResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var items []agenttools.PhotoHit
+	var items []domain.PhotoHit
 	if !decodePayload(raw, &items) {
 		return "已完成照片检索"
 	}
@@ -255,7 +298,7 @@ func summarizeReadFileResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agenttools.ReadFileResult
+	var result readFileResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -282,7 +325,7 @@ func summarizeEditFileResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agenttools.EditFileResult
+	var result editFileResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -297,7 +340,7 @@ func summarizeWriteFileResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agenttools.WriteFileResult
+	var result writeFileResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -308,7 +351,7 @@ func summarizeListDirectoryResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agenttools.ListDirectoryResult
+	var result listDirectoryResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -332,7 +375,7 @@ func summarizeGlobFilesResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agenttools.GlobFilesResult
+	var result globFilesResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -347,7 +390,7 @@ func summarizeGrepFilesResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agenttools.GrepFilesResult
+	var result grepFilesResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -365,7 +408,7 @@ func summarizeGenerateImageResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agenttools.GenerateImageResult
+	var result generateImageResult
 	if !decodePayload(raw, &result) || result.Path == "" {
 		return summarizeResult(raw)
 	}
@@ -378,7 +421,7 @@ func summarizeRunCommandResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var result agenttools.RunCommandResult
+	var result runCommandResult
 	if !decodePayload(raw, &result) || result.Cwd == "" {
 		return summarizeResult(raw)
 	}
@@ -399,7 +442,7 @@ func summarizeTaskResult(raw []byte) string {
 	if errText := errorText(raw); errText != "" {
 		return "错误：" + errText
 	}
-	var summary agenttools.ImportTaskSummary
+	var summary importTaskSummary
 	if decodePayload(raw, &summary) && summary.TaskID != "" {
 		// 任务 ID 由主要参数显示，这里只写数量与状态。
 		parts := make([]string, 0, 2)
@@ -414,7 +457,7 @@ func summarizeTaskResult(raw []byte) string {
 		}
 		return strings.Join(parts, " · ")
 	}
-	var items []agenttools.ImportTaskSummary
+	var items []importTaskSummary
 	if decodePayload(raw, &items) && len(items) > 0 {
 		return "返回 " + strconv.Itoa(len(items)) + " 个任务"
 	}
@@ -559,7 +602,7 @@ func summarizeValue(value any, depth int) string {
 func summarizeObject(m map[string]any) string {
 	keys := make([]string, 0, len(m))
 	for key := range m {
-		if key == agentguard.ToolOutputProvenanceKey {
+		if key == domain.ToolOutputProvenanceKey {
 			continue // 宿主来源标注不参与工具行的结果摘要
 		}
 		keys = append(keys, key)

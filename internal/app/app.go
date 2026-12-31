@@ -19,30 +19,38 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/chat"
+	"github.com/hellolyx1618/ark/internal/config"
+	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/importer"
+	"github.com/hellolyx1618/ark/internal/mcp"
 	"github.com/hellolyx1618/ark/internal/media"
 	"github.com/hellolyx1618/ark/internal/people"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/settings"
 	"github.com/hellolyx1618/ark/internal/sidecar"
+	"github.com/hellolyx1618/ark/internal/skill"
 	"github.com/hellolyx1618/ark/internal/thumbs"
 	"github.com/hellolyx1618/ark/internal/uikit"
 )
 
-// Deps 是外壳组装所需的全部模块与共享设施，由 main 创建后交给 New。
+// Deps 是组装外壳所需的共享设施与业务服务，由 main 创建后交给 New。
 //
-// 模块各自持有自己的 Model，共享信号与缩略图缓存也由组装方创建后注入，
-// 这样各模块之间的接线只留在 app 包，main 只负责选择依赖。
+// 模块各自持有自己的 Model；New 用这些依赖构造各模块，并在构造时通过各自的
+// Deps 接上跨模块协作，模块之间不互相引用。
 type Deps struct {
 	LocalModels *service.LocalModelService
-	Sidecar     *ui.Signal[bool]
-	Thumbs      *thumbs.Cache
 
-	Chat     *chat.Model
-	Media    *media.Model
-	People   *people.Model
-	Importer *importer.Model
-	Settings *settings.Model
+	Photos          *service.PhotoService
+	Conversations   *service.ConversationService
+	Sessions        chat.Sessions
+	Runner          chat.Runner
+	Imports         *service.ImportService
+	Personal        *contextfiles.Store
+	Paths           config.Paths
+	SettingsService *service.SettingsService
+	Skills          *skill.Service
+	MCP             *mcp.Manager
+	SkillTools      skill.ToolProvider
 }
 
 // App 是外壳状态：路由、侧栏宽度、共享信号与五个模块的模型。
@@ -73,50 +81,79 @@ type App struct {
 // 但两个模块都不互相引用。
 var _ chat.ModelSwitcher = (*settings.Model)(nil)
 
-// New 接收 main 已组装好的模块与共享设施，创建外壳状态并接上跨模块协作。
+// New 构造所有模块并通过构造参数完成跨模块接线，再创建外壳状态。
 func New(deps Deps) *App {
-	sidecarReady := deps.Sidecar
-	if sidecarReady == nil {
-		sidecarReady = ui.NewSignal(false)
+	cache := thumbs.New(deps.Photos)
+	ready := false
+	if deps.LocalModels != nil {
+		state, _ := deps.LocalModels.LocalServiceStatus()
+		ready = state == sidecar.StateReady
 	}
+	sidecarReady := ui.NewSignal(ready)
 	a := &App{
 		Page:         ui.NewSignal("chat"),
 		SidebarWidth: ui.NewSignal(defaultSidebarWidth),
 		Sidecar:      sidecarReady,
-		Chat:         deps.Chat,
-		Media:        deps.Media,
-		People:       deps.People,
-		Importer:     deps.Importer,
-		Settings:     deps.Settings,
 		local:        deps.LocalModels,
-		thumbs:       deps.Thumbs,
+		thumbs:       cache,
 		ProcessUsage: ui.NewSignalFunc(processUsage{}, sameProcessUsage),
 	}
 
-	// 对话模块：切页与高亮都问外壳；模型/连接状态由设置模块实现，一次注入。
-	a.Chat.Navigate = func() { a.Page.Set("chat") }
-	a.Chat.OnChatPage = func() bool { return a.Page.Get() == "chat" }
-	a.Chat.ModelSwitcher = a.Settings
+	a.Settings = settings.NewModel(settings.Deps{
+		Settings:   deps.SettingsService,
+		Local:      deps.LocalModels,
+		Personal:   deps.Personal,
+		Sidecar:    sidecarReady,
+		Skills:     deps.Skills,
+		MCP:        deps.MCP,
+		SkillTools: deps.SkillTools,
+		MCPPath:    deps.Paths.MCPFile(),
+		SkillsDir:  deps.Paths.SkillsDir(),
+	})
+
+	a.Media = media.NewModel(deps.Photos, cache)
+
+	// 对话模块：切页与高亮都问外壳；模型/连接状态由设置模块实现，构造时注入。
+	a.Chat = chat.NewModel(chat.Deps{
+		Photos:        deps.Photos,
+		Conversations: deps.Conversations,
+		Sessions:      deps.Sessions,
+		Runner:        deps.Runner,
+		Thumbs:        cache,
+		Paths:         deps.Paths,
+		Navigate:      func() { a.Page.Set("chat") },
+		OnChatPage:    func() bool { return a.Page.Get() == "chat" },
+		ModelSwitcher: a.Settings,
+	})
 
 	// 人物 → 媒体库：点开人物时带上人物筛选并切到媒体页。
-	a.People.OpenMedia = func(name string) {
-		a.Media.ShowPerson(name)
-		a.Page.Set("media")
-		a.Media.Refresh()
-	}
+	a.People = people.NewModel(people.Deps{
+		Photos:   deps.Photos,
+		Personal: deps.Personal,
+		Thumbs:   cache,
+		OpenMedia: func(name string) {
+			a.Media.ShowPerson(name)
+			a.Page.Set("media")
+			a.Media.Refresh()
+		},
+	})
 
-	// 导入 → 对话：查看 Agent 任务的来源会话。
-	a.Importer.ViewSource = func(threadID string) {
-		a.Chat.OpenThread(threadID)
-		a.Page.Set("chat")
-	}
-
-	// 导入 → 媒体库：查看这次导入成功的照片。用 PhotoIDs 筛选，不依赖空的 place_name。
-	a.Importer.ViewPhotos = func(ids []int64) {
-		a.Media.ShowPhotoIDs(ids)
-		a.Page.Set("media")
-		a.Media.Refresh()
-	}
+	// 导入 → 对话/媒体库：查看 Agent 任务的来源会话，或本次导入成功的照片。
+	a.Importer = importer.NewModel(importer.Deps{
+		Imports: deps.Imports,
+		Photos:  deps.Photos,
+		Local:   deps.LocalModels,
+		Sidecar: sidecarReady,
+		ViewSource: func(threadID string) {
+			a.Chat.OpenThread(threadID)
+			a.Page.Set("chat")
+		},
+		ViewPhotos: func(ids []int64) {
+			a.Media.ShowPhotoIDs(ids)
+			a.Page.Set("media")
+			a.Media.Refresh()
+		},
+	})
 	return a
 }
 

@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // loadSessionFiles 从 agent_session_files 索引读取当前会话的生成物。索引不根据磁盘补入
@@ -35,7 +35,7 @@ func (m *Model) loadSessionFiles(s *Session) {
 }
 
 // applySessionFiles 把索引结果合并到会话模型，保留同一文件对象的信号和已加载内容。
-func (m *Model) applySessionFiles(s *Session, files []model.SessionFile) {
+func (m *Model) applySessionFiles(s *Session, files []domain.SessionFile) {
 	if s == nil {
 		return
 	}

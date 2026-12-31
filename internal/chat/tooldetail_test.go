@@ -8,7 +8,7 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -28,25 +28,25 @@ func TestToolPrimaryArg(t *testing.T) {
 	cases := []struct {
 		name, tool, raw, want string
 	}{
-		{"time range", agenttools.ToolQueryPhotosByTime, `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`, "2024-01-01 00:00 → 2024-01-31 23:59"},
-		{"content", agenttools.ToolQueryPhotosByContent, `{"query":"海边夕阳","limit":20}`, ""},
-		{"people", agenttools.ToolQueryPhotosByPeople, `{"name":"妈妈"}`, ""},
-		{"place", agenttools.ToolQueryPhotosByPlace, `{"place":"西安","limit":20}`, ""},
-		{"read", agenttools.ToolReadFile, `{"path":"/x/notes.md","offset":20}`, "notes.md"},
-		{"list dir", agenttools.ToolListDirectory, `{}`, ""},
-		{"list dir path", agenttools.ToolListDirectory, `{"path":"/x/docs"}`, "docs"},
-		{"glob", agenttools.ToolGlob, `{"pattern":"*.md"}`, ""},
-		{"grep", agenttools.ToolGrep, `{"pattern":"TODO"}`, ""},
-		{"command", agenttools.ToolRunCommand, `{"command":"git status --short","cwd":"/x"}`, ""},
-		{"command description", agenttools.ToolRunCommand, `{"command":"git status --short","_description":"查看工作区改动","cwd":"/x"}`, "查看工作区改动"},
-		{"command blank description", agenttools.ToolRunCommand, `{"command":"git status --short","_description":"  "}`, ""},
-		{"command long description", agenttools.ToolRunCommand, `{"command":"git status --short","_description":"` + strings.Repeat("说明", 30) + `"}`, strings.Repeat("说明", 19) + "说…"},
-		{"image", agenttools.ToolGenerateImage, `{"prompt":"一只橘猫"}`, ""},
-		{"load skill", agenttools.ToolLoadSkill, `{"name":"weekly-report"}`, ""},
-		{"load skill resource", agenttools.ToolLoadSkillResource, `{"skill_name":"weekly-report","resource_path":"references/template.md"}`, ""},
-		{"path fallback", agenttools.ToolLoadSkillResource, `{"path":"/x/references/template.md"}`, "template.md"},
-		{"empty", agenttools.ToolQueryPhotosByTime, ``, ``},
-		{"invalid", agenttools.ToolQueryPhotosByTime, `{oops`, ``},
+		{"time range", domain.ToolQueryPhotosByTime, `{"start":"2024-01-01T00:00:00+08:00","end":"2024-01-31T23:59:00+08:00"}`, "2024-01-01 00:00 → 2024-01-31 23:59"},
+		{"content", domain.ToolQueryPhotosByContent, `{"query":"海边夕阳","limit":20}`, ""},
+		{"people", domain.ToolQueryPhotosByPeople, `{"name":"妈妈"}`, ""},
+		{"place", domain.ToolQueryPhotosByPlace, `{"place":"西安","limit":20}`, ""},
+		{"read", domain.ToolReadFile, `{"path":"/x/notes.md","offset":20}`, "notes.md"},
+		{"list dir", domain.ToolListDirectory, `{}`, ""},
+		{"list dir path", domain.ToolListDirectory, `{"path":"/x/docs"}`, "docs"},
+		{"glob", domain.ToolGlob, `{"pattern":"*.md"}`, ""},
+		{"grep", domain.ToolGrep, `{"pattern":"TODO"}`, ""},
+		{"command", domain.ToolRunCommand, `{"command":"git status --short","cwd":"/x"}`, ""},
+		{"command description", domain.ToolRunCommand, `{"command":"git status --short","_description":"查看工作区改动","cwd":"/x"}`, "查看工作区改动"},
+		{"command blank description", domain.ToolRunCommand, `{"command":"git status --short","_description":"  "}`, ""},
+		{"command long description", domain.ToolRunCommand, `{"command":"git status --short","_description":"` + strings.Repeat("说明", 30) + `"}`, strings.Repeat("说明", 19) + "说…"},
+		{"image", domain.ToolGenerateImage, `{"prompt":"一只橘猫"}`, ""},
+		{"load skill", domain.ToolLoadSkill, `{"name":"weekly-report"}`, ""},
+		{"load skill resource", domain.ToolLoadSkillResource, `{"skill_name":"weekly-report","resource_path":"references/template.md"}`, ""},
+		{"path fallback", domain.ToolLoadSkillResource, `{"path":"/x/references/template.md"}`, "template.md"},
+		{"empty", domain.ToolQueryPhotosByTime, ``, ``},
+		{"invalid", domain.ToolQueryPhotosByTime, `{oops`, ``},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,8 +99,8 @@ func TestStripToolDisplayArg(t *testing.T) {
 func TestToolDetailHidesDisplayArg(t *testing.T) {
 	turn := NewTurn("t1", "查 TODO")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", agenttools.ToolGrep)
-	act.Name = toolDisplayName(agenttools.ToolGrep)
+	act := NewActivity("call-1", domain.ToolGrep)
+	act.Name = toolDisplayName(domain.ToolGrep)
 	act.Args.Set(`{"_description":"在 md 中查 TODO","glob":"*.md","max_results":3,"pattern":"TODO"}`)
 	act.Result.Set(`{"count":0,"path":"/x","_provenance":{"source":"tool","tool":"grep","trust":"untrusted"}}`)
 	act.Status.Set(ActivityCompleted)
@@ -141,7 +141,7 @@ func TestFormatToolJSON(t *testing.T) {
 func TestToolCallArgsAndResultAreStored(t *testing.T) {
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", agenttools.ToolQueryPhotosByTime))
+	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", domain.ToolQueryPhotosByTime))
 	applyTurnEvent(turn, rt, events.NewToolCallArgsEvent("call-1", `{"start":"2024-01-01T00:00:00+08:00",`))
 	applyTurnEvent(turn, rt, events.NewToolCallArgsEvent("call-1", `"end":"2024-01-31T23:59:00+08:00"}`))
 	act := rt.actByID["call-1"]
@@ -165,7 +165,7 @@ func timePhotoTestTurn(args, result string, status ActivityStatus) *Turn {
 	turn := NewTurn("t1", "问题")
 	turn.Final.Set("最终回答")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", agenttools.ToolQueryPhotosByTime)
+	act := NewActivity("call-1", domain.ToolQueryPhotosByTime)
 	act.Name = "按时间查照片"
 	act.Args.Set(args)
 	act.Result.Set(result)
@@ -180,7 +180,7 @@ func timePhotoTestTurn(args, result string, status ActivityStatus) *Turn {
 
 func showToolDetails(t *testing.T, turn *Turn) (*ui.Tester, func()) {
 	t.Helper()
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	m.Current().Turns.Set([]*Turn{turn})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	if err := tt.Click("处理过程"); err != nil {
@@ -342,7 +342,7 @@ func TestToolRowTextDoesNotMoveWhenToggling(t *testing.T) {
 func TestActivityFileNameOpensInSidebar(t *testing.T) {
 	raw := `{"content":"文件内容","path":"/tmp/note.md","size":12,"total_size":12}`
 	turn := readFileToolTurn(raw)
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	sess.Turns.Set([]*Turn{turn})
 	sess.Files.Set([]*GeneratedFile{
@@ -374,7 +374,7 @@ func TestActivityFileNameOpensInSidebar(t *testing.T) {
 func TestActivityFileNameNotInGeneratedFilesIsSilent(t *testing.T) {
 	raw := `{"content":"人设内容","path":"/tmp/note.md","size":12,"total_size":12}`
 	turn := readFileToolTurn(raw)
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	sess := m.Current()
 	sess.Turns.Set([]*Turn{turn})
 	m.sidebarOpen.Set(false)
@@ -421,21 +421,21 @@ func TestFileToolRowShowsDescriptionFileNameAndOutcome(t *testing.T) {
 }
 
 func TestToolFileArgPath(t *testing.T) {
-	for _, name := range []string{agenttools.ToolReadFile, agenttools.ToolEditFile, agenttools.ToolWriteFile} {
+	for _, name := range []string{domain.ToolReadFile, domain.ToolEditFile, domain.ToolWriteFile} {
 		if got := toolFileArgPath(name, `{"path":"/tmp/note.md"}`); got != "/tmp/note.md" {
 			t.Errorf("%s 的路径解析 = %q", name, got)
 		}
 	}
-	if got := toolFileArgPath(agenttools.ToolQueryPhotosByTime, `{"path":"/tmp/note.md"}`); got != "" {
+	if got := toolFileArgPath(domain.ToolQueryPhotosByTime, `{"path":"/tmp/note.md"}`); got != "" {
 		t.Errorf("非文件工具不应返回文件路径：%q", got)
 	}
 }
 
 func TestRejectedApprovalShowsRejectedInsteadOfErrorBadge(t *testing.T) {
 	for _, action := range []string{
-		agenttools.ToolWriteFile,
-		agenttools.ToolEditFile,
-		agenttools.ToolGenerateImage,
+		domain.ToolWriteFile,
+		domain.ToolEditFile,
+		domain.ToolGenerateImage,
 	} {
 		t.Run(action, func(t *testing.T) {
 			turn := NewTurn("t1", "做个操作")
@@ -476,24 +476,24 @@ func TestRejectedApprovalShowsRejectedInsteadOfErrorBadge(t *testing.T) {
 
 func TestRejectedApprovalFoldsDiffIntoExpandableToolRow(t *testing.T) {
 	turn := NewTurn("t1", "改一下")
-	tool := NewActivity("call-1", agenttools.ToolEditFile)
+	tool := NewActivity("call-1", domain.ToolEditFile)
 	tool.Name = "被拒编辑行"
 	tool.Args.Set(`{"path":"/tmp/note.md"}`)
 	tool.Status.Set(ActivityFailed)
 	toolsStep := NewStep("tools-1", StepTools, "执行过程")
 	toolsStep.Activities.Set([]*ActivityState{tool})
 
-	approval := NewActivity("conf-1", agenttools.ToolEditFile)
+	approval := NewActivity("conf-1", domain.ToolEditFile)
 	approval.Name = "审批卡片"
 	approval.Decision.Set(ApprovalRejected)
 	approval.ToolCallID = "call-1"
 	approval.Status.Set(ActivityCompleted)
 	approval.Detail.Set("审批说明文字")
-	approval.FileDiff.Set(&agenttools.FileDiff{
+	approval.FileDiff.Set(&domain.FileDiff{
 		Path: "/tmp/note.md", Added: 1, Deleted: 1,
-		Lines: []agenttools.FileDiffLine{
-			{Op: agenttools.DiffOpDeleted, Text: "旧内容", OldLine: 1},
-			{Op: agenttools.DiffOpAdded, Text: "新内容", NewLine: 1},
+		Lines: []domain.FileDiffLine{
+			{Op: domain.DiffOpDeleted, Text: "旧内容", OldLine: 1},
+			{Op: domain.DiffOpAdded, Text: "新内容", NewLine: 1},
 		},
 	})
 	approvalStep := NewStep("approvals-1", StepApproval, "需要审批")
@@ -524,7 +524,7 @@ func TestRejectedApprovalFoldsDiffIntoExpandableToolRow(t *testing.T) {
 func TestApprovedApprovalCardIsNoLongerShown(t *testing.T) {
 	turn := NewTurn("t1", "改一下")
 	turn.Final.Set("改好了")
-	approval := NewActivity("conf-1", agenttools.ToolEditFile)
+	approval := NewActivity("conf-1", domain.ToolEditFile)
 	approval.Name = "审批卡片"
 	approval.Detail.Set("审批说明文字")
 	approval.Decision.Set(ApprovalApproved)
@@ -547,8 +547,8 @@ func TestListSkillsToolShowsReadableSummaryAndDetail(t *testing.T) {
 	raw := `{"result":"<available_skills>\n<skill>\n<name>\nweekly-report\n</name>\n<description>\n整理周报。当用户要求总结本周工作时使用\n</description>\n</skill>\n</available_skills>"}`
 	turn := NewTurn("t1", "有什么技能")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", agenttools.ToolListSkills)
-	act.Name = toolDisplayName(agenttools.ToolListSkills)
+	act := NewActivity("call-1", domain.ToolListSkills)
+	act.Name = toolDisplayName(domain.ToolListSkills)
 	act.Args.Set("{}")
 	act.Result.Set(raw)
 	act.Status.Set(ActivityCompleted)

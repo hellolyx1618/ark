@@ -13,78 +13,43 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
-// InvocationIDMetadataKey 是 RUN_STARTED 元数据里携带 ADK invocation ID 的键。
-// AG-UI 的 runId 标识一次 run，ADK 的 invocation ID 则可能跨审批暂停/恢复复用，
-// 两者不是同一个东西：界面用这个值归并逻辑轮次，用 runId 标识当前这一轮流。
-const InvocationIDMetadataKey = "invocationId"
-
-// FileDiffMetadataKey 是 ToolCallResultEvent.Metadata 里携带结构化文件 diff
-// 的键。它来自 write_file/edit_file 成功后的 StateDelta 旁路，不进入工具结果
-// JSON，也不进入模型上下文。
-const FileDiffMetadataKey = "fileDiff"
-
-// LastPromptTokensMetadataKey 是终态事件元数据里携带的「最近一次模型请求
-// 上报的 PromptTokenCount」，用于计算当前上下文占窗口的比例。
-const LastPromptTokensMetadataKey = "lastPromptTokens"
-
-// ContextBreakdownMetadataKey 是终态事件元数据里携带的最近一次请求三部分估算。
-const ContextBreakdownMetadataKey = "contextBreakdown"
-
-// ContextBreakdownCustomMetadataKey 是 ADK 事件 CustomMetadata 里保存的一次
-// 模型请求分项，随 agent_events 落库，供界面取最近一次请求还原上下文构成。
-const ContextBreakdownCustomMetadataKey = "arkContextBreakdown"
-
-// ContextUsageBreakdown 是一次模型请求的上下文构成（token）：系统提示词、
-// 工具定义与对话消息。按请求文本估算并按该次上报的 PromptTokenCount 校准，
-// 三项之和等于该次请求的实际输入 token。
-type ContextUsageBreakdown struct {
-	System   int64 `json:"system"`
-	Tools    int64 `json:"tools"`
-	Messages int64 `json:"messages"`
-}
-
-// Total 返回三部分之和。
-func (b ContextUsageBreakdown) Total() int64 {
-	return b.System + b.Tools + b.Messages
-}
-
 // ContextBreakdownFromCustomMetadata 从持久化事件元数据里解析一次模型请求的分项。
-func ContextBreakdownFromCustomMetadata(meta map[string]any) (ContextUsageBreakdown, bool) {
+func ContextBreakdownFromCustomMetadata(meta map[string]any) (domain.ContextUsageBreakdown, bool) {
 	if meta == nil {
-		return ContextUsageBreakdown{}, false
+		return domain.ContextUsageBreakdown{}, false
 	}
-	return decodeContextBreakdown(meta[ContextBreakdownCustomMetadataKey])
+	return decodeContextBreakdown(meta[domain.ContextBreakdownCustomMetadataKey])
 }
 
 // ContextBreakdownFromTerminalMetadata 从 AG-UI 终态事件元数据里解析一次模型请求的分项。
-func ContextBreakdownFromTerminalMetadata(meta map[string]any) (ContextUsageBreakdown, bool) {
+func ContextBreakdownFromTerminalMetadata(meta map[string]any) (domain.ContextUsageBreakdown, bool) {
 	if meta == nil {
-		return ContextUsageBreakdown{}, false
+		return domain.ContextUsageBreakdown{}, false
 	}
-	return decodeContextBreakdown(meta[ContextBreakdownMetadataKey])
+	return decodeContextBreakdown(meta[domain.ContextBreakdownMetadataKey])
 }
 
-func decodeContextBreakdown(raw any) (ContextUsageBreakdown, bool) {
+func decodeContextBreakdown(raw any) (domain.ContextUsageBreakdown, bool) {
 	switch v := raw.(type) {
-	case ContextUsageBreakdown:
-		return v, v.Total() > 0
-	case *ContextUsageBreakdown:
+	case domain.ContextUsageBreakdown:
+		return v, v.System+v.Tools+v.Messages > 0
+	case *domain.ContextUsageBreakdown:
 		if v == nil {
-			return ContextUsageBreakdown{}, false
+			return domain.ContextUsageBreakdown{}, false
 		}
-		return *v, v.Total() > 0
+		return *v, v.System+v.Tools+v.Messages > 0
 	case map[string]any:
-		bd := ContextUsageBreakdown{
+		bd := domain.ContextUsageBreakdown{
 			System:   int64(numberOf(v["system"])),
 			Tools:    int64(numberOf(v["tools"])),
 			Messages: int64(numberOf(v["messages"])),
 		}
-		return bd, bd.Total() > 0
+		return bd, bd.System+bd.Tools+bd.Messages > 0
 	default:
-		return ContextUsageBreakdown{}, false
+		return domain.ContextUsageBreakdown{}, false
 	}
 }
 
@@ -156,7 +121,7 @@ type Converter struct {
 	// 的逐调用求和不同，它对应当前上下文窗口里装着的 token。
 	lastPromptTokens int64
 	// lastBreakdown 是最近一次请求的三部分上下文估算，随终态事件交给界面。
-	lastBreakdown *ContextUsageBreakdown
+	lastBreakdown *domain.ContextUsageBreakdown
 
 	// 流式内容与消息开合状态。
 	partialSeen map[string]partialFlags
@@ -250,13 +215,13 @@ func (c *Converter) Convert(ev *session.Event) []events.Event {
 }
 
 // decodeFileDiff 从 StateDelta 的值解出结构化 diff。真实运行时值是
-// *agenttools.FileDiff，历史回放里可能是 JSON 往返后的 map，两种都接受。
-func decodeFileDiff(value any) *agenttools.FileDiff {
+// *domain.FileDiff，历史回放里可能是 JSON 往返后的 map，两种都接受。
+func decodeFileDiff(value any) *domain.FileDiff {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil
 	}
-	var diff agenttools.FileDiff
+	var diff domain.FileDiff
 	if err := json.Unmarshal(raw, &diff); err != nil || diff.CallID == "" {
 		return nil
 	}
@@ -266,7 +231,7 @@ func decodeFileDiff(value any) *agenttools.FileDiff {
 // handleFileDiff 把 StateDelta 旁路里的文件 diff 挂到同一事件已产出的
 // ToolCallResultEvent 上。它不改普通状态增量：handleStateDelta 会跳过这个内部键。
 func (c *Converter) handleFileDiff(delta map[string]any, out []events.Event) []events.Event {
-	value, ok := delta[agenttools.FileDiffStateKey]
+	value, ok := delta[domain.FileDiffStateKey]
 	if !ok {
 		return out
 	}
@@ -282,7 +247,7 @@ func (c *Converter) handleFileDiff(delta map[string]any, out []events.Event) []e
 		if result.Metadata == nil {
 			result.Metadata = types.Metadata{}
 		}
-		result.Metadata[FileDiffMetadataKey] = fileDiff
+		result.Metadata[domain.FileDiffMetadataKey] = fileDiff
 	}
 	return out
 }
@@ -351,7 +316,7 @@ func (c *Converter) FlushCompactions() []events.Event {
 }
 
 // SetContextBreakdown 记录最近一次模型请求的三部分上下文估算，随终态事件输出。
-func (c *Converter) SetContextBreakdown(bd ContextUsageBreakdown) {
+func (c *Converter) SetContextBreakdown(bd domain.ContextUsageBreakdown) {
 	c.lastBreakdown = &bd
 }
 
@@ -365,7 +330,7 @@ func (c *Converter) StartRun(invocationID string) events.Event {
 	c.invocationID = invocationID
 	ev := events.NewRunStartedEvent(c.threadID, c.runID)
 	if invocationID != "" {
-		ev.BaseEvent.Metadata = types.Metadata{InvocationIDMetadataKey: invocationID}
+		ev.BaseEvent.Metadata = types.Metadata{domain.InvocationIDMetadataKey: invocationID}
 	}
 	return ev
 }
@@ -487,10 +452,10 @@ func (c *Converter) withContextMeta(ev events.Event) events.Event {
 		base.Metadata = types.Metadata{}
 	}
 	if c.lastPromptTokens > 0 {
-		base.Metadata[LastPromptTokensMetadataKey] = c.lastPromptTokens
+		base.Metadata[domain.LastPromptTokensMetadataKey] = c.lastPromptTokens
 	}
 	if c.lastBreakdown != nil {
-		base.Metadata[ContextBreakdownMetadataKey] = *c.lastBreakdown
+		base.Metadata[domain.ContextBreakdownMetadataKey] = *c.lastBreakdown
 	}
 	return ev
 }
@@ -715,7 +680,7 @@ func (c *Converter) removePending(id string) {
 func (c *Converter) handleStateDelta(delta map[string]any) []events.Event {
 	keys := make([]string, 0, len(delta))
 	for key := range delta {
-		if key == agenttools.FileDiffStateKey {
+		if key == domain.FileDiffStateKey {
 			continue // 内部 UI 旁路键由 handleFileDiff 处理，不作为普通状态下发
 		}
 		keys = append(keys, key)

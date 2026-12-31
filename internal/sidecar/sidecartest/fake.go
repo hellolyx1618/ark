@@ -6,6 +6,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -18,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 )
 
@@ -57,6 +58,7 @@ type Fake struct {
 	embedded     []Call
 	clusterCalls [][][]float32
 	jobSeq       int
+	done         chan struct{} // Start 的清理阶段关闭，解除 handler 的阻塞等待
 }
 
 // Call 是替身收到的一次向量化请求。
@@ -67,7 +69,7 @@ type Call struct {
 
 // Vector 返回第 i 维为 1、其余为 0 的向量；替身为所有文本返回 Vector(3)。
 func Vector(i int) []float32 {
-	v := make([]float32, model.EmbeddingDim)
+	v := make([]float32, domain.EmbeddingDim)
 	v[i] = 1
 	return v
 }
@@ -100,12 +102,42 @@ func (f *Fake) Unloads() []string {
 	return append([]string(nil), f.UnloadedModels...)
 }
 
-// Start 启动替身，并返回指向它的客户端。测试结束时替身自动关闭。
+// Start 启动替身，并返回指向它的客户端。测试结束时替身自动关闭，
+// 仍在等待 Release 或发送记录的请求会被解除阻塞，避免服务器关闭时挂起。
 func (f *Fake) Start(t *testing.T) *sidecar.Client {
 	t.Helper()
+	done := make(chan struct{})
+	f.done = done
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		close(done)
+		srv.Close()
+	})
 	return sidecar.NewClientWithURL(srv.URL, srv.Client())
+}
+
+// sendSignal 在向测试记录通道发送时同时监听测试结束，避免测试失败未读取时 handler 卡死。
+func sendSignal[T any](ctx context.Context, done <-chan struct{}, ch chan<- T, value T) bool {
+	select {
+	case ch <- value:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-done:
+		return false
+	}
+}
+
+// waitSignal 等待放行信号，同时监听测试结束，避免测试失败未关闭 Release 时 handler 卡死。
+func waitSignal(ctx context.Context, done <-chan struct{}, ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-done:
+		return false
+	}
 }
 
 // Calls 返回到目前为止收到的向量化请求。
@@ -119,8 +151,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/health":
-		if f.Checked != nil {
-			f.Checked <- struct{}{}
+		if f.Checked != nil && !sendSignal(r.Context(), f.done, f.Checked, struct{}{}) {
+			return
 		}
 		if f.HealthStatus != 0 {
 			http.Error(w, `{"detail":"说明"}`, f.HealthStatus)
@@ -142,11 +174,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"detail":"说明"}`, f.PhotoStatus)
 			return
 		}
-		if f.Started != nil {
-			f.Started <- req.Path
+		if f.Started != nil && !sendSignal(r.Context(), f.done, f.Started, req.Path) {
+			return
 		}
-		if f.Release != nil {
-			<-f.Release
+		if f.Release != nil && !waitSignal(r.Context(), f.done, f.Release) {
+			return
 		}
 		_ = json.NewEncoder(w).Encode(sidecar.ProcessPhotoResult{
 			Caption: f.Caption, OCRText: f.OCRText, CaptionModel: "Qwen3-VL-4B-Instruct-4bit",
@@ -177,8 +209,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"detail":"生成缩略图失败"}`, http.StatusInternalServerError)
 			return
 		}
-		if f.ThumbChecked != nil {
-			f.ThumbChecked <- struct{}{}
+		if f.ThumbChecked != nil && !sendSignal(r.Context(), f.done, f.ThumbChecked, struct{}{}) {
+			return
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write(buf.Bytes())
@@ -257,11 +289,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"detail":"请求体应为 {model_id}"}`, http.StatusBadRequest)
 			return
 		}
-		if r.URL.Path == "/models/load" && f.LoadRelease != nil {
-			<-f.LoadRelease
+		if r.URL.Path == "/models/load" && f.LoadRelease != nil && !waitSignal(r.Context(), f.done, f.LoadRelease) {
+			return
 		}
-		if r.URL.Path == "/models/unload" && f.UnloadRelease != nil {
-			<-f.UnloadRelease
+		if r.URL.Path == "/models/unload" && f.UnloadRelease != nil && !waitSignal(r.Context(), f.done, f.UnloadRelease) {
+			return
 		}
 		f.mu.Lock()
 		if r.URL.Path == "/models/load" {

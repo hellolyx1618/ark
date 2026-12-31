@@ -14,8 +14,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/media"
-	"github.com/hellolyx1618/ark/internal/model"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 	"github.com/hellolyx1618/ark/internal/store"
 	"github.com/hellolyx1618/ark/internal/uitest"
@@ -38,7 +38,7 @@ func TestMediaTimelineGroupsByDay(t *testing.T) {
 	ctx := context.Background()
 	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
 	for i := 0; i < 10; i++ {
-		item := model.Photo{
+		item := domain.Photo{
 			OriginPath: fmt.Sprintf("/photos/beach-%02d.jpg", i),
 			Caption:    fmt.Sprintf("海边日落，两人并肩坐在礁石上，第 %d 张", i),
 			TsStart:    &moment,
@@ -73,7 +73,7 @@ func TestMediaFilterChipsAndPeopleMatch(t *testing.T) {
 	ctx := context.Background()
 	add := func(day time.Time, caption, place string, vector int, people ...string) {
 		t.Helper()
-		item := model.Photo{
+		item := domain.Photo{
 			OriginPath: "/photos/" + caption + ".jpg",
 			Caption:    caption,
 			TsStart:    &day,
@@ -244,7 +244,7 @@ func TestMediaCaptionExpand(t *testing.T) {
 	defer st.Close()
 	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
 	long := "海边的日落非常漂亮，两个人并肩坐在礁石上，一直等到天色慢慢暗下来，远处的灯塔也亮了起来。海风很大，浪一阵一阵拍过来。"
-	id, err := st.Photos.AddPhoto(context.Background(), model.Photo{
+	id, err := st.Photos.AddPhoto(context.Background(), domain.Photo{
 		OriginPath: "/photos/long-caption.jpg", Caption: long, TsStart: &moment,
 	}, sidecartest.Vector(3))
 	if err != nil {
@@ -319,7 +319,7 @@ func TestMediaTimelineLoadsRealThumbnail(t *testing.T) {
 	}
 	defer st.Close()
 	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
-	if _, err := st.Photos.AddPhoto(context.Background(), model.Photo{
+	if _, err := st.Photos.AddPhoto(context.Background(), domain.Photo{
 		OriginPath: photoPath, Caption: "真实照片", TsStart: &moment,
 	}, sidecartest.Vector(3)); err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestMediaTimelineLoadsHEICThumbnail(t *testing.T) {
 	}
 	defer st.Close()
 	moment := time.Date(2023, 7, 14, 10, 30, 0, 0, time.UTC)
-	if _, err := st.Photos.AddPhoto(context.Background(), model.Photo{
+	if _, err := st.Photos.AddPhoto(context.Background(), domain.Photo{
 		OriginPath: photoPath, Caption: "HEIC 照片", TsStart: &moment,
 	}, sidecartest.Vector(3)); err != nil {
 		t.Fatal(err)
@@ -388,7 +388,7 @@ func seedSearchStore(t *testing.T) *store.Store {
 		{"湖边的散步", "杭州", 4, []string{"妈妈"}},
 		{"山上的日出", "北京", 5, []string{"爸爸"}},
 	} {
-		if _, err := st.Photos.AddPhoto(ctx, model.Photo{
+		if _, err := st.Photos.AddPhoto(ctx, domain.Photo{
 			OriginPath: fmt.Sprintf("/photos/search-%d.jpg", i), Caption: tc.caption,
 			TsStart: &moment, PlaceName: tc.place, People: tc.people,
 		}, sidecartest.Vector(tc.vector)); err != nil {

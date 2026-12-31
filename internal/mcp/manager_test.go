@@ -13,9 +13,20 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/genai"
+
+	"github.com/hellolyx1618/ark/internal/approval"
 )
 
 func boolPtr(v bool) *bool { return &v }
+
+func testGuard(t *testing.T) *approval.Guard {
+	t.Helper()
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return guard
+}
 
 func TestConfigRoundTripAndUnknownFields(t *testing.T) {
 	dir := t.TempDir()
@@ -104,7 +115,7 @@ func TestServerAvailableRequiresEnabledTool(t *testing.T) {
 	if err := SaveConfig(path, cfg); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(path)
+	m := NewManager(path, testGuard(t))
 	m.cfg = cfg
 	m.stamp = fileStampFor(path)
 	m.servers["photos"] = &serverState{
@@ -186,7 +197,7 @@ func TestSaveServerCreatesAndPreservesToolsOnEdit(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(path)
+	m := NewManager(path, testGuard(t))
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +262,7 @@ func TestManagerConnectsInMemoryServer(t *testing.T) {
 	if err := SaveConfig(path, &Config{Version: 1, Servers: map[string]ServerSpec{"photos": spec}}); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(path)
+	m := NewManager(path, testGuard(t))
 	m.transportFor = func(ServerSpec) (mcpsdk.Transport, error) { return clientTransport, nil }
 	if err := m.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -301,7 +312,7 @@ func TestManagerConnectsInMemoryServer(t *testing.T) {
 }
 
 func TestManagerImplementsSkillMCPProvider(t *testing.T) {
-	m := NewManager("")
+	m := NewManager("", testGuard(t))
 	enabled := boolPtr(true)
 	search := []string{"search"}
 	spec := ServerSpec{Transport: "stdio", Command: "x", Enabled: enabled, Tools: &search}

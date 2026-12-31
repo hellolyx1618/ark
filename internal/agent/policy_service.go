@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -36,11 +36,11 @@ func NewPolicyService(path string, defaults RunPolicy) *PolicyService {
 	if err := p.Reload(); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			if err := writeDefaultRunPolicy(path, defaults); err != nil {
-				log.Printf("ark/agent: 创建默认策略配置 %s 失败，继续使用默认值：%v", path, err)
+				slog.Warn("ark/agent: 创建默认策略配置失败，继续使用默认值", "path", path, "err", err)
 			}
 			return p
 		}
-		log.Printf("ark/agent: 加载策略配置 %s 失败，使用默认值：%v", path, err)
+		slog.Warn("ark/agent: 加载策略配置失败，使用默认值", "path", path, "err", err)
 	}
 	return p
 }
@@ -50,6 +50,12 @@ func (p *PolicyService) Snapshot() RunPolicy {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.current
+}
+
+// ResolveTimeout 实现 tool.PolicyProvider：读取当前策略快照并解析工具生效超时，
+// 因此 policy.json 热加载后，下一次工具调用即用新值（实时生效）。
+func (p *PolicyService) ResolveTimeout(name string, codeDefault time.Duration) time.Duration {
+	return p.Snapshot().ResolveTimeout(name, codeDefault)
 }
 
 // Set 替换内存中的当前策略。
@@ -71,20 +77,6 @@ func (p *PolicyService) Reload() error {
 	}
 	policy, err := parseRunPolicy(data, p.defaults)
 	if err != nil {
-		// 旧版分组格式（run / tool / compaction）读成功后原子回写为平铺格式，
-		// 用户无需手工迁移；解析仍复用平铺格式的校验，保证错误口径一致。
-		if legacy, ok, legacyErr := decodeLegacyRunPolicy(data); ok && legacyErr == nil {
-			flat := legacyToFlatRunPolicyFile(legacy)
-			if normalized, marshalErr := json.Marshal(flat); marshalErr == nil {
-				if migrated, parseErr := parseRunPolicy(normalized, p.defaults); parseErr == nil {
-					if writeErr := writeRunPolicyFile(p.path, flat); writeErr != nil {
-						log.Printf("ark/agent: 迁移策略配置 %s 为平铺格式失败：%v", p.path, writeErr)
-					}
-					p.Set(migrated)
-					return nil
-				}
-			}
-		}
 		return err
 	}
 	p.Set(policy)
@@ -110,34 +102,6 @@ func writeDefaultRunPolicy(path string, policy RunPolicy) error {
 		return err
 	}
 	return file.Close()
-}
-
-// writeRunPolicyFile 原子替换策略文件，用于把旧分组格式迁移成平铺格式。
-func writeRunPolicyFile(path string, file runPolicyFile) error {
-	data, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".policy-*.json")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
 }
 
 // Watch 监听策略文件所在目录（兼容编辑器原子重命名替换），保存后自动热重载。
@@ -212,10 +176,10 @@ func (p *PolicyService) watchLoop(watcher *fsnotify.Watcher, done chan struct{})
 			if !ok {
 				return
 			}
-			log.Printf("ark/agent: 策略文件监听出错：%v", err)
+			slog.Warn("ark/agent: 策略文件监听出错", "err", err)
 		case <-timerC:
 			if err := p.Reload(); err != nil {
-				log.Printf("ark/agent: 热重载策略配置 %s 失败，保留旧配置：%v", p.path, err)
+				slog.Warn("ark/agent: 热重载策略配置失败，保留旧配置", "path", p.path, "err", err)
 			}
 		}
 	}

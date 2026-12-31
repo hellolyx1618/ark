@@ -13,9 +13,14 @@ import (
 	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
+
+// ---------- 文件读写 ----------
 
 type WriteFileArgs struct {
 	DisplayArgs
@@ -31,6 +36,51 @@ type ReadFileArgs struct {
 	MaxBytes int    `json:"max_bytes,omitempty"`
 }
 
+// FileEdit 是一次定向替换。
+type FileEdit struct {
+	Old        string `json:"old"`
+	New        string `json:"new"`
+	ReplaceAll bool   `json:"replace_all,omitempty"`
+}
+
+type EditFileArgs struct {
+	DisplayArgs
+	Path  string     `json:"path"`
+	Edits []FileEdit `json:"edits"`
+}
+
+// ReadFileResult 是 read_file 的返回结构。
+type ReadFileResult struct {
+	Path       string `json:"path"`
+	Content    string `json:"content"`
+	Size       int64  `json:"size"`
+	TotalSize  int64  `json:"total_size,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	NextOffset int64  `json:"next_offset,omitempty"`
+}
+
+// WriteFileResult 是 write_file 的返回结构。
+type WriteFileResult struct {
+	Path   string `json:"path"`
+	FileID string `json:"fileId,omitempty"`
+	Size   int64  `json:"size"`
+}
+
+// EditFileResult 是 edit_file 的返回结构。
+type EditFileResult struct {
+	Path         string `json:"path"`
+	Replacements int    `json:"replacements"`
+	Size         int64  `json:"size"`
+	FileID       string `json:"fileId,omitempty"`
+}
+
+type fileTools struct {
+	files    FileAccess
+	personal PersonalFiles
+	paths    config.Paths
+	guard    *approval.Guard
+}
+
 var (
 	errSensitiveRead        = errors.New("ark/tools: 敏感或凭据路径不可读取")
 	errProtectedControlFile = errors.New("ark/tools: 控制面文件受保护，不可由工具访问")
@@ -39,14 +89,14 @@ var (
 // rejectProtectedTarget 阻止内置工具直接读写控制面文件（审批策略、运行策略、
 // MCP 配置与凭据、追踪凭据、主数据库）。这些文件只允许人工维护，避免 Agent
 // 借文件工具给自己扩权、改写凭据或绕过白名单。
-func (t *Tools) rejectProtectedTarget(raw string) error {
-	if t != nil && t.approval != nil && t.approval.IsProtectedPath(raw) {
+func rejectProtectedTarget(guard *approval.Guard, raw string) error {
+	if guard != nil && guard.IsProtectedPath(raw) {
 		return fmt.Errorf("%w：%s", errProtectedControlFile, strings.TrimSpace(raw))
 	}
 	return nil
 }
 
-func personalFileForPath(ps *contextfiles.Store, raw string) (contextfiles.File, string, bool) {
+func personalFileForPath(ps PersonalFiles, raw string) (contextfiles.File, string, bool) {
 	if ps == nil {
 		return "", "", false
 	}
@@ -64,17 +114,9 @@ func personalFileForPath(ps *contextfiles.Store, raw string) (contextfiles.File,
 	return "", "", false
 }
 
-// fileDeps 返回文件工具依赖，兼容 nil *Tools 的调用。
-func (t *Tools) fileDeps() (*service.WorkspaceFileService, *contextfiles.Store) {
-	if t == nil {
-		return nil, nil
-	}
-	return t.workspaceFiles, t.contextFiles
-}
-
 // ReadFile 是 read_file 工具的执行逻辑。
-func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, error) {
-	workspaceFiles, ps := t.fileDeps()
+func (t *fileTools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, error) {
+	files, ps := t.files, t.personal
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || !filepath.IsAbs(rawPath) {
 		return ReadFileResult{}, ErrInvalidArgs
@@ -82,7 +124,7 @@ func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, 
 	if args.Offset < 0 || (args.MaxBytes > 0 && args.MaxBytes < utf8.UTFMax) {
 		return ReadFileResult{}, fmt.Errorf("%w：offset 不能为负，max_bytes 不能小于 %d", ErrInvalidArgs, utf8.UTFMax)
 	}
-	if err := t.rejectProtectedTarget(rawPath); err != nil {
+	if err := rejectProtectedTarget(t.guard, rawPath); err != nil {
 		return ReadFileResult{}, err
 	}
 	maxBytes := args.MaxBytes
@@ -106,17 +148,17 @@ func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, 
 			Truncated: truncated, NextOffset: next,
 		}, nil
 	}
-	if workspaceFiles == nil {
+	if files == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
 	}
-	resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), rawPath)
+	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return ReadFileResult{}, fmt.Errorf("ark/tools: 读取被拒绝：%w", err)
 	}
 	if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
 		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
 	}
-	data, err := workspaceFiles.ReadUserFilePath(resolved, args.Offset, maxBytes)
+	data, err := files.ReadUserFilePath(resolved, args.Offset, maxBytes)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
@@ -128,8 +170,8 @@ func (t *Tools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, 
 
 // readUserFileAll 读取完整内容，供 edit_file 在拿到编辑许可后使用；它不做
 // 面向模型的截断，但仍然执行和 read_file 相同的路径与敏感文件限制。
-func (t *Tools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFileResult, error) {
-	workspaceFiles, ps := t.fileDeps()
+func (t *fileTools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFileResult, error) {
+	files, ps := t.files, t.personal
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" || !filepath.IsAbs(rawPath) {
 		return ReadFileResult{}, ErrInvalidArgs
@@ -141,17 +183,17 @@ func (t *Tools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFileResu
 		}
 		return ReadFileResult{Path: path, Content: content, Size: int64(len(content)), TotalSize: int64(len(content))}, nil
 	}
-	if workspaceFiles == nil {
+	if files == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
 	}
-	resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), rawPath)
+	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
 	if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
 		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
 	}
-	data, err := workspaceFiles.ReadUserFileAnywhere(ctx, resolved.Path)
+	data, err := files.ReadUserFileAnywhere(ctx, resolved.Path)
 	if err != nil {
 		return ReadFileResult{}, err
 	}
@@ -209,13 +251,13 @@ func windowReadContent(content string, offset int64, maxBytes int) (string, int6
 //     拒绝时 functiontool 在进入本函数前就返回 ErrConfirmationRejected。
 //
 // 路径为空或内容为空白时返回 ErrInvalidArgs；两类服务未就绪时返回 ErrNotImplemented。
-func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResult, error) {
-	workspaceFiles, ps := t.fileDeps()
+func (t *fileTools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResult, error) {
+	files, ps := t.files, t.personal
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || strings.TrimSpace(args.Content) == "" {
 		return WriteFileResult{}, ErrInvalidArgs
 	}
-	if err := t.rejectProtectedTarget(rawPath); err != nil {
+	if err := rejectProtectedTarget(t.guard, rawPath); err != nil {
 		return WriteFileResult{}, err
 	}
 
@@ -239,12 +281,11 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 			return WriteFileResult{Path: path, Size: int64(len(args.Content))}, nil
 		}
 		diff := buildFileDiff(path, before, args.Content)
-		approved, pending, err := t.checkApproval(
-			ctx, ToolWriteFile,
+		approved, pending, err := checkApproval(ctx, t.guard, domain.ToolWriteFile,
 			map[string]any{"path": path, "content": args.Content, "overwrite": args.Overwrite},
 			personaApprovalHint("写入", file, path, before, args.Content),
 			map[string]any{
-				"kind": ApprovalKindFileDiff,
+				"kind": domain.ApprovalKindFileDiff,
 				"path": path,
 				"file": string(file),
 				"note": personaApprovalNote("写入", file, path),
@@ -268,17 +309,17 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 		return WriteFileResult{Path: path, Size: int64(len(args.Content))}, nil
 	}
 
-	if workspaceFiles == nil {
+	if files == nil {
 		return WriteFileResult{}, service.ErrNotImplemented
 	}
 	if !filepath.IsAbs(rawPath) {
 		return WriteFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 	}
-	resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), rawPath)
+	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 	if err != nil {
 		return WriteFileResult{}, err
 	}
-	if err := t.rejectProtectedTarget(resolved.Path); err != nil {
+	if err := rejectProtectedTarget(t.guard, resolved.Path); err != nil {
 		return WriteFileResult{}, err
 	}
 	if !resolved.InSession {
@@ -286,8 +327,7 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 		if args.Overwrite {
 			hint = fmt.Sprintf("覆盖会话目录外的文件：%s", resolved.Path)
 		}
-		approved, pending, err := t.checkApproval(
-			ctx, ToolWriteFile,
+		approved, pending, err := checkApproval(ctx, t.guard, domain.ToolWriteFile,
 			map[string]any{"path": resolved.Path, "content": args.Content, "overwrite": args.Overwrite},
 			hint,
 			map[string]any{"path": resolved.Path, "overwrite": args.Overwrite},
@@ -304,7 +344,7 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 		}
 	}
 	before := readFileContentForDiff(resolved.Path)
-	userFile, err := workspaceFiles.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(args.Content), args.Overwrite)
+	userFile, err := files.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(args.Content), args.Overwrite)
 	if err != nil {
 		return WriteFileResult{}, err
 	}
@@ -315,18 +355,6 @@ func (t *Tools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileResul
 		FileID: userFile.FileID,
 		Size:   userFile.Size,
 	}, nil
-}
-
-type FileEdit struct {
-	Old        string `json:"old"`
-	New        string `json:"new"`
-	ReplaceAll bool   `json:"replace_all,omitempty"`
-}
-
-type EditFileArgs struct {
-	DisplayArgs
-	Path  string     `json:"path"`
-	Edits []FileEdit `json:"edits"`
 }
 
 func previewEditText(s string) string {
@@ -402,7 +430,7 @@ func readFileContentForDiff(path string) string {
 
 // recordFileDiff 把成功写入/编辑后的 diff 放进本事件的 StateDelta，供 AG-UI
 // 转换层附到工具结果事件上。它不会进入工具结果 JSON，也不影响模型上下文。
-func recordFileDiff(ctx agent.Context, diff *FileDiff) {
+func recordFileDiff(ctx agent.Context, diff *domain.FileDiff) {
 	if diff == nil || ctx == nil {
 		return
 	}
@@ -414,7 +442,7 @@ func recordFileDiff(ctx agent.Context, diff *FileDiff) {
 	if actions.StateDelta == nil {
 		actions.StateDelta = map[string]any{}
 	}
-	actions.StateDelta[FileDiffStateKey] = diff
+	actions.StateDelta[domain.FileDiffStateKey] = diff
 }
 
 func applyFileEdits(content string, edits []FileEdit) (string, int, error) {
@@ -446,13 +474,13 @@ func applyFileEdits(content string, edits []FileEdit) (string, int, error) {
 }
 
 // EditFile 是 edit_file 工具的执行逻辑。
-func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, error) {
-	workspaceFiles, ps := t.fileDeps()
+func (t *fileTools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, error) {
+	files, ps := t.files, t.personal
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || len(args.Edits) == 0 {
 		return EditFileResult{}, ErrInvalidArgs
 	}
-	if err := t.rejectProtectedTarget(rawPath); err != nil {
+	if err := rejectProtectedTarget(t.guard, rawPath); err != nil {
 		return EditFileResult{}, err
 	}
 	if file, _, ok := personalFileForPath(ps, rawPath); ok && (file == contextfiles.User || file == contextfiles.Memory) {
@@ -463,25 +491,24 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 	// 先由用户确认。个人文件的路径由 contextfiles.Store 的白名单管理；其中
 	// IDENTITY/SOUL 在写盘前再展示 diff 请求用户批准，USER/MEMORY 已在更早处拒绝。
 	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal {
-		if workspaceFiles == nil {
+		if files == nil {
 			return EditFileResult{}, service.ErrNotImplemented
 		}
 		if !filepath.IsAbs(rawPath) {
 			return EditFileResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 		}
-		resolved, err := workspaceFiles.ResolveUserFilePath(ctx.SessionID(), rawPath)
+		resolved, err := files.ResolveUserFilePath(ctx.SessionID(), rawPath)
 		if err != nil {
 			return EditFileResult{}, err
 		}
-		if err := t.rejectProtectedTarget(resolved.Path); err != nil {
+		if err := rejectProtectedTarget(t.guard, resolved.Path); err != nil {
 			return EditFileResult{}, err
 		}
 		if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
 			return EditFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
 		}
 		if !resolved.InSession {
-			approved, pending, err := t.checkApproval(
-				ctx, ToolEditFile,
+			approved, pending, err := checkApproval(ctx, t.guard, domain.ToolEditFile,
 				map[string]any{"path": resolved.Path, "edits": args.Edits},
 				fmt.Sprintf("编辑会话目录外的文件：%s（%d 处修改）", resolved.Path, len(args.Edits)),
 				map[string]any{
@@ -522,12 +549,11 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 			return EditFileResult{}, err
 		}
 		diff := buildFileDiff(path, current.Content, next)
-		approved, pending, err := t.checkApproval(
-			ctx, ToolEditFile,
+		approved, pending, err := checkApproval(ctx, t.guard, domain.ToolEditFile,
 			map[string]any{"path": path, "edits": args.Edits},
 			personaApprovalHint("编辑", file, path, current.Content, next),
 			map[string]any{
-				"kind":  ApprovalKindFileDiff,
+				"kind":  domain.ApprovalKindFileDiff,
 				"path":  path,
 				"file":  string(file),
 				"edits": len(args.Edits),
@@ -551,11 +577,11 @@ func (t *Tools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResult, 
 		recordFileDiff(ctx, diff)
 		return EditFileResult{Path: path, Replacements: replacements, Size: int64(len(next))}, nil
 	}
-	if workspaceFiles == nil {
+	if files == nil {
 		return EditFileResult{}, service.ErrNotImplemented
 	}
 
-	userFile, err := workspaceFiles.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(next), true)
+	userFile, err := files.WriteUserFilePath(ctx, ctx.SessionID(), rawPath, strings.NewReader(next), true)
 	if err != nil {
 		return EditFileResult{}, err
 	}
@@ -572,59 +598,38 @@ func memoryFileToolOnly(file contextfiles.File) error {
 	return fmt.Errorf("ark/tools: %s 只能通过 memory 工具（add / replace / remove）修改", file)
 }
 
-func (t *Tools) registerFileTools() {
-	if t.workspaceFiles == nil && t.contextFiles == nil {
-		return
+// FileTools 构建文件读写与目录检索工具。
+func FileTools(deps FileDeps) Group {
+	if deps.Files == nil && deps.Personal == nil {
+		return NewGroup()
 	}
-	t.registerFunc(functiontool.Config{
-		Name:        ToolReadFile,
+	t := &fileTools{files: deps.Files, personal: deps.Personal, paths: deps.Paths, guard: deps.Approval}
+	b := newGroupBuilder(deps.Approval, deps.Policy)
+	b.addFunc(functiontool.Config{
+		Name:        domain.ToolReadFile,
 		Description: "读取文本文件。path 必须是绝对路径，只能读取当前会话目录或用户主目录内的普通文件（位置见 <host_context> 与 <paths>）；敏感、凭据路径不可读取。单次最多 32KB，可能被截断；truncated=true 且 next_offset 非 0 时用 next_offset 继续，不要假设未返回内容。只在需要核对、引用或比较时调用，不要只凭文件名猜测内容。",
-	}, t.ReadFile, readOnlyOption())
-	t.registerFunc(functiontool.Config{
-		Name:        ToolEditFile,
+	}, t.ReadFile, readOnlyMeta())
+	b.addFunc(functiontool.Config{
+		Name:        domain.ToolEditFile,
 		Description: "对已有文本文件做局部精确替换。path 必须是绝对路径，只能编辑当前会话目录或用户主目录内的普通文件，敏感路径不可编辑。先 read_file 获取原文；每个 old 必须完全匹配，默认只替换唯一命中处，replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按 <paths> 更新，不产生生成物，修改前展示 diff 并请求用户批准，批准前不会修改；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请用 memory 工具修改。",
-	}, t.EditFile, writeOption())
-	t.registerFunc(functiontool.Config{
-		Name:        ToolWriteFile,
+	}, t.EditFile, writeMeta())
+	b.addFunc(functiontool.Config{
+		Name:        domain.ToolWriteFile,
 		Description: "写入文本文件。path 必须是绝对路径，且只能是当前会话目录或用户主目录内的文件。默认不覆盖；更新已有文件需 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，写入前展示 diff 并请求用户批准，批准前不会写入；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请使用 memory 工具。",
-	}, t.WriteFile, writeOption())
-	t.registerFunc(functiontool.Config{
-		Name:        ToolListDirectory,
+	}, t.WriteFile, writeMeta())
+	b.addFunc(functiontool.Config{
+		Name:        domain.ToolListDirectory,
 		Description: "列出目录直接子项（目录在前、按名称排序），返回 name、path、is_dir、size。path 省略默认当前会话目录，显式给出须为会话目录或主目录内绝对路径；敏感路径拒绝。默认跳过隐藏项和符号链接，include_hidden=true 可含隐藏项（敏感仍拒绝）。按名找文件用 glob，按内容找用 grep。",
-	}, t.ListDirectory, readOnlyOption())
-	t.registerFunc(functiontool.Config{
-		Name:        ToolGlob,
+	}, t.ListDirectory, readOnlyMeta())
+	b.addFunc(functiontool.Config{
+		Name:        domain.ToolGlob,
 		Description: "按文件名模式递归找文件。path 省略默认当前会话目录，显式给出须为会话目录或主目录内绝对路径；默认跳过敏感、隐藏项、依赖目录（node_modules/vendor）和符号链接（include_hidden=true 可含隐藏项，敏感与依赖目录仍拒绝）。pattern 必填：不含 / 匹配文件名（*.md），含 / 匹配相对路径且支持 **（**/*.go）；max_results 默认 100、上限 200，truncated 表示还有更多。命中后用 read_file 核对。",
-	}, t.GlobFiles, readOnlyOption())
-	t.registerFunc(functiontool.Config{
-		Name:        ToolGrep,
+	}, t.GlobFiles, readOnlyMeta())
+	b.addFunc(functiontool.Config{
+		Name:        domain.ToolGrep,
 		Description: "按正则或字面量逐行检索文本。path 规则同 glob，也可直接指向单个文件；跳过敏感/隐藏/依赖目录、符号链接与二进制文件。pattern 必填（Go 正则；literal=true 按纯文本，ignore_case=true 忽略大小写）；glob 可选，过滤文件名或相对路径。返回 path、从 1 起的行号 line 与行文本 text（长行截断）；max_results 默认 50、上限 100，truncated 表示还有更多，files_searched 为实际检索文件数。命中后用 read_file 看上下文。",
-	}, t.GrepFiles, readOnlyOption())
-}
-
-// ReadFileResult 是 read_file 的返回结构。
-type ReadFileResult struct {
-	Path       string `json:"path"`
-	Content    string `json:"content"`
-	Size       int64  `json:"size"`
-	TotalSize  int64  `json:"total_size,omitempty"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	NextOffset int64  `json:"next_offset,omitempty"`
-}
-
-// WriteFileResult 是 write_file 的返回结构。
-type WriteFileResult struct {
-	Path   string `json:"path"`
-	FileID string `json:"fileId,omitempty"`
-	Size   int64  `json:"size"`
-}
-
-// EditFileResult 是 edit_file 的返回结构。
-type EditFileResult struct {
-	Path         string `json:"path"`
-	Replacements int    `json:"replacements"`
-	Size         int64  `json:"size"`
-	FileID       string `json:"fileId,omitempty"`
+	}, t.GrepFiles, readOnlyMeta())
+	return b.group()
 }
 
 // sensitiveReadDirs 是主目录内默认拒绝读取的目录（相对主目录、大小写不敏感）。

@@ -7,6 +7,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func TestContextUsageTrackerCalibratesThreeParts(t *testing.T) {
@@ -27,14 +28,14 @@ func TestContextUsageTrackerCalibratesThreeParts(t *testing.T) {
 	if !ok {
 		t.Fatal("有请求权重时应能校准")
 	}
-	if bd.Total() != 1000 {
-		t.Fatalf("三项之和 = %d，期望与实际输入 1000 一致", bd.Total())
+	if bd.System+bd.Tools+bd.Messages != 1000 {
+		t.Fatalf("三项之和 = %d，期望与实际输入 1000 一致", bd.System+bd.Tools+bd.Messages)
 	}
 	if bd.System <= 0 || bd.Tools <= 0 || bd.Messages <= 0 {
 		t.Fatalf("三部分都应大于 0：%+v", bd)
 	}
 	parsed, ok := agui.ContextBreakdownFromCustomMetadata(map[string]any{
-		agui.ContextBreakdownCustomMetadataKey: map[string]any{
+		domain.ContextBreakdownCustomMetadataKey: map[string]any{
 			"system": bd.System, "tools": bd.Tools, "messages": bd.Messages,
 		},
 	})
@@ -61,7 +62,7 @@ func TestContextUsageTrackerAfterModelWritesCustomMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	bd, ok := agui.ContextBreakdownFromCustomMetadata(resp.CustomMetadata)
-	if !ok || bd.Total() != 400 {
+	if !ok || bd.System+bd.Tools+bd.Messages != 400 {
 		t.Fatalf("响应 CustomMetadata 应保存按实际输入校准的分项：%+v %v", bd, ok)
 	}
 

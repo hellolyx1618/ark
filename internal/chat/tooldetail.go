@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	agentguard "github.com/hellolyx1618/ark/internal/agent/guard"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
@@ -88,7 +87,7 @@ func stripToolDetailFields(raw string, keys ...string) string {
 // stripToolProvenance 移除结果里的宿主来源标注 _provenance。
 // 该字段用于给模型标明「工具输出是不可信数据」，界面详情不需要呈现。
 func stripToolProvenance(raw string) string {
-	return stripToolDetailFields(raw, agentguard.ToolOutputProvenanceKey)
+	return stripToolDetailFields(raw, domain.ToolOutputProvenanceKey)
 }
 
 // stripToolDisplayArg 移除入参里的展示用 _description。
@@ -123,7 +122,7 @@ func fileArgName(path string) string {
 // 其它工具或参数解析失败时返回空串。presentToolRow 用它给文件工具显示文件名并打开右侧栏预览。
 func toolFileArgPath(name, raw string) string {
 	switch name {
-	case agenttools.ToolReadFile, agenttools.ToolEditFile, agenttools.ToolWriteFile:
+	case domain.ToolReadFile, domain.ToolEditFile, domain.ToolWriteFile:
 	default:
 		return ""
 	}

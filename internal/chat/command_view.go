@@ -11,40 +11,60 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
+// runCommandArgs 是界面展示命令卡所需的 run_command 入参字段子集。
+// 工具入参与结果类型归工具实现所有，界面只解出自己要用到的字段，不反向依赖工具包。
+type runCommandArgs struct {
+	Command string `json:"command"`
+	Cwd     string `json:"cwd,omitempty"`
+}
+
+// runCommandResult 是界面展示命令卡所需的 run_command 结果字段子集。
+type runCommandResult struct {
+	Cwd             string `json:"cwd"`
+	ExitCode        int    `json:"exit_code"`
+	Stdout          string `json:"stdout,omitempty"`
+	Stderr          string `json:"stderr,omitempty"`
+	StdoutBytes     int    `json:"stdout_bytes"`
+	StderrBytes     int    `json:"stderr_bytes"`
+	StdoutTruncated bool   `json:"stdout_truncated,omitempty"`
+	StderrTruncated bool   `json:"stderr_truncated,omitempty"`
+	TimedOut        bool   `json:"timed_out,omitempty"`
+}
+
 // runCommandArgsOf 解出 run_command 的入参。参数还没流式传完或 JSON 不合法时
 // 返回 false，详情卡会显示等待占位，待参数完整后随信号更新。
-func runCommandArgsOf(act *ActivityState) (agenttools.RunCommandArgs, bool) {
+func runCommandArgsOf(act *ActivityState) (runCommandArgs, bool) {
 	if act == nil || act.Args == nil {
-		return agenttools.RunCommandArgs{}, false
+		return runCommandArgs{}, false
 	}
 	raw := strings.TrimSpace(act.Args.Get())
 	if raw == "" {
-		return agenttools.RunCommandArgs{}, false
+		return runCommandArgs{}, false
 	}
-	var args agenttools.RunCommandArgs
+	var args runCommandArgs
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
-		return agenttools.RunCommandArgs{}, false
+		return runCommandArgs{}, false
 	}
 	return args, true
 }
 
 // runCommandDetailResult 从 run_command 的工具结果 JSON 中解出结构化结果。
 // 错误结果、未完成结果和解析失败都返回 false，调用方回退到通用展示。
-func runCommandDetailResult(act *ActivityState) (agenttools.RunCommandResult, bool) {
-	if act == nil || act.Action != agenttools.ToolRunCommand || act.Result == nil {
-		return agenttools.RunCommandResult{}, false
+func runCommandDetailResult(act *ActivityState) (runCommandResult, bool) {
+	if act == nil || act.Action != domain.ToolRunCommand || act.Result == nil {
+		return runCommandResult{}, false
 	}
 	raw := strings.TrimSpace(act.Result.Get())
 	if raw == "" || errorText([]byte(raw)) != "" {
-		return agenttools.RunCommandResult{}, false
+		return runCommandResult{}, false
 	}
-	var result agenttools.RunCommandResult
+	var result runCommandResult
 	if !decodePayload([]byte(raw), &result) || result.Cwd == "" {
-		return agenttools.RunCommandResult{}, false
+		return runCommandResult{}, false
 	}
 	return result, true
 }
@@ -113,7 +133,7 @@ func parseCommandApprovalDetail(detail string) (commandApprovalInfo, bool) {
 // 和拒绝状态，第二行是独立展示的完整命令。待审批和已拒绝的工具详情共用。
 func commandApprovalDetailView(info commandApprovalInfo, rejected bool) {
 	// 命令目标全是绝对路径时 cwd 不影响执行结果，且授权范围已写明 cwd，不再重复展示。
-	showCwd := info.Cwd != "" && !agenttools.CommandCwdIsIrrelevant(info.Command)
+	showCwd := info.Cwd != "" && !domain.CommandCwdIsIrrelevant(info.Command)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 			if showCwd {
@@ -162,7 +182,7 @@ func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 				raw = stripToolProvenance(strings.TrimSpace(act.Result.Get()))
 			}
 			cwdName, cwdFull := commandWorkingDir(args, argsOK, result, hasResult)
-			showCwd := !agenttools.CommandCwdIsIrrelevant(command)
+			showCwd := !domain.CommandCwdIsIrrelevant(command)
 
 			dot := s.Palette.Danger
 			switch {
@@ -200,7 +220,7 @@ func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 // commandWorkingDir 返回卡片头部要显示的当前工作目录名（路径的 basename）与
 // 完整路径。结果里的 cwd 是工具已经解析并实际使用的目录；结果到达前先用
 // 入参给出的 cwd 撑住，未指定时等结果显示，不能用进程工作目录冒充会话目录。
-func commandWorkingDir(args agenttools.RunCommandArgs, argsOK bool, result agenttools.RunCommandResult, hasResult bool) (name, full string) {
+func commandWorkingDir(args runCommandArgs, argsOK bool, result runCommandResult, hasResult bool) (name, full string) {
 	if hasResult && strings.TrimSpace(result.Cwd) != "" {
 		full = result.Cwd
 	} else if argsOK {
@@ -219,7 +239,7 @@ func commandWorkingDir(args agenttools.RunCommandArgs, argsOK bool, result agent
 
 // commandDetailBody 在头部下方显示命令输出。stdout 和 stderr 按出现顺序直接
 // 拼成等宽文本；超时、截断和工具错误用一小段说明交代，不再摊开 JSON。
-func commandDetailBody(result agenttools.RunCommandResult, hasResult bool, raw string, running bool) {
+func commandDetailBody(result runCommandResult, hasResult bool, raw string, running bool) {
 	if hasResult {
 		if result.TimedOut {
 			ui.Text("运行超时，进程已终止").Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
@@ -267,7 +287,7 @@ func commandDetailBody(result agenttools.RunCommandResult, hasResult bool, raw s
 
 // commandCombinedOutput 把 stdout 与 stderr 拼成一段文本。两者之间补一个换行，
 // 避免上一条输出没有行尾时和错误输出粘在一起。
-func commandCombinedOutput(result agenttools.RunCommandResult) string {
+func commandCombinedOutput(result runCommandResult) string {
 	stdout := utils.CleanInvisibleText(result.Stdout)
 	stderr := utils.CleanInvisibleText(result.Stderr)
 	if stderr == "" {

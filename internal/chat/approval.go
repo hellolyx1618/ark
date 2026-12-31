@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/agent"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
 	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // approvalConfirmLine 把审批说明压成一行确认内容。命令审批只保留命令本身，
@@ -25,7 +25,7 @@ func approvalConfirmLine(act *ActivityState) string {
 	if detail == "" {
 		return ""
 	}
-	if act.Action == agenttools.ToolRunCommand {
+	if act.Action == domain.ToolRunCommand {
 		if info, ok := parseCommandApprovalDetail(detail); ok {
 			return strings.TrimSpace(info.Command)
 		}

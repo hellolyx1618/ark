@@ -30,6 +30,9 @@ import (
 // 宿主只用它渲染工具行，不参与执行与审批，转发给 MCP 服务端前剥离。
 const DisplayArgName = "_description"
 
+// DefaultTimeout 是未显式配置超时的工具的默认执行时限。
+const DefaultTimeout = 30 * time.Second
+
 // ErrorClassifier 判断错误是否适合自动重试。nil 表示使用默认分类器。
 type ErrorClassifier func(err error) bool
 
@@ -52,6 +55,13 @@ const (
 	// 按需调用 approval.CheckApproval 完成。
 	ApprovalDenyOnly
 )
+
+// PolicyProvider 提供工具运行时生效的超时策略；实现方必须并发安全。
+// ManagedTool 在每次解析元数据时调用它，因此改策略无需重建工具即可生效。
+type PolicyProvider interface {
+	// ResolveTimeout 返回工具 name 当前生效的超时；codeDefault 为代码默认兜底。
+	ResolveTimeout(name string, codeDefault time.Duration) time.Duration
+}
 
 // ToolMeta 是 ADK tool.Tool 没有表达的执行治理元数据。
 type ToolMeta struct {
@@ -82,9 +92,10 @@ type displayArgSanitizer interface {
 
 // ManagedTool 统一托管工具的：1.元数据(ToolMeta) 2.审批拦截(Guard) 3.超时与重试(ExecWithRetry)
 type ManagedTool struct {
-	inner adktool.Tool
-	meta  ToolMeta
-	guard *approval.Guard
+	inner  adktool.Tool
+	meta   ToolMeta
+	guard  *approval.Guard
+	policy PolicyProvider
 }
 
 var (
@@ -94,27 +105,29 @@ var (
 
 // Wrap 将任意 adktool.Tool 包装为受统一治理的 ManagedTool。
 // 传入非空的 overrideMeta 时使用该元数据，否则使用默认元数据；
+// policy 为可选的动态超时策略提供方（nil 表示只用 ToolMeta.Timeout）。
 // 更细粒度的按工具配置由 ManagedToolset.WithMetaResolver 完成。
-func Wrap(t adktool.Tool, guard *approval.Guard, overrideMeta *ToolMeta) *ManagedTool {
+func Wrap(t adktool.Tool, guard *approval.Guard, overrideMeta *ToolMeta, policy PolicyProvider) *ManagedTool {
 	if t == nil {
 		return nil
 	}
-	if mt, ok := t.(*ManagedTool); ok && overrideMeta == nil && guard == nil {
+	if mt, ok := t.(*ManagedTool); ok && overrideMeta == nil && guard == nil && policy == nil {
 		return mt
 	}
 
 	meta := ToolMeta{
 		ReadOnly: false,
-		Timeout:  30 * time.Second,
+		Timeout:  DefaultTimeout,
 	}
 	if overrideMeta != nil {
 		meta = *overrideMeta
 	}
 
 	return &ManagedTool{
-		inner: t,
-		meta:  meta,
-		guard: guard,
+		inner:  t,
+		meta:   meta,
+		guard:  guard,
+		policy: policy,
 	}
 }
 
@@ -125,6 +138,7 @@ func NewFunctionTool[TArgs, TResults any](
 	handler functiontool.Func[TArgs, TResults],
 	meta ToolMeta,
 	guard *approval.Guard,
+	policy PolicyProvider,
 ) (*ManagedTool, error) {
 	// 确保原生确认钩子关闭，统一由 ManagedTool 接管
 	cfg.RequireConfirmation = false
@@ -134,7 +148,7 @@ func NewFunctionTool[TArgs, TResults any](
 	if err != nil {
 		return nil, err
 	}
-	return Wrap(rawTool, guard, &meta), nil
+	return Wrap(rawTool, guard, &meta, policy), nil
 }
 
 // --- 基础与可选接口透传 ---
@@ -143,8 +157,14 @@ func (w *ManagedTool) Name() string        { return w.inner.Name() }
 func (w *ManagedTool) Description() string { return w.inner.Description() }
 func (w *ManagedTool) IsLongRunning() bool { return w.inner.IsLongRunning() }
 
-// Meta 返回该工具当前生效的执行治理元数据。
-func (w *ManagedTool) Meta() ToolMeta { return w.meta }
+// Meta 返回该工具当前生效的执行治理元数据：超时经 PolicyProvider 动态解析。
+func (w *ManagedTool) Meta() ToolMeta {
+	meta := w.meta
+	if w.policy != nil {
+		meta.Timeout = w.policy.ResolveTimeout(w.Name(), meta.Timeout)
+	}
+	return meta
+}
 
 // Unwrap 返回被包装的底层工具。
 func (w *ManagedTool) Unwrap() adktool.Tool { return w.inner }
@@ -218,7 +238,7 @@ func (w *ManagedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
 	}
 
 	// 2. 通过审批后，进入带总时限与重试的执行引擎
-	return ExecWithRetry(ctx, w.meta, func(execCtx agent.Context) (map[string]any, error) {
+	return ExecWithRetry(ctx, w.Meta(), func(execCtx agent.Context) (map[string]any, error) {
 		return runner.Run(execCtx, args)
 	})
 }

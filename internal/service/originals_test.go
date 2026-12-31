@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar/sidecartest"
 )
@@ -82,7 +82,7 @@ func TestImportTaskCopiesEphemeralOriginals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitTaskStatus(t, events, task.ID, model.ImportTaskSucceeded)
+	waitTaskStatus(t, events, task.ID, domain.ImportTaskSucceeded)
 	_, items, err := svc.GetImportTask(ctx, task.ID)
 	if err != nil {
 		t.Fatal(err)

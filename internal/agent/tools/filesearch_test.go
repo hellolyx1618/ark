@@ -9,20 +9,23 @@ import (
 	"testing"
 
 	"github.com/hellolyx1618/ark/internal/service"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
-func newFileSearchTestEnv(t *testing.T) (*Tools, string, string) {
+func newFileSearchTestEnv(t *testing.T) (*fileTools, string, string) {
 	t.Helper()
 	svc, home, ps := newReadPolicyTestEnv(t)
 	rawSession, err := svc.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := NewTools(ToolDeps{
-		WorkspaceFiles: svc.WorkspaceFileService,
-		ContextFiles:   ps,
-		Paths:          testPaths(t),
-	})
+	ts := &fileTools{
+		files:    svc.WorkspaceFileService,
+		personal: ps,
+		paths:    testPaths(t),
+		guard:    newTestGuard(t),
+	}
 	return ts, canonicalReadPath(rawSession), canonicalReadPath(home)
 }
 
@@ -32,9 +35,15 @@ func writeSearchTestFile(t *testing.T, p, content string) {
 }
 
 func TestFileSearchToolsRegisteredReadOnly(t *testing.T) {
-	ts, _, _ := newFileSearchTestEnv(t)
-	for _, name := range []string{ToolListDirectory, ToolGlob, ToolGrep} {
-		meta := toolMetaByName(t, ts, name)
+	svc, _, ps := newReadPolicyTestEnv(t)
+	catalog := mustCatalog(t, FileTools(FileDeps{
+		Files:    svc.WorkspaceFileService,
+		Personal: ps,
+		Paths:    testPaths(t),
+		Approval: newTestGuard(t),
+	}))
+	for _, name := range []string{domain.ToolListDirectory, domain.ToolGlob, domain.ToolGrep} {
+		meta := toolMetaByName(t, catalog, name)
 		if !meta.ReadOnly {
 			t.Errorf("%s 应注册为只读工具", name)
 		}
@@ -317,7 +326,7 @@ func TestSearchEntryAllowedSkipsSensitiveDataRoot(t *testing.T) {
 }
 
 func TestFileSearchRequiresWorkspaceService(t *testing.T) {
-	ts := NewTools(ToolDeps{ContextFiles: newTestPersonal(t)})
+	ts := &fileTools{personal: newTestPersonal(t), guard: newTestGuard(t)}
 	ctx := newTestToolContext("s1")
 	if _, err := ts.ListDirectory(ctx, ListDirectoryArgs{}); !errors.Is(err, service.ErrNotImplemented) {
 		t.Fatalf("缺少文件服务时应返回 ErrNotImplemented，实际 %v", err)

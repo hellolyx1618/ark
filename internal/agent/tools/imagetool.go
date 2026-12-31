@@ -16,6 +16,8 @@ import (
 	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/utils"
+
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 type GenerateImageArgs struct {
@@ -35,16 +37,22 @@ type GenerateImageResult struct {
 	MimeType string `json:"mimeType,omitempty"`
 }
 
+type imageTools struct {
+	files    FileAccess
+	settings SettingsReader
+	guard    *approval.Guard
+}
+
 // GenerateImage 是 generate_image 工具的执行逻辑。
-func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (GenerateImageResult, error) {
+func (t *imageTools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (GenerateImageResult, error) {
 	prompt := strings.TrimSpace(args.Prompt)
 	if prompt == "" {
 		return GenerateImageResult{}, ErrInvalidArgs
 	}
-	if t == nil || t.workspaceFiles == nil {
+	if t == nil || t.files == nil {
 		return GenerateImageResult{}, service.ErrNotImplemented
 	}
-	workspaceFiles, settings := t.workspaceFiles, t.settings
+	workspaceFiles, settings := t.files, t.settings
 	sessionID := strings.TrimSpace(ctx.SessionID())
 	if sessionID == "" {
 		return GenerateImageResult{}, ErrInvalidArgs
@@ -55,14 +63,14 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 		if !filepath.IsAbs(rawPath) {
 			return GenerateImageResult{}, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, rawPath)
 		}
-		if err := t.rejectProtectedTarget(rawPath); err != nil {
+		if err := rejectProtectedTarget(t.guard, rawPath); err != nil {
 			return GenerateImageResult{}, err
 		}
 		resolved, err := workspaceFiles.ResolveUserFilePath(sessionID, rawPath)
 		if err != nil {
 			return GenerateImageResult{}, err
 		}
-		if err := t.rejectProtectedTarget(resolved.Path); err != nil {
+		if err := rejectProtectedTarget(t.guard, resolved.Path); err != nil {
 			return GenerateImageResult{}, err
 		}
 		if !resolved.InSession {
@@ -70,8 +78,7 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 			if args.Overwrite {
 				hint = fmt.Sprintf("覆盖会话目录外的图片：%s", resolved.Path)
 			}
-			approved, pending, err := t.checkApproval(
-				ctx, ToolGenerateImage,
+			approved, pending, err := checkApproval(ctx, t.guard, domain.ToolGenerateImage,
 				map[string]any{
 					"prompt":    prompt,
 					"path":      resolved.Path,
@@ -144,14 +151,17 @@ func (t *Tools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (Genera
 	}, nil
 }
 
-func (t *Tools) registerImageTools() {
-	if t.workspaceFiles == nil || !imagegen.Enabled {
-		return
+func ImageTools(deps ImageDeps) Group {
+	if deps.Files == nil || !imagegen.Enabled {
+		return NewGroup()
 	}
-	t.registerFunc(functiontool.Config{
-		Name:        ToolGenerateImage,
+	t := &imageTools{files: deps.Files, settings: deps.Settings, guard: deps.Approval}
+	b := newGroupBuilder(deps.Approval, deps.Policy)
+	b.addFunc(functiontool.Config{
+		Name:        domain.ToolGenerateImage,
 		Description: "根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；目标在会话目录外时会先请求用户批准，批准前不会生成或写入。图片保存为真实文件并登记生成物索引。",
-	}, t.GenerateImage, writeOption())
+	}, t.GenerateImage, writeMeta())
+	return b.group()
 }
 
 func imageExtension(mime string) string {

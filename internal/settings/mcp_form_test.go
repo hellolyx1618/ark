@@ -6,8 +6,18 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/mcp"
 )
+
+func testGuard(t *testing.T) *approval.Guard {
+	t.Helper()
+	guard, err := approval.NewGuard("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return guard
+}
 
 func TestParseMCPFormHelpers(t *testing.T) {
 	args := parseMCPArgs("-y\n@modelcontextprotocol/server-everything\n\n")
@@ -45,8 +55,7 @@ func TestFormatMCPFormKeyValues(t *testing.T) {
 
 func TestSaveMCPFormFromDialog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcp.json")
-	m := NewModel(nil, nil, nil, ui.NewSignal(false))
-	m.mcp = mcp.NewManager(path)
+	m := NewModel(Deps{MCP: mcp.NewManager(path, testGuard(t)), Sidecar: ui.NewSignal(false)})
 	m.Tab.Set(4)
 	m.ExtTab.Set(1)
 	m.MCPDialogOpen.Set(true)
@@ -69,8 +78,7 @@ func TestSaveMCPFormFromDialog(t *testing.T) {
 
 func TestSaveMCPFormPreregisteredOAuth(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcp.json")
-	m := NewModel(nil, nil, nil, ui.NewSignal(false))
-	m.mcp = mcp.NewManager(path)
+	m := NewModel(Deps{MCP: mcp.NewManager(path, testGuard(t)), Sidecar: ui.NewSignal(false)})
 	m.Tab.Set(4)
 	m.ExtTab.Set(1)
 	m.MCPDialogOpen.Set(true)

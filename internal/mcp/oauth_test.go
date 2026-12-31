@@ -438,8 +438,7 @@ func TestManagerOAuthInteractiveAndPersistedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := NewManager(cfgPath)
-	m.SetOAuthBroker(broker)
+	m := NewManager(cfgPath, testGuard(t), WithOAuthBroker(broker))
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -485,8 +484,7 @@ func TestManagerOAuthInteractiveAndPersistedToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m2 := NewManager(cfgPath)
-	m2.SetOAuthBroker(broker2)
+	m2 := NewManager(cfgPath, testGuard(t), WithOAuthBroker(broker2))
 	if err := m2.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -525,8 +523,7 @@ func TestManagerPreregisteredOAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := NewManager(cfgPath)
-	m.SetOAuthBroker(broker)
+	m := NewManager(cfgPath, testGuard(t), WithOAuthBroker(broker))
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -565,8 +562,7 @@ func TestManagerPreregisteredOAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m2 := NewManager(cfgPath)
-	m2.SetOAuthBroker(broker2)
+	m2 := NewManager(cfgPath, testGuard(t), WithOAuthBroker(broker2))
 	if err := m2.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

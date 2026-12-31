@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/store"
 )
 
@@ -223,7 +223,7 @@ func TestDeleteConversationRemovesWorkspaceAndFiles(t *testing.T) {
 	svc, st := newFileTestService(t)
 	ctx := context.Background()
 	created, err := NewSessionService(st).Create(ctx, &session.CreateRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID,
 	})
 	if err != nil {
 		t.Fatal(err)

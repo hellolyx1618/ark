@@ -14,7 +14,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/agent/guard"
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // buildRunMessage 把一轮输入变成 ADK 的用户消息。普通轮次是文本；人工审批
@@ -104,8 +104,8 @@ func (r *Runner) validateResume(ctx context.Context, in RunInput) error {
 		return nil
 	}
 	resp, err := r.sessions.Get(ctx, &session.GetRequest{
-		AppName:   model.AgentAppName,
-		UserID:    model.AgentUserID,
+		AppName:   domain.AgentAppName,
+		UserID:    domain.AgentUserID,
 		SessionID: strings.TrimSpace(in.SessionID),
 	})
 	if err != nil {
@@ -137,7 +137,7 @@ func (r *Runner) priorTurnTokens(ctx context.Context, sessionID string, entries 
 		return 0
 	}
 	resp, err := r.sessions.Get(ctx, &session.GetRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: strings.TrimSpace(sessionID),
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: strings.TrimSpace(sessionID),
 	})
 	if err != nil || resp == nil || resp.Session == nil {
 		return 0

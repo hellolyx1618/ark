@@ -44,7 +44,7 @@ func TestLocalMemoryUsage(t *testing.T) {
 // 工具列表仍与普通卡片等宽。
 func TestMCPToolRowsSameWidthAcrossCards(t *testing.T) {
 	tool := mcp.ToolView{RawName: "echo", ExposedName: "mcp_echo_echo", Enabled: true}
-	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m := NewModel(Deps{Sidecar: ui.NewSignal(false)})
 	m.Tab.Set(4)
 	m.ExtTab.Set(1)
 	m.MCP.Set([]mcp.ServerView{
@@ -73,8 +73,7 @@ func TestMCPToolRowsSameWidthAcrossCards(t *testing.T) {
 // 后台完成后恢复并给出 Toast 提示。
 func TestRescanExtensionsShowsBusyState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcp.json")
-	m := NewModel(nil, nil, nil, ui.NewSignal(false))
-	m.mcp = mcp.NewManager(path)
+	m := NewModel(Deps{MCP: mcp.NewManager(path, testGuard(t)), Sidecar: ui.NewSignal(false)})
 	m.Tab.Set(4)
 	m.ExtTab.Set(1)
 	var sawBusy bool
@@ -106,7 +105,7 @@ func TestRescanExtensionsShowsBusyState(t *testing.T) {
 // 使滚动条贴窗口右边缘，而卡片内容仍留有避让间距。
 func TestExtensionScrollbarAtWindowRightEdge(t *testing.T) {
 	const windowWidth = 1180
-	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m := NewModel(Deps{Sidecar: ui.NewSignal(false)})
 	m.Tab.Set(4)
 	m.ExtTab.Set(1)
 	tt := ui.NewTester(func() { View(m) }, windowWidth, 760)
@@ -132,7 +131,7 @@ func TestExtensionScrollbarAtWindowRightEdge(t *testing.T) {
 func TestExtensionToolbarAlignsWithCard(t *testing.T) {
 	tool := mcp.ToolView{RawName: "echo", ExposedName: "mcp_echo_echo", Enabled: true,
 		Description: "Add a comment and/or a reaction to an issue comment in a GitHub repository. Use this tool with pull requests as well (in this case pass pull request number..."}
-	m := NewModel(nil, nil, nil, ui.NewSignal(false))
+	m := NewModel(Deps{Sidecar: ui.NewSignal(false)})
 	m.Tab.Set(4)
 	m.ExtTab.Set(1)
 	m.MCP.Set([]mcp.ServerView{

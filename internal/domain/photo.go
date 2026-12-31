@@ -1,5 +1,5 @@
-// Package model 定义 Ark 的领域类型和常量，不依赖存储、界面或模型调用实现。
-package model
+// Package domain 定义 Ark 的领域类型、契约和常量，不依赖存储、界面或模型调用实现。
+package domain
 
 import (
 	"database/sql"

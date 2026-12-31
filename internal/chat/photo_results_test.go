@@ -8,16 +8,16 @@ import (
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
-func addPhotoResultActivity(t *testing.T, turn *Turn, id string, hits []agenttools.PhotoHit) *ActivityState {
+func addPhotoResultActivity(t *testing.T, turn *Turn, id string, hits []domain.PhotoHit) *ActivityState {
 	t.Helper()
 	rt := newTurnRuntime(turn)
 	step := groupStep(turn, rt, StepTools, "tools-"+id, "执行过程")
-	act := NewActivity(id, agenttools.ToolQueryPhotosByContent)
-	act.Name = toolDisplayName(agenttools.ToolQueryPhotosByContent)
+	act := NewActivity(id, domain.ToolQueryPhotosByContent)
+	act.Name = toolDisplayName(domain.ToolQueryPhotosByContent)
 	encoded, err := json.Marshal(hits)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestPhotoResultVisibleCountFitsWidth(t *testing.T) {
 func TestToolResultStoresPhotoHits(t *testing.T) {
 	turn := NewTurn("t1", "找海边照片")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", agenttools.ToolQueryPhotosByContent))
+	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", domain.ToolQueryPhotosByContent))
 	applyTurnEvent(turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[`+
 		`{"id":7,"caption":"海边日落","placeName":"青岛","tsStart":"2026-12-10 01:40","people":["人物甲"],"originPath":"/photos/7.jpg"},`+
 		`{"id":9,"caption":"栈桥","tsStart":"2026-12-10 02:10","originPath":"/photos/9.jpg"}]}`))
@@ -90,11 +90,11 @@ func TestToolResultStoresPhotoHits(t *testing.T) {
 }
 
 func TestTurnPhotoHitsDeduplicateAcrossCalls(t *testing.T) {
-	first := agenttools.PhotoHit{ID: 7, Caption: "海边日落"}
-	second := agenttools.PhotoHit{ID: 9, Caption: "栈桥"}
+	first := domain.PhotoHit{ID: 7, Caption: "海边日落"}
+	second := domain.PhotoHit{ID: 9, Caption: "栈桥"}
 	turn := NewTurn("t1", "找两张照片")
-	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{first, second})
-	addPhotoResultActivity(t, turn, "call-2", []agenttools.PhotoHit{first})
+	addPhotoResultActivity(t, turn, "call-1", []domain.PhotoHit{first, second})
+	addPhotoResultActivity(t, turn, "call-2", []domain.PhotoHit{first})
 
 	hits := turnPhotoHits(turn)
 	if len(hits) != 2 || hits[0].ID != 7 || hits[1].ID != 9 {
@@ -103,15 +103,15 @@ func TestTurnPhotoHitsDeduplicateAcrossCalls(t *testing.T) {
 }
 
 func TestTurnPhotoResultsOpenSidebarDetail(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
-	first := agenttools.PhotoHit{
+	first := domain.PhotoHit{
 		ID: 7, Caption: "海边日落", TsStart: "2026-12-10 01:40", PlaceName: "青岛",
 		People: []string{"人物甲", "人物乙"},
 	}
-	second := agenttools.PhotoHit{ID: 9, Caption: "红墙金瓦", TsStart: "2026-12-10 02:10", PlaceName: "北京"}
+	second := domain.PhotoHit{ID: 9, Caption: "红墙金瓦", TsStart: "2026-12-10 02:10", PlaceName: "北京"}
 	turn := NewTurn("t1", "我的结婚照")
-	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{first, second})
+	addPhotoResultActivity(t, turn, "call-1", []domain.PhotoHit{first, second})
 	turn.Final.Set("找到了两张照片。")
 	turn.Status.Set(TurnCompleted)
 	s.Turns.Set([]*Turn{turn})
@@ -207,10 +207,10 @@ func TestTurnPhotoResultsOpenSidebarDetail(t *testing.T) {
 }
 
 func TestPhotoResultsAppearAfterBodyAndBeforeFiles(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "找照片并写文件")
-	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
+	addPhotoResultActivity(t, turn, "call-1", []domain.PhotoHit{{ID: 7, Caption: "海边日落"}})
 	file := fileSidebarTestFile("file-a", "note.md", "/tmp/note.md", "内容")
 	s.Files.Set([]*GeneratedFile{file})
 	turn.FileIDs.Set([]string{file.ID})
@@ -273,12 +273,12 @@ func TestPhotoResultsAppearAfterBodyAndBeforeFiles(t *testing.T) {
 }
 
 func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
-	var hits []agenttools.PhotoHit
+	var hits []domain.PhotoHit
 	for i := 1; i <= 8; i++ {
-		hits = append(hits, agenttools.PhotoHit{ID: int64(i), Caption: "照片描述 " + strconv.Itoa(i)})
+		hits = append(hits, domain.PhotoHit{ID: int64(i), Caption: "照片描述 " + strconv.Itoa(i)})
 	}
 	addPhotoResultActivity(t, turn, "call-1", hits)
 	turn.Status.Set(TurnCompleted)
@@ -335,10 +335,10 @@ func TestViewAllPhotosOpensSidebarGrid(t *testing.T) {
 }
 
 func TestPhotoAndFileShareUnifiedSidebarTabs(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
-	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
+	addPhotoResultActivity(t, turn, "call-1", []domain.PhotoHit{{ID: 7, Caption: "海边日落"}})
 	turn.Status.Set(TurnCompleted)
 	s.Turns.Set([]*Turn{turn})
 	s.Files.Set([]*GeneratedFile{fileSidebarTestFile("file-a", "a.txt", "/tmp/a.txt", "生成物正文")})
@@ -401,14 +401,14 @@ func TestPhotoAndFileShareUnifiedSidebarTabs(t *testing.T) {
 }
 
 func TestOpenSessionClearsPhotoSidebar(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s1 := m.Current()
 	s2 := NewSession("s2", "另一个会话")
 	m.sessionsByID[s2.ID] = s2
 	m.sessionRt[s2.ID] = newSessionRuntime(s2)
 	m.Sessions.Set([]*Session{s1, s2})
 	turn := NewTurn("t1", "找照片")
-	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "海边日落"}})
+	addPhotoResultActivity(t, turn, "call-1", []domain.PhotoHit{{ID: 7, Caption: "海边日落"}})
 	turn.Status.Set(TurnCompleted)
 	s1.Turns.Set([]*Turn{turn})
 
@@ -425,10 +425,10 @@ func TestOpenSessionClearsPhotoSidebar(t *testing.T) {
 }
 
 func TestPhotoResultsHeaderStaysSingleLineWithOnePhoto(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "找照片")
-	addPhotoResultActivity(t, turn, "call-1", []agenttools.PhotoHit{{ID: 7, Caption: "职业肖像照"}})
+	addPhotoResultActivity(t, turn, "call-1", []domain.PhotoHit{{ID: 7, Caption: "职业肖像照"}})
 	turn.Status.Set(TurnCompleted)
 	s.Turns.Set([]*Turn{turn})
 	m.Sessions.Set([]*Session{s})

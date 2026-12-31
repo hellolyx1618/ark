@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -29,13 +29,13 @@ func approvalActivityFromTurn(t *testing.T, turn *Turn) *ActivityState {
 func TestApprovalInterruptUsesStructuredFileDiff(t *testing.T) {
 	turn := NewTurn("t1", "改一下说话风格")
 	rt := newTurnRuntime(turn)
-	diff := &agenttools.FileDiff{
+	diff := &domain.FileDiff{
 		Path:    "/Users/example/.myark/persona/SOUL.md",
 		Added:   1,
 		Deleted: 1,
-		Lines: []agenttools.FileDiffLine{
-			{Op: agenttools.DiffOpDeleted, Text: "- 语气自然。", OldLine: 2},
-			{Op: agenttools.DiffOpAdded, Text: "- 语气轻快。", NewLine: 2},
+		Lines: []domain.FileDiffLine{
+			{Op: domain.DiffOpDeleted, Text: "- 语气自然。", OldLine: 2},
+			{Op: domain.DiffOpAdded, Text: "- 语气轻快。", NewLine: 2},
 		},
 	}
 	note := "将编辑 Agent 设定文件 SOUL.md。\n这会改变 Agent 之后会话中的行为。"
@@ -47,7 +47,7 @@ func TestApprovalInterruptUsesStructuredFileDiff(t *testing.T) {
 		Metadata: types.Metadata{
 			"toolName": "edit_file",
 			"payload": map[string]any{
-				"kind": agenttools.ApprovalKindFileDiff,
+				"kind": domain.ApprovalKindFileDiff,
 				"note": note,
 				"diff": diff,
 			},
@@ -62,7 +62,7 @@ func TestApprovalInterruptUsesStructuredFileDiff(t *testing.T) {
 	if act.ToolCallID != "call-1" {
 		t.Fatalf("审批活动应记录对应的工具调用 ID，实际 %q", act.ToolCallID)
 	}
-	if len(got.Lines) != 2 || got.Lines[0].Op != agenttools.DiffOpDeleted {
+	if len(got.Lines) != 2 || got.Lines[0].Op != domain.DiffOpDeleted {
 		t.Fatalf("diff 行不正确：%#v", got.Lines)
 	}
 	if gotDetail := act.Detail.Peek(); gotDetail != note {
@@ -76,13 +76,13 @@ func TestToolResultMetadataUsesStructuredFileDiff(t *testing.T) {
 	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "edit_file"))
 	result := events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"path":"/tmp/note.md","replacements":1}`)
 	result.Metadata = types.Metadata{
-		agentagui.FileDiffMetadataKey: &agenttools.FileDiff{
+		domain.FileDiffMetadataKey: &domain.FileDiff{
 			Path:    "/tmp/note.md",
 			CallID:  "call-1",
 			Added:   1,
 			Deleted: 1,
-			Lines: []agenttools.FileDiffLine{
-				{Op: agenttools.DiffOpAdded, Text: "新的一行", NewLine: 1},
+			Lines: []domain.FileDiffLine{
+				{Op: domain.DiffOpAdded, Text: "新的一行", NewLine: 1},
 			},
 		},
 	}
@@ -105,12 +105,12 @@ func TestEditActivityRowUsesDiffStatsOutcome(t *testing.T) {
 	turn := NewTurn("t1", "改一下")
 	turn.Final.Set("改好了")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", agenttools.ToolEditFile)
+	act := NewActivity("call-1", domain.ToolEditFile)
 	act.Name = "编辑文件"
 	act.Args.Set(`{"path":"/tmp/note.md"}`)
 	act.Result.Set(`{"path":"/tmp/note.md","replacements":1,"size":8}`)
 	act.Status.Set(ActivityCompleted)
-	act.FileDiff.Set(&agenttools.FileDiff{Path: "/tmp/note.md", Added: 1, Deleted: 3})
+	act.FileDiff.Set(&domain.FileDiff{Path: "/tmp/note.md", Added: 1, Deleted: 3})
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})
 	turn.Status.Set(TurnCompleted)
@@ -136,15 +136,15 @@ func TestToolResultWithoutDiffKeepsJSONDetail(t *testing.T) {
 }
 
 func TestFileDiffViewRenders(t *testing.T) {
-	diff := &agenttools.FileDiff{
+	diff := &domain.FileDiff{
 		Path:    "/tmp/note.md",
 		Added:   1,
 		Deleted: 1,
-		Lines: []agenttools.FileDiffLine{
-			{Op: agenttools.DiffOpContext, Text: "# 标题", OldLine: 1, NewLine: 1},
-			{Op: agenttools.DiffOpDeleted, Text: "- 旧内容", OldLine: 2},
-			{Op: agenttools.DiffOpAdded, Text: "- 新内容", NewLine: 2},
-			{Op: agenttools.DiffOpGap, Text: "⋯ 3 行未修改"},
+		Lines: []domain.FileDiffLine{
+			{Op: domain.DiffOpContext, Text: "# 标题", OldLine: 1, NewLine: 1},
+			{Op: domain.DiffOpDeleted, Text: "- 旧内容", OldLine: 2},
+			{Op: domain.DiffOpAdded, Text: "- 新内容", NewLine: 2},
+			{Op: domain.DiffOpGap, Text: "⋯ 3 行未修改"},
 		},
 	}
 	tt := ui.NewTesterWith(func() { fileDiffView(diff) }, 640, 360, ui.TesterOptions{})

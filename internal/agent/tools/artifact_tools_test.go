@@ -10,7 +10,7 @@ import (
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -22,26 +22,26 @@ type testAgentArtifacts struct {
 
 func (a testAgentArtifacts) Save(ctx context.Context, name string, part *genai.Part) (*artifact.SaveResponse, error) {
 	return a.svc.Save(ctx, &artifact.SaveRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: a.sessionID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: a.sessionID,
 		FileName: name, Part: part,
 	})
 }
 
 func (a testAgentArtifacts) List(ctx context.Context) (*artifact.ListResponse, error) {
 	return a.svc.List(ctx, &artifact.ListRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: a.sessionID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: a.sessionID,
 	})
 }
 
 func (a testAgentArtifacts) Load(ctx context.Context, name string) (*artifact.LoadResponse, error) {
 	return a.svc.Load(ctx, &artifact.LoadRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: a.sessionID, FileName: name,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: a.sessionID, FileName: name,
 	})
 }
 
 func (a testAgentArtifacts) LoadVersion(ctx context.Context, name string, version *int64) (*artifact.LoadResponse, error) {
 	return a.svc.Load(ctx, &artifact.LoadRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: a.sessionID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: a.sessionID,
 		FileName: name, Version: version,
 	})
 }
@@ -64,20 +64,20 @@ func TestListArtifactsTool(t *testing.T) {
 	_, svc, ctx := newArtifactTestEnv(t)
 	for _, text := range []string{"v0", "v1"} {
 		if _, err := svc.Save(context.Background(), &artifact.SaveRequest{
-			AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: ctx.sessionID,
+			AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: ctx.sessionID,
 			FileName: "notes.txt", Part: genai.NewPartFromText(text),
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := svc.Save(context.Background(), &artifact.SaveRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: ctx.sessionID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: ctx.sessionID,
 		FileName: "shot.png", Part: genai.NewPartFromBytes([]byte("png"), "image/png"),
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	all := NewTools(ToolDeps{Artifacts: svc})
+	all := &artifactTools{artifacts: svc}
 	got, err := all.ListArtifacts(ctx, ListArtifactsArgs{})
 	if err != nil {
 		t.Fatal(err)
@@ -87,15 +87,12 @@ func TestListArtifactsTool(t *testing.T) {
 		t.Fatalf("ListArtifacts = %+v", got)
 	}
 
-	built, err := all.Tools()
-	if err != nil {
-		t.Fatal(err)
-	}
+	built := mustCatalog(t, ArtifactTools(ArtifactDeps{Artifacts: svc, Approval: newTestGuard(t)})).All()
 	names := map[string]bool{}
 	for _, tl := range built {
 		names[tl.Name()] = true
 	}
-	if !names[ToolListArtifacts] || !names[ToolLoadArtifacts] {
+	if !names[domain.ToolListArtifacts] || !names[domain.ToolLoadArtifacts] {
 		t.Fatalf("Tools 应包含生成物工具，实际 %v", names)
 	}
 }
@@ -104,12 +101,12 @@ func TestLoadArtifactsProcessRequestAppendsContentWithoutInstructions(t *testing
 	_, svc, ctx := newArtifactTestEnv(t)
 	const content = "这是完整生成物内容"
 	if _, err := svc.Save(context.Background(), &artifact.SaveRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: ctx.sessionID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: ctx.sessionID,
 		FileName: "notes.txt", Part: genai.NewPartFromText(content),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	loadTool := newLoadArtifactsTool(svc).(*loadArtifactsTool)
+	loadTool := newLoadArtifactsTool(svc, nil).(*loadArtifactsTool)
 	response, err := loadTool.Run(ctx, map[string]any{"artifact_names": []any{"notes.txt"}})
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +115,7 @@ func TestLoadArtifactsProcessRequestAppendsContentWithoutInstructions(t *testing
 		Role: genai.RoleUser,
 		Parts: []*genai.Part{{
 			FunctionResponse: &genai.FunctionResponse{
-				ID: "call-load", Name: ToolLoadArtifacts, Response: response,
+				ID: "call-load", Name: domain.ToolLoadArtifacts, Response: response,
 			},
 		}},
 	}}}
@@ -141,12 +138,12 @@ func TestLoadArtifactsProcessRequestAppendsContentWithoutInstructions(t *testing
 func TestLoadArtifactsProcessRequestImagePart(t *testing.T) {
 	_, svc, ctx := newArtifactTestEnv(t)
 	if _, err := svc.Save(context.Background(), &artifact.SaveRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: ctx.sessionID,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: ctx.sessionID,
 		FileName: "shot.png", Part: genai.NewPartFromBytes([]byte("PNG"), "image/png"),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	loadTool := newLoadArtifactsTool(svc).(*loadArtifactsTool)
+	loadTool := newLoadArtifactsTool(svc, nil).(*loadArtifactsTool)
 	response, err := loadTool.Run(ctx, map[string]any{"artifact_names": []any{"shot.png"}})
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +151,7 @@ func TestLoadArtifactsProcessRequestImagePart(t *testing.T) {
 	req := &adkmodel.LLMRequest{Contents: []*genai.Content{{
 		Role: genai.RoleUser,
 		Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
-			ID: "call-load", Name: ToolLoadArtifacts, Response: response,
+			ID: "call-load", Name: domain.ToolLoadArtifacts, Response: response,
 		}}},
 	}}}
 	if err := loadTool.ProcessRequest(ctx, req); err != nil {
@@ -176,13 +173,13 @@ func TestLoadArtifactsProcessRequestVersionSelection(t *testing.T) {
 	_, svc, ctx := newArtifactTestEnv(t)
 	for _, version := range []string{"first-version", "second-version"} {
 		if _, err := svc.Save(context.Background(), &artifact.SaveRequest{
-			AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: ctx.sessionID,
+			AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: ctx.sessionID,
 			FileName: "notes.txt", Part: genai.NewPartFromText(version),
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	loadTool := newLoadArtifactsTool(svc).(*loadArtifactsTool)
+	loadTool := newLoadArtifactsTool(svc, nil).(*loadArtifactsTool)
 	response, err := loadTool.Run(ctx, map[string]any{
 		"artifact_versions": []any{map[string]any{"name": "notes.txt", "version": 1}},
 	})
@@ -192,7 +189,7 @@ func TestLoadArtifactsProcessRequestVersionSelection(t *testing.T) {
 	req := &adkmodel.LLMRequest{Contents: []*genai.Content{{
 		Role: genai.RoleUser,
 		Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
-			ID: "call-load", Name: ToolLoadArtifacts, Response: response,
+			ID: "call-load", Name: domain.ToolLoadArtifacts, Response: response,
 		}}},
 	}}}
 	if err := loadTool.ProcessRequest(ctx, req); err != nil {
@@ -208,13 +205,13 @@ func TestLoadArtifactsListVersions(t *testing.T) {
 	_, svc, ctx := newArtifactTestEnv(t)
 	for _, version := range []string{"first-version", "second-version"} {
 		if _, err := svc.Save(context.Background(), &artifact.SaveRequest{
-			AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: ctx.sessionID,
+			AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: ctx.sessionID,
 			FileName: "notes.txt", Part: genai.NewPartFromText(version),
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	loadTool := newLoadArtifactsTool(svc).(*loadArtifactsTool)
+	loadTool := newLoadArtifactsTool(svc, nil).(*loadArtifactsTool)
 	response, err := loadTool.Run(ctx, map[string]any{
 		"artifact_names": []any{"notes.txt"}, "list_versions": true,
 	})
@@ -224,7 +221,7 @@ func TestLoadArtifactsListVersions(t *testing.T) {
 	req := &adkmodel.LLMRequest{Contents: []*genai.Content{{
 		Role: genai.RoleUser,
 		Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
-			ID: "call-load", Name: ToolLoadArtifacts, Response: response,
+			ID: "call-load", Name: domain.ToolLoadArtifacts, Response: response,
 		}}},
 	}}}
 	if err := loadTool.ProcessRequest(ctx, req); err != nil {

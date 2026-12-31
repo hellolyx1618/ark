@@ -19,8 +19,7 @@ import (
 	"google.golang.org/adk/v2/tool/toolutils"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/model"
-	"github.com/hellolyx1618/ark/internal/service"
+	"github.com/hellolyx1618/ark/internal/domain"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
@@ -41,13 +40,17 @@ type ListArtifactsResult struct {
 	Artifacts []ArtifactSummary `json:"artifacts"`
 }
 
+type artifactTools struct {
+	artifacts ArtifactQueries
+}
+
 // ListArtifacts 列出当前会话的生成物及其保留版本。
-func (t *Tools) ListArtifacts(ctx agent.Context, _ ListArtifactsArgs) (ListArtifactsResult, error) {
+func (t *artifactTools) ListArtifacts(ctx agent.Context, _ ListArtifactsArgs) (ListArtifactsResult, error) {
 	if t == nil || t.artifacts == nil {
 		return ListArtifactsResult{}, ErrNotImplemented
 	}
 	resp, err := t.artifacts.List(ctx, &artifact.ListRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: ctx.SessionID(),
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: ctx.SessionID(),
 	})
 	if err != nil {
 		return ListArtifactsResult{}, err
@@ -55,7 +58,7 @@ func (t *Tools) ListArtifacts(ctx agent.Context, _ ListArtifactsArgs) (ListArtif
 	out := ListArtifactsResult{Artifacts: make([]ArtifactSummary, 0, len(resp.FileNames))}
 	for _, name := range resp.FileNames {
 		versions, err := t.artifacts.Versions(ctx, &artifact.VersionsRequest{
-			AppName: model.AgentAppName, UserID: model.AgentUserID,
+			AppName: domain.AgentAppName, UserID: domain.AgentUserID,
 			SessionID: ctx.SessionID(), FileName: name,
 		})
 		if err != nil {
@@ -72,29 +75,38 @@ type artifactVersionSelector struct {
 }
 
 type loadArtifactsTool struct {
-	artifacts *service.ArtifactService
+	artifacts ArtifactQueries
+	policy    arktool.PolicyProvider
 }
 
-func newLoadArtifactsTool(artifacts *service.ArtifactService) tool.Tool {
-	return &loadArtifactsTool{artifacts: artifacts}
+func newLoadArtifactsTool(artifacts ArtifactQueries, policy arktool.PolicyProvider) tool.Tool {
+	return &loadArtifactsTool{artifacts: artifacts, policy: policy}
 }
 
-func (*loadArtifactsTool) Name() string { return ToolLoadArtifacts }
+func (*loadArtifactsTool) Name() string { return domain.ToolLoadArtifacts }
 func (*loadArtifactsTool) Description() string {
 	return "Loads the artifacts and adds them to the session."
 }
 func (*loadArtifactsTool) IsLongRunning() bool { return false }
 
-// Meta 通过 MetaProvider 暴露生成物工具的生命周期元数据。
-func (*loadArtifactsTool) Meta() ToolMeta { return readOnlyMeta() }
+// Meta 通过 MetaProvider 暴露生成物工具的生命周期元数据；超时经 provider 动态解析。
+func (t *loadArtifactsTool) Meta() ToolMeta {
+	meta := readOnlyMeta()
+	meta.Timeout = resolveToolTimeout(t.policy, domain.ToolLoadArtifacts, defaultToolTimeouts[domain.ToolLoadArtifacts])
+	return meta
+}
 
 func (*loadArtifactsTool) Declaration() *genai.FunctionDeclaration {
 	return &genai.FunctionDeclaration{
-		Name:        ToolLoadArtifacts,
+		Name:        domain.ToolLoadArtifacts,
 		Description: "Loads the artifacts and adds them to the session.",
 		Parameters: &genai.Schema{
 			Type: "OBJECT",
 			Properties: map[string]*genai.Schema{
+				arktool.DisplayArgName: {
+					Type:        "STRING",
+					Description: "一句话中文用途，仅界面展示",
+				},
 				"artifact_names": {
 					Type:        "ARRAY",
 					Description: "Artifact names to load, or to list revisions for when list_versions is true.",
@@ -460,7 +472,7 @@ type artifactVersionSummary struct {
 
 func (t *loadArtifactsTool) listArtifactVersions(ctx context.Context, sessionID string, item loadItem) (*genai.Content, error) {
 	versions, err := t.artifacts.Versions(ctx, &artifact.VersionsRequest{
-		AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: sessionID, FileName: item.Name,
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: sessionID, FileName: item.Name,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list versions of artifact at %s: %w", item.position, err)
@@ -471,7 +483,7 @@ func (t *loadArtifactsTool) listArtifactVersions(ctx context.Context, sessionID 
 	for _, v := range sorted {
 		summary := artifactVersionSummary{Version: v}
 		meta, err := t.artifacts.GetArtifactVersion(ctx, &artifact.GetArtifactVersionRequest{
-			AppName: model.AgentAppName, UserID: model.AgentUserID, SessionID: sessionID,
+			AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: sessionID,
 			FileName: item.Name, Version: &v,
 		})
 		if err != nil {
@@ -606,15 +618,18 @@ func parseStringSliceArg(m map[string]any, key string) ([]string, error) {
 	return out, nil
 }
 
-func (t *Tools) registerArtifactTools() {
-	if t.artifacts == nil {
-		return
+func ArtifactTools(deps ArtifactDeps) Group {
+	if deps.Artifacts == nil {
+		return NewGroup()
 	}
-	t.registerFunc(functiontool.Config{
-		Name: ToolListArtifacts,
+	t := &artifactTools{artifacts: deps.Artifacts}
+	b := newGroupBuilder(deps.Approval, deps.Policy)
+	b.addFunc(functiontool.Config{
+		Name: domain.ToolListArtifacts,
 		Description: "列出当前会话可用的生成物及各自保留的版本。查看内容用 load_artifacts 按名称加载；" +
 			"只在需要了解生成物时调用，不要每轮都调用。",
-	}, t.ListArtifacts, readOnlyOption())
+	}, t.ListArtifacts, readOnlyMeta())
 	// 手写工具：不经过 ManagedTool 包装，由自身实现 MetaProvider 携带元数据。
-	t.addTool(newLoadArtifactsTool(t.artifacts), nil)
+	b.add(newLoadArtifactsTool(deps.Artifacts, deps.Policy))
+	return b.group()
 }

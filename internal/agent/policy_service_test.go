@@ -3,7 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
-	"strings"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -46,14 +46,14 @@ func TestPolicyServiceCreatesDefaultAndReloads(t *testing.T) {
 	defaults := defaultRunPolicy()
 	path := filepath.Join(t.TempDir(), "policy.json")
 	svc := NewPolicyService(path, defaults)
-	if got := svc.Snapshot(); got != defaults {
+	if got := svc.Snapshot(); !reflect.DeepEqual(got, defaults) {
 		t.Fatalf("文件不存在时应使用默认值：%+v", got)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("文件不存在时应创建默认策略文件：%v", err)
 	}
-	if got, err := parseRunPolicy(data, defaults); err != nil || got != defaults {
+	if got, err := parseRunPolicy(data, defaults); err != nil || !reflect.DeepEqual(got, defaults) {
 		t.Fatalf("默认策略文件内容不正确：%+v / %v", got, err)
 	}
 
@@ -106,31 +106,58 @@ func TestPolicyServiceWatchHotReload(t *testing.T) {
 	}
 }
 
-func TestPolicyServiceMigratesLegacyGroupedFile(t *testing.T) {
+func TestRunPolicyResolveTimeout(t *testing.T) {
+	policy := RunPolicy{
+		ToolTimeout: 30 * time.Second,
+		ToolTimeouts: map[string]time.Duration{
+			"read_file":   5 * time.Second,
+			"run_command": 0,
+		},
+	}
+	cases := []struct {
+		name        string
+		codeDefault time.Duration
+		want        time.Duration
+	}{
+		{"read_file", time.Minute, 5 * time.Second}, // 按名覆盖优先
+		{"run_command", time.Minute, 0},             // 按名覆盖 0 = 不限时
+		{"unknown", time.Minute, 30 * time.Second},  // 未列出 → tool_timeout
+	}
+	for _, tc := range cases {
+		if got := policy.ResolveTimeout(tc.name, tc.codeDefault); got != tc.want {
+			t.Errorf("ResolveTimeout(%q) = %v，期望 %v", tc.name, got, tc.want)
+		}
+	}
+	// 未设 tool_timeout 且未命中按名覆盖 → 回退代码默认。
+	empty := RunPolicy{}
+	if got := empty.ResolveTimeout("read_file", 7*time.Second); got != 7*time.Second {
+		t.Errorf("无策略时应回退代码默认，实际 %v", got)
+	}
+}
+
+func TestParseRunPolicyToolTimeouts(t *testing.T) {
 	defaults := defaultRunPolicy()
-	path := filepath.Join(t.TempDir(), "policy.json")
-	legacy := `{
-		"run": {"wall_clock": "2m", "max_llm_calls": 5},
-		"tool": {"max_calls": 10, "max_output_bytes": 4096}
-	}`
-	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	svc := NewPolicyService(path, defaults)
-	got := svc.Snapshot()
-	if got.WallClock != 2*time.Minute || got.MaxLLMCalls != 5 ||
-		got.ToolBudget.MaxToolCalls != 10 || got.ToolBudget.MaxOutputBytes != 4096 ||
-		got.CompactionThresholdRatio != defaults.CompactionThresholdRatio {
-		t.Fatalf("旧分组格式迁移后策略不正确：%+v", got)
-	}
-	data, err := os.ReadFile(path)
+	policy, err := parseRunPolicy([]byte(`{"tool_timeout":"45s","tool_timeouts":{"read_file":"5s","grep":"0s"}}`), defaults)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), `"run"`) || !strings.Contains(string(data), `"tool_max_calls": 10`) {
-		t.Fatalf("旧格式应自动回写为平铺格式，实际内容：%s", data)
+	if policy.ToolTimeout != 45*time.Second {
+		t.Fatalf("tool_timeout = %v，期望 45s", policy.ToolTimeout)
 	}
-	if _, err := parseRunPolicy(data, defaults); err != nil {
-		t.Fatalf("迁移后的文件应能按平铺格式解析：%v", err)
+	if policy.ToolTimeouts["read_file"] != 5*time.Second || policy.ToolTimeouts["grep"] != 0 {
+		t.Fatalf("tool_timeouts = %+v", policy.ToolTimeouts)
+	}
+	if _, ok := policy.ToolTimeouts["memory"]; ok {
+		t.Fatal("文件给出 tool_timeouts 时应以其为准，不混入默认表的其它项")
+	}
+	for _, bad := range []string{
+		`{"tool_timeout":"abc"}`,
+		`{"tool_timeout":"-1s"}`,
+		`{"tool_timeouts":{"read_file":"bad"}}`,
+		`{"tool_timeouts":{"":"5s"}}`,
+	} {
+		if _, err := parseRunPolicy([]byte(bad), defaults); err == nil {
+			t.Errorf("非法配置应报错：%s", bad)
+		}
 	}
 }

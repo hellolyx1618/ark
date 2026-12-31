@@ -4,15 +4,15 @@ import (
 	"testing"
 	"time"
 
-	agenttools "github.com/hellolyx1618/ark/internal/agent/tools"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func readFileToolTurn(raw string) *Turn {
 	turn := NewTurn("t1", "看看这个文件")
 	turn.Final.Set("最终回答")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", agenttools.ToolReadFile)
-	act.Name = toolDisplayName(agenttools.ToolReadFile)
+	act := NewActivity("call-1", domain.ToolReadFile)
+	act.Name = toolDisplayName(domain.ToolReadFile)
 	act.Args.Set(`{"path":"/tmp/note.md"}`)
 	act.Result.Set(raw)
 	act.Status.Set(ActivityCompleted)

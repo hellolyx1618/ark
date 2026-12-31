@@ -22,6 +22,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uikit"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
@@ -67,7 +68,7 @@ func (f *fakeChatRunner) inputAt(index int) (agent.RunInput, bool) {
 
 func runStartedWithInvocation(threadID, runID, invocationID string) *events.RunStartedEvent {
 	start := events.NewRunStartedEvent(threadID, runID)
-	start.BaseEvent.Metadata = types.Metadata{agentagui.InvocationIDMetadataKey: invocationID}
+	start.BaseEvent.Metadata = types.Metadata{domain.InvocationIDMetadataKey: invocationID}
 	return start
 }
 
@@ -80,7 +81,7 @@ func mountChat(m *Model) func() {
 }
 
 func TestChatStreamsWithSmoothReveal(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	r := m.md.Reveal
 	if r == nil {
 		t.Fatal("最终回答应显式配置流式 Reveal，而不是依赖默认的较快节奏")
@@ -118,7 +119,7 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 		events.NewTextMessageEndEvent("msg-1"),
 		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
 	}}
-	m := NewModel(nil, nil, runner, nil, testPaths(t))
+	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -224,7 +225,7 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 		events.NewRunFinishedEventWithOptions("session-1", "run-2", events.WithSuccessOutcome(), events.WithUsage(secondUsage)),
 	}
 	runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
-	m := NewModel(nil, nil, runner, nil, testPaths(t))
+	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()

@@ -9,7 +9,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	adkmodel "google.golang.org/adk/v2/model"
 
-	"github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // contextUsageWeights 是一次模型请求三部分文本的相对 token 权重。
@@ -56,7 +56,7 @@ func (t *contextUsageTracker) AfterModel(_ agent.Context, resp *adkmodel.LLMResp
 	if resp.CustomMetadata == nil {
 		resp.CustomMetadata = map[string]any{}
 	}
-	resp.CustomMetadata[agui.ContextBreakdownCustomMetadataKey] = map[string]any{
+	resp.CustomMetadata[domain.ContextBreakdownCustomMetadataKey] = map[string]any{
 		"system":   bd.System,
 		"tools":    bd.Tools,
 		"messages": bd.Messages,
@@ -66,16 +66,16 @@ func (t *contextUsageTracker) AfterModel(_ agent.Context, resp *adkmodel.LLMResp
 
 // Calibrate 用模型实际上报的 PromptTokenCount 把三部分权重换算成 token；
 // 三项之和等于 promptTokens。没有请求权重时返回 false。
-func (t *contextUsageTracker) Calibrate(promptTokens int64) (agui.ContextUsageBreakdown, bool) {
+func (t *contextUsageTracker) Calibrate(promptTokens int64) (domain.ContextUsageBreakdown, bool) {
 	if t == nil || promptTokens <= 0 {
-		return agui.ContextUsageBreakdown{}, false
+		return domain.ContextUsageBreakdown{}, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	w := t.weights
 	total := w.system + w.tools + w.messages
 	if total <= 0 {
-		return agui.ContextUsageBreakdown{}, false
+		return domain.ContextUsageBreakdown{}, false
 	}
 	system := int64(math.Round(float64(promptTokens) * w.system / total))
 	tools := int64(math.Round(float64(promptTokens) * w.tools / total))
@@ -83,7 +83,7 @@ func (t *contextUsageTracker) Calibrate(promptTokens int64) (agui.ContextUsageBr
 	if messages < 0 {
 		messages = 0
 	}
-	return agui.ContextUsageBreakdown{System: system, Tools: tools, Messages: messages}, true
+	return domain.ContextUsageBreakdown{System: system, Tools: tools, Messages: messages}, true
 }
 
 // estimateContextWeights 从最终发给模型的 LLMRequest 估算三部分文本量。

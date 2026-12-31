@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/model"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/store"
 )
 
@@ -40,13 +40,13 @@ func (s *ConversationService) SessionService() *ADKSessionService {
 }
 
 // ListConversations 返回本机保存的对话列表。
-func (s *ConversationService) ListConversations(ctx context.Context) ([]model.Conversation, error) {
+func (s *ConversationService) ListConversations(ctx context.Context) ([]domain.Conversation, error) {
 	return s.sessions.ListConversations(ctx)
 }
 
 // SessionFiles 返回当前会话的 Agent 生成物索引；Missing 表示磁盘上文件已不存在。
 // 不扫描目录、不补入用户自己创建的文件。
-func (s *ConversationService) SessionFiles(ctx context.Context, sessionID string) ([]model.SessionFile, error) {
+func (s *ConversationService) SessionFiles(ctx context.Context, sessionID string) ([]domain.SessionFile, error) {
 	if s == nil || s.files == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
@@ -68,8 +68,8 @@ func (s *ConversationService) DeleteConversation(ctx context.Context, convID str
 		return nil
 	}
 	if err := s.adk.Delete(ctx, &session.DeleteRequest{
-		AppName:   model.AgentAppName,
-		UserID:    model.AgentUserID,
+		AppName:   domain.AgentAppName,
+		UserID:    domain.AgentUserID,
 		SessionID: convID,
 	}); err != nil {
 		return err
@@ -93,8 +93,8 @@ func (s *ConversationService) SessionEvents(ctx context.Context, sessionID strin
 		return nil, nil
 	}
 	snap, err := s.adk.Get(ctx, &session.GetRequest{
-		AppName:   model.AgentAppName,
-		UserID:    model.AgentUserID,
+		AppName:   domain.AgentAppName,
+		UserID:    domain.AgentUserID,
 		SessionID: sessionID,
 	})
 	if err != nil {

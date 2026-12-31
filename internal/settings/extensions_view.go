@@ -22,12 +22,12 @@ var (
 		s.Width(36), s.Height(36), s.Radius(10), s.Background(uikit.SoftBg),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	)
-	extIcon    = s.Of(s.Width(18), s.Height(18), s.TextColor(s.Palette.Accent))
-	extTitle   = uikit.TitleText
-	extDesc    = s.Of(uikit.DescText, s.MaxLines(2))
-	extMeta    = uikit.MetaText
-	extBody    = uikit.BodyText
-	extCode    = uikit.CodeChip
+	extIcon  = s.Of(s.Width(18), s.Height(18), s.TextColor(s.Palette.Accent))
+	extTitle = uikit.TitleText
+	extDesc  = s.Of(uikit.DescText, s.MaxLines(2))
+	extMeta  = uikit.MetaText
+	extBody  = uikit.BodyText
+	extCode  = uikit.CodeChip
 	// 右侧与滚动条之间留出间距：页面右留白 48（滚动条轨道 16 + 可见间隙 32），
 	// 工具栏与页面同留白，按钮右边缘与卡片边框、统计提示右边缘对齐。
 	extPage    = s.Of(s.Width(s.Fill), s.Gap(12), s.Padding(s.Pad(14, 48, 0, 0)))
@@ -530,17 +530,17 @@ func extensionMCPCard(m *Model, v mcp.ServerView) {
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), dim).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				ui.Text(v.ID).Style(extTitle)
-				if v.Name != "" && v.Name != v.ID {
-					ui.Text("· " + v.Name).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Opacity(0.75), s.SingleLine(true))
-				}
-				if v.Transport != "" {
-					extensionQuietTag(v.Transport)
-				}
-				if v.OAuth {
-					extensionQuietTag("OAuth")
-				}
-				extensionMCPStatusBadge(v)
+					ui.Text(v.ID).Style(extTitle)
+					if v.Name != "" && v.Name != v.ID {
+						ui.Text("· "+v.Name).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Opacity(0.75), s.SingleLine(true))
+					}
+					if v.Transport != "" {
+						extensionQuietTag(v.Transport)
+					}
+					if v.OAuth {
+						extensionQuietTag("OAuth")
+					}
+					extensionMCPStatusBadge(v)
 				})
 				if v.Summary != "" {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -40,7 +41,7 @@ func (r *stopUsageRunner) Run(ctx context.Context, _ agent.RunInput) iter.Seq2[e
 func TestStopDeliversUsageFromCancelledRun(t *testing.T) {
 	t.Setenv("ARK_ROOT_DIR", t.TempDir())
 	runner := &stopUsageRunner{started: make(chan struct{})}
-	m := NewModel(nil, nil, runner, nil, testPaths(t))
+	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -147,7 +148,7 @@ func TestFormatTokenCountExact(t *testing.T) {
 }
 
 func TestContextUsageMetrics(t *testing.T) {
-	bd := &agentagui.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500}
+	bd := &domain.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500}
 	m := contextUsageMetricsOf(190_000, 1_000_000, bd)
 	if !m.HasRatio || m.Ratio != 0.19 || contextUsagePercent(m) != "19%" {
 		t.Fatalf("最近一次请求占窗口比例不对：%+v %q", m, contextUsagePercent(m))
@@ -166,14 +167,14 @@ func TestContextUsageMetrics(t *testing.T) {
 }
 
 func TestSyncContextUsageUsesLastRequest(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	first := NewTurn("t1", "第一问")
 	first.LastPromptTokens = 1000
 	second := NewTurn("t2", "第二问")
 	second.LastPromptTokens = 190_000
 	s.Turns.Set([]*Turn{first, second})
-	bd := &agentagui.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500}
+	bd := &domain.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500}
 	s.ContextBreakdown = bd
 
 	m.syncContextUsage(s)
@@ -186,15 +187,15 @@ func TestSyncContextUsageUsesLastRequest(t *testing.T) {
 }
 
 func TestApplyGUIEventUpdatesContextBreakdown(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "你好")
 	s.Turns.Set([]*Turn{turn})
 	fin := events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome(),
 		events.WithUsage([]events.TokenUsage{{InputTokens: events.TokenCount(190_000), TotalTokens: events.TokenCount(190_500)}}))
 	fin.BaseEvent.Metadata = types.Metadata{
-		agentagui.LastPromptTokensMetadataKey: int64(190_000),
-		agentagui.ContextBreakdownMetadataKey: agentagui.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500},
+		domain.LastPromptTokensMetadataKey: int64(190_000),
+		domain.ContextBreakdownMetadataKey: domain.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500},
 	}
 	m.applyGUIEvent(s, turn, fin)
 	if bd := s.ContextBreakdown; bd == nil || bd.System != 1700 || bd.Tools != 11800 || bd.Messages != 176500 {
@@ -206,20 +207,20 @@ func TestApplyGUIEventUpdatesContextBreakdown(t *testing.T) {
 }
 
 func TestApplyHistoryRestoresLastContextBreakdown(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	first := &session.Event{
 		ID: "ev-1", InvocationID: "inv-1", Author: "ark_agent", Timestamp: time.Now(),
 		LLMResponse: model.LLMResponse{
 			UsageMetadata:  &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 1000, CandidatesTokenCount: 10, TotalTokenCount: 1010},
-			CustomMetadata: map[string]any{agentagui.ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700}},
+			CustomMetadata: map[string]any{domain.ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700}},
 		},
 	}
 	second := &session.Event{
 		ID: "ev-2", InvocationID: "inv-2", Author: "ark_agent", Timestamp: time.Now().Add(time.Second),
 		LLMResponse: model.LLMResponse{
 			UsageMetadata:  &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 190_000, CandidatesTokenCount: 500, TotalTokenCount: 190_500},
-			CustomMetadata: map[string]any{agentagui.ContextBreakdownCustomMetadataKey: map[string]any{"system": 1700, "tools": 11800, "messages": 176500}},
+			CustomMetadata: map[string]any{domain.ContextBreakdownCustomMetadataKey: map[string]any{"system": 1700, "tools": 11800, "messages": 176500}},
 		},
 	}
 	m.applyHistory(s, []*session.Event{first, second})
@@ -236,7 +237,7 @@ func TestApplyHistoryRestoresLastContextBreakdown(t *testing.T) {
 }
 
 func TestApplyGUIEventCompactionSetsTurnFlag(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "你好")
 	s.Turns.Set([]*Turn{turn})
@@ -254,7 +255,7 @@ func TestApplyGUIEventCompactionSetsTurnFlag(t *testing.T) {
 }
 
 func TestApplyHistoryRestoresCompaction(t *testing.T) {
-	m := NewModel(nil, nil, nil, nil, testPaths(t))
+	m := NewModel(Deps{Paths: testPaths(t)})
 	s := m.Current()
 	now := time.Now()
 	history := []*session.Event{
