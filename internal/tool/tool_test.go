@@ -11,6 +11,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	adktool "google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/functiontool"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 )
@@ -115,6 +116,77 @@ func TestManagedToolStripsDisplayArgsBeforeApproval(t *testing.T) {
 	}
 	if got["description"] != "真实业务参数" {
 		t.Fatalf("不应误删远端自身的 description 参数：%#v", got)
+	}
+}
+
+type displayAliasArgs struct {
+	Command     string `json:"command"`
+	Description string `json:"_description,omitempty"`
+}
+
+type displayAliasResult struct {
+	OK bool `json:"ok"`
+}
+
+// 模型把展示用途写成 description 时，内置工具的入参校验不应因此失败：
+// ManagedTool 在进入 functiontool 校验前把它归一为 _description。
+func TestManagedToolNormalizesDescriptionAliasForBuiltin(t *testing.T) {
+	var got displayAliasArgs
+	tl, err := NewFunctionTool(functiontool.Config{Name: "run_command"}, func(_ agent.Context, args displayAliasArgs) (displayAliasResult, error) {
+		got = args
+		return displayAliasResult{OK: true}, nil
+	}, ToolMeta{Timeout: time.Second}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := newTestContext(context.Background())
+	if _, err := tl.Run(ctx, map[string]any{"command": "ls", "description": "检查文件"}); err != nil {
+		t.Fatalf("description 别名不应导致调用失败：%v", err)
+	}
+	if got.Command != "ls" || got.Description != "检查文件" {
+		t.Fatalf("description 应归一为 _description：%+v", got)
+	}
+
+	// 已有 _description 时保留原值，只丢掉多余的 description。
+	got = displayAliasArgs{}
+	if _, err := tl.Run(ctx, map[string]any{"command": "ls", DisplayArgName: "原有用途", "description": "别名"}); err != nil {
+		t.Fatalf("同时提供两者时应正常调用：%v", err)
+	}
+	if got.Description != "原有用途" {
+		t.Fatalf("已有 _description 应保留，实际 %+v", got)
+	}
+}
+
+// 工具自身声明了 description 业务参数时，不能把它当成展示字段别名处理。
+func TestManagedToolKeepsDescribedSchemaProperty(t *testing.T) {
+	var seen map[string]any
+	inner := &testTool{
+		name: "mcp_issue_edit",
+		decl: &genai.FunctionDeclaration{
+			Name: "mcp_issue_edit",
+			ParametersJsonSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					DisplayArgName: map[string]any{"type": "string"},
+					"description":  map[string]any{"type": "string"},
+				},
+			},
+		},
+		run: func(_ agent.Context, args any) (map[string]any, error) {
+			seen = args.(map[string]any)
+			return map[string]any{"ok": true}, nil
+		},
+	}
+	wrapped := Wrap(inner, nil, nil, nil)
+	ctx := newTestContext(context.Background())
+	if _, err := wrapped.Run(ctx, map[string]any{"description": "issue 正文", DisplayArgName: "编辑说明"}); err != nil {
+		t.Fatal(err)
+	}
+	if seen["description"] != "issue 正文" {
+		t.Fatalf("不应改写工具自身的 description 参数：%#v", seen)
+	}
+	if seen[DisplayArgName] != "编辑说明" {
+		t.Fatalf("展示字段应保留：%#v", seen)
 	}
 }
 

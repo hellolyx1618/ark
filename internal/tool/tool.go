@@ -13,8 +13,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/hellolyx1618/ark/internal/approval"
 
 	"google.golang.org/adk/v2/agent"
@@ -29,6 +31,57 @@ import (
 // 下划线前缀避免与远端 MCP 工具自身的参数撞名；模型填一句简短用途，
 // 宿主只用它渲染工具行，不参与执行与审批，转发给 MCP 服务端前剥离。
 const DisplayArgName = "_description"
+
+// normalizeDisplayAlias 兼容模型把展示用途写成 description 的情况：
+// 工具声明了 _description 而未声明 description 时，把 description 归一为
+// _description，避免被函数入参 JSON Schema 判成未知字段，让整次调用失败。
+// 自身声明了 description 参数的工具（如部分 MCP 工具）保持原样。
+func normalizeDisplayAlias(decl *genai.FunctionDeclaration, args any) any {
+	m, ok := args.(map[string]any)
+	if !ok || decl == nil {
+		return args
+	}
+	raw, ok := m["description"]
+	if !ok {
+		return args
+	}
+	if !schemaHasField(decl, DisplayArgName) || schemaHasField(decl, "description") {
+		return args
+	}
+	clone := make(map[string]any, len(m))
+	for k, v := range m {
+		if k != "description" {
+			clone[k] = v
+		}
+	}
+	if _, exists := clone[DisplayArgName]; !exists {
+		if text, ok := raw.(string); ok && strings.TrimSpace(text) != "" {
+			clone[DisplayArgName] = text
+		}
+	}
+	return clone
+}
+
+// schemaHasField 判断工具声明是否包含指定入参字段，兼容 functiontool 的
+// *jsonschema.Schema、MCP 的 map 以及手写工具的 genai.Schema。
+func schemaHasField(decl *genai.FunctionDeclaration, field string) bool {
+	switch schema := decl.ParametersJsonSchema.(type) {
+	case *jsonschema.Schema:
+		if schema != nil {
+			_, ok := schema.Properties[field]
+			return ok
+		}
+	case map[string]any:
+		props, _ := schema["properties"].(map[string]any)
+		_, ok := props[field]
+		return ok
+	}
+	if decl.Parameters != nil {
+		_, ok := decl.Parameters.Properties[field]
+		return ok
+	}
+	return false
+}
 
 // DefaultTimeout 是未显式配置超时的工具的默认执行时限。
 const DefaultTimeout = 30 * time.Second
@@ -211,6 +264,7 @@ func (w *ManagedTool) ProcessRequest(ctx agent.Context, req *model.LLMRequest) e
 // --- 核心执行入口：先审批，后超时/重试 ---
 
 func (w *ManagedTool) Run(ctx agent.Context, args any) (map[string]any, error) {
+	args = normalizeDisplayAlias(w.Declaration(), args)
 	if sanitizer, ok := w.inner.(displayArgSanitizer); ok {
 		args = sanitizer.SanitizeDisplayArgs(args)
 	}
