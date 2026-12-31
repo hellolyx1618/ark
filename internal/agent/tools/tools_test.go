@@ -138,10 +138,6 @@ type retryTestResult struct {
 	OK bool `json:"ok"`
 }
 
-type runnableTool interface {
-	Run(adkagent.Context, any) (map[string]any, error)
-}
-
 func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 	calls := 0
 	tool, err := arktool.NewFunctionTool(

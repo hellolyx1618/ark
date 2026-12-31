@@ -1,13 +1,20 @@
 package app
 
 import (
+	"image"
+	"image/color"
+	"image/jpeg"
+	"os"
 	"path/filepath"
 	"testing"
+)
 
+import (
 	"github.com/egoist/mygo/ui"
-
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
+	"github.com/hellolyx1618/ark/internal/regions"
+	"github.com/hellolyx1618/ark/internal/regions/regionstest"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/sidecar"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -101,4 +108,41 @@ func mount(a *App) func() {
 		c.SetThemes(uikit.Theme(false), uikit.Theme(true))
 		root(a)
 	}
+}
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "ark-app-regions-")
+	if err != nil {
+		panic(err)
+	}
+	regions.SetRegionDataFile(regionstest.Write(dir))
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// writeTestPhoto 在测试临时目录里生成一张可解码的 JPEG，并返回它的路径。
+// 测试只需要能解码的图片，不依赖任何外部素材。
+func writeTestPhoto(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
+	fill := color.RGBA{R: uint8(len(name) * 23), G: 128, B: 200, A: 255}
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			img.SetRGBA(x, y, fill)
+		}
+	}
+	if err := jpeg.Encode(f, img, nil); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
