@@ -365,14 +365,14 @@ func TestReadFileDetailShowsContentInsteadOfJSON(t *testing.T) {
 }
 
 func TestReadFileDetailShowsTruncatedNotice(t *testing.T) {
-	raw := `{"content":"abc","path":"/tmp/big.txt","size":3,"total_size":100,"truncated":true,"next_offset":3}`
+	raw := `{"content":"abc","path":"/tmp/big.txt","start_line":1,"end_line":3,"total_lines":10,"size":3,"total_size":100,"truncated":true,"next_start_line":4}`
 	tt, closeTester := showToolDetails(t, readFileToolTurn(raw))
 	defer closeTester()
 	if err := tt.Click("读文件"); err != nil {
 		t.Fatalf("展开读文件详情：%v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("已截断") || !tt.HasText("offset 3") {
+	if !tt.HasText("已截断") || !tt.HasText("start_line 4") || !tt.HasText("第 1-3 行 / 共 10 行") {
 		t.Fatalf("被截断的读文件结果应提示如何继续读取：%v", tt.Texts())
 	}
 }

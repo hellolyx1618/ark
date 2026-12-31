@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,6 +215,63 @@ func TestReadUserFileSessionBoundaryAndAnywhere(t *testing.T) {
 	}
 	if _, err := svc.ReadUserFile(ctx, "s1", "link.md"); err == nil {
 		t.Error("符号链接文件不应被读取")
+	}
+}
+
+func TestReadTextWindowLines(t *testing.T) {
+	content := "第一行\r\n第二行\n\n第四行"
+	got, err := ReadTextWindow(content, 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Content != "第一行\r\n第二行\n" || got.StartLine != 1 || got.EndLine != 2 || got.NextStartLine != 3 {
+		t.Fatalf("前两行窗口不正确：%+v", got)
+	}
+	if got.TotalLines != 4 || got.TotalSize != int64(len(content)) || got.Size != int64(len(got.Content)) || !got.Truncated {
+		t.Fatalf("窗口元信息不正确：%+v", got)
+	}
+
+	last, err := ReadTextWindow(content, 3, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last.Content != "\n第四行" || last.StartLine != 3 || last.EndLine != 4 || last.NextStartLine != 0 {
+		t.Fatalf("末段窗口不正确：%+v", last)
+	}
+
+	if _, err := ReadTextWindow(content, 5, 0); !errors.Is(err, ErrReadStartLineOutOfRange) {
+		t.Fatalf("start_line 越界应返回 ErrReadStartLineOutOfRange，实际 %v", err)
+	}
+	if empty, err := ReadTextWindow("", 1, 0); err != nil || empty.Content != "" || empty.TotalLines != 0 {
+		t.Fatalf("空文件应返回空窗口：%+v / %v", empty, err)
+	}
+	if _, err := ReadTextWindow("a\x00b", 1, 0); !errors.Is(err, ErrReadBinaryFile) {
+		t.Fatalf("含 NUL 的内容应返回 ErrReadBinaryFile，实际 %v", err)
+	}
+	if _, err := ReadTextWindow("ok\xff", 1, 0); !errors.Is(err, ErrReadInvalidUTF8) {
+		t.Fatalf("非法 UTF-8 应返回 ErrReadInvalidUTF8，实际 %v", err)
+	}
+
+	svc, st := newFileTestService(t)
+	dir, err := st.Workspaces.WorkspaceDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "lines.txt")
+	if err := os.WriteFile(path, []byte("a\nb\nc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := svc.ResolveUserFilePath("s1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window, err := svc.ReadUserFilePath(resolved, 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window.Path != resolved.Path || window.Content != "b\n" || window.StartLine != 2 || window.EndLine != 2 ||
+		window.TotalLines != 3 || window.NextStartLine != 3 || !window.Truncated {
+		t.Fatalf("文件按行窗口不正确：%+v", window)
 	}
 }
 

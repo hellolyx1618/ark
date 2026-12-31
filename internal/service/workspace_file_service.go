@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,10 +26,27 @@ import (
 var errOutsideSessionDir = errors.New("ark/service: 路径不在当前会话目录内")
 
 const (
-	// DefaultReadBytes 是 read_file 未指定 max_bytes 时的返回上限。
+	// DefaultReadLines 是 read_file 未指定 limit 时返回的最大行数。
+	DefaultReadLines = 500
+	// MaxReadLines 是 read_file 单次返回的最大行数。
+	MaxReadLines = 2000
+	// DefaultReadBytes 是 read_file 单次返回内容的字节上限；行数未满但字节超限时提前截断。
 	DefaultReadBytes = 32 << 10
-	// MaxReadBytes 是 read_file 单次返回的字节上限。
-	MaxReadBytes = 64 << 10
+	// MaxReadLineRunes 是单行返回的最大字符数；超长行会被截断并留下标注。
+	MaxReadLineRunes = 2000
+)
+
+// readLineTruncatedSuffix 是超长行截断后追加的标注，提醒模型这一行并不完整。
+const readLineTruncatedSuffix = " …（本行过长，已截断）"
+
+// 按行读取文本时会返回给模型的稳定错误，供工具层映射成参数错误或原样说明。
+var (
+	// ErrReadStartLineOutOfRange 表示 start_line 超出文件总行数。
+	ErrReadStartLineOutOfRange = errors.New("ark/service: start_line 超出文件范围")
+	// ErrReadBinaryFile 表示文件包含 NUL，不是可读的文本。
+	ErrReadBinaryFile = errors.New("ark/service: 二进制文件不支持读取")
+	// ErrReadInvalidUTF8 表示文件内容不是有效的 UTF-8 文本。
+	ErrReadInvalidUTF8 = errors.New("ark/service: 文件不是有效的 UTF-8 文本")
 )
 
 // WorkspaceFileService 负责用户可见文件的读写与复制；会话内文件以工作区目录为边界。
@@ -55,12 +71,15 @@ type UserFileResult struct {
 
 // UserFileData 是读取工具返回给 agent 的文本内容。
 type UserFileData struct {
-	Path       string `json:"path"`
-	Content    string `json:"content"`
-	Size       int64  `json:"size"`
-	TotalSize  int64  `json:"totalSize,omitempty"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	NextOffset int64  `json:"nextOffset,omitempty"`
+	Path          string `json:"path"`
+	Content       string `json:"content"`
+	StartLine     int    `json:"startLine,omitempty"`
+	EndLine       int    `json:"endLine,omitempty"`
+	TotalLines    int    `json:"totalLines,omitempty"`
+	Size          int64  `json:"size"`
+	TotalSize     int64  `json:"totalSize,omitempty"`
+	Truncated     bool   `json:"truncated,omitempty"`
+	NextStartLine int    `json:"nextStartLine,omitempty"`
 }
 
 // ReadUserFile 读取当前会话目录内的文本文件。
@@ -104,24 +123,16 @@ func readUserFileFromPath(source, rawSource string) (UserFileData, error) {
 	return UserFileData{Path: source, Content: string(data), Size: int64(len(data)), TotalSize: info.Size()}, nil
 }
 
-// ReadUserFilePath 从已经由 ResolveUserFilePath 校验过的路径读取最多 maxBytes
-// 字节的文本窗口。offset 和 maxBytes 都按字节计；返回的 Content 保证落在
-// UTF-8 字符边界上，NextOffset 非零时可用它继续读取下一段。
-func (s *WorkspaceFileService) ReadUserFilePath(resolved UserFilePath, offset int64, maxBytes int) (UserFileData, error) {
+// ReadUserFilePath 从已经由 ResolveUserFilePath 校验过的路径按行读取文本窗口。
+// startLine 是从 1 开始的起始行号（0 等同 1），limit 是最多返回的行数（0 用默认值，
+// 超过上限时截到 MaxReadLines）。窗口总落在完整行上，不会把 UTF-8 字符切开；
+// 还有后续内容时 Truncated 为 true，NextStartLine 是下一批的起始行号。
+func (s *WorkspaceFileService) ReadUserFilePath(resolved UserFilePath, startLine, limit int) (UserFileData, error) {
 	if strings.TrimSpace(resolved.Path) == "" {
 		return UserFileData{}, errors.New("ark/service: 文件路径不能为空")
 	}
-	if offset < 0 {
-		return UserFileData{}, errors.New("ark/service: offset 不能为负")
-	}
-	if maxBytes <= 0 {
-		maxBytes = DefaultReadBytes
-	}
-	if maxBytes > MaxReadBytes {
-		maxBytes = MaxReadBytes
-	}
-	if maxBytes < utf8.UTFMax {
-		return UserFileData{}, fmt.Errorf("ark/service: max_bytes 不能小于 %d", utf8.UTFMax)
+	if startLine < 0 {
+		return UserFileData{}, errors.New("ark/service: start_line 不能为负")
 	}
 
 	info, err := os.Lstat(resolved.Path)
@@ -131,63 +142,142 @@ func (s *WorkspaceFileService) ReadUserFilePath(resolved UserFilePath, offset in
 	if !info.Mode().IsRegular() {
 		return UserFileData{}, fmt.Errorf("ark/service: 只能读取普通文件：%s", resolved.Path)
 	}
-	if offset > info.Size() {
-		return UserFileData{}, errors.New("ark/service: offset 超出文件范围")
+	if info.Size() > int64(domain.MaxFileSize) {
+		return UserFileData{}, fmt.Errorf("ark/service: 文件超过 %d 字节上限", domain.MaxFileSize)
 	}
-
-	file, err := os.Open(resolved.Path)
+	data, err := os.ReadFile(resolved.Path)
 	if err != nil {
 		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
 	}
-	defer file.Close()
+	out, err := ReadTextWindow(string(data), startLine, limit)
+	if err != nil {
+		return UserFileData{}, err
+	}
+	out.Path = resolved.Path
+	out.TotalSize = info.Size()
+	return out, nil
+}
 
-	if offset > 0 && offset < info.Size() {
-		var first [1]byte
-		if _, err := file.ReadAt(first[:], offset); err != nil {
-			return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
-		}
-		if !utf8.RuneStart(first[0]) {
-			return UserFileData{}, errors.New("ark/service: offset 必须位于 UTF-8 字符边界")
-		}
+// ReadTextWindow 在内存文本上按行切出读取窗口，供个人上下文文件等已读入
+// 内存的内容复用与 ReadUserFilePath 完全一致的语义。
+//
+// startLine 是从 1 开始的起始行号（0 等同 1）；limit 是最多返回的行数（0 用
+// DefaultReadLines，超过 MaxReadLines 时截到上限）。返回内容以完整行为单位：
+// 单行超过 MaxReadLineRunes 字符时截断该行并追加标注，累计内容超过
+// DefaultReadBytes 字节时提前结束。Truncated 表示结果不是完整文件内容（起始行
+// 大于 1、还有后续行或超长行被截断），NextStartLine 非 0 时用它作为 start_line 继续读。
+func ReadTextWindow(content string, startLine, limit int) (UserFileData, error) {
+	if startLine < 0 {
+		return UserFileData{}, errors.New("ark/service: start_line 不能为负")
 	}
-	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
+	if startLine == 0 {
+		startLine = 1
 	}
-
-	// 多读几个字节，确保截断时能看见下一个字符的首字节并退回到字符边界。
-	buf := make([]byte, maxBytes+utf8.UTFMax)
-	n, err := io.ReadFull(file, buf)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return UserFileData{}, fmt.Errorf("ark/service: 读取文件失败：%w", err)
+	if limit <= 0 {
+		limit = DefaultReadLines
 	}
-	data := buf[:n]
-	if bytes.IndexByte(data, 0) >= 0 {
-		return UserFileData{}, errors.New("ark/service: 二进制文件不支持读取")
-	}
-	if len(data) > maxBytes {
-		n = maxBytes
-		for n > 0 && !utf8.RuneStart(data[n]) {
-			n--
-		}
-		data = data[:n]
-	}
-	if !utf8.Valid(data) {
-		return UserFileData{}, errors.New("ark/service: 文件不是有效的 UTF-8 文本")
+	if limit > MaxReadLines {
+		limit = MaxReadLines
 	}
 
-	next := offset + int64(len(data))
-	nextOffset := int64(0)
-	if next < info.Size() {
-		nextOffset = next
+	lines := splitTextLines(content)
+	totalLines := len(lines)
+	totalSize := int64(len(content))
+	if totalLines == 0 {
+		if startLine > 1 {
+			return UserFileData{}, fmt.Errorf("%w：文件共 0 行", ErrReadStartLineOutOfRange)
+		}
+		return UserFileData{TotalSize: totalSize}, nil
+	}
+	if startLine > totalLines {
+		return UserFileData{}, fmt.Errorf("%w：文件共 %d 行", ErrReadStartLineOutOfRange, totalLines)
+	}
+
+	var b strings.Builder
+	firstLine, endLine := 0, 0
+	lineTruncated := false
+	for i := startLine - 1; i < totalLines; i++ {
+		line := lines[i]
+		if strings.IndexByte(line, 0) >= 0 {
+			return UserFileData{}, ErrReadBinaryFile
+		}
+		if !utf8.ValidString(line) {
+			return UserFileData{}, ErrReadInvalidUTF8
+		}
+		clipped, clippedOK := clipLongReadLine(line)
+		if clippedOK {
+			lineTruncated = true
+		}
+		if b.Len() > 0 && b.Len()+len(clipped) > DefaultReadBytes {
+			break
+		}
+		if firstLine == 0 {
+			firstLine = i + 1
+		}
+		b.WriteString(clipped)
+		endLine = i + 1
+		if endLine-firstLine+1 >= limit {
+			break
+		}
+	}
+
+	nextStartLine := 0
+	if endLine < totalLines {
+		nextStartLine = endLine + 1
 	}
 	return UserFileData{
-		Path:       resolved.Path,
-		Content:    string(data),
-		Size:       int64(len(data)),
-		TotalSize:  info.Size(),
-		Truncated:  offset > 0 || next < info.Size(),
-		NextOffset: nextOffset,
+		Content:       b.String(),
+		StartLine:     firstLine,
+		EndLine:       endLine,
+		TotalLines:    totalLines,
+		Size:          int64(b.Len()),
+		TotalSize:     totalSize,
+		Truncated:     firstLine > 1 || nextStartLine != 0 || lineTruncated,
+		NextStartLine: nextStartLine,
 	}, nil
+}
+
+// splitTextLines 按 \n 切分文本并保留每行末尾的换行符；末尾由换行符产生的
+// 空片段不算一行，空文件返回 nil。
+func splitTextLines(content string) []string {
+	if content == "" {
+		return nil
+	}
+	lines := strings.SplitAfter(content, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// clipLongReadLine 把超过 MaxReadLineRunes 字符的单行截到上限并留下标注，
+// 避免压缩后的超长行挤占整个窗口；截断按字符进行，不会破坏 UTF-8。
+func clipLongReadLine(line string) (string, bool) {
+	body, ending := splitLineEnding(line)
+	if utf8.RuneCountInString(body) <= MaxReadLineRunes {
+		return line, false
+	}
+	count := 0
+	cut := len(body)
+	for i := range body {
+		if count == MaxReadLineRunes {
+			cut = i
+			break
+		}
+		count++
+	}
+	return body[:cut] + readLineTruncatedSuffix + ending, true
+}
+
+func splitLineEnding(line string) (string, string) {
+	switch {
+	case strings.HasSuffix(line, "\r\n"):
+		return line[:len(line)-2], "\r\n"
+	case strings.HasSuffix(line, "\n"):
+		return line[:len(line)-1], "\n"
+	default:
+		return line, ""
+	}
 }
 
 // WriteUserFile 是当前会话目录内唯一的用户文件写入门面。

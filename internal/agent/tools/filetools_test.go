@@ -2,6 +2,7 @@ package tools
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,45 +88,75 @@ func TestReadFileWindowPaginatesUTF8(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
 	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	ctx := newTestToolContext("s1")
-	content := strings.Repeat("记a忆b", 3000)
+	lines := make([]string, 0, 40)
+	for i := 0; i < 40; i++ {
+		lines = append(lines, fmt.Sprintf("第%d行：记忆abc\n", i+1))
+	}
+	content := strings.Join(lines, "")
 	path := filepath.Join(root, "large.txt")
 	writeReadPolicyFile(t, path, content)
 
 	var got strings.Builder
-	offset := int64(0)
+	startLine := 1
 	for pages := 0; ; pages++ {
 		res, err := tools.ReadFile(ctx, ReadFileArgs{
-			Path: path, Offset: offset, MaxBytes: 64,
+			Path: path, StartLine: startLine, Limit: 3,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !utf8.ValidString(res.Content) {
-			t.Fatalf("分页截断不应切坏 UTF-8：%q", res.Content)
+			t.Fatalf("分批读取不应切坏 UTF-8：%q", res.Content)
 		}
-		if res.TotalSize != int64(len(content)) {
-			t.Fatalf("total_size = %d，期望 %d", res.TotalSize, len(content))
+		if res.TotalLines != len(lines) || res.TotalSize != int64(len(content)) {
+			t.Fatalf("total_lines/total_size 不正确：%+v", res)
 		}
-		if pages == 0 && (!res.Truncated || res.NextOffset <= 0) {
-			t.Fatalf("小窗口读取应标记截断并给出 next_offset：%+v", res)
+		if res.StartLine != startLine || res.EndLine != min(startLine+2, len(lines)) {
+			t.Fatalf("行号范围不正确：start_line=%d，结果 %+v", startLine, res)
+		}
+		if pages == 0 && (!res.Truncated || res.NextStartLine != 4) {
+			t.Fatalf("首批读取应标记截断并给出下一批起始行：%+v", res)
 		}
 		got.WriteString(res.Content)
-		if res.NextOffset == 0 {
+		if res.NextStartLine == 0 {
 			break
 		}
-		if res.NextOffset <= offset || pages > 1000 {
-			t.Fatalf("next_offset 未前进：offset=%d next=%d", offset, res.NextOffset)
+		if res.NextStartLine <= startLine || pages > 1000 {
+			t.Fatalf("next_start_line 未前进：start_line=%d next=%d", startLine, res.NextStartLine)
 		}
-		offset = res.NextOffset
+		startLine = res.NextStartLine
 	}
 	if got.String() != content {
-		t.Fatalf("分页读取内容不完整：got %d bytes, want %d", got.Len(), len(content))
+		t.Fatalf("分批读取内容不完整：got %d bytes, want %d", got.Len(), len(content))
+	}
+
+	if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: path, StartLine: len(lines) + 1}); !errors.Is(err, ErrInvalidArgs) ||
+		!strings.Contains(err.Error(), fmt.Sprintf("共 %d 行", len(lines))) {
+		t.Fatalf("start_line 超出总行数应提示总行数，实际 %v", err)
+	}
+
+	emptyPath := filepath.Join(root, "empty.txt")
+	writeReadPolicyFile(t, emptyPath, "")
+	if res, err := tools.ReadFile(ctx, ReadFileArgs{Path: emptyPath}); err != nil || res.Content != "" || res.TotalLines != 0 {
+		t.Fatalf("空文件应返回空内容：%+v / %v", res, err)
 	}
 
 	binaryPath := filepath.Join(root, "binary.dat")
 	writeReadPolicyFile(t, binaryPath, "abc\x00def")
 	if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: binaryPath}); err == nil {
 		t.Fatal("包含 NUL 的二进制文件应被拒绝")
+	}
+
+	if err := ps.Write(contextfiles.User, "一\n二\n三\n四\n五\n"); err != nil {
+		t.Fatal(err)
+	}
+	personal, err := tools.ReadFile(ctx, ReadFileArgs{Path: ps.Path(contextfiles.User), StartLine: 2, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if personal.Content != "二\n三\n" || personal.StartLine != 2 || personal.EndLine != 3 ||
+		personal.TotalLines != 5 || personal.NextStartLine != 4 || !personal.Truncated {
+		t.Fatalf("个人文件按行分批结果不正确：%+v", personal)
 	}
 }
 
@@ -156,47 +187,72 @@ func TestEditStillReadsFullFileBeyondReadWindow(t *testing.T) {
 	}
 }
 
-func TestReadFileClampsMaxBytesAndPaginates(t *testing.T) {
+func TestReadFileClampsLimitAndByteWindow(t *testing.T) {
 	svc, root, ps := newReadPolicyTestEnv(t)
 	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
 	ctx := newTestToolContext("s1")
-	content := strings.Repeat("a", 100+service.DefaultReadBytes+100)
-	path := filepath.Join(root, "large.txt")
-	writeReadPolicyFile(t, path, content)
 
+	lineCount := service.MaxReadLines + 100
+	path := filepath.Join(root, "many-lines.txt")
+	writeReadPolicyFile(t, path, strings.Repeat("a\n", lineCount))
 	got, err := tools.ReadFile(ctx, ReadFileArgs{
-		Path: path, Offset: 100, MaxBytes: service.MaxReadBytes,
+		Path: path, Limit: service.MaxReadLines + 500,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Content) != service.DefaultReadBytes {
-		t.Fatalf("单次读取长度 = %d，期望被限制为 %d", len(got.Content), service.DefaultReadBytes)
+	if got.StartLine != 1 || got.EndLine != service.MaxReadLines || got.NextStartLine != service.MaxReadLines+1 {
+		t.Fatalf("limit 应被限制为 %d 行：%+v", service.MaxReadLines, got)
 	}
-	if got.Size != int64(service.DefaultReadBytes) || got.TotalSize != int64(len(content)) {
-		t.Fatalf("size/total_size 不正确：%+v", got)
+	if got.TotalLines != lineCount || got.Size != int64(got.EndLine*2) || !got.Truncated {
+		t.Fatalf("行数上限结果不正确：%+v", got)
 	}
-	if !got.Truncated || got.NextOffset != 100+int64(service.DefaultReadBytes) {
-		t.Fatalf("截断标记或 next_offset 不正确：%+v", got)
+	if got.Content != strings.Repeat("a\n", service.MaxReadLines) {
+		t.Fatalf("内容不是完整的 %d 行", service.MaxReadLines)
 	}
-}
 
-func TestReadFileClampKeepsUTF8(t *testing.T) {
-	svc, root, ps := newReadPolicyTestEnv(t)
-	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
-	ctx := newTestToolContext("s1")
-	path := filepath.Join(root, "large.txt")
-	writeReadPolicyFile(t, path, strings.Repeat("界", service.DefaultReadBytes))
-
-	got, err := tools.ReadFile(ctx, ReadFileArgs{Path: path, MaxBytes: service.MaxReadBytes})
+	byteLine := strings.Repeat("界", 100) + "\n"
+	bytePath := filepath.Join(root, "byte-limit.txt")
+	writeReadPolicyFile(t, bytePath, strings.Repeat(byteLine, 500))
+	got, err = tools.ReadFile(ctx, ReadFileArgs{Path: bytePath})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Content) > service.DefaultReadBytes || !got.Truncated {
-		t.Fatalf("截断结果不正确：len=%d truncated=%v", len(got.Content), got.Truncated)
+	if len(got.Content) > service.DefaultReadBytes {
+		t.Fatalf("单批内容超过 %d 字节：%d", service.DefaultReadBytes, len(got.Content))
 	}
-	if len(got.Content) == 0 || !strings.HasPrefix(strings.Repeat("界", service.DefaultReadBytes), got.Content) {
-		t.Fatal("截断结果破坏 UTF-8 或不是原内容前缀")
+	if got.Content != strings.Repeat(byteLine, got.EndLine) || got.NextStartLine != got.EndLine+1 {
+		t.Fatalf("字节上限应在完整行之间截断：%+v", got)
+	}
+	if got.StartLine != 1 || got.EndLine <= 0 || !got.Truncated || got.TotalLines != 500 {
+		t.Fatalf("字节上限结果不正确：%+v", got)
+	}
+}
+
+func TestReadFileClipsLongLineAndKeepsUTF8(t *testing.T) {
+	svc, root, ps := newReadPolicyTestEnv(t)
+	tools := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: newTestGuard(t)}
+	ctx := newTestToolContext("s1")
+	line := strings.Repeat("界", service.MaxReadLineRunes+50) + "\n"
+	path := filepath.Join(root, "long-line.txt")
+	writeReadPolicyFile(t, path, line+"第二行\n")
+
+	got, err := tools.ReadFile(ctx, ReadFileArgs{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(got.Content) {
+		t.Fatal("截断超长行破坏 UTF-8")
+	}
+	if got.StartLine != 1 || got.EndLine != 2 || got.TotalLines != 2 || got.NextStartLine != 0 || !got.Truncated {
+		t.Fatalf("超长行截断结果不正确：%+v", got)
+	}
+	prefix := strings.Repeat("界", service.MaxReadLineRunes)
+	if !strings.HasPrefix(got.Content, prefix) || !strings.HasSuffix(got.Content, "\n第二行\n") {
+		t.Fatalf("超长行截断内容不正确：%q", got.Content)
+	}
+	if !strings.Contains(got.Content, "本行过长") {
+		t.Fatalf("超长行应带截断标注：%q", got.Content)
 	}
 }
 

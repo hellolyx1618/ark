@@ -36,7 +36,7 @@ type OwnerLookup interface {
 type FileAccess interface {
 	SessionDir(sessionID string) (string, error)
 	ResolveUserFilePath(sessionID, raw string) (service.UserFilePath, error)
-	ReadUserFilePath(resolved service.UserFilePath, offset int64, maxBytes int) (service.UserFileData, error)
+	ReadUserFilePath(resolved service.UserFilePath, startLine, limit int) (service.UserFileData, error)
 	ReadUserFileAnywhere(ctx context.Context, rawSource string) (service.UserFileData, error)
 	WriteUserFilePath(ctx context.Context, sessionID, rawTarget string, src io.Reader, overwrite bool) (service.UserFileResult, error)
 }

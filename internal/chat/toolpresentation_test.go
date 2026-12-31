@@ -39,9 +39,9 @@ func TestMCPToolNamePresentation(t *testing.T) {
 }
 
 func TestSummarizeTruncatedReadFile(t *testing.T) {
-	raw := `{"path":"/Users/example/notes.md","content":"abc","size":40960,"total_size":1048576,"truncated":true,"next_offset":40960}`
+	raw := `{"path":"/Users/example/notes.md","content":"abc","start_line":1,"end_line":40,"total_lines":120,"size":4096,"total_size":40960,"truncated":true,"next_start_line":41}`
 	row := presentToolRow(domain.ToolReadFile, `{"path":"/Users/example/notes.md"}`, raw)
-	if got, want := toolRowDetailText(row), "notes.md · 已读取 40.0 KB / 共 1.0 MB（已截断）"; got != want {
+	if got, want := toolRowDetailText(row), "notes.md · 已读取第 1-40 行 / 共 120 行（已截断）"; got != want {
 		t.Errorf("truncated read row = %q, want %q", got, want)
 	}
 }

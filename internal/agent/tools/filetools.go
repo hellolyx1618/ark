@@ -31,9 +31,9 @@ type WriteFileArgs struct {
 
 type ReadFileArgs struct {
 	DisplayArgs
-	Path     string `json:"path"`
-	Offset   int64  `json:"offset,omitempty"`
-	MaxBytes int    `json:"max_bytes,omitempty"`
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line,omitempty"` // 起始行号，从 1 开始，默认 1
+	Limit     int    `json:"limit,omitempty"`      // 最多返回行数，默认 500，上限 2000
 }
 
 // FileEdit 是一次定向替换。
@@ -49,14 +49,18 @@ type EditFileArgs struct {
 	Edits []FileEdit `json:"edits"`
 }
 
-// ReadFileResult 是 read_file 的返回结构。
+// ReadFileResult 是 read_file 的返回结构。行号从 1 开始，NextStartLine 非 0 时
+// 是下一批的起始行号（直接作为 start_line 继续读）；Truncated 表示结果不是完整文件内容。
 type ReadFileResult struct {
-	Path       string `json:"path"`
-	Content    string `json:"content"`
-	Size       int64  `json:"size"`
-	TotalSize  int64  `json:"total_size,omitempty"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	NextOffset int64  `json:"next_offset,omitempty"`
+	Path          string `json:"path"`
+	Content       string `json:"content"`
+	StartLine     int    `json:"start_line,omitempty"`
+	EndLine       int    `json:"end_line,omitempty"`
+	TotalLines    int    `json:"total_lines,omitempty"`
+	Size          int64  `json:"size"`
+	TotalSize     int64  `json:"total_size,omitempty"`
+	Truncated     bool   `json:"truncated,omitempty"`
+	NextStartLine int    `json:"next_start_line,omitempty"`
 }
 
 // WriteFileResult 是 write_file 的返回结构。
@@ -114,39 +118,33 @@ func personalFileForPath(ps PersonalFiles, raw string) (contextfiles.File, strin
 	return "", "", false
 }
 
-// ReadFile 是 read_file 工具的执行逻辑。
+// ReadFile 是 read_file 工具的执行逻辑，按行分批读取：start_line 是从 1 开始的
+// 起始行号（0 等同 1），limit 是最多返回的行数（默认 500，上限 2000）。
+// 单批内容同时受 32KB 字节上限约束；truncated=true 且 next_start_line 非 0 时，
+// 用 next_start_line 作为 start_line 就能读到下一批。
 func (t *fileTools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, error) {
 	files, ps := t.files, t.personal
 	rawPath := strings.TrimSpace(args.Path)
 	if rawPath == "" || !filepath.IsAbs(rawPath) {
 		return ReadFileResult{}, ErrInvalidArgs
 	}
-	if args.Offset < 0 || (args.MaxBytes > 0 && args.MaxBytes < utf8.UTFMax) {
-		return ReadFileResult{}, fmt.Errorf("%w：offset 不能为负，max_bytes 不能小于 %d", ErrInvalidArgs, utf8.UTFMax)
+	if args.StartLine < 0 || args.Limit < 0 {
+		return ReadFileResult{}, fmt.Errorf("%w：start_line 与 limit 不能为负", ErrInvalidArgs)
 	}
 	if err := rejectProtectedTarget(t.guard, rawPath); err != nil {
 		return ReadFileResult{}, err
-	}
-	maxBytes := args.MaxBytes
-	if maxBytes == 0 {
-		maxBytes = service.DefaultReadBytes
-	}
-	if maxBytes > service.DefaultReadBytes {
-		maxBytes = service.DefaultReadBytes
 	}
 	if file, path, ok := personalFileForPath(ps, rawPath); ok {
 		content, err := ps.Read(file)
 		if err != nil {
 			return ReadFileResult{}, err
 		}
-		chunk, total, truncated, next, err := windowReadContent(content, args.Offset, maxBytes)
+		data, err := service.ReadTextWindow(content, args.StartLine, args.Limit)
 		if err != nil {
-			return ReadFileResult{}, err
+			return ReadFileResult{}, readWindowError(err)
 		}
-		return ReadFileResult{
-			Path: path, Content: chunk, Size: int64(len(chunk)), TotalSize: total,
-			Truncated: truncated, NextOffset: next,
-		}, nil
+		data.Path = path
+		return readFileResultFromData(data), nil
 	}
 	if files == nil {
 		return ReadFileResult{}, service.ErrNotImplemented
@@ -158,14 +156,29 @@ func (t *fileTools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResu
 	if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
 		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
 	}
-	data, err := files.ReadUserFilePath(resolved, args.Offset, maxBytes)
+	data, err := files.ReadUserFilePath(resolved, args.StartLine, args.Limit)
 	if err != nil {
-		return ReadFileResult{}, err
+		return ReadFileResult{}, readWindowError(err)
 	}
+	return readFileResultFromData(data), nil
+}
+
+// readWindowError 把 start_line 越界归为参数错误，模型可据错误里的行数修正参数；
+// 其余读取错误保持原样。
+func readWindowError(err error) error {
+	if errors.Is(err, service.ErrReadStartLineOutOfRange) {
+		return fmt.Errorf("%w：%w", ErrInvalidArgs, err)
+	}
+	return err
+}
+
+func readFileResultFromData(data service.UserFileData) ReadFileResult {
 	return ReadFileResult{
-		Path: data.Path, Content: data.Content, Size: data.Size, TotalSize: data.TotalSize,
-		Truncated: data.Truncated, NextOffset: data.NextOffset,
-	}, nil
+		Path: data.Path, Content: data.Content,
+		StartLine: data.StartLine, EndLine: data.EndLine, TotalLines: data.TotalLines,
+		Size: data.Size, TotalSize: data.TotalSize,
+		Truncated: data.Truncated, NextStartLine: data.NextStartLine,
+	}
 }
 
 // readUserFileAll 读取完整内容，供 edit_file 在拿到编辑许可后使用；它不做
@@ -198,34 +211,6 @@ func (t *fileTools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFile
 		return ReadFileResult{}, err
 	}
 	return ReadFileResult{Path: data.Path, Content: data.Content, Size: data.Size, TotalSize: data.TotalSize}, nil
-}
-
-// windowReadContent 在内存中的字符串上复用与服务层相同的字节窗口语义。
-func windowReadContent(content string, offset int64, maxBytes int) (string, int64, bool, int64, error) {
-	total := int64(len(content))
-	if offset < 0 || offset > total {
-		return "", total, false, 0, fmt.Errorf("%w：offset 超出文件范围", ErrInvalidArgs)
-	}
-	if offset > 0 && offset < total && !utf8.RuneStart(content[offset]) {
-		return "", total, false, 0, fmt.Errorf("%w：offset 必须位于 UTF-8 字符边界", ErrInvalidArgs)
-	}
-	chunk := content[offset:]
-	if len(chunk) > maxBytes {
-		n := maxBytes
-		for n > 0 && !utf8.RuneStart(chunk[n]) {
-			n--
-		}
-		chunk = chunk[:n]
-	}
-	if !utf8.ValidString(chunk) {
-		return "", total, false, 0, fmt.Errorf("%w：文件不是有效的 UTF-8 文本", ErrInvalidArgs)
-	}
-	next := offset + int64(len(chunk))
-	nextOffset := int64(0)
-	if next < total {
-		nextOffset = next
-	}
-	return chunk, total, offset > 0 || next < total, nextOffset, nil
 }
 
 // WriteFile 是 write_file 工具的落盘逻辑，按目标路径分两条路径处理：
@@ -607,7 +592,7 @@ func FileTools(deps FileDeps) Group {
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolReadFile,
-		Description: "读取文本文件。单次最多 32KB，可能被截断；truncated=true 且 next_offset 非 0 时用 next_offset 继续，不要假设未返回内容。只在需要核对、引用或比较时调用，不要只凭文件名猜测内容。位置见 <host_context> 与 <paths>。",
+		Description: "按行读文本文件：start_line 起始行号（默认 1），limit 最多行数（默认 500，上限 2000），单批 ≤32KB；返回 end_line、total_lines。truncated=true 且 next_start_line 非 0 时用 start_line=next_start_line 续读，不要假设未返回内容。只在需要核对或引用时调用。位置见 <host_context> 与 <paths>。",
 	}, t.ReadFile, readOnlyMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolEditFile,

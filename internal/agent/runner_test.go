@@ -865,7 +865,7 @@ func TestToolDescriptionsRouteFiles(t *testing.T) {
 		}
 	}
 	read := descriptions["read_file"]
-	for _, want := range []string{"32KB", "next_offset", "<paths>", "<host_context>"} {
+	for _, want := range []string{"start_line", "limit", "32KB", "next_start_line", "total_lines", "<paths>", "<host_context>"} {
 		if !strings.Contains(read, want) {
 			t.Errorf("read_file 描述应包含 %q：%q", want, read)
 		}
@@ -2086,7 +2086,7 @@ func (m *largeReadFileModel) GenerateContent(_ context.Context, req *adkmodel.LL
 				FunctionCall: &genai.FunctionCall{
 					ID:   "call_read_large",
 					Name: "read_file",
-					Args: map[string]any{"path": m.path, "max_bytes": 65536},
+					Args: map[string]any{"path": m.path, "limit": 5000},
 				},
 			}}},
 			TurnComplete: true,
@@ -2115,7 +2115,8 @@ func TestReadFileLimitAppliesToModelFunctionResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	model.path = filepath.Join(dir, "large.txt")
-	if err := os.WriteFile(model.path, []byte(strings.Repeat("a", service.DefaultReadBytes+100)), 0o644); err != nil {
+	lineCount := service.MaxReadLines + 500
+	if err := os.WriteFile(model.path, []byte(strings.Repeat("0123456789\n", lineCount)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2139,14 +2140,18 @@ func TestReadFileLimitAppliesToModelFunctionResponse(t *testing.T) {
 		t.Fatal("没有找到 read_file 的 FunctionResponse")
 	}
 	content, _ := response["content"].(string)
-	if len(content) != service.DefaultReadBytes {
-		t.Fatalf("模型看到 content 长度 = %d，期望被护栏限制为 %d", len(content), service.DefaultReadBytes)
+	if len(content) != service.MaxReadLines*len("0123456789\n") {
+		t.Fatalf("模型看到 content 长度 = %d，期望被行数上限限制为 %d 行",
+			len(content), service.MaxReadLines)
 	}
 	if response["truncated"] != true {
-		t.Fatalf("护栏后的结果应标 truncated：%#v", response)
+		t.Fatalf("超出窗口的结果应标 truncated：%#v", response)
 	}
-	if got := fmt.Sprint(response["next_offset"]); got != fmt.Sprint(service.DefaultReadBytes) {
-		t.Fatalf("护栏后的 next_offset = %s，期望 %d", got, service.DefaultReadBytes)
+	if got := fmt.Sprint(response["next_start_line"]); got != fmt.Sprint(service.MaxReadLines+1) {
+		t.Fatalf("next_start_line = %s，期望 %d", got, service.MaxReadLines+1)
+	}
+	if got := fmt.Sprint(response["total_lines"]); got != fmt.Sprint(lineCount) {
+		t.Fatalf("total_lines = %s，期望 %d", got, lineCount)
 	}
 }
 
