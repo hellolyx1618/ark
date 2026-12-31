@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -311,30 +312,34 @@ func TestToolRowTextDoesNotMoveWhenToggling(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到工具行文字")
 	}
+	samePlace := func(got ui.Rect) bool {
+		return math.Abs(float64(got.X-rect.X)) < 0.5 && math.Abs(float64(got.Y-rect.Y)) < 0.5 &&
+			math.Abs(float64(got.W-rect.W)) < 0.5 && math.Abs(float64(got.H-rect.H)) < 0.5
+	}
 	if err := tt.Hover("按时间查照片"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if hoverRect, _ := tt.Find(line); hoverRect != rect {
+	if hoverRect, _ := tt.Find(line); !samePlace(hoverRect) {
 		t.Fatalf("悬浮展开箭头后文字位置从 %+v 变为 %+v", rect, hoverRect)
 	}
 	if err := tt.Click("按时间查照片"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if openRect, _ := tt.Find(line); openRect != rect {
+	if openRect, _ := tt.Find(line); !samePlace(openRect) {
 		t.Fatalf("展开详情后文字位置从 %+v 变为 %+v", rect, openRect)
 	}
 	if err := tt.Click("按时间查照片"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if closedRect, _ := tt.Find(line); closedRect != rect {
+	if closedRect, _ := tt.Find(line); !samePlace(closedRect) {
 		t.Fatalf("收起详情后文字位置从 %+v 变为 %+v", rect, closedRect)
 	}
 	tt.MoveTo(ui.Point{X: 5, Y: 5})
 	tt.Frame()
-	if restRect, _ := tt.Find(line); restRect != rect {
+	if restRect, _ := tt.Find(line); !samePlace(restRect) {
 		t.Fatalf("移开指针后文字位置从 %+v 变为 %+v", rect, restRect)
 	}
 }

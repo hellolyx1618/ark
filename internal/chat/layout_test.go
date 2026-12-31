@@ -205,6 +205,35 @@ func TestEmptyChatComposerIsCenteredAndTaller(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+// 输入框底部工具行应贴在输入框下缘，默认高度多出的空间留给输入区。
+func TestComposerToolbarSticksToBottom(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	composer, ok := tt.Find("聊天输入框")
+	if !ok {
+		t.Fatal("找不到聊天输入框")
+	}
+	attach, ok := tt.Find("添加照片")
+	if !ok {
+		t.Fatal("找不到添加照片按钮")
+	}
+	area, ok := tt.Find("问点什么")
+	if !ok {
+		t.Fatal("找不到输入区")
+	}
+	// 工具行底部与输入框下缘只差外层下边距 10。
+	if gap := (composer.Y + composer.H) - (attach.Y + attach.H); gap < 8 || gap > 14 {
+		t.Fatalf("工具行应贴近输入框底部：下缘距离 %.1f，输入框 %+v，按钮 %+v", gap, composer, attach)
+	}
+	if area.Y+area.H > attach.Y+1 {
+		t.Fatalf("输入区应占据工具行上方的剩余空间：输入区 %+v，按钮 %+v", area, attach)
+	}
+	uitest.CheckClean(t, tt)
+}
+
 // 输入框上边缘可上下拖动调整高度，双击恢复自动伸缩；拖动受最小高度约束。
 func TestComposerResizeHandleAdjustsHeight(t *testing.T) {
 	m := NewModel(Deps{Paths: testPaths(t)})

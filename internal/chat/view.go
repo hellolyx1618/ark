@@ -30,10 +30,10 @@ const chatColumnGutter float32 = 48
 // 空白新会话的欢迎区和输入框单独收窄居中，并比已有对话的输入框更高。
 const (
 	emptyChatColumnWidth       float32 = 800
-	emptyChatComposerMinHeight float32 = 120
-	chatComposerMinHeight      float32 = 108
+	emptyChatComposerMinHeight float32 = 140
+	chatComposerMinHeight      float32 = 124
 	// 输入框拖拽调整高度的上下限；双击上边缘恢复按内容自动伸缩。
-	minComposerHeight float32 = 88
+	minComposerHeight float32 = 112
 	maxComposerHeight float32 = 320
 )
 
@@ -524,11 +524,10 @@ func bodyDivider(turn *Turn) {
 	}, func() {
 		ui.Show(func() bool { return !turn.Compaction.Get() }, func() {
 			ui.Box().Label("正文分割线").Style(s.Width(s.Fill), s.Height(1),
-				s.Background(s.Palette.Border), s.Margin(s.Pad(4, 0, 0, 0)))
+				s.Background(s.Palette.Border))
 		})
 		ui.Show(func() bool { return turn.Compaction.Get() }, func() {
-			ui.Row().Label("压缩分割线").Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
-				s.Margin(s.Pad(4, 0, 0, 0))).Children(func() {
+			ui.Row().Label("压缩分割线").Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(s.Grow(1), s.Height(1), s.Background(s.Palette.Border))
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					ui.Show(func() bool { return turn.Status.Get() == TurnRunning }, func() {
@@ -635,7 +634,7 @@ func processView(m *Model, sess *Session, turn *Turn) {
 		summary.Selectable()
 		summary.OnKey(textToggleKey(toggle))
 		ui.Show(isOpen, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(s.Pad(2, 0, 2, 12)),
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(s.Pad(2, 0, 2, 12)),
 				s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border)).
 				Children(func() {
 					ui.For(turn.Steps, func(step *StepState) string { return step.ID }, func(step *StepState) {
@@ -664,7 +663,7 @@ func processStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
 		thinkStepView(m, turn, step)
 	case StepTools:
 		ui.Show(func() bool { return len(step.Activities.Get()) > 0 }, func() {
-			ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Column().Style(s.Gap(2)).Children(func() {
 				ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
 					activityRow(m, turn, act)
 				})
@@ -679,7 +678,7 @@ func processStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
 
 func approvalStepView(m *Model, sess *Session, turn *Turn, step *StepState) {
 	ui.Show(func() bool { return approvalStepHasVisibleCard(step) }, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
 				ui.Show(func() bool {
 					return act.Decision == nil || act.Decision.Get() == ApprovalPending
@@ -705,7 +704,7 @@ func approvalStepHasVisibleCard(step *StepState) bool {
 
 func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 	// 三层信息：需要你确认 → 一行确认内容（可选 file diff）→ 操作按钮。
-	ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(16), s.Radius(12),
+	ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Padding(12), s.Radius(12),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 		ui.Text("需要你确认").Style(s.FontSize(12), s.FontWeight(s.Semibold),
 			s.TextColor(s.Palette.Accent)).Label("审批提示")
@@ -739,7 +738,7 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 		ui.Show(func() bool {
 			return act.Decision.Get() == ApprovalPending && turn.Status.Get() == TurnWaitingApproval
 		}, func() {
-			ui.Column().Style(s.Gap(10), s.Padding(s.Pad(12, 0, 0, 0)),
+			ui.Column().Style(s.Gap(10), s.Padding(s.Pad(10, 0, 0, 0)),
 				s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.PrimaryButton("批准").Key("approval-approve-"+act.ID).Label("批准").
@@ -794,7 +793,7 @@ func thinkStepView(m *Model, turn *Turn, step *StepState) {
 			return text
 		}
 		co.Trigger.Label(title).OnHover(hovered.Set).
-			Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 0)),
+			Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(3, 0)),
 				s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
 			ui.Dynamic(func() {
 				switch {
@@ -820,7 +819,7 @@ func thinkStepView(m *Model, turn *Turn, step *StepState) {
 		})
 		co.Trigger.OnKey(textToggleKey(toggle))
 		co.Panel(func(panel ui.Element) {
-			panel.Style(s.Padding(s.Pad(2, 0, 2, 14)), s.Margin(s.Pad(2, 0, 0, 0)), s.Gap(7))
+			panel.Style(s.Padding(s.Pad(2, 0, 2, 18)), s.Margin(s.Pad(2, 0, 0, 0)), s.Gap(7))
 			ui.For(step.Activities, func(act *ActivityState) string { return act.ID }, func(act *ActivityState) {
 				if act.Detail == nil {
 					return
@@ -1038,7 +1037,7 @@ func activityRow(m *Model, turn *Turn, act *ActivityState) {
 
 	co.Trigger.OnHover(hovered.Set).
 		Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
-			s.Padding(s.Pad(2, 0)), s.Radius(7), s.Cursor(s.CursorPointer),
+			s.Padding(s.Pad(3, 0)), s.Radius(7), s.Cursor(s.CursorPointer),
 			s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
 		ui.Dynamic(func() {
 			st := act.Status.Get()
@@ -1819,12 +1818,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 				return false
 			}).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, contentRight, 4, 0)),
 			s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17),
-			s.Grow(func() float32 {
-				if height() > 0 {
-					return 1
-				}
-				return 0
-			}))
+			s.Grow(1))
 		// 底部工具行：左端是图片附件入口，右端依次是上下文占用、模型切换和发送（或停止）按钮。
 		// 中间几项默认透明、悬停才出底色；与动作按钮之间拉开间距，形成分组。
 		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, contentRight, 0, 0)), s.Gap(10), s.Align(s.Center)).Children(func() {

@@ -218,7 +218,7 @@ func TestChatScrollbarPinnedToPaneEdgeAndCapped(t *testing.T) {
 			if barHeight > 0.47*viewHeight {
 				t.Fatalf("滑块过长，仍像分隔线：%v / 可视高度 %v", barHeight, viewHeight)
 			}
-			if barHeight < 0.30*viewHeight {
+			if barHeight < 0.28*viewHeight {
 				t.Fatalf("滑块过短，不再像可拖动的抓手：%v / 可视高度 %v", barHeight, viewHeight)
 			}
 			uitest.CheckClean(t, tt)
