@@ -46,8 +46,16 @@ func NewLocalModelService(client *sidecar.Client, manager LocalServiceManager, p
 	}
 }
 
-// SidecarReady 探测本地模型服务是否在运行。
+// SidecarReady 报告本地模型服务是否处于由守护器管理的就绪状态。
+// 应用启动时不会自动拉起服务，遗留的外部进程（例如上次异常退出没关掉的
+// sidecar）要等用户在设置页点击启动被接管后才算就绪，不能只看健康探针。
 func (s *LocalModelService) SidecarReady() bool {
+	if s == nil || s.client == nil {
+		return false
+	}
+	if s.manager != nil {
+		return s.manager.State() == sidecar.StateReady
+	}
 	_, err := s.client.Health(context.Background())
 	return err == nil
 }

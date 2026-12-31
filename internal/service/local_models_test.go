@@ -46,6 +46,24 @@ func (m *fakeManager) Status() (sidecar.State, error) {
 }
 func (m *fakeManager) SetHFEndpoint(endpoint string) { m.hfEndpoint = endpoint }
 
+func TestSidecarReadyFollowsManagedState(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	manager := &fakeManager{state: sidecar.StateStopped}
+	// 替身的 /health 正常，模拟上次异常退出遗留在端口上的 sidecar。
+	svc := mustServiceWithManager(t, st, (&sidecartest.Fake{}).Start(t), manager)
+	if svc.SidecarReady() {
+		t.Error("守护器未启动时，遗留的健康 sidecar 不应显示为已就绪")
+	}
+	manager.state = sidecar.StateReady
+	if !svc.SidecarReady() {
+		t.Error("守护器就绪时 SidecarReady 应为 true")
+	}
+}
+
 func TestListLocalModelsMergesCatalogAndKeepsCache(t *testing.T) {
 	fake := &sidecartest.Fake{Models: []sidecar.ModelInfo{{
 		ID:             "Qwen3-VL-4B-Instruct-4bit",

@@ -94,7 +94,7 @@ func withoutEnvKey(env []string, key string) []string {
 // Start 拉起 sidecar 并阻塞到健康探针通过，或 ctx 被取消。
 func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Lock()
-	if m.state != StateStopped {
+	if m.state != StateStopped && m.state != StateError {
 		state := m.state
 		m.mu.Unlock()
 		return fmt.Errorf("sidecar 当前状态为 %s，不能启动", state)
@@ -143,6 +143,11 @@ func (m *Manager) Start(ctx context.Context) error {
 		err := cmd.Wait()
 		m.mu.Lock()
 		m.waitErr = err
+		// 正常运行期间进程意外退出：立刻转为异常，避免界面继续报告已就绪。
+		// 主动停止会把状态先改成 stopping，随后由 Stop 落回 stopped。
+		if m.state == StateReady {
+			m.state = StateError
+		}
 		close(done)
 		m.mu.Unlock()
 	}()
