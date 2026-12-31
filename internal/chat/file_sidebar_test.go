@@ -140,6 +140,71 @@ func TestFileCardOpensSidebarAndSelectsFile(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestFileCardCopiesPathWithoutOpeningSidebar(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	s := NewSession("s1", "测试")
+	b := fileSidebarTestFile("file-b", "b.txt", "/Users/example/MyArk/session/b.txt", "b内容")
+	s.Files.Set([]*GeneratedFile{b})
+	turn := NewTurn("t1", "写文件")
+	turn.FileIDs.Set([]string{b.ID})
+	turn.Status.Set(TurnCompleted)
+	s.Turns.Set([]*Turn{turn})
+	m.sessionsByID[s.ID] = s
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.Sessions.Set([]*Session{s})
+	m.ActiveID.Set(s.ID)
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	// 悬浮时提示里仍会给出完整路径。
+	if err := tt.Hover("交付文件路径图标"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText(b.Path) {
+		t.Fatal("悬浮路径图标应显示完整路径")
+	}
+	tt.SetClipboard("")
+	if err := tt.Click("复制文件路径"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got != b.Path {
+		t.Fatalf("点击路径图标应复制完整文件路径：got %q, want %q", got, b.Path)
+	}
+	if m.sidebarOpen.Peek() {
+		t.Fatal("点击路径图标复制路径时不应打开侧栏")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestSidebarHeaderCopiesFilePath(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	m.sidebarOpen.Set(true)
+	s := NewSession("s1", "测试")
+	a := fileSidebarTestFile("file-a", "a.txt", "/Users/example/MyArk/session/a.txt", "当前内容")
+	s.Files.Set([]*GeneratedFile{a})
+	m.sessionsByID[s.ID] = s
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+	m.Sessions.Set([]*Session{s})
+	m.ActiveID.Set(s.ID)
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	tt.SetClipboard("")
+	if err := tt.Click("复制文件路径"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got != a.Path {
+		t.Fatalf("点击侧栏路径图标应复制完整文件路径：got %q, want %q", got, a.Path)
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestDeliverablesAppearAfterTurnCompletes(t *testing.T) {
 	m := NewModel(Deps{Paths: testPaths(t)})
 	s := NewSession("s1", "测试")

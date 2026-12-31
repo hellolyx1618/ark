@@ -2,6 +2,7 @@ package chat
 
 import (
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -345,12 +346,40 @@ func fileSidebarPreview(m *Model) {
 				ui.Text(f.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).
 					Label("交付文件名称")
 				ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
-					ui.Icon(icons.Monitor()).Label("文件路径图标").Tooltip(f.Path).
-						Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+					filePathCopyButton(f.Path, "copy-sidebar-path-"+f.ID, "文件路径图标")
 				})
 			})
 			fileSidebarBody(m, f)
 		})
+	})
+}
+
+// filePathCopyButton 是交付文件卡和侧栏标题里的路径图标：悬浮显示完整路径，
+// 点击把路径写入剪贴板并短暂显示对勾。它嵌在可点击的文件卡里，点击由最内层
+// 按钮处理，不会顺带打开文件。
+func filePathCopyButton(path, key, iconLabel string) {
+	copied := ui.NewSignal(false)
+	ui.ButtonBase().Key(key).Label("复制文件路径").Tooltip(path).Style(
+		s.Width(22), s.Height(22), s.Padding(s.Pad(3)), s.Radius(6),
+		s.BorderWidth(0), s.Background(s.Transparent), s.NoShrink(true),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfacePressed)),
+	).OnClick(func() {
+		c := ui.Current()
+		c.WriteClipboard(path)
+		copied.Set(true)
+		c.After(2*time.Second, func() { copied.Set(false) })
+	}).Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if copied.Get() {
+				return icons.Check()
+			}
+			return icons.Monitor()
+		}).Label(iconLabel).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color {
+			if copied.Get() {
+				return s.Palette.Success
+			}
+			return s.Palette.TextMuted
+		}))
 	})
 }
 

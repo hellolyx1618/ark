@@ -1426,8 +1426,7 @@ func fileCard(m *Model, f *GeneratedFile) {
 		ui.Text(f.Name).TooltipTruncated().
 			Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Label("交付文件名称")
 		ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
-			ui.Icon(icons.Monitor()).Label("交付文件路径图标").Tooltip(f.Path).
-				Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			filePathCopyButton(f.Path, "copy-card-path-"+f.ID, "交付文件路径图标")
 		})
 		ui.Icon(icons.ChevronRight()).Label("打开交付文件图标").
 			Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
