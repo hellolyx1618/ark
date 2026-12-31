@@ -2,6 +2,7 @@ package chat
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -45,7 +46,7 @@ func TestRunCommandDetailShowsTerminalStyle(t *testing.T) {
 		t.Fatalf("展开运行命令详情：%v", err)
 	}
 	tt.Frame()
-	for _, want := range []string{"work", "printf ok", "复制", "第一行", "第二行"} {
+	for _, want := range []string{"printf ok", "复制", "第一行", "第二行"} {
 		if !tt.HasText(want) {
 			t.Errorf("展开详情应显示 %q，当前文本：%v", want, tt.Texts())
 		}
@@ -62,7 +63,7 @@ func TestRunCommandDetailShowsTerminalStyle(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
-func TestRunCommandDetailWorkingDirComesFromResult(t *testing.T) {
+func TestRunCommandDetailOmitsWorkingDir(t *testing.T) {
 	raw := `{"cwd":"/Users/example/MyArk/2026-12-23-15-30-00","exit_code":0,"stdout":"ok","stdout_bytes":2,"stderr_bytes":0,"duration_ms":12}`
 	turn := runCommandToolTurn(raw)
 	act := turn.Steps.Get()[0].Activities.Get()[0]
@@ -73,11 +74,11 @@ func TestRunCommandDetailWorkingDirComesFromResult(t *testing.T) {
 		t.Fatalf("展开运行命令详情：%v", err)
 	}
 	tt.Frame()
-	if !tt.HasExactText("2026-12-23-15-30-00") {
-		t.Fatalf("目录标识应显示结果 cwd 的最后一级目录：%v", tt.Texts())
+	if !tt.HasExactText("pwd") {
+		t.Fatalf("展开详情应显示命令内容：%v", tt.Texts())
 	}
-	if tt.HasExactText("ark") || tt.HasExactText("…") {
-		t.Fatalf("有 cwd 结果后不应显示写死目录或占位：%v", tt.Texts())
+	if tt.HasText("工作目录") || tt.HasExactText("2026-12-23-15-30-00") {
+		t.Fatalf("命令卡片不应显示工作目录：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
 }
@@ -103,7 +104,28 @@ func TestRunCommandDetailAbsoluteTargetOmitsWorkingDir(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
-func TestRunCommandDetailRelativeTargetShowsLabeledWorkingDir(t *testing.T) {
+func TestRunCommandDetailRemoteCommandOmitsWorkingDir(t *testing.T) {
+	raw := `{"cwd":"/Users/example/MyArk/2027-01-01-00-08-17","exit_code":0,"stdout":"","stdout_bytes":0,"duration_ms":4}`
+	turn := runCommandToolTurn(raw)
+	act := turn.Steps.Get()[0].Activities.Get()[0]
+	command := `git ls-remote --tags https://github.com/hellolyx1618/ark.git; echo "---issue labels---"; gh label list -R hellolyx1618/ark --limit 100`
+	act.Args.Set(`{"command":` + strconv.Quote(command) + `}`)
+	tt, closeTester := showToolDetails(t, turn)
+	defer closeTester()
+	if err := tt.Click("运行命令"); err != nil {
+		t.Fatalf("展开运行命令详情：%v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(command) {
+		t.Fatalf("展开详情应显示完整命令：%v", tt.Texts())
+	}
+	if tt.HasText("工作目录") || tt.HasExactText("2027-01-01-00-08-17") {
+		t.Fatalf("远程命令不应显示无关的工作目录：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestRunCommandDetailRelativeTargetOmitsWorkingDir(t *testing.T) {
 	raw := `{"cwd":"/Users/example/MyArk/2026-12-30-15-03-08","exit_code":0,"stdout":"ok","stdout_bytes":2,"duration_ms":4}`
 	turn := runCommandToolTurn(raw)
 	act := turn.Steps.Get()[0].Activities.Get()[0]
@@ -114,10 +136,11 @@ func TestRunCommandDetailRelativeTargetShowsLabeledWorkingDir(t *testing.T) {
 		t.Fatalf("展开运行命令详情：%v", err)
 	}
 	tt.Frame()
-	for _, want := range []string{"rm -f note.md", "工作目录：", "2026-12-30-15-03-08"} {
-		if !tt.HasText(want) {
-			t.Errorf("相对路径命令应显示带标签的工作目录 %q：%v", want, tt.Texts())
-		}
+	if !tt.HasExactText("rm -f note.md") {
+		t.Fatalf("展开详情应显示命令内容：%v", tt.Texts())
+	}
+	if tt.HasText("工作目录") || tt.HasExactText("2026-12-30-15-03-08") {
+		t.Fatalf("命令卡片不应显示工作目录：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
 }

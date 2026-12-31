@@ -3,7 +3,6 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -160,9 +159,8 @@ func commandApprovalDetailView(info commandApprovalInfo, rejected bool) {
 }
 
 // commandToolDetailPanel 是 run_command 展开后的终端式卡片：头部依次是状态点、
-// 完整命令、可选的工作目录标签和复制按钮，分隔线下直接显示可读的 stdout / stderr。
-// 命令目标全是绝对路径时工作目录与执行结果无关，不展示，避免时间戳形式的会话目录名
-// 被误读成命令的一部分。
+// 完整命令和复制按钮，分隔线下直接显示可读的 stdout / stderr。
+// 工作目录不展示，命令卡片只关注命令本身和输出。
 func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 	copied := ui.NewSignal(false)
 	ui.Column().Style(s.Width(s.Fill), s.Background(s.Palette.SurfaceHover), s.BorderWidth(1),
@@ -181,8 +179,6 @@ func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 			if act.Result != nil {
 				raw = stripToolProvenance(strings.TrimSpace(act.Result.Get()))
 			}
-			cwdName, cwdFull := commandWorkingDir(args, argsOK, result, hasResult)
-			showCwd := !domain.CommandCwdIsIrrelevant(command)
 
 			dot := s.Palette.Danger
 			switch {
@@ -198,15 +194,6 @@ func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 					s.Background(dot), s.NoShrink(true), s.Margin(s.Pad(6, 0, 0, 0)))
 				ui.Text(displayCommand).Style(s.Grow(1), s.MinWidth(0), s.Font("monospace"), s.FontSize(13),
 					s.LineHeight(1.6), s.BreakAll(true), s.TextColor(s.Palette.Text)).Label("运行命令输入")
-				if showCwd {
-					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true),
-						s.Margin(s.Pad(2, 0, 0, 0))).Children(func() {
-						ui.Text("工作目录：").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-							s.NoShrink(true)).Label("命令工作目录标签")
-						ui.Text(cwdName).Style(s.Font("monospace"), s.FontSize(11),
-							s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).Label("命令工作目录").Tooltip(cwdFull)
-					})
-				}
 				if hasCommand {
 					commandCopyButton(copied, act.ID, command)
 				}
@@ -215,26 +202,6 @@ func commandToolDetailPanel(turn *Turn, act *ActivityState) {
 			commandDetailBody(result, hasResult, raw, running)
 		})
 	})
-}
-
-// commandWorkingDir 返回卡片头部要显示的当前工作目录名（路径的 basename）与
-// 完整路径。结果里的 cwd 是工具已经解析并实际使用的目录；结果到达前先用
-// 入参给出的 cwd 撑住，未指定时等结果显示，不能用进程工作目录冒充会话目录。
-func commandWorkingDir(args runCommandArgs, argsOK bool, result runCommandResult, hasResult bool) (name, full string) {
-	if hasResult && strings.TrimSpace(result.Cwd) != "" {
-		full = result.Cwd
-	} else if argsOK {
-		full = strings.TrimSpace(args.Cwd)
-	}
-	if full == "" {
-		return "…", ""
-	}
-	full = filepath.Clean(full)
-	name = filepath.Base(full)
-	if name == "" || name == "." {
-		name = full
-	}
-	return name, full
 }
 
 // commandDetailBody 在头部下方显示命令输出。stdout 和 stderr 按出现顺序直接
