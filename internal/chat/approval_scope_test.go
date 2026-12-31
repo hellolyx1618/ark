@@ -127,6 +127,41 @@ func TestApprovalScopeButtons(t *testing.T) {
 	}
 }
 
+// 历史加载后轮次还没有运行期索引，批准待审批轮次仍应正常恢复执行。
+func TestApproveRestoredPendingTurnResumes(t *testing.T) {
+	runner := &fakeChatRunner{events: []events.Event{
+		runStartedWithInvocation("session-restore", "run-2", "inv-1"),
+		events.NewRunFinishedEventWithOptions("session-restore", "run-2", events.WithSuccessOutcome()),
+	}}
+	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
+	s := m.Current()
+	turn := NewTurn("t1", "问题")
+	rt := newTurnRuntime(turn)
+	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("session-restore", "run-1",
+		events.WithInterruptOutcome([]types.Interrupt{{
+			ID:         "approval-1",
+			Reason:     agentagui.InterruptReasonToolCall,
+			ToolCallID: "call-1",
+			Message:    "运行命令",
+			Metadata:   types.Metadata{"toolName": domain.ToolRunCommand},
+		}})))
+	s.Turns.Set([]*Turn{turn})
+	m.sessionRt[s.ID] = newSessionRuntime(s)
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("批准"); err != nil {
+		t.Fatalf("点击批准：%v", err)
+	}
+	uitest.WaitUntil(t, tt, func() bool { return turn.Status.Peek() == TurnCompleted })
+	in, ok := runner.inputAt(0)
+	if !ok || len(in.Resume) != 1 {
+		t.Fatalf("批准恢复后的待审批轮次应发出恢复请求：%+v", in)
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestApprovalConfirmLine(t *testing.T) {
 	cases := []struct {
 		name   string

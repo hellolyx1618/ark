@@ -88,6 +88,9 @@ func (m *Model) decideApprovalWithScope(s *Session, turn *Turn, act *ActivitySta
 	entries := make([]types.ResumeEntry, 0, len(ids))
 	for _, id := range ids {
 		item := rt.actByID[id]
+		if item == nil {
+			item = approvalActivityInTurn(turn, id)
+		}
 		if item == nil || item.Decision == nil || item.Decision.Peek() == ApprovalPending {
 			return
 		}
@@ -102,6 +105,25 @@ func (m *Model) decideApprovalWithScope(s *Session, turn *Turn, act *ActivitySta
 		})
 	}
 	m.resumeTurn(ui.Current(), s, turn, entries)
+}
+
+// approvalActivityInTurn 按活动 ID 在轮次的审批步骤里找活动。历史恢复后的轮次
+// 可能还没有对应的运行期索引，不能只依赖 rt.actByID。
+func approvalActivityInTurn(turn *Turn, id string) *ActivityState {
+	if turn == nil {
+		return nil
+	}
+	for _, step := range turn.Steps.Peek() {
+		if step == nil || step.Kind != StepApproval {
+			continue
+		}
+		for _, act := range step.Activities.Peek() {
+			if act != nil && act.ID == id {
+				return act
+			}
+		}
+	}
+	return nil
 }
 
 // approvalScopesFromMetadata 从审批请求的 metadata.payload.options 中解析

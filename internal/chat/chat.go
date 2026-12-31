@@ -386,9 +386,30 @@ func newSessionRuntime(s *Session) *sessionRuntime {
 	}
 	for _, t := range s.Turns.Get() {
 		rt.turns[t.ID] = t
-		rt.turnRt[t.ID] = newTurnRuntime(t)
+		rt.turnRt[t.ID] = turnRuntimeFromTurn(t)
 	}
 	return rt
+}
+
+// turnRuntimeFromTurn 从已恢复的轮次重建运行期索引。历史加载后审批恢复会继续
+// 复用同一个轮次，后续事件要能找到原有的步骤和活动，不能从空索引开始。
+func turnRuntimeFromTurn(t *Turn) *turnRuntime {
+	trt := newTurnRuntime(t)
+	if t == nil {
+		return trt
+	}
+	for _, step := range t.Steps.Peek() {
+		if step == nil {
+			continue
+		}
+		trt.addStep(step)
+		for _, act := range step.Activities.Peek() {
+			if act != nil {
+				trt.addActivity(step, act)
+			}
+		}
+	}
+	return trt
 }
 
 func (rt *sessionRuntime) addTurn(t *Turn) *turnRuntime {
