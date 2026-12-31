@@ -2026,7 +2026,7 @@ func TestHostContextText(t *testing.T) {
 	}
 }
 
-func TestInjectHostContextPrependsLatestUserText(t *testing.T) {
+func TestInjectHostContextAppendsTrailingContent(t *testing.T) {
 	old := genai.NewContentFromText("上一轮", genai.RoleUser)
 	assistant := genai.NewContentFromText("上一条回答", genai.RoleModel)
 	current := genai.NewContentFromText("这一轮", genai.RoleUser)
@@ -2035,11 +2035,18 @@ func TestInjectHostContextPrependsLatestUserText(t *testing.T) {
 	host := "<host_context>\n当前时间：2026-12-19 20:12:07 +08:00\n</host_context>"
 	injectHostContext(req, host)
 
+	if len(req.Contents) != 4 {
+		t.Fatalf("宿主上下文应作为末尾新消息追加，实际消息数 = %d", len(req.Contents))
+	}
 	if got, want := req.Contents[0].Parts[0].Text, "上一轮"; got != want {
 		t.Fatalf("不应改动旧用户消息：%q", got)
 	}
-	if got := req.Contents[2].Parts[0].Text; got != host+"\n\n这一轮" {
-		t.Fatalf("宿主上下文应拼到最近用户消息前：%q", got)
+	if got, want := req.Contents[2].Parts[0].Text, "这一轮"; got != want {
+		t.Fatalf("不应改动当前用户消息：%q", got)
+	}
+	last := req.Contents[3]
+	if last.Role != genai.RoleUser || len(last.Parts) != 1 || last.Parts[0].Text != host {
+		t.Fatalf("末尾应有纯宿主上下文用户消息：%#v", last)
 	}
 	if got := current.Parts[0].Text; got != "这一轮" {
 		t.Fatalf("不应改写原始内容：%q", got)
@@ -2131,19 +2138,21 @@ func TestHostContextInjectedIntoModelRequestOnly(t *testing.T) {
 		t.Fatalf("运行失败：%s", msg)
 	}
 
-	var seen string
-	for _, texts := range mdl.seen {
-		for _, text := range texts {
-			if strings.Contains(text, "<host_context>") {
-				seen = text
-			}
+	if len(mdl.seen) == 0 {
+		t.Fatal("没有捕获到模型请求")
+	}
+	first := mdl.seen[0]
+	if len(first) < 2 || first[0] != "你好" {
+		t.Fatalf("用户消息应保持原文：%#v", first)
+	}
+	seen := first[len(first)-1]
+	if !strings.HasPrefix(seen, "<host_context>\n") {
+		t.Fatalf("host_context 应作为末尾内容追加：%#v", first)
+	}
+	for _, text := range first[:len(first)-1] {
+		if strings.Contains(text, "<host_context>") {
+			t.Fatalf("host_context 只能出现在请求末尾：%#v", first)
 		}
-	}
-	if seen == "" {
-		t.Fatal("模型请求里应包含 host_context")
-	}
-	if !strings.HasPrefix(seen, "<host_context>\n") || !strings.Contains(seen, "\n\n你好") {
-		t.Fatalf("host_context 应位于用户消息开头：%q", seen)
 	}
 	if !strings.Contains(seen, "当前时间：") {
 		t.Fatalf("host_context 应包含当前时间：%q", seen)
@@ -2154,6 +2163,25 @@ func TestHostContextInjectedIntoModelRequestOnly(t *testing.T) {
 	}
 	if !strings.Contains(seen, "当前会话目录："+dir) {
 		t.Fatalf("host_context 应包含会话目录 %q：%q", dir, seen)
+	}
+
+	if msg := streamError(runStream(t, r, ctx, convID, "再见")); msg != "" {
+		t.Fatalf("第二轮运行失败：%s", msg)
+	}
+	if len(mdl.seen) < 2 {
+		t.Fatalf("第二轮应有模型请求，实际 %d 次", len(mdl.seen))
+	}
+	second := mdl.seen[1]
+	if len(second) < 3 || second[0] != "你好" || second[1] != "好的" || second[2] != "再见" {
+		t.Fatalf("第二轮应原样回放第一轮消息并追加新问题：%#v", second)
+	}
+	for _, text := range second[:len(second)-1] {
+		if strings.Contains(text, "<host_context>") {
+			t.Fatalf("历史消息不应带 host_context：%#v", second)
+		}
+	}
+	if tail := second[len(second)-1]; !strings.HasPrefix(tail, "<host_context>\n") {
+		t.Fatalf("第二轮的 host_context 也应位于请求末尾：%#v", second)
 	}
 
 	events, err := svc.SessionEvents(ctx, convID)
