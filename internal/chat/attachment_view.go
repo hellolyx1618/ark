@@ -66,9 +66,9 @@ func pickChatImages() ([]string, error) {
 }
 
 // attachmentChips 在输入框里显示待发送的图片与删除按钮。
-func attachmentChips(m *Model) {
+func attachmentChips(m *Model, rightPad float32) {
 	ui.Show(func() bool { return len(m.Attachments.Get()) > 0 }, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, rightPad, 0, 0)), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.For(m.Attachments, func(att ImageAttachment) string { return att.ID }, func(att ImageAttachment) {
 				ui.Row().Style(s.Gap(6), s.Padding(s.Pad(4, 6, 4, 4)), s.Radius(10), s.NoShrink(true),
 					s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {

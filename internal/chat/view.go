@@ -1760,14 +1760,22 @@ func composerSlot(m *Model, feed *chatFeed, empty bool) {
 
 func composer(m *Model, feed *chatFeed, empty bool) {
 	dragOver := ui.NewSignal(false)
+	// 右侧留白交给各子项自己处理：输入框本身要铺到输入框右缘，
+	// 它自带的滚动条才会贴边，而不是停在整数列右侧的留白里。
+	outerPad := s.Pad(12, 0, 10, 16)
+	contentRight := float32(14)
+	if empty {
+		outerPad = s.Pad(20, 0, 10, 18)
+		contentRight = 16
+	}
 	styleAttrs := []s.Attr{
 		s.Width(s.Fill), s.Margin(s.Pad(16, 0, 40, 0)), s.Gap(6), s.Align(s.Stretch),
-		s.Padding(s.Pad(12, 14, 10, 16)), s.MinHeight(56), s.Radius(14),
+		s.Padding(outerPad), s.MinHeight(56), s.Radius(14),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.When(dragOver, s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.06))),
 	}
 	if empty {
-		styleAttrs = append(styleAttrs, s.Padding(s.Pad(20, 16, 10, 18)), s.MinHeight(emptyChatComposerMinHeight))
+		styleAttrs = append(styleAttrs, s.MinHeight(emptyChatComposerMinHeight))
 	}
 	ui.Column().Label("聊天输入框").Style(styleAttrs...).
 		OnFileDragOver(func(over bool) { dragOver.Set(over) }).
@@ -1775,7 +1783,7 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 			dragOver.Set(false)
 			m.addAttachments(files)
 		}).Children(func() {
-		attachmentChips(m)
+		attachmentChips(m, contentRight)
 		ui.TextArea(m.Draft).Placeholder("问点什么……").Lines(1, 6).Label("问点什么").Key("draft").
 			OnKey(func(e ui.KeyEvent) bool {
 				if e.Key == ui.KeyEnter && e.Mods&ui.Shift == 0 {
@@ -1783,11 +1791,11 @@ func composer(m *Model, feed *chatFeed, empty bool) {
 					return true
 				}
 				return false
-			}).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, 0)),
+			}).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(s.Pad(4, contentRight, 4, 0)),
 			s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(17))
 		// 底部工具行：左端是图片附件入口，右端依次是上下文占用、模型切换和发送（或停止）按钮。
 		// 中间几项默认透明、悬停才出底色；与动作按钮之间拉开间距，形成分组。
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(0, contentRight, 0, 0)), s.Gap(12), s.Align(s.Center)).Children(func() {
 			ui.Button("").Key("attach-image").Label("添加照片").Tooltip("添加照片").Style(composerAttachBtn).
 				OnClick(func() {
 					files, err := pickChatImages()

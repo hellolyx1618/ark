@@ -258,6 +258,67 @@ func TestChatScrollbarFollowsPointerAcrossFullPane(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+// 输入框内容超出可见行数出现滚动条时，滑块应贴着输入框右缘，
+// 而不是停在正文列右侧留白里，离边框还有十几像素。
+func TestComposerScrollbarHugsComposerEdge(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		name := "chat"
+		if empty {
+			name = "empty"
+		}
+		t.Run(name, func(t *testing.T) {
+			m := NewModel(Deps{Paths: testPaths(t)})
+			if !empty {
+				turn := NewTurn("t0", "问题 0")
+				turn.Final.Set("回答 0")
+				turn.Status.Set(TurnCompleted)
+				m.Current().Turns.Set([]*Turn{turn})
+			}
+			m.Draft.Set(strings.Repeat("输入框里的一段多行文本，用来撑高内容并显示滚动条。\n", 12))
+
+			tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+			defer tt.Close()
+			tt.Frame()
+			tt.Frame()
+
+			composer, ok := tt.Find("聊天输入框")
+			if !ok {
+				t.Fatal("找不到聊天输入框")
+			}
+			area, ok := tt.Find("问点什么")
+			if !ok {
+				t.Fatal("找不到输入区文本")
+			}
+			img := tt.Image()
+			right := int(composer.X + composer.W)
+			surface := img.RGBAAt(int(composer.X+composer.W/2), int(composer.Y+4))
+			b := scrollbarBounds{minX: right, minY: int(area.Y + area.H)}
+			for y := int(area.Y); y < int(area.Y+area.H); y++ {
+				for x := right - 12; x < right-1; x++ {
+					c := img.RGBAAt(x, y)
+					diff := max(absDiff(int(c.R), int(surface.R)), max(absDiff(int(c.G), int(surface.G)), absDiff(int(c.B), int(surface.B))))
+					if diff <= 2 {
+						continue
+					}
+					b.count++
+					b.minX, b.minY = min(b.minX, x), min(b.minY, y)
+					b.maxX, b.maxY = max(b.maxX, x), max(b.maxY, y)
+				}
+			}
+			if b.count == 0 {
+				t.Fatal("输入框内容溢出时应显示滚动条")
+			}
+			if barWidth := b.maxX - b.minX + 1; barWidth < 5 || barWidth > 8 {
+				t.Fatalf("输入框滚动条视觉宽度应保持 6 左右，实际 %d", barWidth)
+			}
+			if gap := right - 1 - b.maxX; gap < 1 || gap > 4 {
+				t.Fatalf("输入框滚动条应贴近输入框右缘，实际间隙 %d", gap)
+			}
+			uitest.CheckClean(t, tt)
+		})
+	}
+}
+
 // 右上角的侧栏入口固定在整页右上角，中间栏变窄或侧栏展开时都不移动。
 func TestSidebarToggleStaysFixedAtTopRight(t *testing.T) {
 	const windowWidth, windowHeight float32 = 1200, 700
