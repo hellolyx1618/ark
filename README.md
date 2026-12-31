@@ -1,6 +1,6 @@
 # Ark
 
-本地优先的桌面端个人 Agent：对话是一个通用 Agent，支持流式输出、工具调用、人工审批、预算控制、输入 / 输出护栏和交付文件与生成物；同时内置本地模型部署，把本机照片加工成带描述、拍摄时间、地点、人物和向量的记忆库，再由 Agent 检索、回忆与整理。界面是 Go 原生桌面 UI（MyGo），本地模型推理由独立的 Python sidecar 完成，照片和记忆默认只保存在本机。
+本地优先的桌面端个人 Agent：对话是一个通用 Agent，支持文字与图片输入、流式输出、工具调用、人工审批、预算与上下文压缩、MCP 与技能扩展，以及交付文件与生成物；同时内置本地模型部署，把本机照片加工成带描述、拍摄时间、地点、人物和向量的记忆库，再由 Agent 检索、回忆与整理。界面是 Go 原生桌面 UI（MyGo），本地模型推理由独立的 Python sidecar 完成，照片和记忆默认只保存在本机。
 
 当前版本 **0.1.0**，处于早期开发阶段，主要在 macOS / Apple Silicon 上开发和验证。下面列出的是当前代码已经具备的能力；尚未完成的部分见[现状与限制](#现状与限制)。
 
@@ -19,12 +19,11 @@ Ark 的技术栈：
 | 桌面端 | Go + [MyGo](https://github.com/egoist/mygo) 原生 UI | `main.go`、`internal/app` |
 | Agent | [ADK-Go](https://github.com/google/adk-go) Runner、工具与会话 | `internal/agent` |
 | 事件协议 | [AG-UI](https://github.com/ag-ui-protocol/ag-ui) | `internal/agent/agui` |
+| 扩展 | MCP（stdio / Streamable HTTP、OAuth 2.1）与本地 `SKILL.md` 技能 | `internal/mcp`、`internal/skill` |
 | 本地推理 | Python + FastAPI + MLX / insightface + Qwen3-Embedding + Qwen3-VL | `sidecar/` |
 | 存储 | SQLite + sqlite-vec | `internal/store` |
 
-对话时，MyGo 界面把请求交给 Go 侧的 ADK-Go Runner；Runner 负责模型调用、工具执行与审批中断，产出的事件经 `internal/agent/agui` 转成 AG-UI 事件，再由对话模块消费并更新界面。需要人工确认的工具会暂停当前 run，审批决定通过 AG-UI 的 resume 传回，继续同一轮对话。
-
-照片导入的主链路是：sidecar 生成描述并解析 EXIF / 人脸 → Go 侧写入照片记录 → sidecar 生成描述向量 → 写入 sqlite-vec。对话时，Agent 根据问题调用检索工具，工具结果再交给对话模型组织回答。
+对话时，MyGo 界面把请求交给 Go 侧的 ADK-Go Runner，事件经 `internal/agent/agui` 转成 AG-UI 事件驱动界面；需确认的工具会暂停当前 run，审批决定通过 resume 传回后继续同一轮对话。
 
 ## 主要能力
 
@@ -32,31 +31,28 @@ Ark 的技术栈：
 
 对话页是 Ark 的主要入口：左栏管理会话，中间是带执行过程的问答流，右侧栏按需展开交付文件和照片结果。
 
-- 多轮对话，回答流式输出并支持 Markdown，可随时停止；失败时显示错误信息和错误码。
-- 思考、工具调用、中间说明和审批收进可折叠的“处理过程”，结束后显示思考次数、工具步数和用时；工具可展开查看原始输入 / 输出和文件差异。
-- 对话可调用照片、文件、记忆、导入任务和命令工具；单轮受预算、护栏和路径限制，需要确认的操作先暂停并显示审批卡片。
-- 会话自动保存并生成标题，支持改名和删除；交付文件列在回答末尾，可在右侧栏预览文本、Markdown 和图片；照片结果给出缩略图及画面描述、时间、地点和人物。
-- 每轮展示 token 用量、提供方 / 模型、缓存命中和输入输出明细。
+- 多轮对话，支持文字与图片输入（选图 / 拖图，单轮最多 4 张、单张 ≤10 MiB、JPEG / PNG / GIF / WebP），流式 Markdown 回答，可随时停止；失败时显示错误码。
+- 思考、工具调用、中间说明和审批收进可折叠的“处理过程”，可展开查看原始输入 / 输出与文件差异；每轮展示 token 用量、模型、缓存命中和上下文占用。
+- 可调用照片、文件检索、记忆、导入任务、命令、MCP 与技能工具；单轮默认预算为 1 小时、30 次模型调用、200000 token、40 次工具调用、128 KiB 工具输出（`~/.myark/policy.json` 可覆盖并热加载），并在达到上下文阈值时自动压缩历史。
+- 需确认的操作暂停并显示审批卡片，支持单次 / 本会话 / 始终允许与参数级约束；高危删除即使在会话目录内也需审批，控制面文件禁止工具访问。
+- 会话自动保存、生成标题并支持改名与删除；交付文件、照片结果与输入图片附件可在界面中预览和回放。
+- 对话模型内置 DeepSeek（默认 `deepseek-flash`）、OpenAI、火山方舟、通义千问、Kimi、智谱 GLM、硅基流动、OpenRouter 与 Ollama 预设，也支持任意 OpenAI 兼容网关；设置与输入框内均可切换。
 
 ### 本地模型与运行状态
 
 - “设置 → 本地模型”可以启动、关闭、重启本地服务；模型支持在界面内下载、取消、运行和停止。
 - 下载镜像可切换为 `hf-mirror.com` 或自定义地址；人脸模型包会校验 SHA-256。
-- 内置模型如下：
-
-| 模型 | 用途 | 说明 |
-| --- | --- | --- |
-| `Qwen3-Embedding-0.6B-4bit-DWQ` | 文本向量 | 1024 维，约 335 MB；随服务启动常驻，不可单独卸载，向量空间与检索索引绑定 |
-| `Qwen3-VL-4B-Instruct-4bit` | 照片描述 | 约 3.1 GB；首次处理照片时按需加载，也可在界面手动运行 |
-| `insightface / buffalo_l` | 人脸检测与聚类 | 约 275 MB；按需加载，可以不安装 |
-| `Qwen3-ASR-0.6B-8bit` | 视频音轨转写 | 可以下载，但转写端点尚未接通，当前不能运行 |
+- 内置模型：
+  - `Qwen3-Embedding-0.6B-4bit-DWQ`：文本向量（1024 维），随服务启动常驻，向量空间与检索索引绑定。
+  - `Qwen3-VL-4B-Instruct-4bit`：照片描述，首次处理照片时按需加载。
+  - `insightface / buffalo_l`：人脸检测与聚类，按需加载，可不安装。
 
 ### 照片与媒体库
 
 - 从“导入”页添加照片或文件夹，支持 `jpg` / `jpeg` / `png` / `heic` / `heif` / `webp` / `gif` / `bmp` / `tif` / `tiff`。
 - 每张照片在本地由视觉理解模型生成画面描述，解析 EXIF 拍摄时间与 GPS 坐标，再由文本嵌入模型生成 1024 维向量，写入 SQLite + sqlite-vec。
 - 导入任务可以关联来源会话和本批成功导入的照片；Agent 也可以在对话里创建、查询、取消和重试导入任务。
-- 媒体库提供时间轴和地图两种视图，支持按年份、人物、地点筛选（人物可选“任一人”或“同框”），也可以搜索画面内容。地图支持拖动、缩放和重置视角，按经纬度聚成地点簇，并用离线行政区划边界识别省 / 市 / 区县名；不加载在线底图，也不请求逆地理编码服务。
+- 媒体库提供时间轴和地图视图，支持按年份、人物、地点筛选（人物可选“任一人”或“同框”）与画面内容搜索；地图按地点簇展示，并用离线行政区划识别省 / 市 / 区县名。
 
 ### 人物
 
@@ -64,23 +60,6 @@ Ark 的技术栈：
 - 人物页支持全部 / 待命名 / 我 / 已忽略分页，搜索和排序，改名、合并、忽略与恢复、设为“本人”。
 - 设为“本人”会记录到用户档案，之后查询里的“我”会按该人物解析。
 - 人脸模型未下载或检测失败时，照片仍会正常导入，只是跳过人脸部分。
-
-### 对话 Agent 的工具
-
-工具统一在 Go 侧注册和执行，带超时、重试、单轮预算和输出长度限制。
-
-| 工具 | 用途 |
-| --- | --- |
-| `query_photos_by_content` | 按画面描述做语义检索 |
-| `query_photos_by_time` | 按 RFC 3339 拍摄时间范围查照片 |
-| `query_photos_by_people` | 按人物查照片 |
-| `query_photos_by_place` | 按离线行政区划地名查照片，可同时按时间、人物筛选 |
-| `read_file` / `write_file` / `edit_file` | 读写会话目录或用户主目录内的文本文件；敏感、凭据路径拒绝访问；修改人设、记忆文件或会话目录外的文件前先请求批准 |
-| `list_directory` / `glob` / `grep` | 列出目录、按文件名模式递归查找文件、按正则或字面量逐行检索文本内容；默认从当前会话目录起，跳过敏感、隐藏与二进制文件，结果有条数与遍历上限 |
-| `memory` | 以 `add` / `replace` / `remove` 维护长期记忆和用户档案 |
-| `run_command` | 以当前用户权限执行 shell 命令，**不经过沙箱**；默认在会话目录运行且无需审批，目录外先请求批准；超时默认 120 秒、最长 10 分钟，超时会终止进程组 |
-| `create_import_task` / `get_import_task` / `list_import_tasks` / `cancel_import_task` / `retry_import_task` | 管理照片导入任务 |
-| `list_artifacts` / `load_artifacts` | 查看当前会话的生成物及版本并加载内容 |
 
 ### 记忆与人设
 
@@ -91,42 +70,46 @@ Ark 的技术栈：
 - 会话开始时会把这几份文件冻结进该会话的系统提示词快照；会话中途修改文件不会改变当前会话已注入的内容，新对话开始后生效。
 - 长期记忆只应在用户明确要求“记住 / 修改 / 忘记”时由 Agent 写入。
 
+### MCP 与技能
+
+- **MCP 扩展**：在“设置 → 扩展”或 `~/.myark/mcp.json` 配置 MCP 服务，支持 `stdio` 与 Streamable HTTP（`http`）两种传输；可按服务启用 / 关闭、重连、刷新状态，按单个工具开关白名单，工具过多时可折叠展开，首次连接会把发现的工具名物化进配置（之后新增工具默认关闭）。暴露给模型的工具名为 `mcp__<serverID>__<原始工具名>`。
+- **技能**：把技能目录放到 `~/.myark/skills/<name>/`（包含 `SKILL.md`，可选 `references/`、`assets/`、`scripts/`），支持从本地文件夹安装、启停与重新扫描。系统提示词会注入当前可用技能清单，模型在需要时调用 `list_skills` / `load_skill` / `load_skill_resource` 读取完整说明。SKILL.md 的 `metadata.ark.requires` 可声明依赖（内置工具名、PATH 中的命令或 `mcp:<serverID>`），依赖不满足时该技能不会进入本轮。技能清单随会话系统提示词冻结（新对话生效），MCP 配置变更在下轮对话生效。
+
 ## 现状与限制
 
-- 目前只支持照片导入。视频、抽帧、音轨转写和 OCR 等其它资料类型尚未接入，相关接口和字段只是预留。
-- 对话模型内置 DeepSeek（默认 `deepseek-flash`）、OpenAI、火山方舟、通义千问（百炼）、Kimi（Moonshot）、智谱 GLM、硅基流动、OpenRouter 与 Ollama（本地接口）的预设；也可以填写任意 OpenAI 兼容网关。设置 → 对话模型可以保存多套连接并切换当前使用的一套，对话输入框里也可以直接切换模型。
-- 本地模型服务不会随应用自动启动，崩溃后也不会自动重启，需要在设置里手动启动或重启。
-- 地图只基于离线行政区划和经纬度聚簇，不提供在线底图、精准地址或轨迹信息；区划数据下载失败或离线时仍显示地点簇，但没有区划边界与地名。
-- MLX 运行时和本地模型面向 Apple Silicon；其它平台尚未验证。
-- API Key 保存在本机 SQLite 设置表里（数据库文件权限 0600），不是系统钥匙串。
+- 对话除图片附件外不支持 PDF / 音频 / 视频与语音输入；图片随会话存入 SQLite，历史回放会再次发给所选模型。
+- 资料导入仅支持照片，视频加工、OCR 与音轨转写尚未接通；图像生成工具入口关闭。
+- MCP 仅支持 tools（不含 resources / prompts、旧版 SSE），无动态工具发现；OAuth 凭据清除未接界面。
+- 单 Agent 架构，无子代理编排、定时任务、主动对话与中途追问；预算与压缩均为单轮口径，无累计费用上限。
+- `run_command` 以当前用户权限运行、无沙箱；本地模型服务需手动启停、sidecar 无鉴权；API Key 与 OAuth 凭据为 0600 明文存储，非系统钥匙串。
+- 地图仅基于离线行政区划与聚簇，无在线底图或精准地址；MLX 推理仅面向 Apple Silicon，其它平台未验证。
 
 ## 快速开始
 
 前置要求：
 
 - Go 1.27.4 或更新版本（以 [`go.mod`](go.mod) 为准）。
-- Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)（运行本地模型服务需要）。
-- macOS + Apple Silicon 用于运行 MLX 本地模型。
+- 仅使用对话 Agent 不需要 Python 与本地模型；要使用媒体库（照片导入、描述、人物与向量检索）还需要 Python 3.11+、[uv](https://docs.astral.sh/uv/)，MLX 本地模型另需 macOS + Apple Silicon。
 
-安装 Python 依赖并启动开发版应用：
+只用对话 Agent：
+
+```bash
+go tool mygo dev
+```
+
+启动后在“设置 → 对话模型”点默认连接旁的“编辑”，填写 API Key 并保存（可点“测试连接”确认），即可在对话页使用 Ark Agent。需要其他供应商或网关时点“添加模型提供商”新增连接，再“设为当前”切换，也可以在输入框内直接切换模型。可选：在“设置 → 扩展”配置 MCP 服务与技能，或直接编辑 `~/.myark/mcp.json` 与 `~/.myark/skills/`。
+
+使用媒体库（可选）：
 
 ```bash
 cd sidecar
 uv sync --extra dev --extra embedding --extra vlm --extra faces
 cd ..
-
-go tool mygo dev
 ```
 
-Python 依赖默认从官方 PyPI 安装，`uv.lock` 记录的也是官方地址。国内访问较慢时可在用户级 `~/.config/uv/uv.toml` 配置 uv 的 proxy index 走镜像（不要写进仓库配置），`uv.lock` 保持官方地址；配置示例和临时换源的注意事项见 [`sidecar/README.md`](sidecar/README.md#安装)。
+Python 依赖默认从官方 PyPI 安装；国内换源方式见 [`sidecar/README.md` 的安装小节](sidecar/README.md#安装)。
 
-然后在应用里完成首次配置：
-
-1. 进入“设置 → 对话模型”，点默认连接旁的“编辑”，填写 API Key 并保存；可以点“测试连接”确认配置。需要其他供应商或网关时点“添加模型提供商”新增连接，再在列表里“设为当前”切换对话使用的连接。
-2. 进入“设置 → 本地模型”。如果访问 Hugging Face 较慢，先在“模型下载镜像”里选择“国内镜像（hf-mirror.com）”并保存（修改后需重启本地服务生效），再启动本地服务。先下载 `Qwen3-Embedding-0.6B-4bit-DWQ` 并点击“运行”，再下载 `Qwen3-VL-4B-Instruct-4bit`，视觉模型会在首次处理照片时自动加载；需要人物识别时再下载 `insightface / buffalo_l`。
-3. 到“导入”页选择照片或文件夹，等待处理完成后，在“媒体库”“人物”和“对话”页查看和使用。
-
-应用首次启动时会在后台自动下载全国区县级别的离线行政区划数据（下载约 20–30 MB，来自阿里云 DataV GeoAtlas）；地图页会显示下载进度，也可以取消、重试或导入一份同格式的本地 JSON。下载完成前，地图仍可展示地点簇，只是没有区划边界和地名。
+在“设置 → 本地模型”启动本地服务并下载所需模型（访问 Hugging Face 较慢时可切换下载镜像），再到“导入”页选择照片或文件夹，处理完成后即可在“媒体库”“人物”和“对话”页使用。
 
 本地服务也可以在终端手动启动：
 
@@ -135,17 +118,13 @@ cd sidecar
 uv run ark-sidecar   # 监听 127.0.0.1:8970
 ```
 
-如果服务已经在运行，设置页里的启动操作会直接接管现有进程。若应用找不到 `ark-sidecar` 可执行文件，可以用 `ARK_SIDECAR_BINARY` 指定路径，或把它放到 `PATH` 中。
-
-默认数据目录是 `~/.myark`，模型放在 `~/.myark/models`；开发或测试时可用 `ARK_ROOT_DIR` 把整个数据根目录指到别处。
-
 ## 数据与隐私
 
 默认的本地数据布局：
 
 ```text
 ~/.myark/
-├── ark.db                     # SQLite：照片、向量、人物、会话、导入任务、设置等
+├── ark.db                     # SQLite：照片、向量、人物、会话事件（含对话图片）、导入任务、设置等
 ├── models/                    # 本地模型权重
 ├── persona/
 │   ├── IDENTITY.md
@@ -153,53 +132,35 @@ uv run ark-sidecar   # 监听 127.0.0.1:8970
 ├── memories/
 │   ├── USER.md
 │   └── MEMORY.md
+├── skills/                    # 本地技能目录：<name>/SKILL.md 与 references/assets/scripts
 ├── regions/
 │   └── region_boundaries.json  # 首次使用时下载的离线行政区划数据
 ├── sessions/
-│   ├── <sessionID>.jsonl      # 每轮完成后的界面快照
+│   ├── <sessionID>.jsonl      # 每轮完成后的界面快照（图片附件只记元数据）
 │   └── <sessionID>/artifacts/ # 生成物版本快照
-└── policy.json                # Agent 单轮预算配置（首次启动时生成默认值）
+├── mcp.json                   # MCP 服务与工具白名单配置
+├── mcp-oauth.json             # MCP OAuth 凭据（0600）
+├── allowlist.json             # 工具审批授权规则（支持参数级约束）
+└── policy.json                # Agent 单轮预算与压缩配置（首次启动时生成默认值）
 ~/MyArk/
+├── originals/                 # 导入照片的托管原件副本
 └── <会话目录>/                 # 每个会话独立的 Agent 工作目录与交付文件
 ```
 
-- 原始照片的读取、描述生成、向量化、EXIF 解析和人脸向量计算都在本机完成；照片文件不会上传给对话模型。
-- 使用 DeepSeek、OpenAI 等云端模型时，对话内容以及工具返回的结果会发送到所选供应商。照片工具的结果包含画面描述、地点、人物、文件名和原始路径，使用云端模型前请了解这一点。
+`allowlist.json`、`policy.json`、`mcp.json`、`mcp-oauth.json` 与 `ark.db` 及其 WAL 伴随文件属于受保护的控制面文件，所有工具（含 MCP 与 shell 命令）都不能借入参访问或修改它们。
+
+- 原始照片的读取、描述生成、向量化、EXIF 解析和人脸向量计算都在本机完成；照片文件本身不会上传给对话模型。
+- 使用 DeepSeek、OpenAI 等云端模型时，对话内容、上传的图片以及工具返回的结果会发送到所选供应商。照片工具的结果包含画面描述、地点、人物、文件名和原始路径，使用云端模型前请了解这一点。
 - Ark 项目本身不收集使用数据；只有你配置的模型接口、主动触发的模型下载，以及首次启动时的离线行政区划数据下载会访问网络。
 - 不想使用云端对话模型时可以选 Ollama（本机接口），这样除模型下载外不依赖云端服务。
 
 ## 开发
 
-构建、测试、图标生成、Agent 评测、单轮策略和环境变量的完整说明见[开发文档](docs/development.md)。常用命令：
-
-```bash
-go build ./...            # 编译 Go 侧
-go test ./...             # Go 测试
-go tool mygo vet          # Go vet + 原生 UI 检查
-go tool mygo dev          # 开发版，改 Go 代码后自动重新构建并重启
-go tool mygo build        # 打包；macOS 上生成 build/ 下的 .app 和 .dmg
-```
+构建、测试、图标生成、Agent 评测、单轮策略、环境变量与打包说明见[开发文档](docs/development.md)；常用命令为 `go test ./...`、`go tool mygo dev`、`go tool mygo build`（macOS 上生成 `build/` 下的 `.app` 和 `.dmg`）。
 
 ## 目录结构
 
-```text
-ark/
-├── main.go            应用入口（MyGo 主进程）
-├── internal/
-│   ├── app/           窗口外壳、侧栏、路由与模块接线
-│   ├── chat/          对话界面与会话
-│   ├── media/         媒体库：时间轴、地图、筛选、搜索与最近删除
-│   ├── agent/         对话 Agent：Runner、工具、审批与 AG-UI
-│   ├── store/         SQLite + sqlite-vec
-│   └── sidecar/       Python 服务进程守护与 HTTP 客户端
-├── sidecar/           Python 本地模型服务（127.0.0.1:8970）
-├── cmd/ark-eval/      Agent 评测命令行
-├── evals/             评测用例、fixture 与说明
-├── docs/              开发文档
-└── resources/         应用图标与社交预览图
-```
-
-完整目录与各包职责见[开发文档](docs/development.md#目录结构)。
+源码目录与各包职责见[开发文档](docs/development.md#目录结构)。
 
 ## 许可
 
@@ -213,4 +174,4 @@ Ark 的源代码采用 [MIT License](LICENSE) 发布。
 
 ## 参与
 
-欢迎提交 Issue 和 Pull Request。修改后请至少运行 `go test ./...` 和 `sidecar` 下的 `uv run pytest`；涉及本地模型链路的改动，再运行对应的真实 sidecar 测试。提交日志或截图前请移除本机的个人路径、照片、密钥和对话内容。
+欢迎提交 Issue 和 Pull Request。提交前请运行 `go test ./...` 与 `sidecar` 下的 `uv run pytest`，并移除日志或截图中的个人路径、照片、密钥和对话内容。
