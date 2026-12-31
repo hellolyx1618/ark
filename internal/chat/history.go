@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -85,6 +86,33 @@ func eventText(ev *session.Event) string {
 	return b.String()
 }
 
+// userEventContent 从 ADK 的用户事件里还原文本与图片附件。
+func userEventContent(ev *session.Event) (string, []ImageAttachment) {
+	if ev == nil || ev.Content == nil {
+		return "", nil
+	}
+	var text strings.Builder
+	var images []ImageAttachment
+	for _, part := range ev.Content.Parts {
+		if part == nil || part.Thought {
+			continue
+		}
+		if part.Text != "" {
+			text.WriteString(part.Text)
+		}
+		if blob := part.InlineData; blob != nil && len(blob.Data) > 0 {
+			images = append(images, ImageAttachment{
+				ID:       fmt.Sprintf("%s-%d", ev.ID, len(images)),
+				Name:     blob.DisplayName,
+				MIMEType: blob.MIMEType,
+				Size:     int64(len(blob.Data)),
+				Data:     blob.Data,
+			})
+		}
+	}
+	return text.String(), images
+}
+
 // applyHistory 在主线程把历史事件重建为新的 Session/Turn/StepState/ActivityState。
 // 它复用实时链路的事件折叠函数，避免历史与实时出现两套状态机。
 func (m *Model) applyHistory(s *Session, history []*session.Event) {
@@ -117,6 +145,7 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		return nil
 	}
 	var prompt string
+	var attachments []ImageAttachment
 	var started, ended time.Time
 	for _, ev := range group.Events {
 		if ev == nil {
@@ -128,8 +157,8 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		if !ev.Timestamp.IsZero() {
 			ended = ev.Timestamp
 		}
-		if prompt == "" && ev.Author == "user" {
-			prompt = eventText(ev)
+		if prompt == "" && len(attachments) == 0 && ev.Author == "user" {
+			prompt, attachments = userEventContent(ev)
 		}
 	}
 	id := group.InvocationID
@@ -137,6 +166,7 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		id = newTurnID()
 	}
 	turn := NewTurn(id, prompt)
+	turn.Attachments.Set(attachments)
 	if !started.IsZero() {
 		turn.Started = started
 	}

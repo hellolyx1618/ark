@@ -35,9 +35,10 @@ type StepSnapshot struct {
 
 // TurnSnapshot 是一轮对话的纯值快照，写到 sessions 目录时一行一个。
 type TurnSnapshot struct {
-	ID      string              `json:"id"`
-	Prompt  string              `json:"prompt"`
-	Started time.Time           `json:"started"`
+	ID          string            `json:"id"`
+	Prompt      string            `json:"prompt"`
+	Attachments []AttachmentRef   `json:"attachments,omitempty"`
+	Started     time.Time         `json:"started"`
 	Ended   time.Time           `json:"ended,omitempty"`
 	Final   string              `json:"final"`
 	Error   TurnError           `json:"error"`
@@ -127,10 +128,16 @@ func (t *Turn) ToSnapshot() TurnSnapshot {
 		return TurnSnapshot{}
 	}
 	steps := snapshotSignalValue(t.Steps)
+	attachments := snapshotSignalValue(t.Attachments)
+	refs := make([]AttachmentRef, 0, len(attachments))
+	for _, att := range attachments {
+		refs = append(refs, att.ref())
+	}
 	out := TurnSnapshot{
-		ID:      t.ID,
-		Prompt:  t.Prompt,
-		Started: t.Started,
+		ID:          t.ID,
+		Prompt:      t.Prompt,
+		Attachments: refs,
+		Started:     t.Started,
 		Ended:   t.Ended,
 		Final:   snapshotSignalValue(t.Final),
 		Error:   snapshotSignalValue(t.Error),

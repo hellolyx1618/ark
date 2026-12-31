@@ -102,12 +102,12 @@ const (
 // RunInput 是一轮对话的输入。
 type RunInput struct {
 	SessionID string // AG-UI threadId；agent 侧对应 ADK sessionID；为空表示首轮，由 agent 创建
-	Prompt    string
+	Parts     []InputPart
 	Thinking  ThinkingMode
 	// RunID 是本次 AG-UI run 的 ID；为空时生成新的 UUIDv7。审批恢复是一次新
 	// run，因此也必须用新的 RunID，不能复用 ADK invocationID。
 	RunID string
-	// Resume 非空表示恢复因工具审批暂停的 run。恢复时 Prompt 必须为空。
+	// Resume 非空表示恢复因工具审批暂停的 run。恢复时 Parts 必须为空。
 	Resume []aguitypes.ResumeEntry
 }
 
@@ -228,7 +228,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 		input.SessionID = strings.TrimSpace(input.SessionID)
 		var meta *agui.SessionMeta
 		if len(input.Resume) == 0 && input.SessionID == "" {
-			title := r.sessionTitle(runCtx, strings.TrimSpace(input.Prompt))
+			title := r.sessionTitle(runCtx, strings.TrimSpace(input.PromptText()))
 			id, err := r.createSession(runCtx, title)
 			if err != nil {
 				yield(nil, err)
@@ -255,14 +255,29 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 
 func (r *Runner) validateRunInput(ctx context.Context, in RunInput) error {
 	resume := len(in.Resume) > 0
-	prompt := strings.TrimSpace(in.Prompt)
+	hasContent := strings.TrimSpace(in.PromptText()) != "" || in.HasImages()
 	switch {
-	case !resume && prompt == "":
+	case !resume && !hasContent:
 		return errors.New("ark/agent: 消息不能为空")
-	case resume && prompt != "":
+	case resume && hasContent:
 		return errors.New("ark/agent: 恢复审批时不能同时发送消息")
 	case resume && strings.TrimSpace(in.SessionID) == "":
 		return errors.New("ark/agent: 恢复审批需要会话 ID")
+	}
+	if !resume {
+		images := 0
+		for _, part := range in.Parts {
+			if part.Image == nil {
+				continue
+			}
+			images++
+			if images > MaxImagesPerTurn {
+				return fmt.Errorf("ark/agent: 一轮最多附带 %d 张图片", MaxImagesPerTurn)
+			}
+			if _, err := SupportedImageMIME(part.Image.Data); err != nil {
+				return err
+			}
+		}
 	}
 	if resume {
 		return r.validateResume(ctx, in)

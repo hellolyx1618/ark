@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 	adkmodel "google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/domain"
 )
@@ -107,16 +108,54 @@ func estimateContextWeights(req *adkmodel.LLMRequest) contextUsageWeights {
 			tools = string(b)
 		}
 	}
-	var messages string
-	if len(req.Contents) > 0 {
-		if b, err := json.Marshal(req.Contents); err == nil {
-			messages = string(b)
-		}
-	}
 	return contextUsageWeights{
 		system:   estimateRequestTokens(system),
 		tools:    estimateRequestTokens(tools),
-		messages: estimateRequestTokens(messages),
+		messages: estimateMessagesTokens(req.Contents),
+	}
+}
+
+// estimateMessagesTokens 估算对话消息的相对文本量。图片 InlineData 不能直接
+// 按 base64 字符数计入权重（会被夸大成几万 token），改为每张按分辨率档位给
+// 一个固定近似，最终分项仍由模型上报的 PromptTokenCount 校准。
+func estimateMessagesTokens(contents []*genai.Content) float64 {
+	if len(contents) == 0 {
+		return 0
+	}
+	sanitized := make([]*genai.Content, 0, len(contents))
+	var imageTokens float64
+	for _, content := range contents {
+		if content == nil {
+			sanitized = append(sanitized, nil)
+			continue
+		}
+		cloned := *content
+		cloned.Parts = make([]*genai.Part, 0, len(content.Parts))
+		for _, part := range content.Parts {
+			if part != nil && part.InlineData != nil {
+				cloned.Parts = append(cloned.Parts, &genai.Part{})
+				imageTokens += estimateImageTokens(part.InlineData.Data)
+				continue
+			}
+			cloned.Parts = append(cloned.Parts, part)
+		}
+		sanitized = append(sanitized, &cloned)
+	}
+	b, err := json.Marshal(sanitized)
+	if err != nil {
+		return imageTokens
+	}
+	return estimateRequestTokens(string(b)) + imageTokens
+}
+
+func estimateImageTokens(data []byte) float64 {
+	switch {
+	case len(data) <= 256<<10:
+		return 1000
+	case len(data) <= 1<<20:
+		return 1200
+	default:
+		return 1500
 	}
 }
 

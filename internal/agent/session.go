@@ -104,6 +104,11 @@ func (r *Runner) GenerateSessionTitle(ctx context.Context, query string) string 
 // sessionTitle 确定首轮会话的标题：短问句直接用原句，长问句尝试让模型摘要，
 // 失败或超时则回退到截断标题。
 func (r *Runner) sessionTitle(ctx context.Context, query string) string {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		// 纯图片提问没有文本可摘要，也不把图片塞给标题模型。
+		return "图片提问"
+	}
 	title := utils.ConversationTitleFromQuery(query)
 	if len([]rune(strings.TrimSpace(query))) <= 20 {
 		return title

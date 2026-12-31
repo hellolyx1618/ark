@@ -111,7 +111,9 @@ func RunConversation(ctx context.Context, runner Runner, sessionID string, opts 
 
 	for _, prompt := range opts.Prompts {
 		var answer strings.Builder
-		in := agent.RunInput{SessionID: trace.SessionID, Prompt: prompt, Thinking: opts.Thinking}
+		in := agent.TextInput(prompt)
+		in.SessionID = trace.SessionID
+		in.Thinking = opts.Thinking
 		completed := false
 		for runIndex := 0; runIndex < maxRuns; runIndex++ {
 			var finished *events.RunFinishedEvent

@@ -78,7 +78,9 @@ func TestRealLLMStream(t *testing.T) {
 	const prompt = "写一个笔记吧，我今天学习了 agent 开发了，集成了记忆与上下文组装 很有收获；今天天气很冷。写完笔记后，你可以看看我上周今天干了啥，如果找到了话，再总结一下 补充到笔记中。如果找不到照片，可以在笔记里补充一句话，没有找到上周的照片。"
 	var got []events.Event
 	var reply strings.Builder
-	for ev, err := range r.Run(ctx, RunInput{SessionID: sessionID, Prompt: prompt}) {
+	in := TextInput(prompt)
+	in.SessionID = sessionID
+	for ev, err := range r.Run(ctx, in) {
 		if err != nil {
 			t.Fatalf("Run 失败：%v", err)
 		}

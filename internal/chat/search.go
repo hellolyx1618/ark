@@ -20,12 +20,13 @@ import (
 )
 
 // realAnswer 用 Agent Runner 生成一轮回答，事件在后台产出、批量送回主线程折叠。
-func (m *Model) realAnswer(c *ui.Context, s *Session, turn *Turn, query string) {
-	m.streamTurn(c, s, turn, agent.RunInput{SessionID: s.ID, Prompt: query})
+func (m *Model) realAnswer(c *ui.Context, s *Session, turn *Turn, in agent.RunInput) {
+	in.SessionID = s.ID
+	m.streamTurn(c, s, turn, in)
 }
 
 // streamTurn 用给定的 RunInput 跑一轮并把事件折回同一 Turn。普通新消息与
-// 审批恢复共用这条链路，区别只在 RunInput 带的是 Prompt 还是 Resume。
+// 审批恢复共用这条链路，区别只在 RunInput 带的是 Parts 还是 Resume。
 func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunInput) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel

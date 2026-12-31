@@ -17,16 +17,32 @@ import (
 	"github.com/hellolyx1618/ark/internal/domain"
 )
 
-// buildRunMessage 把一轮输入变成 ADK 的用户消息。普通轮次是文本；人工审批
-// 恢复轮次是一条只带 FunctionResponse 的用户消息。
+// buildRunMessage 把一轮输入变成 ADK 的用户消息。普通轮次是文本与图片的
+// 有序组合；人工审批恢复轮次是一条只带 FunctionResponse 的用户消息。
 func buildRunMessage(in RunInput) (*genai.Content, error) {
 	if len(in.Resume) > 0 {
-		if strings.TrimSpace(in.Prompt) != "" {
+		if strings.TrimSpace(in.PromptText()) != "" || in.HasImages() {
 			return nil, errors.New("ark/agent: 恢复审批时不能同时发送消息")
 		}
 		return resumeContent(in.Resume)
 	}
-	return genai.NewContentFromText(strings.TrimSpace(in.Prompt), genai.RoleUser), nil
+	parts := make([]*genai.Part, 0, len(in.Parts))
+	for _, part := range in.Parts {
+		switch {
+		case part.Image != nil:
+			parts = append(parts, &genai.Part{InlineData: &genai.Blob{
+				MIMEType:    part.Image.MIMEType,
+				DisplayName: part.Image.Name,
+				Data:        part.Image.Data,
+			}})
+		case strings.TrimSpace(part.Text) != "":
+			parts = append(parts, &genai.Part{Text: strings.TrimSpace(part.Text)})
+		}
+	}
+	if len(parts) == 0 {
+		return nil, errors.New("ark/agent: 消息不能为空")
+	}
+	return &genai.Content{Role: genai.RoleUser, Parts: parts}, nil
 }
 
 // resumeContent 把 AG-UI 的 resume 条目转换成 ADK 认的 FunctionResponse。

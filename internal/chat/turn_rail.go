@@ -3,6 +3,7 @@ package chat
 import (
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -95,11 +96,15 @@ func turnRail(m *Model, feed *chatFeed) {
 func turnRailItems(turns []*Turn) []railItem {
 	out := make([]railItem, len(turns))
 	for i, t := range turns {
+		prompt := t.Prompt
+		if strings.TrimSpace(prompt) == "" && len(t.Attachments.Peek()) > 0 {
+			prompt = "[图片]"
+		}
 		out[i] = railItem{
 			ID:     t.ID,
 			Index:  i,
 			Total:  len(turns),
-			Prompt: t.Prompt,
+			Prompt: prompt,
 		}
 	}
 	return out

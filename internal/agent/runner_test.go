@@ -225,7 +225,9 @@ func runStream(t *testing.T, r *Runner, ctx context.Context, sessionID, text str
 func runRunner(t *testing.T, r *Runner, ctx context.Context, sessionID, text string) ([]events.Event, error) {
 	t.Helper()
 	var got []events.Event
-	for ev, err := range r.Run(ctx, RunInput{SessionID: sessionID, Prompt: text}) {
+	in := TextInput(text)
+	in.SessionID = sessionID
+	for ev, err := range r.Run(ctx, in) {
 		if err != nil {
 			return got, err
 		}

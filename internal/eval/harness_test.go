@@ -108,7 +108,7 @@ func TestRunConversationHandlesApprovalResume(t *testing.T) {
 	if trace.Status != "completed" || len(trace.Approvals) != 1 || trace.Approvals[0].Decision != "approved" {
 		t.Fatalf("审批恢复不正确：%+v", trace)
 	}
-	if len(runner.inputs) != 2 || len(runner.inputs[1].Resume) != 1 || runner.inputs[1].Prompt != "" {
+	if len(runner.inputs) != 2 || len(runner.inputs[1].Resume) != 1 || runner.inputs[1].PromptText() != "" {
 		t.Fatalf("恢复输入不正确：%+v", runner.inputs)
 	}
 	if !resumeConfirmed(t, runner.inputs[1]) {

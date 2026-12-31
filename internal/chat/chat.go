@@ -177,7 +177,8 @@ type Turn struct {
 	Started time.Time
 	Ended   time.Time
 
-	FileIDs *ui.Signal[[]string]  // 最终输出附带的生成物文件 ID
+	Attachments *ui.Signal[[]ImageAttachment] // 本轮用户附带的图片
+	FileIDs     *ui.Signal[[]string]          // 最终输出附带的生成物文件 ID
 	Final   *ui.Signal[string]    // 最终文本
 	Error   *ui.Signal[TurnError] // 本轮运行错误；零值表示没有错误
 	// Compaction 表示本轮发生过上下文压缩；界面据此显示压缩分割线。
@@ -198,6 +199,7 @@ func NewTurn(id, prompt string) *Turn {
 		ID:                id,
 		Prompt:            prompt,
 		Started:           time.Now(),
+		Attachments:       ui.NewSignalFunc([]ImageAttachment{}, attachmentsEqual),
 		FileIDs:           ui.NewSignalFunc([]string{}, nil),
 		Final:             ui.NewSignal(""),
 		Error:             ui.NewSignal(TurnError{}),

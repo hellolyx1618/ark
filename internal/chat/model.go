@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/llm"
@@ -79,7 +80,8 @@ type Model struct {
 	// ContextBreakdown 是最近一次模型请求的三部分上下文估算；nil 表示无分项。
 	ContextBreakdown *ui.Signal[*domain.ContextUsageBreakdown]
 
-	Draft *ui.Signal[string]
+	Draft       *ui.Signal[string]
+	Attachments *ui.Signal[[]ImageAttachment]
 
 	// pendingFocusBody 是发送后要把焦点移过去的回答正文对应的轮次；
 	// 该轮正文第一次挂载时消费。
@@ -157,6 +159,7 @@ func NewModel(deps Deps) *Model {
 		onChatPageFn:     deps.OnChatPage,
 		modelSwitcher:    deps.ModelSwitcher,
 		Draft:            ui.NewSignal(""),
+		Attachments:      ui.NewSignalFunc([]ImageAttachment{}, attachmentsEqual),
 		modelPick:        ui.NewSignal(""),
 		ContextUsed:      ui.NewSignal(int64(0)),
 		ContextBreakdown: ui.NewSignal[*domain.ContextUsageBreakdown](nil),
@@ -537,10 +540,11 @@ func (m *Model) useInvocationID(s *Session, turn *Turn, invocationID string) {
 	s.Turns.Set(slices.Clone(s.Turns.Peek()))
 }
 
-// Send 发送输入框里的文字。接入 Runner 时走真实 Agent；否则走本地检索或示例回答。
+// Send 发送输入框里的文字与图片。接入 Runner 时走真实 Agent；否则走本地检索或示例回答。
 func (m *Model) Send(feed *chatFeed) {
 	q := strings.TrimSpace(m.Draft.Peek())
-	if q == "" {
+	attachments := m.Attachments.Peek()
+	if q == "" && len(attachments) == 0 {
 		return
 	}
 	s := m.current()
@@ -557,14 +561,20 @@ func (m *Model) Send(feed *chatFeed) {
 	}
 	m.touchSession(s)
 	m.Draft.Set("")
+	m.Attachments.Set([]ImageAttachment{})
 
 	realAgent := m.runner != nil
 	// 草稿会话的真实标题由 agent 的 session_meta 回传；其余情况立即用问句兜底。
 	if s.Title.Peek() == "新对话" && (!realAgent || s.ID != draftSessionID) {
-		s.Title.Set(utils.ConversationTitleFromQuery(q))
+		fallback := utils.ConversationTitleFromQuery(q)
+		if q == "" {
+			fallback = "图片提问"
+		}
+		s.Title.Set(fallback)
 	}
 
 	turn := NewTurn(newTurnID(), q)
+	turn.Attachments.Set(append([]ImageAttachment{}, attachments...))
 	// 这一轮的回答正文挂载时自动接住焦点。
 	m.pendingFocusBody = turn
 	rt := m.runtimeFor(s)
@@ -585,7 +595,14 @@ func (m *Model) Send(feed *chatFeed) {
 
 	c := ui.Current()
 	if realAgent {
-		m.realAnswer(c, s, turn, q)
+		parts := make([]agent.InputPart, 0, 1+len(attachments))
+		if q != "" {
+			parts = append(parts, agent.InputPart{Text: q})
+		}
+		for _, att := range attachments {
+			parts = append(parts, att.inputPart())
+		}
+		m.realAnswer(c, s, turn, agent.RunInput{Parts: parts})
 		return
 	}
 	if m.photos != nil {

@@ -412,7 +412,9 @@ func TestUserStopIsNotClassifiedAsWallClockTimeout(t *testing.T) {
 	defer cancel()
 	var got []events.Event
 	stopped := false
-	for ev, runErr := range r.Run(ctx, RunInput{SessionID: convID, Prompt: "停一下"}) {
+	in := TextInput("停一下")
+	in.SessionID = convID
+	for ev, runErr := range r.Run(ctx, in) {
 		if runErr != nil {
 			t.Fatalf("用户停止不应作为 Run 错误返回：%v", runErr)
 		}
