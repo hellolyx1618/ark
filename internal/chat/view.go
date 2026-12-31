@@ -769,7 +769,8 @@ func stepMessageView(m *Model, step *StepState) {
 			ui.Show(func() bool { return strings.TrimSpace(step.Title.Get()) != "" }, func() {
 				ui.Text(step.Title).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Label("提示标题")
 			})
-			// 中间说明属于模型给用户看的答复，用正文色与弱化的「思考」行区分开。
+			// 中间说明属于模型给用户看的答复，与处理过程内容同字号，
+			// 用正文色与弱化的「思考」行区分开。
 			markdown.View(step.Message, &m.md).Style(s.FontSize(13), s.LineHeight(1.55), s.TextColor(s.Palette.Text))
 		})
 	})

@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/icons"
@@ -123,6 +125,47 @@ func TestProcessStaysOpenWhileRunningAndCollapsesAfterCompletion(t *testing.T) {
 	}
 	if tt.HasText("执行过程") {
 		t.Fatal("不应再出现独立的顶层“执行过程”入口")
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// 流式文本收进处理过程时使用处理过程字号，高度只随字号小幅变化，
+// 位置不应大幅跳动。
+func TestStreamingTextFlushKeepsHeight(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	sess := m.Current()
+	turn := NewTurn("t1", "问题")
+	rt := newTurnRuntime(turn)
+	sess.Turns.Set([]*Turn{turn})
+	applyTurnEvent(turn, rt, events.NewRunStartedEvent("s1", "r1"))
+	applyTurnEvent(turn, rt, events.NewReasoningMessageStartEvent("reason-1", "assistant"))
+	applyTurnEvent(turn, rt, events.NewReasoningMessageContentEvent("reason-1", "想一下"))
+	applyTurnEvent(turn, rt, events.NewReasoningMessageEndEvent("reason-1"))
+	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "阶段1：查看当前会话目录"))
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	// 正文流式显示，逐帧推进直到文字出现。
+	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("阶段1：查看当前会话目录") })
+	before, ok := tt.Find("阶段1：查看当前会话目录")
+	if !ok {
+		t.Fatalf("找不到流式文本，当前文本：%v", tt.Texts())
+	}
+	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "list_directory"))
+	tt.Frame()
+	after, ok := tt.Find("阶段1：查看当前会话目录")
+	if !ok {
+		t.Fatalf("文本收进处理过程后应仍可见，当前文本：%v", tt.Texts())
+	}
+	if math.Abs(float64(after.H-before.H)) > 4.5 {
+		t.Fatalf("收进处理过程前后文本高度变化过大：%v -> %v", before.H, after.H)
+	}
+	// 收进处理过程后整体左移一个面板缩进（边框 1 + 内边距 12），宽度同步变化。
+	if math.Abs(float64(after.W-before.W)) > 16 {
+		t.Fatalf("收进处理过程前后文本宽度变化过大：%v -> %v", before.W, after.W)
+	}
+	if math.Abs(float64(after.Y-before.Y)) > 20 {
+		t.Fatalf("收进处理过程前后文本位置不应大幅跳动：%v -> %v", before.Y, after.Y)
 	}
 	uitest.CheckClean(t, tt)
 }
