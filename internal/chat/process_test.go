@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/icons"
+	"github.com/hellolyx1618/ark/internal/uikit"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -124,6 +125,52 @@ func TestProcessStaysOpenWhileRunningAndCollapsesAfterCompletion(t *testing.T) {
 		t.Fatal("不应再出现独立的顶层“执行过程”入口")
 	}
 	uitest.CheckClean(t, tt)
+}
+
+// 工具之间的模型说明用正文色显示，与弱化的「思考」内容区分开。
+func TestProcessMessageUsesBodyTextColor(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			m := NewModel(Deps{Paths: testPaths(t)})
+			turn := newProcessTestTurn()
+			turn.Started = time.Unix(1_700_000_000, 0)
+			turn.Ended = turn.Started.Add(18 * time.Second)
+			turn.Status.Set(TurnCompleted)
+			m.Current().Turns.Set([]*Turn{turn})
+
+			tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{Dark: dark})
+			defer tt.Close()
+			tt.Frame()
+			if err := tt.Click("处理过程"); err != nil {
+				t.Fatalf("展开处理过程：%v", err)
+			}
+			tt.Frame()
+
+			msg, ok := tt.Find("先查一下")
+			if !ok {
+				t.Fatalf("找不到中间说明，当前文本：%v", tt.Texts())
+			}
+			want := uitest.RGBOf(uikit.Theme(dark).Text, dark)
+			img := tt.Image()
+			found := false
+			for y := int(msg.Y); y < int(msg.Y+msg.H) && !found; y++ {
+				for x := int(msg.X); x < int(msg.X+msg.W); x++ {
+					if nearChatRGB(uitest.ColorAt(img, x, y), want) {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("中间说明应使用正文色 %v", want)
+			}
+			uitest.CheckClean(t, tt)
+		})
+	}
 }
 
 func TestThinkingRowRevealsChevronOnHover(t *testing.T) {
