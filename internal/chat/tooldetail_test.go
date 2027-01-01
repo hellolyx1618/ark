@@ -405,12 +405,12 @@ func TestActivityFileNameNotInGeneratedFilesIsSilent(t *testing.T) {
 }
 
 func TestFileToolRowShowsDescriptionFileNameAndOutcome(t *testing.T) {
-	turn := readFileToolTurn(`{"content":"文件内容","path":"/tmp/note.md","size":12,"total_size":12}`)
+	turn := readFileToolTurn(`{"content":"文件内容","path":"/tmp/note.md","start_line":1,"end_line":1,"total_lines":1,"size":12,"total_size":12}`)
 	act := turn.Steps.Get()[0].Activities.Get()[0]
 	act.Args.Set(`{"purpose":"查看人设内容","path":"/tmp/note.md"}`)
 	tt, closeTester := showToolDetails(t, turn)
 	defer closeTester()
-	for _, want := range []string{"查看人设内容", "note.md", "已读取 4 字符"} {
+	for _, want := range []string{"查看人设内容", "note.md", "已读取 L1 / 共 1 行 · 12 字节"} {
 		if !tt.HasExactText(want) {
 			t.Fatalf("工具行应显示 %q，当前文本：%v", want, tt.Texts())
 		}

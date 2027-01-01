@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/mcp"
@@ -316,15 +315,11 @@ func summarizeReadFileResult(raw []byte) string {
 		return summarizeResult(raw)
 	}
 	// 文件名由 toolPresenter 的主要参数显示，结果摘要只写读取结果，避免重复。
+	summary := "已读取 " + readFileProgressText(result)
 	if result.Truncated {
-		if result.TotalLines > 0 && result.StartLine > 0 {
-			return fmt.Sprintf("已读取第 %d-%d 行 / 共 %d 行（已截断）",
-				result.StartLine, result.EndLine, result.TotalLines)
-		}
-		return "已读取 " + formatReadBytes(result.Size) + " / 共 " +
-			formatReadBytes(result.TotalSize) + "（已截断）"
+		summary += "（已截断）"
 	}
-	return "已读取 " + strconv.Itoa(utf8.RuneCountInString(result.Content)) + " 字符"
+	return summary
 }
 
 func formatReadBytes(n int64) string {

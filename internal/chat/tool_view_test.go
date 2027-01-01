@@ -344,7 +344,7 @@ func readFileToolTurn(raw string) *Turn {
 }
 
 func TestReadFileDetailShowsContentInsteadOfJSON(t *testing.T) {
-	raw := `{"_provenance":{"source":"tool","tool":"read_file","trust":"untrusted"},"content":"# 标题\n第一行\n第二行\n","path":"/tmp/note.md","size":20,"total_size":20}`
+	raw := `{"_provenance":{"source":"tool","tool":"read_file","trust":"untrusted"},"content":"# 标题\n第一行\n第二行\n","path":"/tmp/note.md","start_line":1,"end_line":3,"total_lines":3,"size":20,"total_size":20}`
 	tt, closeTester := showToolDetails(t, readFileToolTurn(raw))
 	defer closeTester()
 	if err := tt.Click("读文件"); err != nil {
@@ -353,6 +353,9 @@ func TestReadFileDetailShowsContentInsteadOfJSON(t *testing.T) {
 	tt.Frame()
 	if tt.HasExactText("文件内容") {
 		t.Fatalf("展开后的读文件详情不应再显示“文件内容”标题：%v", tt.Texts())
+	}
+	if !tt.HasExactText("L1-3 / 共 3 行 · 20 字节") {
+		t.Fatalf("读文件详情应显示读取范围与字节数：%v", tt.Texts())
 	}
 	info, ok := tt.AccessNamed("工具读取的文件内容")
 	if !ok || !strings.Contains(info.Value, "# 标题") || !strings.Contains(info.Value, "第一行") {
@@ -367,7 +370,7 @@ func TestReadFileDetailShowsContentInsteadOfJSON(t *testing.T) {
 }
 
 func TestReadFileDetailRendersCodeWithEditor(t *testing.T) {
-	raw := `{"content":"package main\n\nfunc main() {}\n","path":"/tmp/main.go","size":27,"total_size":27}`
+	raw := `{"content":"package main\n\nfunc main() {}\n","path":"/tmp/main.go","start_line":1,"end_line":3,"total_lines":3,"size":27,"total_size":27}`
 	turn := readFileToolTurn(raw)
 	tt, closeTester := showToolDetails(t, turn)
 	defer closeTester()
@@ -397,8 +400,9 @@ func TestReadFileDetailShowsTruncatedNotice(t *testing.T) {
 		t.Fatalf("展开读文件详情：%v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("已截断") || !tt.HasText("start_line 4") || !tt.HasText("第 1-3 行 / 共 10 行") {
-		t.Fatalf("被截断的读文件结果应提示如何继续读取：%v", tt.Texts())
+	if !tt.HasText("已截断") || !tt.HasText("start_line 4") || !tt.HasText("L1-3 / 共 10 行") ||
+		!tt.HasText("3 字节 / 共 100 字节") {
+		t.Fatalf("被截断的读文件结果应提示读取范围、字节数及如何继续读取：%v", tt.Texts())
 	}
 }
 

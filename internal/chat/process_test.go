@@ -340,7 +340,7 @@ func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
 	read := NewActivity("read-1", "read_file")
 	read.Name = "读文件"
 	read.Args.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`)
-	read.Result.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`)
+	read.Result.Set(`{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","start_line":1,"end_line":1,"total_lines":1,"size":3,"total_size":3}`)
 	read.Status.Set(ActivityCompleted)
 	edit := NewActivity("edit-1", "edit_file")
 	edit.Name = "编辑文件"
@@ -368,7 +368,7 @@ func TestActivityRowsShowActionFileNameAndOutcome(t *testing.T) {
 		"读文件图标",
 		"读文件",
 		"2026-12-21-notes.md",
-		"已读取 3 字符",
+		"已读取 L1 / 共 1 行 · 3 字节",
 		"编辑文件图标",
 		"编辑文件",
 		"已编辑 1 处",

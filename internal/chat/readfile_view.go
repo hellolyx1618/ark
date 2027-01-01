@@ -23,8 +23,6 @@ type readFileResult struct {
 	TotalSize     int64  `json:"total_size,omitempty"`
 	Truncated     bool   `json:"truncated,omitempty"`
 	NextStartLine int    `json:"next_start_line,omitempty"`
-	// NextOffset 是旧版按字节分页结果里的字段，仅用于展示历史会话记录。
-	NextOffset int `json:"next_offset,omitempty"`
 }
 
 // readFileDetailResult 从 read_file 的工具结果 JSON 中解出文本内容。错误结果、
@@ -47,12 +45,40 @@ func readFileDetailResult(act *ActivityState) (readFileResult, bool) {
 	return result, true
 }
 
+// readFileProgressText 概括本次读取覆盖的行范围和字节进度，例如
+// 「L1-120 / 共 350 行 · 7.5 KB / 共 14.9 KB」；完整读完时只写本次字节数。
+func readFileProgressText(result readFileResult) string {
+	parts := make([]string, 0, 2)
+	switch {
+	case result.TotalLines > 0 && result.StartLine > 0 && result.EndLine >= result.StartLine:
+		span := fmt.Sprintf("L%d", result.StartLine)
+		if result.EndLine > result.StartLine {
+			span += fmt.Sprintf("-%d", result.EndLine)
+		}
+		parts = append(parts, fmt.Sprintf("%s / 共 %d 行", span, result.TotalLines))
+	case result.TotalLines > 0:
+		parts = append(parts, fmt.Sprintf("共 %d 行", result.TotalLines))
+	case strings.TrimSpace(result.Content) == "":
+		parts = append(parts, "0 行")
+	}
+	bytesText := formatReadBytes(result.Size)
+	if result.TotalSize > 0 && result.TotalSize != result.Size {
+		bytesText += " / 共 " + formatReadBytes(result.TotalSize)
+	}
+	parts = append(parts, bytesText)
+	return strings.Join(parts, " · ")
+}
+
 // readFileDetailView 直接展示 read_file 返回的文件正文，而不是让用户看带
 // 转义换行的 JSON 和宿主来源标注。能按路径识别语言的代码文件用只读编辑器
 // 显示（语法高亮、行号、软换行）；未知语言的文本仍按等宽原文显示。
 func readFileDetailView(act *ActivityState, result readFileResult) {
 	content := utils.CleanInvisibleText(result.Content)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		if result.TotalLines > 0 || result.Size > 0 {
+			ui.Text(readFileProgressText(result)).
+				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Label("读取范围")
+		}
 		switch {
 		case strings.TrimSpace(content) == "":
 			readFilePlainContentView("（空文件）")
@@ -105,20 +131,10 @@ func readFileCodeContentView(act *ActivityState, content string, lang *editor.La
 	editor.View(st).Style(s.Width(s.Fill), s.NoShrink(true))
 }
 
-// readFileTruncatedNotice 说明当前窗口覆盖的范围以及如何继续读下一批。
-// 旧会话里按字节分页的历史结果没有行号字段，仍按字节文案展示。
+// readFileTruncatedNotice 说明当前窗口不是完整文件以及如何继续读下一批。
 func readFileTruncatedNotice(result readFileResult) string {
-	if result.TotalLines > 0 && result.StartLine > 0 {
-		shown := fmt.Sprintf("第 %d-%d 行 / 共 %d 行", result.StartLine, result.EndLine, result.TotalLines)
-		if result.NextStartLine > 0 {
-			return fmt.Sprintf("已截断：当前显示%s，可用 start_line %d 继续读取。", shown, result.NextStartLine)
-		}
-		return fmt.Sprintf("已截断：当前显示%s。", shown)
+	if result.NextStartLine > 0 {
+		return fmt.Sprintf("已截断，可用 start_line %d 继续读取。", result.NextStartLine)
 	}
-	if result.NextOffset > 0 {
-		return fmt.Sprintf("已截断：当前显示 %s / 共 %s，可用 offset %d 继续读取。",
-			formatReadBytes(result.Size), formatReadBytes(result.TotalSize), result.NextOffset)
-	}
-	return fmt.Sprintf("已截断：当前显示 %s / 共 %s。",
-		formatReadBytes(result.Size), formatReadBytes(result.TotalSize))
+	return "内容已截断。"
 }

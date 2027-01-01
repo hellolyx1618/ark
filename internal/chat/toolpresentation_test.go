@@ -41,8 +41,41 @@ func TestMCPToolNamePresentation(t *testing.T) {
 func TestSummarizeTruncatedReadFile(t *testing.T) {
 	raw := `{"path":"/Users/example/notes.md","content":"abc","start_line":1,"end_line":40,"total_lines":120,"size":4096,"total_size":40960,"truncated":true,"next_start_line":41}`
 	row := presentToolRow(domain.ToolReadFile, `{"path":"/Users/example/notes.md"}`, raw)
-	if got, want := toolRowDetailText(row), "notes.md · 已读取第 1-40 行 / 共 120 行（已截断）"; got != want {
+	if got, want := toolRowDetailText(row), "notes.md · 已读取 L1-40 / 共 120 行 · 4.0 KB / 共 40.0 KB（已截断）"; got != want {
 		t.Errorf("truncated read row = %q, want %q", got, want)
+	}
+}
+
+func TestSummarizeReadFileResultShowsLineRangeAndBytes(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{
+			name: "full",
+			raw:  `{"path":"/x/a.go","content":"a\nb\n","start_line":1,"end_line":2,"total_lines":2,"size":4,"total_size":4}`,
+			want: "已读取 L1-2 / 共 2 行 · 4 字节",
+		},
+		{
+			name: "single line",
+			raw:  `{"path":"/x/a.go","content":"abc","start_line":1,"end_line":1,"total_lines":1,"size":3,"total_size":3}`,
+			want: "已读取 L1 / 共 1 行 · 3 字节",
+		},
+		{
+			name: "middle window",
+			raw:  `{"path":"/x/a.go","content":"abc","start_line":3,"end_line":5,"total_lines":10,"size":2048,"total_size":4096,"truncated":true,"next_start_line":6}`,
+			want: "已读取 L3-5 / 共 10 行 · 2.0 KB / 共 4.0 KB（已截断）",
+		},
+		{
+			name: "empty file",
+			raw:  `{"path":"/x/empty.txt","content":"","size":0,"total_size":0}`,
+			want: "已读取 0 行 · 0 字节",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := summarizeReadFileResult([]byte(tc.raw)); got != tc.want {
+				t.Errorf("read_file 摘要 = %q，想要 %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -61,8 +94,8 @@ func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 			name: "read",
 			tool: domain.ToolReadFile,
 			args: `{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`,
-			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","size":3}`,
-			want: "2026-12-21-notes.md · 已读取 3 字符",
+			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","start_line":1,"end_line":1,"total_lines":1,"size":3,"total_size":3}`,
+			want: "2026-12-21-notes.md · 已读取 L1 / 共 1 行 · 3 字节",
 		},
 		{
 			name: "edit",
@@ -313,8 +346,8 @@ func TestToolRowDescriptionPriorityAndFileQuantification(t *testing.T) {
 			name:    "read file with description",
 			tool:    domain.ToolReadFile,
 			args:    `{"purpose":"查看笔记内容","path":"/Users/example/notes.md"}`,
-			raw:     `{"path":"/Users/example/notes.md","content":"abc","size":3}`,
-			wantArg: "查看笔记内容", wantFile: "/Users/example/notes.md", wantOutcome: "已读取 3 字符",
+			raw:     `{"path":"/Users/example/notes.md","content":"abc","start_line":1,"end_line":1,"total_lines":1,"size":3,"total_size":3}`,
+			wantArg: "查看笔记内容", wantFile: "/Users/example/notes.md", wantOutcome: "已读取 L1 / 共 1 行 · 3 字节",
 		},
 		{
 			name:    "edit file with description",
