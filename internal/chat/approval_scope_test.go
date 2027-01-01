@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 
@@ -49,24 +49,24 @@ func TestApprovalScopeButtons(t *testing.T) {
 					},
 				},
 			}
-			first := []events.Event{
+			first := []aguiev.Event{
 				meta,
 				runStartedWithInvocation("session-"+tc.name, "run-1", "inv-1"),
-				events.NewToolCallStartEvent("call-1", "photos_search"),
-				events.NewToolCallArgsEvent("call-1", `{"q":"cat"}`),
-				events.NewToolCallEndEvent("call-1"),
-				events.NewRunFinishedEventWithOptions("session-"+tc.name, "run-1",
-					events.WithInterruptOutcome([]types.Interrupt{interrupt})),
+				aguiev.NewToolCallStartEvent("call-1", "photos_search"),
+				aguiev.NewToolCallArgsEvent("call-1", `{"q":"cat"}`),
+				aguiev.NewToolCallEndEvent("call-1"),
+				aguiev.NewRunFinishedEventWithOptions("session-"+tc.name, "run-1",
+					aguiev.WithInterruptOutcome([]types.Interrupt{interrupt})),
 			}
-			second := []events.Event{
+			second := []aguiev.Event{
 				runStartedWithInvocation("session-"+tc.name, "run-2", "inv-1"),
-				events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"ok":true}`),
-				events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
-				events.NewTextMessageContentEvent("msg-1", "完成"),
-				events.NewTextMessageEndEvent("msg-1"),
-				events.NewRunFinishedEventWithOptions("session-"+tc.name, "run-2", events.WithSuccessOutcome()),
+				aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"ok":true}`),
+				aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")),
+				aguiev.NewTextMessageContentEvent("msg-1", "完成"),
+				aguiev.NewTextMessageEndEvent("msg-1"),
+				aguiev.NewRunFinishedEventWithOptions("session-"+tc.name, "run-2", aguiev.WithSuccessOutcome()),
 			}
-			runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
+			runner := &fakeChatRunner{batches: [][]aguiev.Event{first, second}}
 			m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 			tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 			defer tt.Close()
@@ -129,16 +129,16 @@ func TestApprovalScopeButtons(t *testing.T) {
 
 // 历史加载后轮次还没有运行期索引，批准待审批轮次仍应正常恢复执行。
 func TestApproveRestoredPendingTurnResumes(t *testing.T) {
-	runner := &fakeChatRunner{events: []events.Event{
+	runner := &fakeChatRunner{events: []aguiev.Event{
 		runStartedWithInvocation("session-restore", "run-2", "inv-1"),
-		events.NewRunFinishedEventWithOptions("session-restore", "run-2", events.WithSuccessOutcome()),
+		aguiev.NewRunFinishedEventWithOptions("session-restore", "run-2", aguiev.WithSuccessOutcome()),
 	}}
 	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	s := m.Current()
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("session-restore", "run-1",
-		events.WithInterruptOutcome([]types.Interrupt{{
+	applyTurnEvent(turn, rt, aguiev.NewRunFinishedEventWithOptions("session-restore", "run-1",
+		aguiev.WithInterruptOutcome([]types.Interrupt{{
 			ID:         "approval-1",
 			Reason:     agentagui.InterruptReasonToolCall,
 			ToolCallID: "call-1",

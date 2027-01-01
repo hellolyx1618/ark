@@ -3,13 +3,13 @@ package agui
 import (
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 )
 
 func TestEmitterDoesNotCallYieldAfterConsumerBreak(t *testing.T) {
-	ev := events.NewRunStartedEvent("thread-1", "run-1")
+	ev := aguiev.NewRunStartedEvent("thread-1", "run-1")
 	calls := 0
-	e := NewEmitter(func(events.Event) bool {
+	e := NewEmitter(func(aguiev.Event) bool {
 		calls++
 		return calls == 1
 	})

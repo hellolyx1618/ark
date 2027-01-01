@@ -3,7 +3,7 @@ package chat
 import (
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
@@ -16,17 +16,17 @@ func TestSessionMetaKeepsOpenSessionWhenDraftExists(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("ARK_ROOT_DIR", dataDir)
 
-	batch := func(title, prompt, answer, runID, invocationID string) []events.Event {
-		return []events.Event{
+	batch := func(title, prompt, answer, runID, invocationID string) []aguiev.Event {
+		return []aguiev.Event{
 			agentagui.NewSessionMetaEvent(agentagui.SessionMeta{SessionID: "session-1", Title: title}),
 			runStartedWithInvocation("session-1", runID, invocationID),
-			events.NewTextMessageStartEvent("msg-"+runID, events.WithRole("assistant")),
-			events.NewTextMessageContentEvent("msg-"+runID, answer),
-			events.NewTextMessageEndEvent("msg-" + runID),
-			events.NewRunFinishedEventWithOptions("session-1", runID, events.WithSuccessOutcome()),
+			aguiev.NewTextMessageStartEvent("msg-"+runID, aguiev.WithRole("assistant")),
+			aguiev.NewTextMessageContentEvent("msg-"+runID, answer),
+			aguiev.NewTextMessageEndEvent("msg-" + runID),
+			aguiev.NewRunFinishedEventWithOptions("session-1", runID, aguiev.WithSuccessOutcome()),
 		}
 	}
-	runner := &fakeChatRunner{batches: [][]events.Event{
+	runner := &fakeChatRunner{batches: [][]aguiev.Event{
 		batch("测试会话", "hi7", "你好，我在。", "run-1", "inv-1"),
 		batch("测试会话", "hi8", "我在。", "run-2", "inv-2"),
 		batch("测试会话", "hi9", "随时说。", "run-3", "inv-3"),

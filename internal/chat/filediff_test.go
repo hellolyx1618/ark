@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 
@@ -74,8 +74,8 @@ func TestApprovalInterruptUsesStructuredFileDiff(t *testing.T) {
 func TestToolResultMetadataUsesStructuredFileDiff(t *testing.T) {
 	turn := NewTurn("t1", "改日记")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "edit_file"))
-	result := events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"path":"/tmp/note.md","replacements":1}`)
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", "edit_file"))
+	result := aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"path":"/tmp/note.md","replacements":1}`)
 	result.Metadata = types.Metadata{
 		domain.FileDiffMetadataKey: &domain.FileDiff{
 			Path:    "/tmp/note.md",
@@ -129,8 +129,8 @@ func TestEditActivityRowUsesDiffStatsOutcome(t *testing.T) {
 func TestToolResultWithoutDiffKeepsJSONDetail(t *testing.T) {
 	turn := NewTurn("t1", "读文件")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "read_file"))
-	applyTurnEvent(turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"path":"/tmp/note.md","content":"x"}`))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", "read_file"))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"path":"/tmp/note.md","content":"x"}`))
 	if got := rt.actByID["call-1"].FileDiff.Peek(); got != nil {
 		t.Fatalf("没有 diff 元数据时不应凭空生成 diff：%#v", got)
 	}

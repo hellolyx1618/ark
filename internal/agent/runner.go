@@ -34,6 +34,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/mcp"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/skill"
+	"github.com/hellolyx1618/ark/internal/usage"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -229,8 +230,10 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 
 		input.SessionID = strings.TrimSpace(input.SessionID)
 		var meta *agui.SessionMeta
+		// 标题模型调用是旁路调用：保存到会话事件并计入本轮预算，但不进页脚。
+		var sideUsage []usage.TurnUsage
 		if len(input.Resume) == 0 && input.SessionID == "" {
-			title := r.sessionTitle(runCtx, strings.TrimSpace(input.PromptText()))
+			title, side := r.sessionTitleWithUsage(runCtx, strings.TrimSpace(input.PromptText()))
 			id, err := r.createSession(runCtx, title)
 			if err != nil {
 				yield(nil, err)
@@ -238,9 +241,17 @@ func (r *Runner) Run(ctx context.Context, in RunInput) iter.Seq2[aguiev.Event, e
 			}
 			input.SessionID = id
 			meta = &agui.SessionMeta{SessionID: id, Title: title}
+			sideUsage = side
+			if len(sideUsage) > 0 {
+				r.persistSideUsage(runCtx, id, "title", sideUsage)
+			}
 		}
 
-		for ev, err := range r.streamAGUI(runCtx, input, meta, newTurn(input.SessionID, policy)) {
+		t := newTurn(input.SessionID, policy)
+		for _, u := range sideUsage {
+			t.tokenGuard.Seed(u.Total())
+		}
+		for ev, err := range r.streamAGUI(runCtx, input, meta, t) {
 			if err != nil {
 				yield(nil, err)
 				return
@@ -311,11 +322,18 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 			}
 			return true
 		}
+		// persistTurnContext 在终态收口前把本轮的上下文占用结果落库，历史
+		// 回放直接读这份结果；只在 RUN_STARTED 之后调用。
+		persistTurnContext := func() {
+			used, estimated, bd := c.ContextState()
+			r.persistTurnUsage(ctx, in.SessionID, c.InvocationID(), used, estimated, bd)
+		}
 		finish := func(err error, persist bool) {
 			switch {
 			case errors.Is(err, context.Canceled) && ctx.Err() != nil:
 				if c.RunStarted() {
 					r.persistRunStopped(ctx, in.SessionID, c.InvocationID())
+					persistTurnContext()
 					e.Emit(c.FinishRunStopped()...)
 				}
 			case c.RunStarted():
@@ -323,6 +341,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 				if persist {
 					r.persistRunFailure(ctx, in.SessionID, c.InvocationID(), err, details)
 				}
+				persistTurnContext()
 				e.Emit(c.ErrorRunWithDetails(RunErrorMessageFor(err, details), RunErrorCode(err), details)...)
 			default:
 				yield(nil, err)
@@ -369,6 +388,7 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 		if !c.RunStarted() {
 			return
 		}
+		persistTurnContext()
 		e.Emit(c.Finish()...)
 	}
 }
@@ -430,8 +450,9 @@ func (r *Runner) streamADK(ctx context.Context, in RunInput, t *turn) iter.Seq2[
 				yield(nil, err)
 				return
 			}
-			// 事件流统一累计用量：主模型响应走同一口径，
-			// 跳过 partial 分片避免重复计数；下一次模型/工具调用前由 guard 拦截。
+			// 事件流统一累计本轮预算：主模型响应经 tokenGuard.AddUsage 归一到
+			// TurnUsage.Total()，跳过 partial 分片避免重复计数；压缩摘要由下方
+			// 回调同样计入，标题等旁路调用在 Run 里通过 Seed 预置。
 			if ev != nil && !ev.Partial {
 				t.tokenGuard.AddUsage(ev.UsageMetadata)
 			}

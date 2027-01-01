@@ -4,13 +4,14 @@ import (
 	"context"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/usage"
 )
 
 /**
@@ -200,9 +201,11 @@ type Turn struct {
 	Compaction *ui.Signal[bool]
 	Steps      *ui.Signal[[]*StepState]
 	Status     *ui.Signal[TurnStatus]
-	Usage      *ui.Signal[[]events.TokenUsage] // 助手专有：终态写入
-	// LastPromptTokens 是本轮最近一次模型请求上报的 PromptTokenCount（0 表示未上报）。
-	LastPromptTokens int64
+	Usage      *ui.Signal[[]aguiev.TokenUsage] // 助手专有：终态写入
+	// ContextUsed 是终态事件携带的当前上下文占用（最近实测输入 + 未测尾部估算）。
+	ContextUsed int64
+	// ContextEstimated 表示 ContextUsed 含尚未被请求实测的估算尾部。
+	ContextEstimated bool
 	// Feedback 是当前运行内对回答的赞 / 踩标记；不写库。
 	Feedback *ui.Signal[ReplyFeedback]
 	// PendingInterrupts 是当前等待用户决定的 interrupt ID，按请求顺序保存。
@@ -221,7 +224,7 @@ func NewTurn(id, prompt string) *Turn {
 		Compaction:        ui.NewSignal(false),
 		Steps:             ui.NewSignalFunc([]*StepState{}, nil),
 		Status:            ui.NewSignal(TurnRunning),
-		Usage:             ui.NewSignalFunc([]events.TokenUsage{}, nil),
+		Usage:             ui.NewSignalFunc([]aguiev.TokenUsage{}, nil),
 		Feedback:          ui.NewSignal(ReplyFeedbackNone),
 		PendingInterrupts: ui.NewSignalFunc([]string{}, nil),
 	}
@@ -283,7 +286,7 @@ type Session struct {
 	// Files 是 agent_session_files 索引的当前生成物，每个文件一行，无版本。
 	Files *ui.Signal[[]*GeneratedFile]
 	// ContextBreakdown 是最近一次模型请求的三部分上下文估算；nil 表示无分项。
-	ContextBreakdown *domain.ContextUsageBreakdown
+	ContextBreakdown *usage.ContextUsageBreakdown
 	cancel           context.CancelFunc
 }
 

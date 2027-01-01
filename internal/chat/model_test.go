@@ -14,7 +14,7 @@ import (
 )
 
 import (
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -23,6 +23,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uikit"
 	"github.com/hellolyx1618/ark/internal/uitest"
+	usagepkg "github.com/hellolyx1618/ark/internal/usage"
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
@@ -30,16 +31,16 @@ import (
 )
 
 type fakeChatRunner struct {
-	events []events.Event
+	events []aguiev.Event
 	// batches 非空时按第 n 次 Run 取对应事件；events 是旧的单批写法。
-	batches [][]events.Event
+	batches [][]aguiev.Event
 
 	mu     sync.Mutex
 	calls  int
 	inputs []agent.RunInput
 }
 
-func (f *fakeChatRunner) Run(_ context.Context, in agent.RunInput) iter.Seq2[events.Event, error] {
+func (f *fakeChatRunner) Run(_ context.Context, in agent.RunInput) iter.Seq2[aguiev.Event, error] {
 	f.mu.Lock()
 	index := f.calls
 	f.calls++
@@ -50,7 +51,7 @@ func (f *fakeChatRunner) Run(_ context.Context, in agent.RunInput) iter.Seq2[eve
 	if index < len(f.batches) {
 		batch = f.batches[index]
 	}
-	return func(yield func(events.Event, error) bool) {
+	return func(yield func(aguiev.Event, error) bool) {
 		for _, ev := range batch {
 			if !yield(ev, nil) {
 				return
@@ -68,8 +69,8 @@ func (f *fakeChatRunner) inputAt(index int) (agent.RunInput, bool) {
 	return f.inputs[index], true
 }
 
-func runStartedWithInvocation(threadID, runID, invocationID string) *events.RunStartedEvent {
-	start := events.NewRunStartedEvent(threadID, runID)
+func runStartedWithInvocation(threadID, runID, invocationID string) *aguiev.RunStartedEvent {
+	start := aguiev.NewRunStartedEvent(threadID, runID)
 	start.BaseEvent.Metadata = types.Metadata{domain.InvocationIDMetadataKey: invocationID}
 	return start
 }
@@ -104,22 +105,22 @@ func TestModuleSendStreamsIntoNewModel(t *testing.T) {
 	t.Setenv("ARK_ROOT_DIR", dataDir)
 
 	meta := agentagui.NewSessionMetaEvent(agentagui.SessionMeta{SessionID: "session-1", Title: "测试会话"})
-	runner := &fakeChatRunner{events: []events.Event{
+	runner := &fakeChatRunner{events: []aguiev.Event{
 		meta,
-		events.NewRunStartedEvent("session-1", "run-1"),
-		events.NewReasoningStartEvent("reason-1"),
-		events.NewReasoningMessageStartEvent("reason-1", "assistant"),
-		events.NewReasoningMessageContentEvent("reason-1", "想一想"),
-		events.NewReasoningMessageEndEvent("reason-1"),
-		events.NewReasoningEndEvent("reason-1"),
-		events.NewToolCallStartEvent("call-1", "query_photos_by_content"),
-		events.NewToolCallArgsEvent("call-1", `{"query":"北京"}`),
-		events.NewToolCallEndEvent("call-1"),
-		events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`),
-		events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
-		events.NewTextMessageContentEvent("msg-1", "你好"),
-		events.NewTextMessageEndEvent("msg-1"),
-		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
+		aguiev.NewRunStartedEvent("session-1", "run-1"),
+		aguiev.NewReasoningStartEvent("reason-1"),
+		aguiev.NewReasoningMessageStartEvent("reason-1", "assistant"),
+		aguiev.NewReasoningMessageContentEvent("reason-1", "想一想"),
+		aguiev.NewReasoningMessageEndEvent("reason-1"),
+		aguiev.NewReasoningEndEvent("reason-1"),
+		aguiev.NewToolCallStartEvent("call-1", "query_photos_by_content"),
+		aguiev.NewToolCallArgsEvent("call-1", `{"query":"北京"}`),
+		aguiev.NewToolCallEndEvent("call-1"),
+		aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`),
+		aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")),
+		aguiev.NewTextMessageContentEvent("msg-1", "你好"),
+		aguiev.NewTextMessageEndEvent("msg-1"),
+		aguiev.NewRunFinishedEventWithOptions("session-1", "run-1", aguiev.WithSuccessOutcome()),
 	}}
 	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
@@ -195,18 +196,18 @@ func TestThinkingToggleControlsRunInput(t *testing.T) {
 	t.Setenv("ARK_ROOT_DIR", dataDir)
 
 	meta := agentagui.NewSessionMetaEvent(agentagui.SessionMeta{SessionID: "session-1", Title: "思考开关"})
-	answer := func(runID, msgID, text string) []events.Event {
-		return []events.Event{
-			events.NewRunStartedEvent("session-1", runID),
-			events.NewTextMessageStartEvent(msgID, events.WithRole("assistant")),
-			events.NewTextMessageContentEvent(msgID, text),
-			events.NewTextMessageEndEvent(msgID),
-			events.NewRunFinishedEventWithOptions("session-1", runID, events.WithSuccessOutcome()),
+	answer := func(runID, msgID, text string) []aguiev.Event {
+		return []aguiev.Event{
+			aguiev.NewRunStartedEvent("session-1", runID),
+			aguiev.NewTextMessageStartEvent(msgID, aguiev.WithRole("assistant")),
+			aguiev.NewTextMessageContentEvent(msgID, text),
+			aguiev.NewTextMessageEndEvent(msgID),
+			aguiev.NewRunFinishedEventWithOptions("session-1", runID, aguiev.WithSuccessOutcome()),
 		}
 	}
-	first := append([]events.Event{meta}, answer("run-1", "msg-1", "回答一")...)
+	first := append([]aguiev.Event{meta}, answer("run-1", "msg-1", "回答一")...)
 	second := answer("run-2", "msg-2", "回答二")
-	runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
+	runner := &fakeChatRunner{batches: [][]aguiev.Event{first, second}}
 	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
@@ -309,30 +310,30 @@ func TestModuleApprovalResumesWaitingTurn(t *testing.T) {
 		Metadata:   types.Metadata{"toolName": "write_file"},
 	}
 	// 审批前后是同一个 Turn 里的两次 run，用量要按 invocation 合计。
-	firstUsage := []events.TokenUsage{
-		{InputTokens: events.TokenCount(10), OutputTokens: events.TokenCount(5), TotalTokens: events.TokenCount(15)},
+	firstUsage := []aguiev.TokenUsage{
+		{InputTokens: aguiev.TokenCount(10), OutputTokens: aguiev.TokenCount(5), TotalTokens: aguiev.TokenCount(15)},
 	}
-	secondUsage := []events.TokenUsage{
-		{InputTokens: events.TokenCount(18), OutputTokens: events.TokenCount(7), TotalTokens: events.TokenCount(25)},
+	secondUsage := []aguiev.TokenUsage{
+		{InputTokens: aguiev.TokenCount(18), OutputTokens: aguiev.TokenCount(7), TotalTokens: aguiev.TokenCount(25)},
 	}
-	first := []events.Event{
+	first := []aguiev.Event{
 		meta,
 		runStartedWithInvocation("session-1", "run-1", "inv-1"),
-		events.NewToolCallStartEvent("call-1", "write_file"),
-		events.NewToolCallArgsEvent("call-1", `{"path":"/tmp/report.md"}`),
-		events.NewToolCallEndEvent("call-1"),
-		events.NewRunFinishedEventWithOptions("session-1", "run-1",
-			events.WithInterruptOutcome([]types.Interrupt{interrupt}), events.WithUsage(firstUsage)),
+		aguiev.NewToolCallStartEvent("call-1", "write_file"),
+		aguiev.NewToolCallArgsEvent("call-1", `{"path":"/tmp/report.md"}`),
+		aguiev.NewToolCallEndEvent("call-1"),
+		aguiev.NewRunFinishedEventWithOptions("session-1", "run-1",
+			aguiev.WithInterruptOutcome([]types.Interrupt{interrupt}), aguiev.WithUsage(firstUsage)),
 	}
-	second := []events.Event{
+	second := []aguiev.Event{
 		runStartedWithInvocation("session-1", "run-2", "inv-1"),
-		events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":{"path":"/tmp/report.md"}}`),
-		events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
-		events.NewTextMessageContentEvent("msg-1", "已写入"),
-		events.NewTextMessageEndEvent("msg-1"),
-		events.NewRunFinishedEventWithOptions("session-1", "run-2", events.WithSuccessOutcome(), events.WithUsage(secondUsage)),
+		aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":{"path":"/tmp/report.md"}}`),
+		aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")),
+		aguiev.NewTextMessageContentEvent("msg-1", "已写入"),
+		aguiev.NewTextMessageEndEvent("msg-1"),
+		aguiev.NewRunFinishedEventWithOptions("session-1", "run-2", aguiev.WithSuccessOutcome(), aguiev.WithUsage(secondUsage)),
 	}
-	runner := &fakeChatRunner{batches: [][]events.Event{first, second}}
+	runner := &fakeChatRunner{batches: [][]aguiev.Event{first, second}}
 	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	m.Thinking.Set(false)
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
@@ -432,15 +433,15 @@ func TestTurnFoldBuildsStepsAndActivities(t *testing.T) {
 	turn := NewTurn("t1", "查一下北京的相册")
 	rt := newTurnRuntime(turn)
 
-	applyTurnEvent(turn, rt, events.NewRunStartedEvent("s1", "r1"))
-	applyTurnEvent(turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
-	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "先查一下。"))
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "query_photos_by_content"))
-	applyTurnEvent(turn, rt, events.NewToolCallArgsEvent("call-1", `{"query":"北京"}`))
-	applyTurnEvent(turn, rt, events.NewToolCallEndEvent("call-1"))
-	applyTurnEvent(turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`))
-	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-2", "最后回答。"))
-	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome()))
+	applyTurnEvent(turn, rt, aguiev.NewRunStartedEvent("s1", "r1"))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageContentEvent("msg-1", "先查一下。"))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", "query_photos_by_content"))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallArgsEvent("call-1", `{"query":"北京"}`))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallEndEvent("call-1"))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[{"id":7,"caption":"海边"}]}`))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageContentEvent("msg-2", "最后回答。"))
+	applyTurnEvent(turn, rt, aguiev.NewRunFinishedEventWithOptions("s1", "r1", aguiev.WithSuccessOutcome()))
 
 	if turn.Status.Peek() != TurnCompleted {
 		t.Fatalf("轮次状态 = %v", turn.Status.Peek())
@@ -761,7 +762,7 @@ func TestTurnFoldRunError(t *testing.T) {
 	turn := NewTurn("t1", "写报告")
 	rt := newTurnRuntime(turn)
 
-	applyTurnEvent(turn, rt, events.NewRunErrorEvent("模型炸了", events.WithErrorCode("E_MODEL")))
+	applyTurnEvent(turn, rt, aguiev.NewRunErrorEvent("模型炸了", aguiev.WithErrorCode("E_MODEL")))
 	if turn.Status.Peek() != TurnFailed {
 		t.Fatalf("错误后轮次状态 = %v", turn.Status.Peek())
 	}
@@ -776,8 +777,8 @@ func TestTurnFoldRunError(t *testing.T) {
 func TestRunInterruptStatusDoesNotDependOnReason(t *testing.T) {
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1",
-		events.WithInterruptOutcome([]types.Interrupt{{Reason: "incomplete"}})))
+	applyTurnEvent(turn, rt, aguiev.NewRunFinishedEventWithOptions("s1", "r1",
+		aguiev.WithInterruptOutcome([]types.Interrupt{{Reason: "incomplete"}})))
 	if turn.Status.Peek() != TurnWaitingApproval {
 		t.Fatalf("interrupt 应进入等待审批状态，而不解析 Reason：%v", turn.Status.Peek())
 	}
@@ -787,8 +788,8 @@ func TestInterruptRoutingUsesReason(t *testing.T) {
 	// 状态仍然是 outcome 决定的等待；自定义 reason 不生成工具审批卡片。
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1",
-		events.WithInterruptOutcome([]types.Interrupt{{
+	applyTurnEvent(turn, rt, aguiev.NewRunFinishedEventWithOptions("s1", "r1",
+		aguiev.WithInterruptOutcome([]types.Interrupt{{
 			ID:         "custom-1",
 			Reason:     "custom",
 			ToolCallID: "call-1",
@@ -809,8 +810,8 @@ func TestInterruptRoutingUsesReason(t *testing.T) {
 	// tool_call 只看 reason 就会路由到工具审批；展示细节可以来自 metadata。
 	approvalTurn := NewTurn("t2", "问题")
 	approvalRT := newTurnRuntime(approvalTurn)
-	applyTurnEvent(approvalTurn, approvalRT, events.NewRunFinishedEventWithOptions("s1", "r2",
-		events.WithInterruptOutcome([]types.Interrupt{{
+	applyTurnEvent(approvalTurn, approvalRT, aguiev.NewRunFinishedEventWithOptions("s1", "r2",
+		aguiev.WithInterruptOutcome([]types.Interrupt{{
 			ID:         "approval-1",
 			Reason:     "tool_call",
 			Message:    "写入文件",
@@ -837,11 +838,11 @@ func TestRunErrorPreservesOutputAndFailsRunningTool(t *testing.T) {
 	turn := NewTurn("t1", "查一下")
 	rt := newTurnRuntime(turn)
 
-	applyTurnEvent(turn, rt, events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")))
-	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "部分回答。"))
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "query_photos_by_content"))
-	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-2", "错误前的输出。"))
-	applyTurnEvent(turn, rt, events.NewRunErrorEvent("模型失败了"))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageContentEvent("msg-1", "部分回答。"))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", "query_photos_by_content"))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageContentEvent("msg-2", "错误前的输出。"))
+	applyTurnEvent(turn, rt, aguiev.NewRunErrorEvent("模型失败了"))
 
 	if turn.Status.Peek() != TurnFailed {
 		t.Fatalf("错误后轮次状态 = %v", turn.Status.Peek())
@@ -893,12 +894,19 @@ func TestHistoryCompactionEventIsNotRenderedAsTurn(t *testing.T) {
 			},
 		},
 	}
-	groups := groupEventsByInvocation([]*session.Event{user, answer, compaction})
+	turnUsage := &session.Event{
+		ID: "ev-turn-usage", InvocationID: "inv-1", Author: usagepkg.TurnContextAuthor,
+		LLMResponse: adkmodel.LLMResponse{CustomMetadata: usagepkg.TurnContextMetadata(102, true, nil)},
+	}
+	groups := groupEventsByInvocation([]*session.Event{user, answer, compaction, turnUsage})
 	if len(groups) != 1 {
-		t.Fatalf("压缩事件不应自成一轮，组数 = %d", len(groups))
+		t.Fatalf("压缩事件与 turn_usage 事件不应自成一轮，组数 = %d", len(groups))
 	}
 	if len(groups[0].CompactionEvents) != 1 {
-		t.Fatalf("压缩事件应并入上一轮用量，实际 %d 条", len(groups[0].CompactionEvents))
+		t.Fatalf("压缩事件应并入上一轮，实际 %d 条", len(groups[0].CompactionEvents))
+	}
+	if !groups[0].HasTurnContext || groups[0].TurnContext.Used != 102 {
+		t.Fatalf("turn_usage 侧袋应归到所属轮次：%+v", groups[0].TurnContext)
 	}
 	s := NewSession("sess-1", "标题")
 	turn := buildHistoryTurn(s, groups[0])
@@ -914,8 +922,11 @@ func TestHistoryCompactionEventIsNotRenderedAsTurn(t *testing.T) {
 			total += int64(*u.TotalTokens)
 		}
 	}
-	if total != 1160 {
-		t.Errorf("压缩摘要调用用量应并入本轮，总 token = %d，期望 1160", total)
+	if total != 110 {
+		t.Errorf("压缩摘要调用属旁路用量，不应并入本轮页脚，总 token = %d，期望 110", total)
+	}
+	if turn.ContextUsed != 102 || !turn.ContextEstimated {
+		t.Errorf("上下文占用应取持久化的 turn_usage 结果，实际 used=%d estimated=%v", turn.ContextUsed, turn.ContextEstimated)
 	}
 }
 
@@ -939,7 +950,7 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	turn.Status.Set(TurnCompleted)
 	turn.Ended = turn.Started.Add(time.Second)
 	total := int64(12)
-	turn.Usage.Set([]events.TokenUsage{{TotalTokens: &total}})
+	turn.Usage.Set([]aguiev.TokenUsage{{TotalTokens: &total}})
 
 	turn.FileIDs.Set([]string{"file-1"})
 	file := NewGeneratedFile("file-1", "/tmp/report.md", "report.md", "text/markdown", 123, false)

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -1615,7 +1615,7 @@ func usageHitRateText(b usageBreakdown) string {
 // usageProviderModel 优先用 usage 自带的标签；真实链路的历史事件没有持久化
 // 这两个字段，退回当前设置页的提供方和模型。不同模型混在一轮时按出现顺序
 // 列出。
-func usageProviderModel(m *Model, usage []events.TokenUsage) string {
+func usageProviderModel(m *Model, usage []aguiev.TokenUsage) string {
 	var providers, models []string
 	for _, u := range usage {
 		if u.Provider != "" && !slices.Contains(providers, u.Provider) {
@@ -1669,18 +1669,18 @@ func turnText(turn *Turn) string {
 	return b.String()
 }
 
-// contextUsageBadge 是输入框底部的上下文占用入口：环形进度显示最近一次
-// 模型请求占当前上下文窗口的比例，悬停或点击展开三部分构成。
+// contextUsageBadge 是输入框底部的上下文占用入口：环形进度显示当前上下文
+// 占窗口的比例（最近实测输入 + 未测尾部估算），悬停或点击展开三部分构成。
 func contextUsageBadge(m *Model) {
 	if m.ContextUsed == nil || m.ContextBreakdown == nil || m.contextWindow == nil {
 		return
 	}
 	metrics := func() contextUsageMetrics {
-		return contextUsageMetricsOf(m.ContextUsed.Get(), int64(m.contextWindow.Get()), m.ContextBreakdown.Get())
+		return contextUsageMetricsOf(m.ContextUsed.Get(), int64(m.contextWindow.Get()), m.ContextBreakdown.Get(), m.ContextEstimated.Get())
 	}
 	// 卡片每次打开时重建，取一次快照即可，避免在绑定之外读取信号。
 	metricsPeek := func() contextUsageMetrics {
-		return contextUsageMetricsOf(m.ContextUsed.Peek(), int64(m.contextWindow.Peek()), m.ContextBreakdown.Peek())
+		return contextUsageMetricsOf(m.ContextUsed.Peek(), int64(m.contextWindow.Peek()), m.ContextBreakdown.Peek(), m.ContextEstimated.Peek())
 	}
 	open := ui.NewSignal(false)
 	ui.Show(func() bool { return metrics().HasRatio }, func() {

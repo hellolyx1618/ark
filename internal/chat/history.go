@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
@@ -15,6 +15,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
+	usagepkg "github.com/hellolyx1618/ark/internal/usage"
 )
 
 // loadSessionTurns 在打开会话时从 ADK 事件恢复完整历史。
@@ -42,16 +43,33 @@ func (m *Model) loadSessionTurns(s *Session) {
 type invocationGroup struct {
 	InvocationID string
 	Events       []*session.Event
-	// CompactionEvents 是紧随本轮产生的压缩摘要事件，只用于累计摘要调用用量，
-	// 不参与正文回放；它们自带独立 InvocationID，不能自成一轮空对话。
+	// CompactionEvents 是紧随本轮产生的压缩摘要事件，只用于恢复压缩分割线，
+	// 不参与正文回放与页脚用量；它们自带独立 InvocationID，不能自成一轮空对话。
 	CompactionEvents []*session.Event
+	// TurnContext 是本轮结束时落库的上下文占用结果（turn_usage 侧袋事件）；
+	// HasTurnContext 表示存在该记录，旧会话没有记录时保持零值。
+	TurnContext    usagepkg.TurnContext
+	HasTurnContext bool
 }
 
 func groupEventsByInvocation(events []*session.Event) []invocationGroup {
 	groups := make([]invocationGroup, 0)
 	index := make(map[string]int)
+	// turn_usage 侧袋事件按 InvocationID 归到所属轮次；同一 invocation 有
+	// 多段 run（审批恢复）时以最后一条记录为准。
+	records := make(map[string]usagepkg.TurnContext)
 	for _, ev := range events {
 		if ev == nil {
+			continue
+		}
+		if tc, ok := usagepkg.TurnContextFrom(ev.CustomMetadata); ok {
+			if ev.InvocationID != "" {
+				records[ev.InvocationID] = tc
+			}
+			continue
+		}
+		// 旁路用量事件（标题生成等）没有对话内容，不参与轮次分组。
+		if usagepkg.IsSideUsageEvent(ev.CustomMetadata) {
 			continue
 		}
 		if ev.Actions.Compaction != nil {
@@ -69,6 +87,12 @@ func groupEventsByInvocation(events []*session.Event) []invocationGroup {
 			groups = append(groups, invocationGroup{InvocationID: id})
 		}
 		groups[pos].Events = append(groups[pos].Events, ev)
+	}
+	for i := range groups {
+		if tc, ok := records[groups[i].InvocationID]; ok {
+			groups[i].TurnContext = tc
+			groups[i].HasTurnContext = true
+		}
 	}
 	return groups
 }
@@ -115,32 +139,39 @@ func userEventContent(ev *session.Event) (string, []ImageAttachment) {
 }
 
 // applyHistory 在主线程把历史事件重建为新的 Session/Turn/StepState/ActivityState。
-// 它复用实时链路的事件折叠函数，避免历史与实时出现两套状态机。
+// 它复用实时链路的事件折叠函数，避免历史与实时出现两套状态机。每轮的上下文
+// 占用与最近一次请求分项直接读持久化的 turn_usage 侧袋结果，不在这里重算。
 func (m *Model) applyHistory(s *Session, history []*session.Event) {
 	temp := NewSession(s.ID, s.Title.Peek())
-	turns := make([]*Turn, 0, len(groupEventsByInvocation(history)))
-	for _, group := range groupEventsByInvocation(history) {
+	groups := groupEventsByInvocation(history)
+	turns := make([]*Turn, 0, len(groups))
+	for _, group := range groups {
 		turn := buildHistoryTurn(temp, group)
-		if turn != nil {
-			turns = append(turns, turn)
+		if turn == nil {
+			continue
+		}
+		turns = append(turns, turn)
+		// 最近一轮的 turn_usage 结果即当前会话的上下文分项构成；旧会话没有
+		// 记录时保持 nil，卡片对应显示 —。
+		if group.HasTurnContext {
+			if group.TurnContext.Breakdown != nil {
+				bd := *group.TurnContext.Breakdown
+				s.ContextBreakdown = &bd
+			} else {
+				s.ContextBreakdown = nil
+			}
 		}
 	}
 	s.Turns.Set(turns)
-	// 历史里最近一次带分项的事件即当前上下文构成；旧会话没有分项时保持 nil，
-	// 卡片对应显示 —，不额外说明。
-	for _, ev := range history {
-		if ev == nil {
-			continue
-		}
-		if bd, ok := agui.ContextBreakdownFromCustomMetadata(ev.CustomMetadata); ok {
-			s.ContextBreakdown = &bd
-		}
-	}
 	m.sessionRt[s.ID] = newSessionRuntime(s)
 	m.syncContextUsage(s)
 	m.loadSessionFiles(s)
 }
 
+// buildHistoryTurn 从持久化事件重建一轮：页脚用量由 AddUsage 对非分片、
+// 非旁路的对话事件简单求和（压缩摘要不入组），上下文占用与估算标记直接取
+// 该轮落库的 turn_usage 侧袋结果。实时与历史的完整数据流见 internal/usage
+// 包文档。
 func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 	if len(group.Events) == 0 {
 		return nil
@@ -172,20 +203,16 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		turn.Started = started
 	}
 	rt := newTurnRuntime(turn)
-	conv := agui.NewConverter(s.ID)
+	conv := agui.NewReplayConverter(s.ID)
 	conv.SetRunID(group.InvocationID)
 	conv.StartRun(group.InvocationID)
 
-	var usage []events.TokenUsage
+	var usage []aguiev.TokenUsage
 	for _, ev := range group.Events {
 		if ev == nil {
 			continue
 		}
 		usage = agui.AddUsage(usage, ev)
-		// 分片事件与完整响应带同一份总量，只记最近一次完整模型请求的输入。
-		if !ev.Partial && ev.UsageMetadata != nil && ev.UsageMetadata.PromptTokenCount > 0 {
-			turn.LastPromptTokens = int64(ev.UsageMetadata.PromptTokenCount)
-		}
 		if ev.Author == "user" {
 			// 审批恢复消息里的 FunctionResponse 会结束等待中的 interrupt。
 			restoreResolvedApprovals(turn, rt, conv, ev)
@@ -217,13 +244,13 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		// 用时与当时实际经过的时间一致，而不是恢复时刻的时间。
 		turn.Ended = ended
 	}
-	// 压缩摘要调用也消耗了 token，并入触发它的那一轮用量。
-	for _, ev := range group.CompactionEvents {
-		usage = agui.AddUsage(usage, ev)
-	}
 	// 发生压缩的轮次在历史回放时也恢复分割线。
 	if len(group.CompactionEvents) > 0 {
 		turn.Compaction.Set(true)
+	}
+	if group.HasTurnContext {
+		turn.ContextUsed = group.TurnContext.Used
+		turn.ContextEstimated = group.TurnContext.Estimated
 	}
 	// 历史事件不持久化 ModelVersion，用量里的模型标签可能为空，但 token 计数仍然有效。
 	if len(usage) > 0 {

@@ -3,7 +3,7 @@ package chat
 import (
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
 
@@ -15,7 +15,7 @@ func stoppedCardTestTurn() *Turn {
 	turn := NewTurn("stop-1", "帮我修复这个问题")
 	turn.Status.Set(TurnFailed)
 	total := int64(756_000)
-	turn.Usage.Set([]events.TokenUsage{{TotalTokens: &total}})
+	turn.Usage.Set([]aguiev.TokenUsage{{TotalTokens: &total}})
 	turn.Error.Set(TurnError{
 		Message: "本轮模型调用次数已达上限（30 次），已停止。",
 		Code:    "model_call_budget",

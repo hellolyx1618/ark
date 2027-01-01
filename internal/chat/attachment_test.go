@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -132,12 +132,12 @@ func TestNormalizeAttachmentFormatsAndLimits(t *testing.T) {
 }
 
 func TestSendMultimodalClearsDraftAttachments(t *testing.T) {
-	runner := &fakeChatRunner{events: []events.Event{
-		events.NewRunStartedEvent("session-1", "run-1"),
-		events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
-		events.NewTextMessageContentEvent("msg-1", "看到了"),
-		events.NewTextMessageEndEvent("msg-1"),
-		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
+	runner := &fakeChatRunner{events: []aguiev.Event{
+		aguiev.NewRunStartedEvent("session-1", "run-1"),
+		aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")),
+		aguiev.NewTextMessageContentEvent("msg-1", "看到了"),
+		aguiev.NewTextMessageEndEvent("msg-1"),
+		aguiev.NewRunFinishedEventWithOptions("session-1", "run-1", aguiev.WithSuccessOutcome()),
 	}}
 	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	tt := ui.NewTesterWith(func() {
@@ -172,12 +172,12 @@ func TestSendMultimodalClearsDraftAttachments(t *testing.T) {
 }
 
 func TestComposerAttachmentChipsAndBubble(t *testing.T) {
-	runner := &fakeChatRunner{events: []events.Event{
-		events.NewRunStartedEvent("session-1", "run-1"),
-		events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
-		events.NewTextMessageContentEvent("msg-1", "看到了"),
-		events.NewTextMessageEndEvent("msg-1"),
-		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
+	runner := &fakeChatRunner{events: []aguiev.Event{
+		aguiev.NewRunStartedEvent("session-1", "run-1"),
+		aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")),
+		aguiev.NewTextMessageContentEvent("msg-1", "看到了"),
+		aguiev.NewTextMessageEndEvent("msg-1"),
+		aguiev.NewRunFinishedEventWithOptions("session-1", "run-1", aguiev.WithSuccessOutcome()),
 	}}
 	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 	tt := ui.NewTesterWith(func() {

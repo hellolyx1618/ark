@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/icons"
@@ -137,11 +137,11 @@ func TestStreamingTextFlushKeepsHeight(t *testing.T) {
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
 	sess.Turns.Set([]*Turn{turn})
-	applyTurnEvent(turn, rt, events.NewRunStartedEvent("s1", "r1"))
-	applyTurnEvent(turn, rt, events.NewReasoningMessageStartEvent("reason-1", "assistant"))
-	applyTurnEvent(turn, rt, events.NewReasoningMessageContentEvent("reason-1", "想一下"))
-	applyTurnEvent(turn, rt, events.NewReasoningMessageEndEvent("reason-1"))
-	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "阶段1：查看当前会话目录"))
+	applyTurnEvent(turn, rt, aguiev.NewRunStartedEvent("s1", "r1"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageStartEvent("reason-1", "assistant"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageContentEvent("reason-1", "想一下"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageEndEvent("reason-1"))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageContentEvent("msg-1", "阶段1：查看当前会话目录"))
 
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
 	defer tt.Close()
@@ -151,7 +151,7 @@ func TestStreamingTextFlushKeepsHeight(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到流式文本，当前文本：%v", tt.Texts())
 	}
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "list_directory"))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", "list_directory"))
 	tt.Frame()
 	after, ok := tt.Find("阶段1：查看当前会话目录")
 	if !ok {

@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/uitest"
+	"github.com/hellolyx1618/ark/internal/usage"
 )
 
 // testModelSwitcher 为只需要模型/提供方标签的测试提供最小 ModelSwitcher 实现。
@@ -33,19 +33,19 @@ func replyFooterTestTurn() *Turn {
 	turn.Started = time.Date(2026, 12, 20, 23, 29, 0, 0, time.Local)
 	turn.Final.Set("这是去年夏天在海边拍的照片。")
 	total := int64(28_600)
-	turn.Usage.Set([]events.TokenUsage{{TotalTokens: &total}})
+	turn.Usage.Set([]aguiev.TokenUsage{{TotalTokens: &total}})
 	turn.Status.Set(TurnCompleted)
 	return turn
 }
 
 func usageDetailTestTurn() *Turn {
 	turn := replyFooterTestTurn()
-	turn.Usage.Set([]events.TokenUsage{{
-		InputTokens:       events.TokenCount(2_324_676),
-		CachedInputTokens: events.TokenCount(2_322_560),
-		OutputTokens:      events.TokenCount(3_634),
-		ReasoningTokens:   events.TokenCount(196),
-		TotalTokens:       events.TokenCount(2_328_310),
+	turn.Usage.Set([]aguiev.TokenUsage{{
+		InputTokens:       aguiev.TokenCount(2_324_676),
+		CachedInputTokens: aguiev.TokenCount(2_322_560),
+		OutputTokens:      aguiev.TokenCount(3_634),
+		ReasoningTokens:   aguiev.TokenCount(196),
+		TotalTokens:       aguiev.TokenCount(2_328_310),
 	}})
 	return turn
 }
@@ -405,7 +405,7 @@ func contextUsageTestModel(t *testing.T) *Model {
 		},
 	})
 	m.ContextUsed.Set(190_000)
-	m.ContextBreakdown.Set(&domain.ContextUsageBreakdown{System: 1_700, Tools: 11_800, Messages: 176_500})
+	m.ContextBreakdown.Set(&usage.ContextUsageBreakdown{System: 1_700, Tools: 11_800, Messages: 176_500})
 	return m
 }
 
@@ -472,6 +472,29 @@ func TestComposerContextUsageCardWithoutBreakdown(t *testing.T) {
 	}
 	if got := exactTextCount(tt.Texts(), "—"); got != 3 {
 		t.Fatalf("无分项时三项应显示 —，实际出现 %d 次：%v", got, tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+// 上下文占用含未测尾部估算时，百分比带 ~ 前缀，卡片不再额外显示估算说明。
+func TestComposerContextUsageCardMarksEstimate(t *testing.T) {
+	m := contextUsageTestModel(t)
+	m.ContextEstimated.Set(true)
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if !tt.HasExactText("~19%") {
+		t.Fatalf("含估算尾部时徽标应显示 ~19%%：%v", tt.Texts())
+	}
+	if err := tt.Click("上下文占用"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasExactText("上下文已用 ~19%") {
+		t.Fatalf("估算态上下文卡片标题应显示 ~19%%：%v", tt.Texts())
+	}
+	if tt.HasExactText("含尚未计入请求的估算内容") {
+		t.Fatalf("上下文卡片不应显示估算说明：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
 }

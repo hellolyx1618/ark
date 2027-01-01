@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/domain"
@@ -45,7 +45,7 @@ type TurnSnapshot struct {
 	Steps   []StepSnapshot      `json:"steps"`
 	Status  string              `json:"status"`
 	FileIDs []string            `json:"fileIds"`
-	Usage   []events.TokenUsage `json:"usage"`
+	Usage   []aguiev.TokenUsage `json:"usage"`
 }
 
 // FileSnapshot 是当前会话生成物文件索引的纯值快照。
@@ -144,7 +144,7 @@ func (t *Turn) ToSnapshot() TurnSnapshot {
 		Steps:   make([]StepSnapshot, 0, len(steps)),
 		Status:  turnStatusName(snapshotSignalValue(t.Status)),
 		FileIDs: copyStrings(snapshotSignalValue(t.FileIDs)),
-		Usage:   append([]events.TokenUsage{}, snapshotSignalValue(t.Usage)...),
+		Usage:   append([]aguiev.TokenUsage{}, snapshotSignalValue(t.Usage)...),
 	}
 	for _, step := range steps {
 		if step != nil {

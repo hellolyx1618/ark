@@ -97,30 +97,35 @@ ARK_EVAL_API_KEY=... go run ./cmd/ark-eval -suite photos -judge-model deepseek-f
 ```text
 ark/
 ├── main.go                  应用入口（MyGo 主进程）
-├── mygo.json                MyGo 配置（应用名、标识符、版本）
+├── mygo.json                MyGo 配置（应用名、标识符、版本与输出目录）
 ├── internal/
 │   ├── app/                 窗口外壳、侧栏、路由与模块接线
-│   ├── chat/                对话界面、会话、历史、生成物侧栏和审批界面
+│   ├── chat/                对话界面、会话、图片附件、生成物侧栏与审批卡片
 │   ├── media/               媒体库：时间轴、地图、筛选、搜索与最近删除
 │   ├── people/              人物页：筛选、改名、合并、本人与重新聚类
 │   ├── importer/            导入页与导入任务
-│   ├── settings/            设置页：对话模型、本地模型、人设、记忆
+│   ├── settings/            设置页：对话模型、本地模型、人设、记忆与扩展
 │   ├── memory/              长期记忆与用户档案的 Markdown 编辑器
 │   ├── agent/               ADK-Go Runner、系统提示词与策略
 │   │   ├── tools/           照片、文件、命令、导入、记忆与生成物工具
 │   │   ├── guard/           工具调用预算与输出护栏
 │   │   └── agui/            ADK 事件 → AG-UI 事件
+│   ├── approval/            工具审批守卫、参数级约束、可信根与控制面保护
+│   ├── mcp/                 MCP 连接、OAuth 凭据与工具包装
+│   ├── skill/               本地技能扫描、依赖求值与提示块
+│   ├── domain/              领域模型与工具参数类型
+│   ├── usage/               用量归一化、旁路用量、上下文占用与会话账本
 │   ├── store/               SQLite schema、向量表、会话、生成物与导入任务存储
-│   ├── service/             照片、会话、导入、设置、本地模型、生成物等服务
+│   ├── service/             照片、会话、导入、设置、生成物与原件等服务
 │   ├── pipeline/            照片加工与入库流程
 │   ├── sidecar/             Python 服务进程守护与 HTTP 客户端
 │   ├── llm/                 对话模型供应商注册表
-│   ├── model/               领域模型：会话、照片、导入任务等
 │   ├── imagegen/            图像生成后端（当前关闭）
-│   ├── originals/           原始照片来源与持久化
 │   ├── contextfiles/        人设、用户档案与长期记忆文件存储
-│   ├── config/              数据目录与工作区配置
+│   ├── regions/             离线行政区划数据下载与地名识别
+│   ├── config/              数据目录、工作区与控制面文件清单
 │   ├── eval/                Agent 评测用例、检查、Judge 与报告
+│   ├── tool/                ADK 工具治理：ManagedTool 审批、超时与重试
 │   ├── utils/               通用工具：文本清洗、时间、UUID
 │   ├── icons/               Lucide 图标生成结果与生成器
 │   ├── uikit/               主题与通用样式
@@ -134,5 +139,5 @@ ark/
 │       └── workers/         MLX / insightface 推理工位
 ├── evals/                   评测用例、fixture 与说明
 ├── docs/                    开发文档：构建、测试、图标、评测与单轮策略
-└── resources/icon.png       应用图标
+└── resources/               应用图标与社交预览图
 ```

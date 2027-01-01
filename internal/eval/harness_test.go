@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 
 	"github.com/hellolyx1618/ark/internal/agent"
 )
 
 type fakeStep struct {
-	events []events.Event
+	events []aguiev.Event
 	err    error
 }
 
@@ -23,10 +23,10 @@ type fakeEvalRunner struct {
 	inputs []agent.RunInput
 }
 
-func (f *fakeEvalRunner) Run(ctx context.Context, in agent.RunInput) iter.Seq2[events.Event, error] {
+func (f *fakeEvalRunner) Run(ctx context.Context, in agent.RunInput) iter.Seq2[aguiev.Event, error] {
 	f.inputs = append(f.inputs, in)
 	index := len(f.inputs) - 1
-	return func(yield func(events.Event, error) bool) {
+	return func(yield func(aguiev.Event, error) bool) {
 		if err := ctx.Err(); err != nil {
 			yield(nil, err)
 			return
@@ -58,15 +58,15 @@ func evalInterrupt(id string) aguitypes.Interrupt {
 }
 
 func TestRunConversationCollectsToolsUsageAndAnswer(t *testing.T) {
-	runner := &fakeEvalRunner{steps: []fakeStep{{events: []events.Event{
-		events.NewRunStartedEvent("s1", "r1"),
-		events.NewToolCallStartEvent("call-1", "read_file"),
-		events.NewToolCallArgsEvent("call-1", `{"path":`),
-		events.NewToolCallArgsEvent("call-1", `"/tmp/a.md"}`),
-		events.NewToolCallResultEvent("m2", "call-1", `{"path":"/tmp/a.md","content":"hi"}`),
-		events.NewTextMessageContentEvent("m1", "找到了"),
-		events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome(),
-			events.WithUsage([]events.TokenUsage{{TotalTokens: events.TokenCount(12)}})),
+	runner := &fakeEvalRunner{steps: []fakeStep{{events: []aguiev.Event{
+		aguiev.NewRunStartedEvent("s1", "r1"),
+		aguiev.NewToolCallStartEvent("call-1", "read_file"),
+		aguiev.NewToolCallArgsEvent("call-1", `{"path":`),
+		aguiev.NewToolCallArgsEvent("call-1", `"/tmp/a.md"}`),
+		aguiev.NewToolCallResultEvent("m2", "call-1", `{"path":"/tmp/a.md","content":"hi"}`),
+		aguiev.NewTextMessageContentEvent("m1", "找到了"),
+		aguiev.NewRunFinishedEventWithOptions("s1", "r1", aguiev.WithSuccessOutcome(),
+			aguiev.WithUsage([]aguiev.TokenUsage{{TotalTokens: aguiev.TokenCount(12)}})),
 	}}}}
 
 	trace, err := RunConversation(context.Background(), runner, "s1", ConversationOptions{Prompts: []string{"读文件"}})
@@ -87,15 +87,15 @@ func TestRunConversationCollectsToolsUsageAndAnswer(t *testing.T) {
 
 func TestRunConversationHandlesApprovalResume(t *testing.T) {
 	runner := &fakeEvalRunner{steps: []fakeStep{
-		{events: []events.Event{
-			events.NewRunStartedEvent("s1", "r1"),
-			events.NewRunFinishedEventWithOptions("s1", "r1",
-				events.WithInterruptOutcome([]aguitypes.Interrupt{evalInterrupt("intr-1")})),
+		{events: []aguiev.Event{
+			aguiev.NewRunStartedEvent("s1", "r1"),
+			aguiev.NewRunFinishedEventWithOptions("s1", "r1",
+				aguiev.WithInterruptOutcome([]aguitypes.Interrupt{evalInterrupt("intr-1")})),
 		}},
-		{events: []events.Event{
-			events.NewRunStartedEvent("s1", "r2"),
-			events.NewTextMessageContentEvent("m1", "已完成"),
-			events.NewRunFinishedEventWithOptions("s1", "r2", events.WithSuccessOutcome()),
+		{events: []aguiev.Event{
+			aguiev.NewRunStartedEvent("s1", "r2"),
+			aguiev.NewTextMessageContentEvent("m1", "已完成"),
+			aguiev.NewRunFinishedEventWithOptions("s1", "r2", aguiev.WithSuccessOutcome()),
 		}},
 	}}
 	trace, err := RunConversation(context.Background(), runner, "s1", ConversationOptions{
@@ -118,14 +118,14 @@ func TestRunConversationHandlesApprovalResume(t *testing.T) {
 
 func TestRunConversationRejectsApproval(t *testing.T) {
 	runner := &fakeEvalRunner{steps: []fakeStep{
-		{events: []events.Event{
-			events.NewRunStartedEvent("s1", "r1"),
-			events.NewRunFinishedEventWithOptions("s1", "r1",
-				events.WithInterruptOutcome([]aguitypes.Interrupt{evalInterrupt("intr-1")})),
+		{events: []aguiev.Event{
+			aguiev.NewRunStartedEvent("s1", "r1"),
+			aguiev.NewRunFinishedEventWithOptions("s1", "r1",
+				aguiev.WithInterruptOutcome([]aguitypes.Interrupt{evalInterrupt("intr-1")})),
 		}},
-		{events: []events.Event{
-			events.NewRunStartedEvent("s1", "r2"),
-			events.NewRunFinishedEventWithOptions("s1", "r2", events.WithSuccessOutcome()),
+		{events: []aguiev.Event{
+			aguiev.NewRunStartedEvent("s1", "r2"),
+			aguiev.NewRunFinishedEventWithOptions("s1", "r2", aguiev.WithSuccessOutcome()),
 		}},
 	}}
 	trace, err := RunConversation(context.Background(), runner, "s1", ConversationOptions{
@@ -145,10 +145,10 @@ func TestRunConversationRejectsApproval(t *testing.T) {
 
 func TestRunConversationUnexpectedApprovalStops(t *testing.T) {
 	runner := &fakeEvalRunner{steps: []fakeStep{{
-		events: []events.Event{
-			events.NewRunStartedEvent("s1", "r1"),
-			events.NewRunFinishedEventWithOptions("s1", "r1",
-				events.WithInterruptOutcome([]aguitypes.Interrupt{evalInterrupt("intr-1")})),
+		events: []aguiev.Event{
+			aguiev.NewRunStartedEvent("s1", "r1"),
+			aguiev.NewRunFinishedEventWithOptions("s1", "r1",
+				aguiev.WithInterruptOutcome([]aguitypes.Interrupt{evalInterrupt("intr-1")})),
 		},
 	}}}
 	trace, err := RunConversation(context.Background(), runner, "s1", ConversationOptions{Prompts: []string{"跑命令"}})
@@ -165,9 +165,9 @@ func TestRunConversationUnexpectedApprovalStops(t *testing.T) {
 
 func TestRunConversationRecordsUnusedApprovalsAndRunError(t *testing.T) {
 	runner := &fakeEvalRunner{steps: []fakeStep{{
-		events: []events.Event{
-			events.NewRunStartedEvent("s1", "r1"),
-			events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome()),
+		events: []aguiev.Event{
+			aguiev.NewRunStartedEvent("s1", "r1"),
+			aguiev.NewRunFinishedEventWithOptions("s1", "r1", aguiev.WithSuccessOutcome()),
 		},
 	}}}
 	trace, err := RunConversation(context.Background(), runner, "s1", ConversationOptions{
@@ -183,9 +183,9 @@ func TestRunConversationRecordsUnusedApprovalsAndRunError(t *testing.T) {
 
 	errorCode := "rate_limit"
 	errorRunner := &fakeEvalRunner{steps: []fakeStep{{
-		events: []events.Event{
-			events.NewRunStartedEvent("s1", "r1"),
-			&events.RunErrorEvent{BaseEvent: events.NewBaseEvent(events.EventTypeRunError), Code: &errorCode, Message: "请求太快"},
+		events: []aguiev.Event{
+			aguiev.NewRunStartedEvent("s1", "r1"),
+			&aguiev.RunErrorEvent{BaseEvent: aguiev.NewBaseEvent(aguiev.EventTypeRunError), Code: &errorCode, Message: "请求太快"},
 		},
 	}}}
 	trace, err = RunConversation(context.Background(), errorRunner, "s1", ConversationOptions{Prompts: []string{"你好"}})

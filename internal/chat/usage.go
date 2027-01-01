@@ -5,24 +5,26 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/usage"
 )
 
 // contextUsageMetrics 是输入框右下角上下文提示的展示口径。
-// Used 取最近一次模型请求上报的 PromptTokenCount，对应当前上下文窗口占用；
+// Used 取当前上下文占用：最近一次模型请求上报的 PromptTokenCount，
+// 加上之后尚未随请求实测的回复与工具结果估算；Estimated 标记含该估算尾部。
 // Window 是当前生效连接的上下文窗口。
 type contextUsageMetrics struct {
 	Used      int64
 	Window    int64
 	Ratio     float64
 	HasRatio  bool
-	Breakdown *domain.ContextUsageBreakdown
+	Estimated bool
+	Breakdown *usage.ContextUsageBreakdown
 }
 
-func contextUsageMetricsOf(used, window int64, bd *domain.ContextUsageBreakdown) contextUsageMetrics {
-	m := contextUsageMetrics{Used: used, Window: window, Breakdown: bd}
+func contextUsageMetricsOf(used, window int64, bd *usage.ContextUsageBreakdown, estimated bool) contextUsageMetrics {
+	m := contextUsageMetrics{Used: used, Window: window, Breakdown: bd, Estimated: estimated}
 	if used > 0 && window > 0 {
 		m.Ratio = float64(used) / float64(window)
 		m.HasRatio = true
@@ -31,11 +33,16 @@ func contextUsageMetricsOf(used, window int64, bd *domain.ContextUsageBreakdown)
 }
 
 // contextUsagePercent 返回徽标显示的百分比文本；没有窗口或没有请求用量时为空。
+// 含估算尾部时百分比前加 ~，提示数值不是实测值。
 func contextUsagePercent(m contextUsageMetrics) string {
 	if !m.HasRatio {
 		return ""
 	}
-	return strconv.Itoa(int(math.Round(m.Ratio*100))) + "%"
+	text := strconv.Itoa(int(math.Round(m.Ratio*100))) + "%"
+	if m.Estimated {
+		return "~" + text
+	}
+	return text
 }
 
 // contextUsageApproxText 把估算值写成 ~12.3K 这种紧凑形式；没有数据时显示 —。
@@ -47,7 +54,7 @@ func contextUsageApproxText(n int64, present bool) string {
 }
 
 // usageTotal 汇总一轮的 token 用量。
-func usageTotal(usage []events.TokenUsage) int64 {
+func usageTotal(usage []aguiev.TokenUsage) int64 {
 	var total int64
 	for _, u := range usage {
 		if u.TotalTokens != nil {
@@ -82,7 +89,7 @@ type usageBreakdown struct {
 }
 
 // usageBreakdownOf 把同一轮多次模型调用的用量字段逐项相加。
-func usageBreakdownOf(usage []events.TokenUsage) usageBreakdown {
+func usageBreakdownOf(usage []aguiev.TokenUsage) usageBreakdown {
 	b := usageBreakdown{Total: usageTotal(usage)}
 	for _, u := range usage {
 		if u.InputTokens != nil {

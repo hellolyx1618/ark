@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/uitest"
@@ -36,8 +36,8 @@ func TestGeneratingStatusCoversStreamingGaps(t *testing.T) {
 	}
 
 	// 思考开始输出：处理过程出现，分割线下面仍是处理状态。
-	applyTurnEvent(turn, rt, events.NewReasoningMessageStartEvent("reason-1", "assistant"))
-	applyTurnEvent(turn, rt, events.NewReasoningMessageContentEvent("reason-1", "先想一想"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageStartEvent("reason-1", "assistant"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageContentEvent("reason-1", "先想一想"))
 	tt.Frame()
 	if !tt.HasText("正在处理中，已用时") {
 		t.Error("思考进行中仍应显示处理状态")
@@ -69,7 +69,7 @@ func TestGeneratingStatusCoversStreamingGaps(t *testing.T) {
 	}
 
 	// 思考结束、正文还没有开始。
-	applyTurnEvent(turn, rt, events.NewReasoningMessageEndEvent("reason-1"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageEndEvent("reason-1"))
 	tt.Frame()
 	if !tt.HasText("正在处理中，已用时") {
 		t.Fatal("思考结束后等待正文时应重新显示生成中提示")
@@ -79,7 +79,7 @@ func TestGeneratingStatusCoversStreamingGaps(t *testing.T) {
 	}
 
 	// 正文开始流式输出。
-	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "正文开始"))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageContentEvent("msg-1", "正文开始"))
 	tt.Frame()
 	if tt.HasText("正在处理中，已用时") {
 		t.Error("正文开始输出后不应继续显示生成中提示")
@@ -87,7 +87,7 @@ func TestGeneratingStatusCoversStreamingGaps(t *testing.T) {
 	uitest.WaitUntil(t, tt, func() bool { return tt.HasText("正文开始") })
 
 	// 正常结束。
-	applyTurnEvent(turn, rt, events.NewRunFinishedEventWithOptions("s1", "r1", events.WithSuccessOutcome()))
+	applyTurnEvent(turn, rt, aguiev.NewRunFinishedEventWithOptions("s1", "r1", aguiev.WithSuccessOutcome()))
 	tt.Frame()
 	if tt.HasText("正在处理中，已用时") || tt.HasExactText("处理进行中") {
 		t.Error("完成后不应再显示进行中提示")
@@ -100,10 +100,10 @@ func TestCompactionReplacesBodyDivider(t *testing.T) {
 	sess := m.Current()
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewReasoningMessageStartEvent("reason-1", "assistant"))
-	applyTurnEvent(turn, rt, events.NewReasoningMessageContentEvent("reason-1", "想一下"))
-	applyTurnEvent(turn, rt, events.NewReasoningMessageEndEvent("reason-1"))
-	applyTurnEvent(turn, rt, events.NewTextMessageContentEvent("msg-1", "正文内容"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageStartEvent("reason-1", "assistant"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageContentEvent("reason-1", "想一下"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageEndEvent("reason-1"))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageContentEvent("msg-1", "正文内容"))
 	sess.Turns.Set([]*Turn{turn})
 
 	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})

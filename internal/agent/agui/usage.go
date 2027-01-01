@@ -1,38 +1,39 @@
 package agui
 
 import (
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"google.golang.org/adk/v2/session"
+
+	"github.com/hellolyx1618/ark/internal/usage"
 )
 
 // AddUsage 把一条 ADK 事件的用量累加进 dst（按 (Provider, Model) 分组求和），返回新切片。
 //
 // 跳过 partial 事件：流式分片与完成它们的完整响应带同一份总量，累加会重复计数。
 // ADK 的计数是 int32，官方的是 *int64——nil 表示「没上报」，0 是有效数据。
-func AddUsage(dst []events.TokenUsage, ev *session.Event) []events.TokenUsage {
+func AddUsage(dst []aguiev.TokenUsage, ev *session.Event) []aguiev.TokenUsage {
 	if ev == nil || ev.Partial || ev.UsageMetadata == nil {
 		return dst
 	}
-	u := ev.UsageMetadata
-	total := int64(u.TotalTokenCount)
-	if total == 0 {
-		// 兼容不填 TotalTokenCount 的 OpenAI 兼容接口。
-		total = int64(u.PromptTokenCount) +
-			int64(u.CandidatesTokenCount) +
-			int64(u.ThoughtsTokenCount) +
-			int64(u.ToolUsePromptTokenCount)
-	}
-	entry := events.TokenUsage{
+	return AddTurnUsage(dst, usage.FromEvent(ev))
+}
+
+// AddTurnUsage 把一条归一化后的模型调用用量按 (Provider, Model) 分组加进 dst，
+// 返回新切片。所有入口共用 usage.TurnUsage 的取整、缓存桶与总量口径。
+func AddTurnUsage(dst []aguiev.TokenUsage, u usage.TurnUsage) []aguiev.TokenUsage {
+	u = u.Clamped()
+	entry := aguiev.TokenUsage{
 		// ADK 事件不带 provider 标签，留空字符串。
 		Provider:          "",
-		Model:             ev.ModelVersion,
-		InputTokens:       events.TokenCount(int64(u.PromptTokenCount)),
-		OutputTokens:      events.TokenCount(int64(u.CandidatesTokenCount)),
-		TotalTokens:       events.TokenCount(total),
-		ReasoningTokens:   events.TokenCount(int64(u.ThoughtsTokenCount)),
-		CachedInputTokens: events.TokenCount(int64(u.CachedContentTokenCount)),
-		// CacheWriteInputTokens 在 ADK 侧没有对应字段，保持 nil。
-		CacheWriteInputTokens: nil,
+		Model:             u.ModelVersion,
+		InputTokens:       aguiev.TokenCount(u.InputTokens),
+		OutputTokens:      aguiev.TokenCount(u.OutputTokens),
+		TotalTokens:       aguiev.TokenCount(u.Total()),
+		ReasoningTokens:   aguiev.TokenCount(u.ThoughtsTokens),
+		CachedInputTokens: aguiev.TokenCount(u.CachedInputTokens),
+	}
+	if u.CacheCreationInputTokens > 0 {
+		entry.CacheWriteInputTokens = aguiev.TokenCount(u.CacheCreationInputTokens)
 	}
 	return addTokenUsage(dst, entry)
 }
@@ -41,8 +42,8 @@ func AddUsage(dst []events.TokenUsage, ev *session.Event) []events.TokenUsage {
 // 返回新切片。审批恢复会复用同一个 Turn，但恢复后的 run 只带新消耗的部分，
 // 调用方用本函数把多段 run 的用量累加，而不是让后一段覆盖前一段。
 // dst 不会被原地修改。
-func MergeUsage(dst, src []events.TokenUsage) []events.TokenUsage {
-	out := append([]events.TokenUsage(nil), dst...)
+func MergeUsage(dst, src []aguiev.TokenUsage) []aguiev.TokenUsage {
+	out := append([]aguiev.TokenUsage(nil), dst...)
 	for _, entry := range src {
 		out = addTokenUsage(out, entry)
 	}
@@ -50,7 +51,7 @@ func MergeUsage(dst, src []events.TokenUsage) []events.TokenUsage {
 }
 
 // addTokenUsage 把一条用量并进 dst：同一个 (Provider, Model) 分组内逐字段求和。
-func addTokenUsage(dst []events.TokenUsage, entry events.TokenUsage) []events.TokenUsage {
+func addTokenUsage(dst []aguiev.TokenUsage, entry aguiev.TokenUsage) []aguiev.TokenUsage {
 	for i := range dst {
 		if dst[i].Provider != entry.Provider || dst[i].Model != entry.Model {
 			continue
@@ -74,5 +75,5 @@ func sumCount(a, b *int64) *int64 {
 	if b == nil {
 		return a
 	}
-	return events.TokenCount(*a + *b)
+	return aguiev.TokenCount(*a + *b)
 }

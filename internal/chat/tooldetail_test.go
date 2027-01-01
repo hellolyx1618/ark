@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/domain"
@@ -142,9 +142,9 @@ func TestFormatToolJSON(t *testing.T) {
 func TestToolCallArgsAndResultAreStored(t *testing.T) {
 	turn := NewTurn("t1", "问题")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", domain.ToolQueryPhotosByTime))
-	applyTurnEvent(turn, rt, events.NewToolCallArgsEvent("call-1", `{"start":"2024-01-01T00:00:00+08:00",`))
-	applyTurnEvent(turn, rt, events.NewToolCallArgsEvent("call-1", `"end":"2024-01-31T23:59:00+08:00"}`))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", domain.ToolQueryPhotosByTime))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallArgsEvent("call-1", `{"start":"2024-01-01T00:00:00+08:00",`))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallArgsEvent("call-1", `"end":"2024-01-31T23:59:00+08:00"}`))
 	act := rt.actByID["call-1"]
 	if act == nil {
 		t.Fatal("没有按 ToolCallStart 建立活动")
@@ -153,7 +153,7 @@ func TestToolCallArgsAndResultAreStored(t *testing.T) {
 		t.Fatalf("参数应逐段累加，得到 %q，期望 %q", got, want)
 	}
 	raw := `{"result":[]}`
-	applyTurnEvent(turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", raw))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", raw))
 	if got := act.Result.Peek(); got != raw {
 		t.Fatalf("工具结果原文 = %q，期望 %q", got, raw)
 	}

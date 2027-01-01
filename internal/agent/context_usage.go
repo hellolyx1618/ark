@@ -11,6 +11,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/usage"
 )
 
 // contextUsageWeights 是一次模型请求三部分文本的相对 token 权重。
@@ -67,16 +68,16 @@ func (t *contextUsageTracker) AfterModel(_ agent.Context, resp *adkmodel.LLMResp
 
 // Calibrate 用模型实际上报的 PromptTokenCount 把三部分权重换算成 token；
 // 三项之和等于 promptTokens。没有请求权重时返回 false。
-func (t *contextUsageTracker) Calibrate(promptTokens int64) (domain.ContextUsageBreakdown, bool) {
+func (t *contextUsageTracker) Calibrate(promptTokens int64) (usage.ContextUsageBreakdown, bool) {
 	if t == nil || promptTokens <= 0 {
-		return domain.ContextUsageBreakdown{}, false
+		return usage.ContextUsageBreakdown{}, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	w := t.weights
 	total := w.system + w.tools + w.messages
 	if total <= 0 {
-		return domain.ContextUsageBreakdown{}, false
+		return usage.ContextUsageBreakdown{}, false
 	}
 	system := int64(math.Round(float64(promptTokens) * w.system / total))
 	tools := int64(math.Round(float64(promptTokens) * w.tools / total))
@@ -84,7 +85,7 @@ func (t *contextUsageTracker) Calibrate(promptTokens int64) (domain.ContextUsage
 	if messages < 0 {
 		messages = 0
 	}
-	return domain.ContextUsageBreakdown{System: system, Tools: tools, Messages: messages}, true
+	return usage.ContextUsageBreakdown{System: system, Tools: tools, Messages: messages}, true
 }
 
 // estimateContextWeights 从最终发给模型的 LLMRequest 估算三部分文本量。

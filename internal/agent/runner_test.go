@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	"github.com/google/uuid"
 	"google.golang.org/adk/v2/agent"
@@ -37,6 +37,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/skill"
 	"github.com/hellolyx1618/ark/internal/store"
+	"github.com/hellolyx1618/ark/internal/usage"
 )
 
 type fakeEmbedder struct{}
@@ -185,9 +186,11 @@ func (m *recordingModel) GenerateContent(ctx context.Context, req *adkmodel.LLMR
 }
 
 type titleModel struct {
-	text   string
-	err    error
-	prompt string
+	text         string
+	err          error
+	prompt       string
+	usage        *genai.GenerateContentResponseUsageMetadata
+	modelVersion string
 }
 
 func (m *titleModel) Name() string { return "fake-title" }
@@ -204,15 +207,73 @@ func (m *titleModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest
 	}
 	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		if m.err != nil {
+			if m.usage != nil {
+				yield(&adkmodel.LLMResponse{UsageMetadata: m.usage, ModelVersion: m.modelVersion}, nil)
+			}
 			yield(nil, m.err)
 			return
 		}
-		yield(&adkmodel.LLMResponse{Content: genai.NewContentFromText(m.text, genai.RoleModel)}, nil)
+		yield(&adkmodel.LLMResponse{
+			Content:       genai.NewContentFromText(m.text, genai.RoleModel),
+			UsageMetadata: m.usage,
+			ModelVersion:  m.modelVersion,
+		}, nil)
+	}
+}
+
+// titleAndMainModel 对标题调用（非流式且提示词含“会话标题”）上报 90 token
+// 的标题用量，其余请求按流式主对话返回回答并上报 20 token。
+type titleAndMainModel struct {
+	titleCalls atomic.Int64
+	mainCalls  atomic.Int64
+}
+
+func (*titleAndMainModel) Name() string { return "fake-title-main" }
+
+func (*titleAndMainModel) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
+
+func (m *titleAndMainModel) GenerateContent(_ context.Context, req *adkmodel.LLMRequest, stream bool) iter.Seq2[*adkmodel.LLMResponse, error] {
+	isTitle := false
+	for _, content := range req.Contents {
+		for _, part := range content.Parts {
+			if part != nil && strings.Contains(part.Text, "会话标题") {
+				isTitle = true
+			}
+		}
+	}
+	return func(yield func(*adkmodel.LLMResponse, error) bool) {
+		if isTitle && !stream {
+			m.titleCalls.Add(1)
+			yield(&adkmodel.LLMResponse{
+				Content: genai.NewContentFromText("北京三日游", genai.RoleModel),
+				UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+					PromptTokenCount: 80, CandidatesTokenCount: 10, TotalTokenCount: 90,
+				},
+				ModelVersion: "deepseek-chat-2026",
+				TurnComplete: true,
+			}, nil)
+			return
+		}
+		m.mainCalls.Add(1)
+		if !yield(&adkmodel.LLMResponse{
+			Content: genai.NewContentFromText("好的", genai.RoleModel),
+			Partial: true,
+		}, nil) {
+			return
+		}
+		yield(&adkmodel.LLMResponse{
+			Content: genai.NewContentFromText("好的", genai.RoleModel),
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 15, CandidatesTokenCount: 5, TotalTokenCount: 20,
+			},
+			ModelVersion: "deepseek-chat-2026",
+			TurnComplete: true,
+		}, nil)
 	}
 }
 
 // runStream 走 Runner.Run 链路跑一轮并收集全部 AG-UI 事件，供测试断言。
-func runStream(t *testing.T, r *Runner, ctx context.Context, sessionID, text string) []events.Event {
+func runStream(t *testing.T, r *Runner, ctx context.Context, sessionID, text string) []aguiev.Event {
 	t.Helper()
 	got, err := runRunner(t, r, ctx, sessionID, text)
 	if err != nil {
@@ -222,9 +283,9 @@ func runStream(t *testing.T, r *Runner, ctx context.Context, sessionID, text str
 }
 
 // runRunner 走 Runner.Run 链路并收集事件；error 单独返回，便于断言准备阶段失败。
-func runRunner(t *testing.T, r *Runner, ctx context.Context, sessionID, text string) ([]events.Event, error) {
+func runRunner(t *testing.T, r *Runner, ctx context.Context, sessionID, text string) ([]aguiev.Event, error) {
 	t.Helper()
-	var got []events.Event
+	var got []aguiev.Event
 	in := TextInput(text)
 	in.SessionID = sessionID
 	for ev, err := range r.Run(ctx, in) {
@@ -239,9 +300,9 @@ func runRunner(t *testing.T, r *Runner, ctx context.Context, sessionID, text str
 }
 
 // runResume 走 Runner.Run 的审批恢复入口并收集事件。
-func runResume(t *testing.T, r *Runner, ctx context.Context, sessionID string, entries []aguitypes.ResumeEntry) ([]events.Event, error) {
+func runResume(t *testing.T, r *Runner, ctx context.Context, sessionID string, entries []aguitypes.ResumeEntry) ([]aguiev.Event, error) {
 	t.Helper()
-	var got []events.Event
+	var got []aguiev.Event
 	for ev, err := range r.Run(ctx, RunInput{SessionID: sessionID, Resume: entries}) {
 		if err != nil {
 			return got, err
@@ -254,10 +315,10 @@ func runResume(t *testing.T, r *Runner, ctx context.Context, sessionID string, e
 }
 
 // sessionMetaOf 返回事件流里的会话元数据事件与它的下标。
-func sessionMetaOf(t *testing.T, evs []events.Event) (agentagui.SessionMeta, int) {
+func sessionMetaOf(t *testing.T, evs []aguiev.Event) (agentagui.SessionMeta, int) {
 	t.Helper()
 	for i, ev := range evs {
-		ce, ok := ev.(*events.CustomEvent)
+		ce, ok := ev.(*aguiev.CustomEvent)
 		if !ok {
 			continue
 		}
@@ -285,7 +346,7 @@ func TestRunnerRunCreatesFirstSessionAndAnnouncesMeta(t *testing.T) {
 	if len(evs) < 3 {
 		t.Fatalf("首轮至少应产出 RUN_STARTED、session_meta 和终态：%d 个事件", len(evs))
 	}
-	started, ok := evs[0].(*events.RunStartedEvent)
+	started, ok := evs[0].(*aguiev.RunStartedEvent)
 	if !ok {
 		t.Fatalf("首个事件应是 RUN_STARTED，实际 %T", evs[0])
 	}
@@ -301,7 +362,7 @@ func TestRunnerRunCreatesFirstSessionAndAnnouncesMeta(t *testing.T) {
 	}
 	firstText := -1
 	for i, ev := range evs {
-		if _, ok := ev.(*events.TextMessageContentEvent); ok {
+		if _, ok := ev.(*aguiev.TextMessageContentEvent); ok {
 			firstText = i
 			break
 		}
@@ -338,13 +399,13 @@ func TestRunnerRunWithExistingSessionDoesNotCreateAnother(t *testing.T) {
 		t.Fatalf("Run 失败：%v", err)
 	}
 	for _, ev := range evs {
-		if ce, ok := ev.(*events.CustomEvent); ok {
+		if ce, ok := ev.(*aguiev.CustomEvent); ok {
 			if _, ok := agentagui.SessionMetaFromEvent(ce); ok {
 				t.Fatalf("已有会话不应再产出 session_meta：%+v", ce)
 			}
 		}
 	}
-	started, ok := evs[0].(*events.RunStartedEvent)
+	started, ok := evs[0].(*aguiev.RunStartedEvent)
 	if !ok || started.ThreadID() != id {
 		t.Fatalf("已有会话的 RUN_STARTED 应带原 threadId：%T %+v", evs[0], evs[0])
 	}
@@ -377,10 +438,10 @@ func TestRunnerRunRejectsEmptyPrompt(t *testing.T) {
 }
 
 // streamText 拼出事件流里的助手正文增量。
-func streamText(evs []events.Event) string {
+func streamText(evs []aguiev.Event) string {
 	var b strings.Builder
 	for _, ev := range evs {
-		if e, ok := ev.(*events.TextMessageContentEvent); ok {
+		if e, ok := ev.(*aguiev.TextMessageContentEvent); ok {
 			b.WriteString(e.Delta)
 		}
 	}
@@ -388,9 +449,9 @@ func streamText(evs []events.Event) string {
 }
 
 // streamError 取出 RUN_ERROR 的可读信息；没有错误时返回空串。
-func streamError(evs []events.Event) string {
+func streamError(evs []aguiev.Event) string {
 	for _, ev := range evs {
-		if e, ok := ev.(*events.RunErrorEvent); ok {
+		if e, ok := ev.(*aguiev.RunErrorEvent); ok {
 			return e.Message
 		}
 	}
@@ -398,20 +459,190 @@ func streamError(evs []events.Event) string {
 }
 
 // interruptOutcomeOf 取 RUN_FINISHED 的 interrupt 列表。
-func interruptOutcomeOf(t *testing.T, evs []events.Event) []aguitypes.Interrupt {
+func interruptOutcomeOf(t *testing.T, evs []aguiev.Event) []aguitypes.Interrupt {
 	t.Helper()
 	for _, ev := range evs {
-		finished, ok := ev.(*events.RunFinishedEvent)
+		finished, ok := ev.(*aguiev.RunFinishedEvent)
 		if !ok || finished.Outcome == nil {
 			continue
 		}
-		if finished.Outcome.Type != events.RunFinishedOutcomeTypeInterrupt {
+		if finished.Outcome.Type != aguiev.RunFinishedOutcomeTypeInterrupt {
 			continue
 		}
 		return finished.Outcome.Interrupts
 	}
 	t.Fatal("事件流没有 RUN_FINISHED 的 interrupt 终态")
 	return nil
+}
+
+func TestGenerateSessionTitleReturnsSideUsage(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	query := "帮我规划一个去北京玩三天的行程安排，包含交通和住宿建议"
+
+	usageMeta := &genai.GenerateContentResponseUsageMetadata{
+		PromptTokenCount: 82, CandidatesTokenCount: 8, TotalTokenCount: 90,
+	}
+	mdl := &titleModel{text: "北京三日漫游", usage: usageMeta, modelVersion: "deepseek-chat-2026"}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
+	title, side := r.sessionTitleWithUsage(ctx, query)
+	if title != "北京三日漫游" {
+		t.Fatalf("标题 = %q，期望模型生成结果", title)
+	}
+	if len(side) != 1 || side[0].Total() != 90 || side[0].InputTokens != 82 ||
+		side[0].OutputTokens != 8 || side[0].ModelVersion != "deepseek-chat-2026" {
+		t.Fatalf("标题调用的旁路用量不正确：%+v", side)
+	}
+
+	// 模型先上报用量再出错时，标题回退到截断问句，但已消耗的用量仍要带回。
+	failing := newTestRunnerWithModel(t, st, fakeEmbedder{},
+		&titleModel{err: errors.New("boom"), usage: usageMeta, modelVersion: "deepseek-chat-2026"})
+	title, side = failing.sessionTitleWithUsage(ctx, query)
+	if title == "" {
+		t.Fatal("标题模型失败时应回退到截断标题")
+	}
+	if len(side) != 1 || side[0].Total() != 90 {
+		t.Fatalf("失败时已消耗的标题用量仍应返回：%+v", side)
+	}
+}
+
+func TestRunPersistsTitleUsageAsSideEventAndExcludesFromTurnUsage(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	mdl := &titleAndMainModel{}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
+
+	evs, err := runRunner(t, r, ctx, "", "帮我规划一下去北京玩三天的行程，包括交通住宿和美食推荐")
+	if err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	if mdl.titleCalls.Load() != 1 || mdl.mainCalls.Load() != 1 {
+		t.Fatalf("标题与主对话应各调用一次，实际 title=%d main=%d", mdl.titleCalls.Load(), mdl.mainCalls.Load())
+	}
+	meta, _ := sessionMetaOf(t, evs)
+	if meta.Title != "北京三日游" {
+		t.Fatalf("会话标题应取模型结果，实际 %q", meta.Title)
+	}
+	var turnTotal int64
+	for _, ev := range evs {
+		fin, ok := ev.(*aguiev.RunFinishedEvent)
+		if !ok || fin.Usage == nil {
+			continue
+		}
+		for _, u := range fin.Usage {
+			if u.TotalTokens != nil {
+				turnTotal += int64(*u.TotalTokens)
+			}
+		}
+	}
+	if turnTotal != 20 {
+		t.Fatalf("RUN_FINISHED 的轮次用量只应含主对话调用 20，实际 %d", turnTotal)
+	}
+
+	resp, err := r.sessions.Get(ctx, &session.GetRequest{
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: meta.SessionID,
+	})
+	if err != nil || resp == nil || resp.Session == nil {
+		t.Fatalf("读取会话失败：%v", err)
+	}
+	var sideCount int
+	for ev := range resp.Session.Events().All() {
+		kind, mdl, u, ok := usage.SideUsageFrom(ev.CustomMetadata)
+		if !ok {
+			continue
+		}
+		sideCount++
+		if ev.Author != usage.SideUsageAuthor || ev.Content != nil {
+			t.Fatalf("旁路用量事件应为无 Content 的专用 author：author=%q content=%v", ev.Author, ev.Content)
+		}
+		if kind != "title" || mdl != "deepseek-chat-2026" || u.TotalTokens != 90 ||
+			u.InputTokens != 80 || u.OutputTokens != 10 {
+			t.Fatalf("旁路用量事件内容不正确：kind=%q model=%q usage=%+v", kind, mdl, u)
+		}
+	}
+	if sideCount != 1 {
+		t.Fatalf("应落库 1 条标题旁路用量事件，实际 %d", sideCount)
+	}
+}
+
+func TestRunPersistsTurnContextAsTurnUsageSideEvent(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, &titleAndMainModel{})
+
+	evs, err := runRunner(t, r, ctx, "", "帮我规划一下去北京玩三天的行程，包括交通住宿和美食推荐")
+	if err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	var terminal *aguiev.RunFinishedEvent
+	var invocationID string
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case *aguiev.RunStartedEvent:
+			if base := e.GetBaseEvent(); base != nil {
+				invocationID, _ = base.Metadata[domain.InvocationIDMetadataKey].(string)
+			}
+		case *aguiev.RunFinishedEvent:
+			terminal = e
+		}
+	}
+	if terminal == nil || terminal.GetBaseEvent() == nil {
+		t.Fatal("缺少带元数据的 RUN_FINISHED")
+	}
+	meta := terminal.GetBaseEvent().Metadata
+	termUsed, ok := meta[domain.ContextUsedMetadataKey].(int64)
+	if !ok || termUsed != 17 {
+		t.Fatalf("终态 contextUsed = %v，期望 17（实测输入 15 + 回复“好的”估算 2）", meta[domain.ContextUsedMetadataKey])
+	}
+	if estimated, _ := meta[domain.ContextEstimatedMetadataKey].(bool); !estimated {
+		t.Fatalf("含回复估算尾部时应标记估算：%v", meta)
+	}
+
+	sm, _ := sessionMetaOf(t, evs)
+	resp, err := r.sessions.Get(ctx, &session.GetRequest{
+		AppName: domain.AgentAppName, UserID: domain.AgentUserID, SessionID: sm.SessionID,
+	})
+	if err != nil || resp == nil || resp.Session == nil {
+		t.Fatalf("读取会话失败：%v", err)
+	}
+	var records int
+	for ev := range resp.Session.Events().All() {
+		tc, ok := usage.TurnContextFrom(ev.CustomMetadata)
+		if !ok {
+			continue
+		}
+		records++
+		if ev.Author != usage.TurnContextAuthor || ev.Content != nil {
+			t.Fatalf("turn_usage 事件应为无 Content 的专用 author：author=%q content=%v", ev.Author, ev.Content)
+		}
+		if ev.InvocationID == "" || ev.InvocationID != invocationID {
+			t.Fatalf("turn_usage 事件的 InvocationID = %q，期望 %q", ev.InvocationID, invocationID)
+		}
+		if tc.Used != termUsed || !tc.Estimated {
+			t.Fatalf("turn_usage 结果应与终态元数据一致：%+v", tc)
+		}
+		if tc.Breakdown == nil {
+			t.Fatalf("turn_usage 应保存最近一次请求的三部分分项：%+v", tc)
+		}
+		if sum := tc.Breakdown.System + tc.Breakdown.Tools + tc.Breakdown.Messages; sum != 15 {
+			t.Fatalf("三部分分项之和应等于该次请求的 PromptTokenCount 15，实际 %d：%+v", sum, *tc.Breakdown)
+		}
+	}
+	if records != 1 {
+		t.Fatalf("应落库 1 条 turn_usage 侧袋事件，实际 %d", records)
+	}
 }
 
 func TestGenerateSessionTitle(t *testing.T) {
@@ -424,7 +655,7 @@ func TestGenerateSessionTitle(t *testing.T) {
 
 	mdl := &titleModel{text: "  北京三日漫游。\n"}
 	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
-	if got := r.GenerateSessionTitle(ctx, "帮我总结北京三天的行程"); got != "北京三日漫游" {
+	if got, _ := r.generateSessionTitle(ctx, "帮我总结北京三天的行程"); got != "北京三日漫游" {
 		t.Fatalf("LLM 标题应被清洗：得到 %q", got)
 	}
 	if !strings.Contains(mdl.prompt, "帮我总结北京三天的行程") {
@@ -432,7 +663,7 @@ func TestGenerateSessionTitle(t *testing.T) {
 	}
 
 	failing := newTestRunnerWithModel(t, st, fakeEmbedder{}, &titleModel{err: errors.New("boom")})
-	if got := failing.GenerateSessionTitle(ctx, "任意问题"); got != "" {
+	if got, _ := failing.generateSessionTitle(ctx, "任意问题"); got != "" {
 		t.Fatalf("模型失败时应返回空串让调用方回退：得到 %q", got)
 	}
 
@@ -617,7 +848,7 @@ func TestGenerateSessionTitleDisablesDeepSeekReasoning(t *testing.T) {
 	r := NewRunner(svc.runnerDeps(llm.NewRegistry(), nil))
 	// 超过 20 字才会走模型摘要；这个长度也覆盖了实测失败的同类问句。
 	query := "写一个笔记吧 ，我今天学习了 agent 开发了 ，集成了记忆与上下文组装 很有收获；"
-	if got := r.GenerateSessionTitle(ctx, query); got != "测试标题" {
+	if got, _ := r.generateSessionTitle(ctx, query); got != "测试标题" {
 		t.Fatalf("标题 = %q，期望模型返回的标题", got)
 	}
 
@@ -684,9 +915,9 @@ func TestRunnerStreamsAndPersists(t *testing.T) {
 		t.Fatalf("流式增量应为“你好”，实际 %q", got)
 	}
 	finished := 0
-	var usage []events.TokenUsage
+	var usage []aguiev.TokenUsage
 	for _, ev := range evs {
-		if e, ok := ev.(*events.RunFinishedEvent); ok {
+		if e, ok := ev.(*aguiev.RunFinishedEvent); ok {
 			finished++
 			usage = e.Usage
 		}
@@ -725,7 +956,9 @@ func TestRunnerStreamsAndPersists(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if len(texts) != 2 || texts[0] != "你好" || texts[1] != "你好" {
+	// 对话正文只有用户与助手两条；末尾的空内容是 turn_usage 侧袋事件，
+	// 没有 Content，ADK 组装后续请求时会跳过它。
+	if len(texts) != 3 || texts[0] != "你好" || texts[1] != "你好" || texts[2] != "" {
 		t.Fatalf("对话历史落库不正确：%+v", texts)
 	}
 }
@@ -1536,18 +1769,18 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	}
 	for _, ev := range evs {
 		switch e := ev.(type) {
-		case *events.ToolCallResultEvent:
+		case *aguiev.ToolCallResultEvent:
 			if e.ToolCallID == "call_write_1" {
 				t.Fatal("审批前的占位结果不应作为工具完成事件送出")
 			}
-		case *events.ToolCallStartEvent:
+		case *aguiev.ToolCallStartEvent:
 			if e.ToolCallName == "adk_request_confirmation" {
 				t.Fatal("确认包装不应作为普通工具调用送出")
 			}
 		}
 	}
 
-	start, ok := evs[0].(*events.RunStartedEvent)
+	start, ok := evs[0].(*aguiev.RunStartedEvent)
 	if !ok {
 		t.Fatalf("首事件应为 RUN_STARTED，实际 %T", evs[0])
 	}
@@ -1570,10 +1803,10 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	if msg := streamError(resumed); msg != "" {
 		t.Fatalf("批准后运行失败：%s", msg)
 	}
-	if _, ok := resumed[len(resumed)-1].(*events.RunFinishedEvent); !ok {
+	if _, ok := resumed[len(resumed)-1].(*aguiev.RunFinishedEvent); !ok {
 		t.Fatalf("恢复后应以 RUN_FINISHED 结束，实际 %T", resumed[len(resumed)-1])
 	}
-	rstart, ok := resumed[0].(*events.RunStartedEvent)
+	rstart, ok := resumed[0].(*aguiev.RunStartedEvent)
 	if !ok {
 		t.Fatalf("恢复轮首事件应为 RUN_STARTED，实际 %T", resumed[0])
 	}
@@ -1613,7 +1846,7 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	}
 	rejectedResult := false
 	for _, ev := range rejected {
-		result, ok := ev.(*events.ToolCallResultEvent)
+		result, ok := ev.(*aguiev.ToolCallResultEvent)
 		if ok && result.ToolCallID == "call_write_1" && strings.Contains(result.Content, "rejected") {
 			rejectedResult = true
 		}
@@ -1711,7 +1944,7 @@ func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
 		t.Fatalf("用户批准前不应执行命令：%v", err)
 	}
 	for _, ev := range evs {
-		if e, ok := ev.(*events.ToolCallResultEvent); ok && e.ToolCallID == "call_command_1" {
+		if e, ok := ev.(*aguiev.ToolCallResultEvent); ok && e.ToolCallID == "call_command_1" {
 			t.Fatal("审批前的占位结果不应作为命令完成事件送出")
 		}
 	}
@@ -1729,7 +1962,7 @@ func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
 	}
 	commandResult := ""
 	for _, ev := range resumed {
-		if result, ok := ev.(*events.ToolCallResultEvent); ok && result.ToolCallID == "call_command_1" {
+		if result, ok := ev.(*aguiev.ToolCallResultEvent); ok && result.ToolCallID == "call_command_1" {
 			commandResult = result.Content
 		}
 	}
@@ -1769,7 +2002,7 @@ func TestStreamRunCommandNeedsApprovalAndRunsAfterApproval(t *testing.T) {
 	}
 	rejectedResult := false
 	for _, ev := range rejected {
-		result, ok := ev.(*events.ToolCallResultEvent)
+		result, ok := ev.(*aguiev.ToolCallResultEvent)
 		if ok && result.ToolCallID == "call_command_1" && strings.Contains(result.Content, "permission_denied") {
 			rejectedResult = true
 		}
@@ -1807,14 +2040,14 @@ func TestStreamRunCommandInSessionSkipsApproval(t *testing.T) {
 		t.Fatalf("会话目录内执行命令不应报错：%s", msg)
 	}
 	for _, ev := range evs {
-		if finished, ok := ev.(*events.RunFinishedEvent); ok && finished.Outcome != nil &&
-			finished.Outcome.Type == events.RunFinishedOutcomeTypeInterrupt {
+		if finished, ok := ev.(*aguiev.RunFinishedEvent); ok && finished.Outcome != nil &&
+			finished.Outcome.Type == aguiev.RunFinishedOutcomeTypeInterrupt {
 			t.Fatalf("会话目录内执行命令不应进入审批中断：%+v", finished.Outcome)
 		}
 	}
 	commandResult := ""
 	for _, ev := range evs {
-		if result, ok := ev.(*events.ToolCallResultEvent); ok && result.ToolCallID == "call_command_1" {
+		if result, ok := ev.(*aguiev.ToolCallResultEvent); ok && result.ToolCallID == "call_command_1" {
 			commandResult = result.Content
 		}
 	}

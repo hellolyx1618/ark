@@ -3,22 +3,22 @@ package agui
 import (
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 )
 
 func TestMergeUsageSumsGroupsWithoutMutatingDst(t *testing.T) {
-	dst := []events.TokenUsage{{
+	dst := []aguiev.TokenUsage{{
 		Provider: "p1", Model: "m1",
-		InputTokens: events.TokenCount(10), OutputTokens: events.TokenCount(5), TotalTokens: events.TokenCount(15),
+		InputTokens: aguiev.TokenCount(10), OutputTokens: aguiev.TokenCount(5), TotalTokens: aguiev.TokenCount(15),
 	}}
-	src := []events.TokenUsage{
+	src := []aguiev.TokenUsage{
 		{
 			Provider: "p1", Model: "m1",
-			InputTokens: events.TokenCount(20), OutputTokens: events.TokenCount(7), TotalTokens: events.TokenCount(27),
+			InputTokens: aguiev.TokenCount(20), OutputTokens: aguiev.TokenCount(7), TotalTokens: aguiev.TokenCount(27),
 		},
 		{
 			Provider: "p1", Model: "m2",
-			InputTokens: events.TokenCount(1), OutputTokens: events.TokenCount(2), TotalTokens: events.TokenCount(3),
+			InputTokens: aguiev.TokenCount(1), OutputTokens: aguiev.TokenCount(2), TotalTokens: aguiev.TokenCount(3),
 		},
 	}
 	got := MergeUsage(dst, src)

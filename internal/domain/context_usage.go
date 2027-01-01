@@ -1,22 +1,16 @@
 package domain
 
-// 本文件是 agent 与界面共享的 AG-UI 扩展协议类型和元数据键。
-
-// ContextUsageBreakdown 是一次模型请求的上下文构成（token）：系统提示词、
-// 工具定义与对话消息。按请求文本估算并按该次上报的 PromptTokenCount 校准，
-// 三项之和等于该次请求的实际输入 token。
-type ContextUsageBreakdown struct {
-	System   int64 `json:"system"`
-	Tools    int64 `json:"tools"`
-	Messages int64 `json:"messages"`
-}
-
-// LastPromptTokensMetadataKey 是终态事件元数据里携带的「最近一次模型请求
-// 上报的 PromptTokenCount」，用于计算当前上下文占窗口的比例。
-const LastPromptTokensMetadataKey = "lastPromptTokens"
+// 本文件是 agent 与界面共享的 AG-UI 扩展协议元数据键。
 
 // ContextBreakdownMetadataKey 是终态事件元数据里携带的最近一次请求三部分估算。
 const ContextBreakdownMetadataKey = "contextBreakdown"
+
+// ContextUsedMetadataKey 是终态事件元数据里携带的当前上下文占用：
+// 最近一次实测输入加上之后追加内容（本轮回复、工具结果等）的估算尾部。
+const ContextUsedMetadataKey = "contextUsed"
+
+// ContextEstimatedMetadataKey 表示上下文占用里包含尚未被模型请求实测的估算部分。
+const ContextEstimatedMetadataKey = "contextEstimated"
 
 // ContextBreakdownCustomMetadataKey 是 ADK 事件 CustomMetadata 里保存的一次
 // 模型请求分项，随 agent_events 落库，供界面取最近一次请求还原上下文构成。

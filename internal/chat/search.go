@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/agent"
@@ -32,7 +32,7 @@ func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunIn
 	s.cancel = cancel
 	go func() {
 		defer cancel()
-		stream := make(chan events.Event, 16)
+		stream := make(chan aguiev.Event, 16)
 		runErr := make(chan error, 1)
 		go func() {
 			defer close(stream)
@@ -60,13 +60,13 @@ func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunIn
 		)
 		ticker := time.NewTicker(eventBatchWait)
 		defer ticker.Stop()
-		batch := make([]events.Event, 0, eventBatchMax)
+		batch := make([]aguiev.Event, 0, eventBatchMax)
 		flush := func() {
 			if len(batch) == 0 {
 				return
 			}
 			pending := batch
-			batch = make([]events.Event, 0, eventBatchMax)
+			batch = make([]aguiev.Event, 0, eventBatchMax)
 			c.Post(func() {
 				m.applyGUIEvents(s, turn, pending)
 			})
@@ -96,8 +96,8 @@ func (m *Model) streamTurn(c *ui.Context, s *Session, turn *Turn, in agent.RunIn
 }
 
 // applyGUIEvent 在主线程折叠一条官方 AG-UI 事件。
-func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
-	if ce, ok := ev.(*events.CustomEvent); ok {
+func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev aguiev.Event) {
+	if ce, ok := ev.(*aguiev.CustomEvent); ok {
 		if meta, ok := agentagui.SessionMetaFromEvent(ce); ok {
 			if meta.SessionID != "" {
 				m.adoptSession(s, meta.SessionID, meta.Title)
@@ -114,7 +114,7 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 	if s == nil || turn == nil || ev == nil {
 		return
 	}
-	if e, ok := ev.(*events.RunStartedEvent); ok {
+	if e, ok := ev.(*aguiev.RunStartedEvent); ok {
 		invocationID := e.RunID()
 		if base := e.GetBaseEvent(); base != nil {
 			if id, ok := base.Metadata[domain.InvocationIDMetadataKey].(string); ok && id != "" {
@@ -132,16 +132,16 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev events.Event) {
 	// 终态事件携带本轮最近一次模型请求的输入与分项；分项取最近一次而非累加，
 	// 它对应当前上下文窗口里的构成，随后统一刷新输入框的上下文提示。
 	switch ev.(type) {
-	case *events.RunFinishedEvent, *events.RunErrorEvent:
+	case *aguiev.RunFinishedEvent, *aguiev.RunErrorEvent:
 		s.ContextBreakdown = terminalContextBreakdown(ev)
 		m.syncContextUsage(s)
 	}
 }
 
-func (m *Model) applyGUIEvents(s *Session, turn *Turn, evs []events.Event) {
+func (m *Model) applyGUIEvents(s *Session, turn *Turn, evs []aguiev.Event) {
 	needFiles := false
 	for _, ev := range evs {
-		if e, ok := ev.(*events.ToolCallResultEvent); ok {
+		if e, ok := ev.(*aguiev.ToolCallResultEvent); ok {
 			if _, ok := toolResultFileRef(e.Content); ok {
 				needFiles = true
 			}

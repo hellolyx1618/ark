@@ -101,7 +101,7 @@ func TestValidateRunInputMultimodal(t *testing.T) {
 }
 
 func TestSessionTitleImageOnly(t *testing.T) {
-	if got := (&Runner{}).sessionTitle(context.Background(), ""); got != "图片提问" {
+	if got, _ := (&Runner{}).sessionTitleWithUsage(context.Background(), ""); got != "图片提问" {
 		t.Fatalf("纯图片标题 = %q", got)
 	}
 }

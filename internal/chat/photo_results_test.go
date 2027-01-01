@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/domain"
@@ -68,8 +68,8 @@ func TestPhotoResultVisibleCountFitsWidth(t *testing.T) {
 func TestToolResultStoresPhotoHits(t *testing.T) {
 	turn := NewTurn("t1", "找海边照片")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", domain.ToolQueryPhotosByContent))
-	applyTurnEvent(turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[`+
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", domain.ToolQueryPhotosByContent))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[`+
 		`{"id":7,"caption":"海边日落","placeName":"青岛","tsStart":"2026-12-10 01:40","people":["人物甲"],"originPath":"/photos/7.jpg"},`+
 		`{"id":9,"caption":"栈桥","tsStart":"2026-12-10 02:10","originPath":"/photos/9.jpg"}]}`))
 

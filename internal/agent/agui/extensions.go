@@ -3,7 +3,7 @@ package agui
 import (
 	"encoding/json"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 )
 
 // 这个文件集中声明 Ark 自己的 AG-UI CUSTOM 事件。官方事件类型仍直接使用
@@ -23,12 +23,12 @@ type SessionMeta struct {
 }
 
 // NewSessionMetaEvent 构造会话元数据事件。
-func NewSessionMetaEvent(meta SessionMeta) *events.CustomEvent {
-	return events.NewCustomEvent(EventSessionMeta, events.WithValue(meta))
+func NewSessionMetaEvent(meta SessionMeta) *aguiev.CustomEvent {
+	return aguiev.NewCustomEvent(EventSessionMeta, aguiev.WithValue(meta))
 }
 
 // SessionMetaFromEvent 从 CUSTOM 事件解析会话元数据；事件名或载荷不匹配时返回 false。
-func SessionMetaFromEvent(e *events.CustomEvent) (SessionMeta, bool) {
+func SessionMetaFromEvent(e *aguiev.CustomEvent) (SessionMeta, bool) {
 	if e == nil || e.Name != EventSessionMeta || e.Value == nil {
 		return SessionMeta{}, false
 	}
@@ -64,8 +64,8 @@ type AgentTransfer struct {
 }
 
 // NewAgentTransferEvent 构造子 agent 切换事件。
-func NewAgentTransferEvent(agent string) *events.CustomEvent {
-	return events.NewCustomEvent(EventAgentTransfer, events.WithValue(AgentTransfer{Agent: agent}))
+func NewAgentTransferEvent(agent string) *aguiev.CustomEvent {
+	return aguiev.NewCustomEvent(EventAgentTransfer, aguiev.WithValue(AgentTransfer{Agent: agent}))
 }
 
 // EventCompaction 是本轮发生上下文压缩时的 CUSTOM 事件名。
@@ -79,12 +79,12 @@ type CompactionInfo struct {
 }
 
 // NewCompactionEvent 构造压缩提示事件。
-func NewCompactionEvent(info CompactionInfo) *events.CustomEvent {
-	return events.NewCustomEvent(EventCompaction, events.WithValue(info))
+func NewCompactionEvent(info CompactionInfo) *aguiev.CustomEvent {
+	return aguiev.NewCustomEvent(EventCompaction, aguiev.WithValue(info))
 }
 
 // CompactionFromEvent 从 CUSTOM 事件解析压缩提示；事件名或载荷不匹配时返回 false。
-func CompactionFromEvent(e *events.CustomEvent) (CompactionInfo, bool) {
+func CompactionFromEvent(e *aguiev.CustomEvent) (CompactionInfo, bool) {
 	if e == nil || e.Name != EventCompaction || e.Value == nil {
 		return CompactionInfo{}, false
 	}

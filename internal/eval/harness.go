@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 
 	"github.com/hellolyx1618/ark/internal/agent"
@@ -18,7 +18,7 @@ import (
 
 // Runner 只依赖 Run，方便用假的流事件做 harness 单测；真实实现是 *agent.Runner。
 type Runner interface {
-	Run(ctx context.Context, in agent.RunInput) iter.Seq2[events.Event, error]
+	Run(ctx context.Context, in agent.RunInput) iter.Seq2[aguiev.Event, error]
 }
 
 type ConversationOptions struct {
@@ -58,7 +58,7 @@ type Trace struct {
 	Answer          string              `json:"answer,omitempty"`
 	Tools           []ToolCallTrace     `json:"tools,omitempty"`
 	Approvals       []ApprovalTrace     `json:"approvals,omitempty"`
-	Usage           []events.TokenUsage `json:"usage,omitempty"`
+	Usage           []aguiev.TokenUsage `json:"usage,omitempty"`
 	TotalTokens     int64               `json:"total_tokens"`
 	DurationMS      int64               `json:"duration_ms"`
 	Status          string              `json:"status"`
@@ -116,8 +116,8 @@ func RunConversation(ctx context.Context, runner Runner, sessionID string, opts 
 		in.Thinking = opts.Thinking
 		completed := false
 		for runIndex := 0; runIndex < maxRuns; runIndex++ {
-			var finished *events.RunFinishedEvent
-			var runFailed *events.RunErrorEvent
+			var finished *aguiev.RunFinishedEvent
+			var runFailed *aguiev.RunErrorEvent
 
 			for ev, err := range runner.Run(ctx, in) {
 				if err != nil {
@@ -134,21 +134,21 @@ func RunConversation(ctx context.Context, runner Runner, sessionID string, opts 
 					trace.Events = append(trace.Events, json.RawMessage(raw))
 				}
 				switch e := ev.(type) {
-				case *events.RunStartedEvent:
+				case *aguiev.RunStartedEvent:
 					if trace.SessionID == "" {
 						trace.SessionID = e.ThreadIDValue
 					}
-				case *events.TextMessageContentEvent:
+				case *aguiev.TextMessageContentEvent:
 					answer.WriteString(e.Delta)
-				case *events.ToolCallStartEvent:
+				case *aguiev.ToolCallStartEvent:
 					touchTool(&trace, e.ToolCallID, e.ToolCallName)
 					if _, seen := toolStarted[e.ToolCallID]; !seen {
 						toolStarted[e.ToolCallID] = time.Now()
 					}
-				case *events.ToolCallArgsEvent:
+				case *aguiev.ToolCallArgsEvent:
 					t := touchTool(&trace, e.ToolCallID, "")
 					t.Args += e.Delta
-				case *events.ToolCallResultEvent:
+				case *aguiev.ToolCallResultEvent:
 					t := touchTool(&trace, e.ToolCallID, "")
 					t.Result = e.Content
 					t.HasResult = true
@@ -156,10 +156,10 @@ func RunConversation(ctx context.Context, runner Runner, sessionID string, opts 
 						t.DurationMS = time.Since(start).Milliseconds()
 					}
 					applyToolResultStatus(t)
-				case *events.RunFinishedEvent:
+				case *aguiev.RunFinishedEvent:
 					finished = e
 					trace.Usage = agentagui.MergeUsage(trace.Usage, e.Usage)
-				case *events.RunErrorEvent:
+				case *aguiev.RunErrorEvent:
 					runFailed = e
 					trace.Usage = agentagui.MergeUsage(trace.Usage, e.Usage)
 				}
@@ -179,7 +179,7 @@ func RunConversation(ctx context.Context, runner Runner, sessionID string, opts 
 			if finished.Outcome != nil {
 				interrupts = finished.Outcome.Interrupts
 			}
-			if len(interrupts) == 0 || finished.Outcome == nil || finished.Outcome.Type != events.RunFinishedOutcomeTypeInterrupt {
+			if len(interrupts) == 0 || finished.Outcome == nil || finished.Outcome.Type != aguiev.RunFinishedOutcomeTypeInterrupt {
 				completed = true
 				break
 			}
@@ -321,7 +321,7 @@ func errorFields(value any) (code, message string) {
 	return code, message
 }
 
-func totalTokens(usage []events.TokenUsage) int64 {
+func totalTokens(usage []aguiev.TokenUsage) int64 {
 	var total int64
 	for _, item := range usage {
 		if item.TotalTokens != nil {

@@ -6,11 +6,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/usage"
 )
 
 func toolKey(id string) string { return strings.TrimPrefix(id, "tool-") }
@@ -248,8 +249,10 @@ func applyApprovalInterrupts(t *Turn, rt *turnRuntime, interrupts []types.Interr
 	t.PendingInterrupts.Set(ids)
 }
 
-// applyTurnEvent 把一条 AG-UI 事件折叠进当前 Turn/StepState/ActivityState 模型。
-func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
+// applyTurnEvent 把一条 AG-UI 事件折叠进当前 Turn/StepState/ActivityState
+// 模型。终态事件里的 usage 合并进 Turn.Usage，上下文元数据解析为
+// Turn.ContextUsed / Turn.ContextEstimated；完整数据流见 internal/usage 包文档。
+func applyTurnEvent(t *Turn, rt *turnRuntime, ev aguiev.Event) {
 	if t == nil || rt == nil || ev == nil {
 		return
 	}
@@ -258,24 +261,24 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 	// 审批恢复复用同一个 Turn，新 run 的用量只覆盖恢复后的部分，所以这里
 	// 是累加而不是覆盖（历史重建按 invocation 汇总所有 run，口径与之一致）。
 	switch e := ev.(type) {
-	case *events.RunFinishedEvent:
+	case *aguiev.RunFinishedEvent:
 		if e.Usage != nil {
 			t.Usage.Set(agentagui.MergeUsage(t.Usage.Peek(), e.Usage))
 		}
-		t.LastPromptTokens = terminalLastPromptTokens(e)
-	case *events.RunErrorEvent:
+		t.ContextUsed, t.ContextEstimated = terminalContextUsage(e)
+	case *aguiev.RunErrorEvent:
 		if e.Usage != nil {
 			t.Usage.Set(agentagui.MergeUsage(t.Usage.Peek(), e.Usage))
 		}
-		t.LastPromptTokens = terminalLastPromptTokens(e)
+		t.ContextUsed, t.ContextEstimated = terminalContextUsage(e)
 	}
 	if terminalStatus(t.Status.Peek()) {
 		return
 	}
 	switch e := ev.(type) {
-	case *events.RunStartedEvent:
+	case *aguiev.RunStartedEvent:
 		t.Status.Set(TurnRunning)
-	case *events.TextMessageStartEvent:
+	case *aguiev.TextMessageStartEvent:
 		if e.Role != nil && *e.Role == "user" {
 			return
 		}
@@ -283,7 +286,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			flushText(t, rt)
 		}
 		rt.textMessageID = e.MessageID
-	case *events.TextMessageContentEvent:
+	case *aguiev.TextMessageContentEvent:
 		if rt.textMessageID != "" && rt.textMessageID != e.MessageID {
 			flushText(t, rt)
 		}
@@ -291,30 +294,30 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			rt.textMessageID = e.MessageID
 		}
 		t.Final.Update(func(v string) string { return v + e.Delta })
-	case *events.ReasoningMessageStartEvent:
+	case *aguiev.ReasoningMessageStartEvent:
 		flushText(t, rt)
 		thinkActivity(t, rt, e.MessageID)
-	case *events.ReasoningMessageContentEvent:
+	case *aguiev.ReasoningMessageContentEvent:
 		flushText(t, rt)
 		act := thinkActivity(t, rt, e.MessageID)
 		act.Detail.Update(func(v string) string { return v + e.Delta })
-	case *events.ReasoningMessageEndEvent:
+	case *aguiev.ReasoningMessageEndEvent:
 		if act := rt.actByID["think-act-"+e.MessageID]; act != nil {
 			act.Status.Set(ActivityCompleted)
 		}
-	case *events.ReasoningEndEvent:
+	case *aguiev.ReasoningEndEvent:
 		if act := rt.actByID["think-act-"+e.MessageID]; act != nil {
 			act.Status.Set(ActivityCompleted)
 		}
-	case *events.ToolCallStartEvent:
+	case *aguiev.ToolCallStartEvent:
 		flushText(t, rt)
 		toolActivity(t, rt, e.ToolCallID, e.ToolCallName)
-	case *events.ToolCallArgsEvent:
+	case *aguiev.ToolCallArgsEvent:
 		// 参数按 DELTA 发来，先原样拼起来；展开详情时再格式化。
 		if act := rt.actByID[toolKey(e.ToolCallID)]; act != nil {
 			act.Args.Update(func(v string) string { return v + e.Delta })
 		}
-	case *events.ToolCallResultEvent:
+	case *aguiev.ToolCallResultEvent:
 		// 结果缺少对应的调用时，也先把活动建出来，避免结果丢掉。
 		key := toolKey(e.ToolCallID)
 		act := rt.actByID[key]
@@ -342,13 +345,13 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		} else {
 			act.Status.Set(ActivityCompleted)
 		}
-	case *events.RunFinishedEvent:
+	case *aguiev.RunFinishedEvent:
 		closeThinkActivities(t)
-		if e.Outcome == nil || e.Outcome.Type == events.RunFinishedOutcomeTypeSuccess {
+		if e.Outcome == nil || e.Outcome.Type == aguiev.RunFinishedOutcomeTypeSuccess {
 			t.finish(TurnCompleted)
 			return
 		}
-		if e.Outcome.Type == events.RunFinishedOutcomeTypeInterrupt {
+		if e.Outcome.Type == aguiev.RunFinishedOutcomeTypeInterrupt {
 			// 用户停止由 Stop() 直接把 Turn 置为 TurnCancelled 并取消 ctx，
 			// 这里只处理运行暂停等待外部输入/审批的情况。Turn 状态只看 outcome
 			// 类型；每个 Interrupt.Reason 由 applyApprovalInterrupts 分派交互。
@@ -357,7 +360,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 			return
 		}
 		t.finish(TurnCompleted)
-	case *events.RunErrorEvent:
+	case *aguiev.RunErrorEvent:
 		code := ""
 		if e.Code != nil {
 			code = *e.Code
@@ -367,7 +370,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 }
 
 // terminalErrorDetails 从 RUN_ERROR 元数据里取护栏错误的上限与已用量。
-func terminalErrorDetails(ev events.Event) domain.RunErrorDetails {
+func terminalErrorDetails(ev aguiev.Event) domain.RunErrorDetails {
 	base := ev.GetBaseEvent()
 	if base == nil || base.Metadata == nil {
 		return domain.RunErrorDetails{}
@@ -394,26 +397,23 @@ func metadataInt(v any) int {
 	}
 }
 
-// terminalLastPromptTokens 从终态事件元数据里取最近一次模型请求的输入 token。
-func terminalLastPromptTokens(ev events.Event) int64 {
+// terminalContextUsage 从终态事件元数据里取当前上下文占用与估算标记；
+// 没有占用数据时返回 0，界面不显示上下文徽标。
+func terminalContextUsage(ev aguiev.Event) (int64, bool) {
 	base := ev.GetBaseEvent()
 	if base == nil || base.Metadata == nil {
-		return 0
+		return 0, false
 	}
-	switch v := base.Metadata[domain.LastPromptTokensMetadataKey].(type) {
-	case int64:
-		return v
-	case float64:
-		return int64(v)
-	case int:
-		return int64(v)
-	default:
-		return 0
+	used, ok := base.Metadata[domain.ContextUsedMetadataKey].(int64)
+	if !ok || used <= 0 {
+		return 0, false
 	}
+	estimated, _ := base.Metadata[domain.ContextEstimatedMetadataKey].(bool)
+	return used, estimated
 }
 
 // terminalContextBreakdown 从终态事件元数据里取最近一次请求的三部分估算。
-func terminalContextBreakdown(ev events.Event) *domain.ContextUsageBreakdown {
+func terminalContextBreakdown(ev aguiev.Event) *usage.ContextUsageBreakdown {
 	base := ev.GetBaseEvent()
 	if base == nil {
 		return nil

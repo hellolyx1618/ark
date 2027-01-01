@@ -11,7 +11,7 @@ import (
 )
 
 import (
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 	"github.com/hellolyx1618/ark/internal/agent"
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
@@ -20,13 +20,13 @@ import (
 
 // pausingChatRunner 在 first 之后停住，等测试操作完滚动再放行 rest。
 type pausingChatRunner struct {
-	first   []events.Event
-	rest    []events.Event
+	first   []aguiev.Event
+	rest    []aguiev.Event
 	release chan struct{}
 }
 
-func (r *pausingChatRunner) Run(ctx context.Context, _ agent.RunInput) iter.Seq2[events.Event, error] {
-	return func(yield func(events.Event, error) bool) {
+func (r *pausingChatRunner) Run(ctx context.Context, _ agent.RunInput) iter.Seq2[aguiev.Event, error] {
+	return func(yield func(aguiev.Event, error) bool) {
 		for _, ev := range r.first {
 			if !yield(ev, nil) {
 				return
@@ -61,16 +61,16 @@ func TestStreamingDoesNotYankScrolledUpView(t *testing.T) {
 	release := make(chan struct{})
 	runner := &pausingChatRunner{
 		release: release,
-		first: []events.Event{
+		first: []aguiev.Event{
 			agentagui.NewSessionMetaEvent(agentagui.SessionMeta{SessionID: "session-1", Title: "流式滚动"}),
-			events.NewRunStartedEvent("session-1", "run-1"),
-			events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
-			events.NewTextMessageContentEvent("msg-1", first.String()),
+			aguiev.NewRunStartedEvent("session-1", "run-1"),
+			aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")),
+			aguiev.NewTextMessageContentEvent("msg-1", first.String()),
 		},
-		rest: []events.Event{
-			events.NewTextMessageContentEvent("msg-1", rest.String()),
-			events.NewTextMessageEndEvent("msg-1"),
-			events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
+		rest: []aguiev.Event{
+			aguiev.NewTextMessageContentEvent("msg-1", rest.String()),
+			aguiev.NewTextMessageEndEvent("msg-1"),
+			aguiev.NewRunFinishedEventWithOptions("session-1", "run-1", aguiev.WithSuccessOutcome()),
 		},
 	}
 
@@ -368,13 +368,13 @@ func TestSidebarToggleStaysFixedAtTopRight(t *testing.T) {
 // 已落库的会话发送新消息时，列表要滚到新的一轮；不能只滚到发送前的最后
 // 一条旧消息，否则新提问和回答会停在输入框下面，必须手动下拉。
 func TestSendInExistingSessionShowsNewTurn(t *testing.T) {
-	runner := &fakeChatRunner{batches: [][]events.Event{{
+	runner := &fakeChatRunner{batches: [][]aguiev.Event{{
 		agentagui.NewSessionMetaEvent(agentagui.SessionMeta{SessionID: "session-1", Title: "测试会话"}),
 		runStartedWithInvocation("session-1", "run-1", "inv-1"),
-		events.NewTextMessageStartEvent("msg-1", events.WithRole("assistant")),
-		events.NewTextMessageContentEvent("msg-1", "最新回答内容"),
-		events.NewTextMessageEndEvent("msg-1"),
-		events.NewRunFinishedEventWithOptions("session-1", "run-1", events.WithSuccessOutcome()),
+		aguiev.NewTextMessageStartEvent("msg-1", aguiev.WithRole("assistant")),
+		aguiev.NewTextMessageContentEvent("msg-1", "最新回答内容"),
+		aguiev.NewTextMessageEndEvent("msg-1"),
+		aguiev.NewRunFinishedEventWithOptions("session-1", "run-1", aguiev.WithSuccessOutcome()),
 	}}}
 	m := NewModel(Deps{Runner: runner, Paths: testPaths(t)})
 

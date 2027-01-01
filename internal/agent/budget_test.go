@@ -8,11 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	aguitypes "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/types"
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
@@ -79,9 +80,9 @@ func (m *budgetToolLoopModel) GenerateContent(_ context.Context, _ *adkmodel.LLM
 	}
 }
 
-func runErrorEventOf(evs []events.Event) *events.RunErrorEvent {
+func runErrorEventOf(evs []aguiev.Event) *aguiev.RunErrorEvent {
 	for _, ev := range evs {
-		if e, ok := ev.(*events.RunErrorEvent); ok {
+		if e, ok := ev.(*aguiev.RunErrorEvent); ok {
 			return e
 		}
 	}
@@ -318,6 +319,38 @@ func TestMaxTotalTokensStopsRun(t *testing.T) {
 	}
 }
 
+// 标题模型调用属于首轮预算：标题已花掉 90/90，主模型的第一次调用就应被拦截。
+func TestTitleSideUsageCountsTowardTokenBudget(t *testing.T) {
+	st, err := store.InitAt(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	mdl := &titleAndMainModel{}
+	r := newTestRunnerWithModel(t, st, fakeEmbedder{}, mdl)
+	mutateTestPolicy(r, func(p *RunPolicy) { p.MaxTotalTokens = 90 })
+
+	evs, err := runRunner(t, r, ctx, "", "帮我规划一下去北京玩三天的行程，包括交通住宿和美食推荐")
+	if err != nil {
+		// 第一次模型调用前就被拦住时，失败发生在 RUN_STARTED 之前，直接以 error 返回。
+		if !strings.Contains(err.Error(), "本轮 token 预算已用尽") || !strings.Contains(err.Error(), "已用 90 / 上限 90") {
+			t.Fatalf("预算错误信息异常：%v", err)
+		}
+	} else {
+		runErr := runErrorEventOf(evs)
+		if runErr == nil || runErr.Code == nil || *runErr.Code != RunErrorCodeTokenBudget {
+			t.Fatalf("标题调用已耗尽预算，应产生 token_budget 的 RUN_ERROR：%+v", runErr)
+		}
+	}
+	if got := mdl.titleCalls.Load(); got != 1 {
+		t.Fatalf("标题模型应调用 1 次，实际 %d", got)
+	}
+	if got := mdl.mainCalls.Load(); got != 0 {
+		t.Fatalf("主模型在预算耗尽后不应被调用，实际 %d", got)
+	}
+}
+
 // approvalBudgetModel 每次模型调用都产生一次需要审批的 write_file 调用并上报 60 token。
 // 恢复轮若不带入暂停前的用量，第二次模型调用后累计 60 < 100，不会触发预算错误；
 // 带入后累计 120 >= 100，下一次工具调用会被拦截。
@@ -423,7 +456,7 @@ func TestUserStopIsNotClassifiedAsWallClockTimeout(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var got []events.Event
+	var got []aguiev.Event
 	stopped := false
 	in := TextInput("停一下")
 	in.SessionID = convID
@@ -435,7 +468,7 @@ func TestUserStopIsNotClassifiedAsWallClockTimeout(t *testing.T) {
 			got = append(got, ev)
 		}
 		if !stopped {
-			if _, ok := ev.(*events.TextMessageContentEvent); ok {
+			if _, ok := ev.(*aguiev.TextMessageContentEvent); ok {
 				stopped = true
 				cancel()
 			}

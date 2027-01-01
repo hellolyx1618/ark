@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/llm"
@@ -76,7 +76,7 @@ func TestRealLLMStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	const prompt = "写一个笔记吧，我今天学习了 agent 开发了，集成了记忆与上下文组装 很有收获；今天天气很冷。写完笔记后，你可以看看我上周今天干了啥，如果找到了话，再总结一下 补充到笔记中。如果找不到照片，可以在笔记里补充一句话，没有找到上周的照片。"
-	var got []events.Event
+	var got []aguiev.Event
 	var reply strings.Builder
 	in := TextInput(prompt)
 	in.SessionID = sessionID
@@ -93,20 +93,20 @@ func TestRealLLMStream(t *testing.T) {
 			t.Fatalf("序列化第 %d 条事件失败：%v", len(got), jerr)
 		}
 		t.Logf("#%02d %s", len(got), raw)
-		if content, ok := ev.(*events.TextMessageContentEvent); ok {
+		if content, ok := ev.(*aguiev.TextMessageContentEvent); ok {
 			reply.WriteString(content.Delta)
 		}
 	}
 	if len(got) == 0 {
 		t.Fatal("Stream 没有产出任何事件")
 	}
-	types := make([]events.EventType, len(got))
+	types := make([]aguiev.EventType, len(got))
 	for i, ev := range got {
 		types[i] = ev.Type()
 	}
 	t.Logf("事件序列（%d 条）：%v", len(got), types)
 
-	start, ok := got[0].(*events.RunStartedEvent)
+	start, ok := got[0].(*aguiev.RunStartedEvent)
 	if !ok {
 		t.Fatalf("首事件应为 RUN_STARTED，实际 %s", got[0].Type())
 	}
@@ -116,19 +116,19 @@ func TestRealLLMStream(t *testing.T) {
 	if start.RunID() == "" {
 		t.Fatal("RUN_STARTED.runId 不应为空")
 	}
-	if err := events.ValidateSequence(got); err != nil {
+	if err := aguiev.ValidateSequence(got); err != nil {
 		t.Fatalf("事件序列不符合 AG-UI 规范：%v", err)
 	}
 	last := got[len(got)-1]
-	if runErr, ok := last.(*events.RunErrorEvent); ok {
+	if runErr, ok := last.(*aguiev.RunErrorEvent); ok {
 		t.Fatalf("真实模型返回 RUN_ERROR：%s", runErr.Message)
 	}
-	if last.Type() != events.EventTypeRunFinished {
+	if last.Type() != aguiev.EventTypeRunFinished {
 		t.Fatalf("末事件应为 RUN_FINISHED，实际 %s", last.Type())
 	}
 	terminal := 0
 	for _, ev := range got {
-		if ev.Type() == events.EventTypeRunFinished || ev.Type() == events.EventTypeRunError {
+		if ev.Type() == aguiev.EventTypeRunFinished || ev.Type() == aguiev.EventTypeRunError {
 			terminal++
 		}
 	}

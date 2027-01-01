@@ -9,7 +9,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/utils"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session/compaction"
 	"google.golang.org/genai"
@@ -236,7 +236,7 @@ func testCompactionWithoutLeakingSummary(t *testing.T, window int) {
 	first := runStream(t, r, ctx, "", "问题一")
 	var sessionID string
 	for _, ev := range first {
-		if meta, ok := ev.(*events.CustomEvent); ok {
+		if meta, ok := ev.(*aguiev.CustomEvent); ok {
 			if sessionMeta, ok := agui.SessionMetaFromEvent(meta); ok {
 				sessionID = sessionMeta.SessionID
 			}
@@ -257,9 +257,9 @@ func testCompactionWithoutLeakingSummary(t *testing.T, window int) {
 	if mdl.summaries == 0 {
 		t.Fatal("上下文窗口应触发压缩摘要调用")
 	}
-	for _, run := range [][]events.Event{first, third, second} {
+	for _, run := range [][]aguiev.Event{first, third, second} {
 		for _, ev := range run {
-			if content, ok := ev.(*events.TextMessageContentEvent); ok && strings.Contains(content.Delta, "摘要：") {
+			if content, ok := ev.(*aguiev.TextMessageContentEvent); ok && strings.Contains(content.Delta, "摘要：") {
 				t.Error("压缩摘要不应作为助手正文推给界面")
 			}
 		}
@@ -274,9 +274,9 @@ func testCompactionWithoutLeakingSummary(t *testing.T, window int) {
 		t.Error("压缩摘要事件未持久化到会话历史")
 	}
 	notified := 0
-	for _, run := range [][]events.Event{first, third, second} {
+	for _, run := range [][]aguiev.Event{first, third, second} {
 		for _, ev := range run {
-			if ce, ok := ev.(*events.CustomEvent); ok {
+			if ce, ok := ev.(*aguiev.CustomEvent); ok {
 				if _, ok := agui.CompactionFromEvent(ce); ok {
 					notified++
 				}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
+	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/service"
@@ -79,8 +79,8 @@ func TestLoadSessionFilesUsesIndexOnly(t *testing.T) {
 func TestToolResultFileRefLinksTurnAndActivity(t *testing.T) {
 	turn := NewTurn("t1", "写文件")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, events.NewToolCallStartEvent("call-1", "write_file"))
-	applyTurnEvent(turn, rt, events.NewToolCallResultEvent("tool-msg-1", "call-1",
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", "write_file"))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallResultEvent("tool-msg-1", "call-1",
 		`{"path":"/tmp/a.md","fileId":"file-1","size":5}`))
 	if got := turn.FileIDs.Peek(); len(got) != 1 || got[0] != "file-1" {
 		t.Fatalf("轮次应关联工具返回的文件索引：%v", got)

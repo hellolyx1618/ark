@@ -12,11 +12,11 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/config"
-	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/llm"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/thumbs"
 	"github.com/hellolyx1618/ark/internal/uikit"
+	"github.com/hellolyx1618/ark/internal/usage"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -75,10 +75,13 @@ type Model struct {
 	modelPick *ui.Signal[string]
 	// contextWindow 是当前生效连接配置的上下文窗口（token）；0 表示未知。
 	contextWindow *ui.Memo[int]
-	// ContextUsed 是最近一次模型请求上报的输入 token，用于计算上下文窗口占比。
+	// ContextUsed 是当前上下文占用（最近一次实测输入 + 未测尾部估算），
+	// 用于计算上下文窗口占比。
 	ContextUsed *ui.Signal[int64]
+	// ContextEstimated 表示 ContextUsed 含尚未被模型请求实测的估算尾部。
+	ContextEstimated *ui.Signal[bool]
 	// ContextBreakdown 是最近一次模型请求的三部分上下文估算；nil 表示无分项。
-	ContextBreakdown *ui.Signal[*domain.ContextUsageBreakdown]
+	ContextBreakdown *ui.Signal[*usage.ContextUsageBreakdown]
 
 	Draft       *ui.Signal[string]
 	Attachments *ui.Signal[[]ImageAttachment]
@@ -169,7 +172,8 @@ func NewModel(deps Deps) *Model {
 		ComposerHeight:   ui.NewSignal(float32(0)),
 		modelPick:        ui.NewSignal(""),
 		ContextUsed:      ui.NewSignal(int64(0)),
-		ContextBreakdown: ui.NewSignal[*domain.ContextUsageBreakdown](nil),
+		ContextEstimated: ui.NewSignal(false),
+		ContextBreakdown: ui.NewSignal[*usage.ContextUsageBreakdown](nil),
 		turnBodies:       make(map[*Turn]ui.Element),
 		showAll:          ui.NewSignal(false),
 		renamingID:       ui.NewSignal(""),
@@ -267,19 +271,21 @@ func (m *Model) current() *Session {
 	return m.sessionsByID[m.ActiveID.Peek()]
 }
 
-// syncContextUsage 同步当前会话的上下文占用：ContextUsed 与 ContextBreakdown
-// 都取最近一次模型请求。
+// syncContextUsage 同步当前会话的上下文占用：取最近一轮终态事件携带的
+// 当前上下文占用（含未测尾部估算），并带上最近一次请求的分项估算。
 func (m *Model) syncContextUsage(s *Session) {
 	if s == nil || s != m.current() {
 		return
 	}
-	var lastPrompt int64
+	var used int64
+	var estimated bool
 	for _, turn := range s.Turns.Peek() {
-		if turn != nil && turn.LastPromptTokens > 0 {
-			lastPrompt = turn.LastPromptTokens
+		if turn != nil && turn.ContextUsed > 0 {
+			used, estimated = turn.ContextUsed, turn.ContextEstimated
 		}
 	}
-	m.ContextUsed.Set(lastPrompt)
+	m.ContextUsed.Set(used)
+	m.ContextEstimated.Set(estimated)
 	m.ContextBreakdown.Set(s.ContextBreakdown)
 }
 
