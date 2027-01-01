@@ -143,6 +143,28 @@ func TestWriteUserFileInHome(t *testing.T) {
 	}
 }
 
+func TestResolveUserFilePathClassifiesHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	svc, _ := newFileTestService(t)
+
+	homeFile := filepath.Join(home, "note.md")
+	resolved, err := svc.ResolveUserFilePath("s1", homeFile)
+	if err != nil || resolved.InSession || !resolved.InHome {
+		t.Fatalf("主目录内路径应标记 InHome：%+v / %v", resolved, err)
+	}
+
+	outsideDir := t.TempDir()
+	if canonical, err := filepath.EvalSymlinks(outsideDir); err == nil {
+		outsideDir = canonical
+	}
+	outsideFile := filepath.Join(outsideDir, "note.md")
+	resolved, err = svc.ResolveUserFilePath("s1", outsideFile)
+	if err != nil || resolved.Path != outsideFile || resolved.InSession || resolved.InHome {
+		t.Fatalf("主目录外路径应允许解析但标记为需审批：%+v / %v", resolved, err)
+	}
+}
+
 func TestEnsureUserPathInHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -151,6 +173,9 @@ func TestEnsureUserPathInHome(t *testing.T) {
 	}
 	if err := EnsureUserPathInHome("~/a.md"); err != nil {
 		t.Fatalf("~/ 路径应通过：%v", err)
+	}
+	if err := EnsureUserPathInHome(home); err != nil {
+		t.Fatalf("主目录本身应通过：%v", err)
 	}
 	if err := EnsureUserPathInHome(t.TempDir() + "/a.md"); err == nil {
 		t.Fatal("主目录外绝对路径应拒绝")

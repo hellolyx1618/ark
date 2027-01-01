@@ -122,6 +122,10 @@ func personalFileForPath(ps PersonalFiles, raw string) (contextfiles.File, strin
 // 起始行号（0 等同 1），limit 是最多返回的行数（默认 500，上限 2000）。
 // 单批内容同时受 32KB 字节上限约束；truncated=true 且 next_start_line 非 0 时，
 // 用 next_start_line 作为 start_line 就能读到下一批。
+//
+// 审批：会话目录内读取免审批（含敏感文件名）；会话目录外仅当命中敏感路径
+// （isSensitiveReadPath）时先审批，普通路径直接读取；个人上下文文件（IDENTITY/
+// SOUL/USER/MEMORY）按白名单直接读取。完整规则见 approval.go。
 func (t *fileTools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResult, error) {
 	files, ps := t.files, t.personal
 	rawPath := strings.TrimSpace(args.Path)
@@ -153,8 +157,14 @@ func (t *fileTools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResu
 	if err != nil {
 		return ReadFileResult{}, fmt.Errorf("ark/tools: 读取被拒绝：%w", err)
 	}
-	if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
-		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
+	if !resolved.InSession && isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
+		pending, err := approvePathAccess(ctx, t.guard, domain.ToolReadFile, resolved.Path, "读取敏感路径")
+		if err != nil {
+			return ReadFileResult{}, err
+		}
+		if pending {
+			return ReadFileResult{Path: resolved.Path}, nil
+		}
 	}
 	data, err := files.ReadUserFilePath(resolved, args.StartLine, args.Limit)
 	if err != nil {
@@ -203,9 +213,6 @@ func (t *fileTools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFile
 	if err != nil {
 		return ReadFileResult{}, err
 	}
-	if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
-		return ReadFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
-	}
 	data, err := files.ReadUserFileAnywhere(ctx, resolved.Path)
 	if err != nil {
 		return ReadFileResult{}, err
@@ -221,11 +228,11 @@ func (t *fileTools) readUserFileAll(ctx agent.Context, rawPath string) (ReadFile
 //     只能走 memory 工具。默认不覆盖已有文件（返回错误），args.Overwrite 为 true
 //     时才整份替换。
 //
-//  2. 普通文件：路径必须是绝对路径，且位于当前会话目录或用户主目录内（相对路径
-//     与主目录之外的路径拒绝）。位于会话目录之外时，工具通过 ADK 的
-//     RequestConfirmation 请求用户批准，首次调用不写盘；批准后 ADK 会用同样的
-//     参数重新调用工具才写盘。写盘成功后登记 agent_session_files 索引，返回真实
-//     路径、索引 ID 与字节数。
+//  2. 普通文件：路径必须是绝对路径（相对路径拒绝）；可位于任意位置，会话目录
+//     与路径可信根（allowlist.json trusted_roots）内直接执行，二者之外（含主
+//     目录外）通过 ADK 的 RequestConfirmation 请求用户批准，首次调用不写盘；
+//     批准后 ADK 会用同样的参数重新调用工具才写盘。可信根内的敏感路径仍需审批。
+//     写盘成功后登记 agent_session_files 索引，返回真实路径、索引 ID 与字节数。
 //
 // 审批流程（Agent 设定文件和会话目录之外的普通文件）：
 //  1. 首次调用 checkApproval 经 Guard 发出确认请求后立刻返回，不写盘；
@@ -308,24 +315,31 @@ func (t *fileTools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileR
 		return WriteFileResult{}, err
 	}
 	if !resolved.InSession {
-		hint := fmt.Sprintf("写入会话目录外的文件：%s", resolved.Path)
-		if args.Overwrite {
-			hint = fmt.Sprintf("覆盖会话目录外的文件：%s", resolved.Path)
-		}
-		approved, pending, err := checkApproval(ctx, t.guard, domain.ToolWriteFile,
-			map[string]any{"path": resolved.Path, "content": args.Content, "overwrite": args.Overwrite},
-			hint,
-			map[string]any{"path": resolved.Path, "overwrite": args.Overwrite},
-			&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path, "overwrite": args.Overwrite}},
-		)
-		if err != nil {
-			return WriteFileResult{}, err
-		}
-		if pending {
-			return WriteFileResult{Path: resolved.Path}, nil
-		}
-		if !approved {
-			return WriteFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了写入：%s", resolved.Path)
+		trusted := t.guard.IsTrustedPath(resolved.Path)
+		sensitive := trusted && isSensitiveReadPath(resolved.Path, t.paths.RootDir)
+		if !trusted || sensitive {
+			hint := fmt.Sprintf("写入会话目录外的文件：%s", resolved.Path)
+			if args.Overwrite {
+				hint = fmt.Sprintf("覆盖会话目录外的文件：%s", resolved.Path)
+			}
+			if trusted {
+				hint = fmt.Sprintf("写入可信目录中的敏感路径：%s", resolved.Path)
+			}
+			approved, pending, err := checkApproval(ctx, t.guard, domain.ToolWriteFile,
+				map[string]any{"path": resolved.Path, "content": args.Content, "overwrite": args.Overwrite},
+				hint,
+				map[string]any{"path": resolved.Path, "overwrite": args.Overwrite},
+				&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path, "overwrite": args.Overwrite}},
+			)
+			if err != nil {
+				return WriteFileResult{}, err
+			}
+			if pending {
+				return WriteFileResult{Path: resolved.Path}, nil
+			}
+			if !approved {
+				return WriteFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了写入：%s", resolved.Path)
+			}
 		}
 	}
 	before := readFileContentForDiff(resolved.Path)
@@ -471,10 +485,10 @@ func (t *fileTools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResu
 	if file, _, ok := personalFileForPath(ps, rawPath); ok && (file == contextfiles.User || file == contextfiles.Memory) {
 		return EditFileResult{}, memoryFileToolOnly(file)
 	}
-	// 编辑是先读后写：非个人文件在读取前就要求是会话目录或主目录内的绝对路径，
-	// 与写回时的 WriteUserFilePath 约束一致；会话目录之外的目标首次不读不写，
-	// 先由用户确认。个人文件的路径由 contextfiles.Store 的白名单管理；其中
-	// IDENTITY/SOUL 在写盘前再展示 diff 请求用户批准，USER/MEMORY 已在更早处拒绝。
+	// 编辑是先读后写：非个人文件在读取前就要求是绝对路径；会话目录与可信根之外
+	// 的目标首次不读不写，先由用户确认，可信根内的敏感路径同样走这条审批。个人
+	// 文件的路径由 contextfiles.Store 的白名单管理；其中 IDENTITY/SOUL 在写盘前
+	// 再展示 diff 请求用户批准，USER/MEMORY 已在更早处拒绝。
 	if _, _, isPersonal := personalFileForPath(ps, rawPath); !isPersonal {
 		if files == nil {
 			return EditFileResult{}, service.ErrNotImplemented
@@ -489,27 +503,32 @@ func (t *fileTools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResu
 		if err := rejectProtectedTarget(t.guard, resolved.Path); err != nil {
 			return EditFileResult{}, err
 		}
-		if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
-			return EditFileResult{}, fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
-		}
 		if !resolved.InSession {
-			approved, pending, err := checkApproval(ctx, t.guard, domain.ToolEditFile,
-				map[string]any{"path": resolved.Path, "edits": args.Edits},
-				fmt.Sprintf("编辑会话目录外的文件：%s（%d 处修改）", resolved.Path, len(args.Edits)),
-				map[string]any{
-					"path":  resolved.Path,
-					"edits": len(args.Edits),
-				},
-				&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path}},
-			)
-			if err != nil {
-				return EditFileResult{}, err
-			}
-			if pending {
-				return EditFileResult{Path: resolved.Path}, nil
-			}
-			if !approved {
-				return EditFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了编辑：%s", resolved.Path)
+			trusted := t.guard.IsTrustedPath(resolved.Path)
+			sensitive := trusted && isSensitiveReadPath(resolved.Path, t.paths.RootDir)
+			if !trusted || sensitive {
+				hint := fmt.Sprintf("编辑会话目录外的文件：%s（%d 处修改）", resolved.Path, len(args.Edits))
+				if trusted {
+					hint = fmt.Sprintf("编辑可信目录中的敏感路径：%s（%d 处修改）", resolved.Path, len(args.Edits))
+				}
+				approved, pending, err := checkApproval(ctx, t.guard, domain.ToolEditFile,
+					map[string]any{"path": resolved.Path, "edits": args.Edits},
+					hint,
+					map[string]any{
+						"path":  resolved.Path,
+						"edits": len(args.Edits),
+					},
+					&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path}},
+				)
+				if err != nil {
+					return EditFileResult{}, err
+				}
+				if pending {
+					return EditFileResult{Path: resolved.Path}, nil
+				}
+				if !approved {
+					return EditFileResult{}, fmt.Errorf("ark/tools: 用户拒绝了编辑：%s", resolved.Path)
+				}
 			}
 		}
 	}
@@ -596,11 +615,11 @@ func FileTools(deps FileDeps) Group {
 	}, t.ReadFile, readOnlyMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolEditFile,
-		Description: "对已有文本文件做局部精确替换。先 read_file 获取原文；每个 old 必须完全匹配，默认只替换唯一命中处，replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按 <paths> 更新，不产生生成物，修改前展示 diff 并请求用户批准，批准前不会修改；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请用 memory 工具修改。",
+		Description: "对已有文本文件做局部精确替换。先 read_file 获取原文；每个 old 必须完全匹配，默认只替换唯一命中处，replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按 <paths> 更新，不产生生成物，修改前展示 diff 并请求用户批准，批准前不会修改；其他文件登记生成物索引；会话目录与可信根之外也会先请求用户批准。长期记忆与用户档案请用 memory 工具修改。",
 	}, t.EditFile, writeMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolWriteFile,
-		Description: "写入文本文件。默认不覆盖；更新已有文件需 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，写入前展示 diff 并请求用户批准，批准前不会写入；其他文件登记生成物索引；会话目录外也会先请求用户批准。长期记忆与用户档案请使用 memory 工具。",
+		Description: "写入文本文件。默认不覆盖；更新已有文件需 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，写入前展示 diff 并请求用户批准，批准前不会写入；其他文件登记生成物索引；会话目录与可信根之外也会先请求用户批准。长期记忆与用户档案请使用 memory 工具。",
 	}, t.WriteFile, writeMeta())
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolListDirectory,
@@ -617,8 +636,10 @@ func FileTools(deps FileDeps) Group {
 	return b.group()
 }
 
-// sensitiveReadDirs 是主目录内默认拒绝读取的目录（相对主目录、大小写不敏感）。
-// 这是凭据与浏览器/系统隐私数据的最小集合；新增敏感目录时在这里扩展。
+// sensitiveReadDirs 是主目录内读取时需要审批的敏感目录（相对主目录、大小写
+// 不敏感）。会话目录内不触发审批；任意位置都生效的敏感文件名与后缀见
+// sensitiveReadNames / sensitiveReadSuffixes。这是凭据与浏览器/系统隐私数据的
+// 最小集合；新增敏感目录时在这里扩展。
 var sensitiveReadDirs = [][]string{
 	{".ssh"},
 	{".gnupg"},
@@ -678,13 +699,28 @@ var sensitiveReadSuffixes = []string{
 	".gpg",
 }
 
-// isSensitiveReadPath 判断解析后的路径是否属于默认拒绝读取的敏感位置。
-// 只用于主目录内的普通文件；contextFiles 的四个文件在调用本函数前已经单独放行。
+// isSensitiveReadPath 判断解析后的路径是否属于敏感位置：数据根目录内的任意
+// 文件、任意位置的敏感文件名/后缀（.env、.pem 等），以及主目录内的敏感目录
+// （.ssh、.aws 等）。敏感路径只用于决定是否需要用户审批，不再直接拒绝；会话
+// 目录内不触发审批。contextFiles 的四个文件在调用本函数前已经单独放行。
 func isSensitiveReadPath(path, dataRoot string) bool {
 	clean := filepath.Clean(path)
 
 	if strings.TrimSpace(dataRoot) != "" {
 		if pathWithin(canonicalReadPath(dataRoot), clean) {
+			return true
+		}
+	}
+
+	base := strings.ToLower(filepath.Base(clean))
+	if _, ok := sensitiveReadNames[base]; ok {
+		return true
+	}
+	if base == ".env" || strings.HasPrefix(base, ".env.") {
+		return true
+	}
+	for _, suffix := range sensitiveReadSuffixes {
+		if strings.HasSuffix(base, suffix) {
 			return true
 		}
 	}
@@ -701,19 +737,6 @@ func isSensitiveReadPath(path, dataRoot string) bool {
 	parts := strings.Split(strings.ToLower(rel), string(filepath.Separator))
 	for _, dir := range sensitiveReadDirs {
 		if hasPathPrefix(parts, dir) {
-			return true
-		}
-	}
-
-	base := strings.ToLower(filepath.Base(clean))
-	if _, ok := sensitiveReadNames[base]; ok {
-		return true
-	}
-	if base == ".env" || strings.HasPrefix(base, ".env.") {
-		return true
-	}
-	for _, suffix := range sensitiveReadSuffixes {
-		if strings.HasSuffix(base, suffix) {
 			return true
 		}
 	}

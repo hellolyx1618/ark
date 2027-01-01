@@ -22,7 +22,7 @@ import (
 func commandTestTools(t *testing.T) (*commandTools, *testServices, string) {
 	t.Helper()
 	svc, _, _ := newReadPolicyTestEnv(t)
-	tools := &commandTools{files: svc.WorkspaceFileService, guard: newTestGuard(t)}
+	tools := &commandTools{files: svc.WorkspaceFileService, paths: testPaths(t), guard: newTestGuard(t)}
 	dir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +91,37 @@ func TestRunCommandRunsInSessionDirWithoutApproval(t *testing.T) {
 	}
 }
 
+func TestRunCommandOutsideHomeNeedsApprovalAndRunsAfterApproval(t *testing.T) {
+	tools, _, _ := commandTestTools(t)
+	outside := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(outside); err == nil {
+		outside = resolved
+	}
+	args := RunCommandArgs{Command: "printf 'outside\\n' > proof.txt", Cwd: outside}
+	proof := filepath.Join(outside, "proof.txt")
+
+	ctx := newTestToolContext("s1")
+	pending, err := tools.RunCommand(ctx, args)
+	if err != nil {
+		t.Fatalf("主目录外 cwd 应先进入审批：%v", err)
+	}
+	if pending.Cwd != outside || pending.DurationMS != 0 || len(ctx.hints) != 1 {
+		t.Fatalf("主目录外 cwd 应返回待审批结果：%+v / %v", pending, ctx.hints)
+	}
+	if _, err := os.Stat(proof); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("批准前不应执行命令：%v", err)
+	}
+
+	approved := approvedCommandContext("s1")
+	result, err := tools.RunCommand(approved, args)
+	if err != nil || result.ExitCode != 0 || result.Cwd != outside {
+		t.Fatalf("批准后应可执行主目录外 cwd 的命令：%+v / %v", result, err)
+	}
+	if data, err := os.ReadFile(proof); err != nil || string(data) != "outside\n" {
+		t.Fatalf("命令应在指定主目录外目录执行：%q / %v", data, err)
+	}
+}
+
 func TestRunCommandOutsideSessionNeedsApproval(t *testing.T) {
 	tools, svc, _ := commandTestTools(t)
 	home, err := os.UserHomeDir()
@@ -154,10 +185,11 @@ func TestRunCommandOutsideSessionNeedsApproval(t *testing.T) {
 }
 
 func TestRunCommandCapturesStdoutStderrAndExitCode(t *testing.T) {
-	tools, _, _ := commandTestTools(t)
+	tools, _, dir := commandTestTools(t)
 	ctx := approvedCommandContext("s1")
 	result, err := tools.RunCommand(ctx, RunCommandArgs{
 		Command: "printf 'out'; printf 'err' >&2; exit 7",
+		Cwd:     dir,
 	})
 	if err != nil {
 		t.Fatalf("非零退出码应作为结果返回，而不是工具错误：%v", err)
@@ -202,6 +234,16 @@ func TestRunCommandCwdResolvesAndRejectsInvalidDirectories(t *testing.T) {
 		t.Fatalf("命令应在 cwd 指定的目录运行：got %q, want %q", got, wantSub)
 	}
 
+	blankCtx := newTestToolContext("s1")
+	blank, err := tools.RunCommand(blankCtx, RunCommandArgs{Command: "pwd -P", Cwd: "   "})
+	wantDir, resolveErr := filepath.EvalSymlinks(dir)
+	if resolveErr != nil {
+		t.Fatal(resolveErr)
+	}
+	if err != nil || len(blankCtx.hints) != 0 || strings.TrimSpace(blank.Stdout) != wantDir {
+		t.Fatalf("空白 cwd 应回退到当前会话目录：%+v / %v / %v", blank, err, blankCtx.hints)
+	}
+
 	ctx = newTestToolContext("s1")
 	if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: "pwd", Cwd: "sub"}); !errors.Is(err, ErrInvalidArgs) {
 		t.Errorf("相对 cwd 应返回 ErrInvalidArgs，实际 %v", err)
@@ -214,8 +256,7 @@ func TestRunCommandCwdResolvesAndRejectsInvalidDirectories(t *testing.T) {
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	outside := t.TempDir()
-	for _, cwd := range []string{"missing", file, outside} {
+	for _, cwd := range []string{"missing", file} {
 		ctx := newTestToolContext("s1")
 		_, err := tools.RunCommand(ctx, RunCommandArgs{Command: "pwd", Cwd: cwd})
 		if !errors.Is(err, ErrInvalidArgs) {
@@ -228,16 +269,16 @@ func TestRunCommandCwdResolvesAndRejectsInvalidDirectories(t *testing.T) {
 }
 
 func TestRunCommandRejectsInvalidArgsBeforeApproval(t *testing.T) {
-	tools, _, _ := commandTestTools(t)
+	tools, _, dir := commandTestTools(t)
 	cases := []struct {
 		name string
 		args RunCommandArgs
 	}{
-		{"empty", RunCommandArgs{Command: "  \n "}},
-		{"nul", RunCommandArgs{Command: "echo a\x00b"}},
-		{"too long", RunCommandArgs{Command: strings.Repeat("x", maxCommandLength+1)}},
-		{"negative timeout", RunCommandArgs{Command: "true", TimeoutSeconds: -1}},
-		{"timeout over max", RunCommandArgs{Command: "true", TimeoutSeconds: int(MaxCommandTimeout/time.Second) + 1}},
+		{"empty command", RunCommandArgs{Command: "  \n ", Cwd: dir}},
+		{"nul", RunCommandArgs{Command: "echo a\x00b", Cwd: dir}},
+		{"too long", RunCommandArgs{Command: strings.Repeat("x", maxCommandLength+1), Cwd: dir}},
+		{"negative timeout", RunCommandArgs{Command: "true", Cwd: dir, TimeoutSeconds: -1}},
+		{"timeout over max", RunCommandArgs{Command: "true", Cwd: dir, TimeoutSeconds: int(MaxCommandTimeout/time.Second) + 1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -256,6 +297,7 @@ func TestRunCommandTimeoutKillsProcessGroup(t *testing.T) {
 	tools, _, dir := commandTestTools(t)
 	args := RunCommandArgs{
 		Command:        "( sleep 2; touch late.txt ) & wait",
+		Cwd:            dir,
 		TimeoutSeconds: 1,
 	}
 	started := time.Now()
@@ -278,7 +320,7 @@ func TestRunCommandTimeoutKillsProcessGroup(t *testing.T) {
 }
 
 func TestRunCommandParentCancelStopsCommand(t *testing.T) {
-	tools, _, _ := commandTestTools(t)
+	tools, _, dir := commandTestTools(t)
 	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ctx := newTestToolContext("s1")
@@ -290,7 +332,7 @@ func TestRunCommandParentCancelStopsCommand(t *testing.T) {
 	}()
 
 	started := time.Now()
-	_, err := tools.RunCommand(ctx, RunCommandArgs{Command: "sleep 30", TimeoutSeconds: 60})
+	_, err := tools.RunCommand(ctx, RunCommandArgs{Command: "sleep 30", Cwd: dir, TimeoutSeconds: 60})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("用户停止应返回 context.Canceled，实际 %v", err)
 	}
@@ -300,10 +342,11 @@ func TestRunCommandParentCancelStopsCommand(t *testing.T) {
 }
 
 func TestRunCommandTruncatesLargeOutput(t *testing.T) {
-	tools, _, _ := commandTestTools(t)
+	tools, _, dir := commandTestTools(t)
 	ctx := approvedCommandContext("s1")
 	result, err := tools.RunCommand(ctx, RunCommandArgs{
 		Command: `awk 'BEGIN { for (i=0; i<20000; i++) printf "0123456789"; printf "TAIL" }'`,
+		Cwd:     dir,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -374,73 +417,26 @@ func TestCommandOutputBufferHeadTailAndUTF8Boundary(t *testing.T) {
 	}
 }
 
-func TestCommandNeedsApproval(t *testing.T) {
-	for _, tc := range []struct {
-		command string
-		want    bool
-	}{
-		{`rm -f "/Users/flyme/MyArk-demo/session/今日心情笔记.md"`, true},
-		{`rm -r -f dir`, true},
-		{`/bin/rmdir empty`, true},
-		{`sudo rm -f a`, true},
-		{`FOO=1 unlink a`, true},
-		{`pwd && rm -f a`, true},
-		{`pwd; rm -f a`, true},
-		{`find /tmp -name '*.md' -delete`, true},
-		{`find /tmp -exec rm {} +`, true},
-		{`git clean -fdx`, true},
-		{`git reset --hard`, true},
-		{`git rm a.md`, true},
-		{`ls | xargs -0 rm`, true},
-		{`eval "rm -f a"`, true},
-		{`echo $(rm -f a)`, true},
-		{`bash -c 'rm -f a'`, true},
-		{`rm -rf "$VAR"`, true},
-		{`pwd -P`, false},
-		{`printf 'approved\n' > approval-proof.txt`, false},
-		{`echo "rm -f /tmp/a"`, false},
-		{`echo 'rm -rf /'`, false},
-		{`echo rm -f a`, false},
-		{`printf 'out'; printf 'err' >&2; exit 7`, false},
-	} {
-		if got := domain.CommandNeedsApproval(tc.command); got != tc.want {
-			t.Errorf("domain.CommandNeedsApproval(%q) = %v, want %v", tc.command, got, tc.want)
-		}
-	}
-}
-
-func TestRunCommandDestructiveNeedsApprovalInSessionDir(t *testing.T) {
-	guard, err := approval.NewGuard("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc, _, _ := newReadPolicyTestEnv(t)
-	tools := &commandTools{files: svc.WorkspaceFileService, guard: guard}
-	dir, err := svc.WorkspaceFileService.SessionDir("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestRunCommandDestructiveInSessionNeedsApproval(t *testing.T) {
+	tools, _, dir := commandTestTools(t)
 	target := filepath.Join(dir, "today.md")
 	if err := os.WriteFile(target, []byte("note"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	command := fmt.Sprintf("rm -f %q", target)
-	args := RunCommandArgs{Command: command}
 
 	ctx := newTestToolContext("s1")
-	if _, err := tools.RunCommand(ctx, args); err != nil {
-		t.Fatalf("会话目录内的删除命令应登记审批：%v", err)
+	if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: command, Cwd: dir}); err != nil {
+		t.Fatalf("会话目录内的高危命令应登记审批：%v", err)
 	}
 	assertApprovalRequest(t, ctx, domain.ToolRunCommand)
-	payload := ctx.payloads[0]
-	if payload["kind"] != domain.ApprovalKindCommand || payload["command"] != command || payload["cwd"] != dir {
-		t.Fatalf("审批 payload 不正确：%#v", payload)
+	if !strings.Contains(ctx.hints[0], "审批原因") || !strings.Contains(ctx.hints[0], "高危删除") {
+		t.Fatalf("审批提示应说明高危原因：%q", ctx.hints[0])
 	}
 	if _, err := os.Stat(target); err != nil {
-		t.Fatalf("用户批准前不应删除文件：%v", err)
+		t.Fatalf("批准前不应删除文件：%v", err)
 	}
-
-	if _, err := tools.RunCommand(approvedCommandContext("s1"), args); err != nil {
+	if _, err := tools.RunCommand(approvedCommandContext("s1"), RunCommandArgs{Command: command, Cwd: dir}); err != nil {
 		t.Fatalf("批准后应执行删除：%v", err)
 	}
 	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
@@ -448,31 +444,35 @@ func TestRunCommandDestructiveNeedsApprovalInSessionDir(t *testing.T) {
 	}
 }
 
-func TestRunCommandDestructiveAlwaysScopeIsCommandSpecific(t *testing.T) {
+func TestRunCommandAlwaysScopeIsCommandSpecific(t *testing.T) {
 	guard, err := approval.NewGuard("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc, _, _ := newReadPolicyTestEnv(t)
-	tools := &commandTools{files: svc.WorkspaceFileService, guard: guard}
-	dir, err := svc.WorkspaceFileService.SessionDir("s1")
+	tools := &commandTools{files: svc.WorkspaceFileService, paths: testPaths(t), guard: guard}
+	outside := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(outside); err == nil {
+		outside = resolved
+	}
+	resolved, err := svc.WorkspaceFileService.ResolveUserFilePath("s1", outside)
 	if err != nil {
 		t.Fatal(err)
 	}
 	command := "rm -f a.md"
-	if _, err := tools.RunCommand(alwaysApproveContext("s1"), RunCommandArgs{Command: command}); err != nil {
+	if _, err := tools.RunCommand(alwaysApproveContext("s1"), RunCommandArgs{Command: command, Cwd: outside}); err != nil {
 		t.Fatalf("始终允许后应执行删除：%v", err)
 	}
-	same := map[string]any{"command": command, "cwd": dir, "timeout_seconds": 120}
+	same := map[string]any{"command": command, "cwd": resolved.Path, "timeout_seconds": 120}
 	if got := guard.Evaluate("s2", domain.ToolRunCommand, same); got != approval.DecisionAllow {
 		t.Fatalf("同命令同目录 Evaluate = %v，期望 allow", got)
 	}
-	other := map[string]any{"command": "rm -f b.md", "cwd": dir, "timeout_seconds": 120}
+	other := map[string]any{"command": "rm -f b.md", "cwd": resolved.Path, "timeout_seconds": 120}
 	if got := guard.Evaluate("s2", domain.ToolRunCommand, other); got != approval.DecisionAsk {
 		t.Fatalf("其他删除命令 Evaluate = %v，期望 ask", got)
 	}
 	next := newTestToolContext("s1")
-	if _, err := tools.RunCommand(next, RunCommandArgs{Command: command}); err != nil {
+	if _, err := tools.RunCommand(next, RunCommandArgs{Command: command, Cwd: outside}); err != nil {
 		t.Fatalf("始终允许的同命令不应再弹窗：%v", err)
 	}
 	if len(next.hints) != 0 {
@@ -486,21 +486,25 @@ func TestRunCommandAbsoluteTargetApprovalOmitsCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc, _, _ := newReadPolicyTestEnv(t)
-	tools := &commandTools{files: svc.WorkspaceFileService, guard: guard}
-	dir, err := svc.WorkspaceFileService.SessionDir("s1")
+	tools := &commandTools{files: svc.WorkspaceFileService, paths: testPaths(t), guard: guard}
+	outside := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(outside); err == nil {
+		outside = resolved
+	}
+	resolvedCwd, err := svc.WorkspaceFileService.ResolveUserFilePath("s1", outside)
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := filepath.Join(dir, "today.md")
+	target := filepath.Join(t.TempDir(), "today.md")
 	if err := os.WriteFile(target, []byte("note"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	command := fmt.Sprintf("rm -f %q", target)
-	args := RunCommandArgs{Command: command}
+	args := RunCommandArgs{Command: command, Cwd: outside}
 
 	ctx := newTestToolContext("s1")
 	if _, err := tools.RunCommand(ctx, args); err != nil {
-		t.Fatalf("删除命令应登记审批：%v", err)
+		t.Fatalf("会话目录外命令应登记审批：%v", err)
 	}
 	assertApprovalRequest(t, ctx, domain.ToolRunCommand)
 	hint := ctx.hints[0]
@@ -510,7 +514,7 @@ func TestRunCommandAbsoluteTargetApprovalOmitsCwd(t *testing.T) {
 	if strings.Contains(hint, "工作目录") {
 		t.Fatalf("绝对路径删除不应提示工作目录：%q", hint)
 	}
-	if payload := ctx.payloads[0]; payload["cwd"] != dir {
+	if payload := ctx.payloads[0]; payload["cwd"] != resolvedCwd.Path {
 		t.Fatalf("结构化 payload 仍应保留 cwd：%#v", payload)
 	}
 
@@ -524,9 +528,79 @@ func TestRunCommandAbsoluteTargetApprovalOmitsCwd(t *testing.T) {
 	if got := guard.Evaluate("s2", domain.ToolRunCommand, sameCommandOtherCwd); got != approval.DecisionAllow {
 		t.Fatalf("绝对路径命令换工作目录 Evaluate = %v，期望 allow", got)
 	}
-	other := map[string]any{"command": "rm -f other.md", "cwd": dir, "timeout_seconds": 120}
+	other := map[string]any{"command": "rm -f other.md", "cwd": resolvedCwd.Path, "timeout_seconds": 120}
 	if got := guard.Evaluate("s2", domain.ToolRunCommand, other); got != approval.DecisionAsk {
 		t.Fatalf("其他删除命令 Evaluate = %v，期望 ask", got)
+	}
+}
+
+func TestRunCommandApprovalReasonsCoverRiskAndPaths(t *testing.T) {
+	tools, _, dir := commandTestTools(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(outside); err == nil {
+		outside = resolved
+	}
+	inside := filepath.Join(dir, "inside.txt")
+	if err := os.WriteFile(inside, []byte("inside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{"destructive in session", `rm -f "inside.txt"`, "高危删除"},
+		{"external absolute path", fmt.Sprintf("cat %q", filepath.Join(outside, "x.txt")), "会话目录之外的路径"},
+		{"sensitive path", fmt.Sprintf("cat %q", filepath.Join(home, ".ssh", "id_rsa")), "敏感路径"},
+		{"home env path", "cat $HOME/.env", "敏感路径"},
+		{"cd outside", fmt.Sprintf("cd %q && ls", outside), "会话目录之外的路径"},
+		{"cd escape", "cd ../.. && ls", "会话目录之外的路径"},
+		{"redirect outside", fmt.Sprintf("printf ok > %q", filepath.Join(outside, "out.txt")), "会话目录之外的路径"},
+		{"unknown variable path", "cat $SECRET/file", "无法静态解析的路径"},
+		{"unparseable command", "echo $(rm -f a)", "无法可靠解析"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := newTestToolContext("s1")
+			if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: tc.command, Cwd: dir}); err != nil {
+				t.Fatalf("应先登记审批而不是报错：%v", err)
+			}
+			if len(ctx.hints) != 1 || len(ctx.payloads) != 1 {
+				t.Fatalf("应发出一次审批：%v / %#v", ctx.hints, ctx.payloads)
+			}
+			if !strings.Contains(ctx.hints[0], "审批原因") || !strings.Contains(ctx.hints[0], tc.want) {
+				t.Fatalf("审批提示应包含原因 %q：%q", tc.want, ctx.hints[0])
+			}
+			if reasons, ok := ctx.payloads[0]["reasons"].([]string); !ok || len(reasons) == 0 {
+				t.Fatalf("payload 应携带结构化审批原因：%#v", ctx.payloads[0])
+			}
+		})
+	}
+
+	outsideCtx := newTestToolContext("s1")
+	pending, err := tools.RunCommand(outsideCtx, RunCommandArgs{Command: "pwd", Cwd: outside})
+	if err != nil || pending.DurationMS != 0 || len(outsideCtx.hints) != 1 ||
+		!strings.Contains(outsideCtx.hints[0], "cwd 在当前会话目录之外："+outside) {
+		t.Fatalf("会话目录外 cwd 应说明审批原因：%+v / %v / %v", pending, err, outsideCtx.hints)
+	}
+
+	for _, command := range []string{
+		"printf ok > inside.txt",
+		"cat inside.txt 2>/dev/null",
+		`echo "rm -f /tmp/a"`,
+		"cd . && pwd",
+	} {
+		ctx := newTestToolContext("s1")
+		if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: command, Cwd: dir}); err != nil {
+			t.Fatalf("普通命令应直接执行（%q）：%v", command, err)
+		}
+		if len(ctx.hints) != 0 {
+			t.Fatalf("普通命令不应请求审批（%q）：%v", command, ctx.hints)
+		}
 	}
 }
 

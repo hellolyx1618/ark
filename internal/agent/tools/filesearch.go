@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 
+	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 )
 
@@ -106,45 +107,64 @@ var searchSkippedDirs = map[string]bool{
 }
 
 // resolveSearchPath 解析检索起点：省略 path 时默认当前会话目录；显式给出时
-// 与 read_file 一样只接受会话目录或用户主目录内的绝对路径，并拒绝敏感位置。
-// allowFile 为 true 时允许 path 指向单个普通文件（grep 单文件模式）。
-func (t *fileTools) resolveSearchPath(ctx agent.Context, raw string, allowFile bool) (string, error) {
+// 必须是绝对路径。会话目录内免审批；会话目录外普通路径免审批，只有命中敏感
+// 目录/敏感文件（isSensitiveReadPath）才先请求用户批准。allowFile 为 true 时
+// 允许 path 指向单个普通文件（grep 单文件模式）。完整审批规则见 approval.go。
+// 返回 pending=true 表示审批已发出，调用方应返回空结果等待重放。
+func (t *fileTools) resolveSearchPath(
+	ctx agent.Context,
+	toolName, raw, action string,
+	allowFile bool,
+) (root string, pending bool, err error) {
 	files := t.files
 	if files == nil {
-		return "", service.ErrNotImplemented
+		return "", false, service.ErrNotImplemented
 	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		dir, err := files.SessionDir(ctx.SessionID())
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		if isSensitiveReadPath(dir, t.paths.RootDir) {
-			return "", fmt.Errorf("%w：%s", errSensitiveRead, dir)
-		}
-		return canonicalReadPath(dir), nil
+		return canonicalReadPath(dir), false, nil
 	}
 	if !filepath.IsAbs(raw) {
-		return "", fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, raw)
+		return "", false, fmt.Errorf("%w：path 必须是绝对路径：%s", ErrInvalidArgs, raw)
 	}
 	resolved, err := files.ResolveUserFilePath(ctx.SessionID(), raw)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	if isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
-		return "", fmt.Errorf("%w：%s", errSensitiveRead, resolved.Path)
-	}
+	needsApproval := !resolved.InSession && isSensitiveReadPath(resolved.Path, t.paths.RootDir)
 	info, err := os.Stat(resolved.Path)
 	if err != nil {
-		return "", fmt.Errorf("ark/tools: 检索路径不可用：%w", err)
+		return "", false, fmt.Errorf("ark/tools: 检索路径不可用：%w", err)
 	}
 	if info.IsDir() {
-		return resolved.Path, nil
+		if needsApproval {
+			pending, err := approvePathAccess(ctx, t.guard, toolName, resolved.Path, action)
+			if err != nil {
+				return "", false, err
+			}
+			if pending {
+				return resolved.Path, true, nil
+			}
+		}
+		return resolved.Path, false, nil
 	}
 	if !allowFile || !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%w：path 必须是目录：%s", ErrInvalidArgs, resolved.Path)
+		return "", false, fmt.Errorf("%w：path 必须是目录：%s", ErrInvalidArgs, resolved.Path)
 	}
-	return resolved.Path, nil
+	if needsApproval {
+		pending, err := approvePathAccess(ctx, t.guard, toolName, resolved.Path, action)
+		if err != nil {
+			return "", false, err
+		}
+		if pending {
+			return resolved.Path, true, nil
+		}
+	}
+	return resolved.Path, false, nil
 }
 
 // searchEntryAllowed 报告遍历中的条目是否因排除目录、隐藏或敏感策略需要跳过。
@@ -161,9 +181,12 @@ func (t *fileTools) searchEntryAllowed(name, fullPath string, isDir, includeHidd
 
 // ListDirectory 列出指定目录的直接子项，目录排在文件前，按名称排序。
 func (t *fileTools) ListDirectory(ctx agent.Context, args ListDirectoryArgs) (ListDirectoryResult, error) {
-	root, err := t.resolveSearchPath(ctx, args.Path, false)
+	root, pending, err := t.resolveSearchPath(ctx, domain.ToolListDirectory, args.Path, "读取敏感路径", false)
 	if err != nil {
 		return ListDirectoryResult{}, err
+	}
+	if pending {
+		return ListDirectoryResult{Path: root}, nil
 	}
 	items, err := os.ReadDir(root)
 	if err != nil {
@@ -208,10 +231,6 @@ func (t *fileTools) ListDirectory(ctx agent.Context, args ListDirectoryArgs) (Li
 // GlobFiles 按文件名模式递归查找文件。pattern 不含 "/" 时匹配文件名，
 // 含 "/" 时匹配相对检索根目录的路径，支持 "**" 匹配任意层级目录。
 func (t *fileTools) GlobFiles(ctx agent.Context, args GlobFilesArgs) (GlobFilesResult, error) {
-	root, err := t.resolveSearchPath(ctx, args.Path, false)
-	if err != nil {
-		return GlobFilesResult{}, err
-	}
 	pattern, err := normalizeGlobPattern(args.Pattern)
 	if err != nil {
 		return GlobFilesResult{}, err
@@ -219,6 +238,13 @@ func (t *fileTools) GlobFiles(ctx agent.Context, args GlobFilesArgs) (GlobFilesR
 	limit, err := clampSearchLimit(args.MaxResults, defaultGlobResults, maxGlobResults)
 	if err != nil {
 		return GlobFilesResult{}, err
+	}
+	root, pending, err := t.resolveSearchPath(ctx, domain.ToolGlob, args.Path, "读取敏感路径并查找文件", false)
+	if err != nil {
+		return GlobFilesResult{}, err
+	}
+	if pending {
+		return GlobFilesResult{Path: root, Pattern: pattern, Paths: []string{}}, nil
 	}
 	paths := make([]string, 0)
 	truncated := false
@@ -246,15 +272,12 @@ func (t *fileTools) GlobFiles(ctx agent.Context, args GlobFilesArgs) (GlobFilesR
 // GrepFiles 在检索路径内按正则或字面量逐行查找文本，只读取 UTF-8 文本文件，
 // 跳过二进制、超过上限的文件与敏感/隐藏路径；path 指向单个文件时只检索该文件。
 func (t *fileTools) GrepFiles(ctx agent.Context, args GrepFilesArgs) (GrepFilesResult, error) {
-	root, err := t.resolveSearchPath(ctx, args.Path, true)
-	if err != nil {
-		return GrepFilesResult{}, err
-	}
 	pattern := strings.TrimSpace(args.Pattern)
 	if pattern == "" || strings.ContainsRune(pattern, 0) {
 		return GrepFilesResult{}, fmt.Errorf("%w：pattern 不能为空", ErrInvalidArgs)
 	}
 	var fileGlob string
+	var err error
 	if strings.TrimSpace(args.Glob) != "" {
 		fileGlob, err = normalizeGlobPattern(args.Glob)
 		if err != nil {
@@ -275,6 +298,13 @@ func (t *fileTools) GrepFiles(ctx agent.Context, args GrepFilesArgs) (GrepFilesR
 		if err != nil {
 			return GrepFilesResult{}, fmt.Errorf("%w：正则不合法：%v", ErrInvalidArgs, err)
 		}
+	}
+	root, pending, err := t.resolveSearchPath(ctx, domain.ToolGrep, args.Path, "读取敏感路径并检索内容", true)
+	if err != nil {
+		return GrepFilesResult{}, err
+	}
+	if pending {
+		return GrepFilesResult{Path: root, Pattern: pattern, Matches: []GrepMatch{}}, nil
 	}
 	needle := pattern
 	if args.Literal && args.IgnoreCase {

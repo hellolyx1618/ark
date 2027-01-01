@@ -228,9 +228,9 @@ func (rt *runtime) initAgent() error {
 	catalog, err := agenttools.NewCatalog(
 		agenttools.PhotoTools(agenttools.PhotoDeps{Photos: rt.photos, Owners: rt.contextFiles, Approval: rt.approval, Policy: rt.policy}),
 		agenttools.FileTools(agenttools.FileDeps{Files: rt.workspaceFiles, Personal: rt.contextFiles, Paths: rt.paths, Approval: rt.approval, Policy: rt.policy}),
-		agenttools.CommandTools(agenttools.CommandDeps{Files: rt.workspaceFiles, Approval: rt.approval, Policy: rt.policy}),
+		agenttools.CommandTools(agenttools.CommandDeps{Files: rt.workspaceFiles, Paths: rt.paths, Approval: rt.approval, Policy: rt.policy}),
 		agenttools.MemoryTools(agenttools.MemoryDeps{Personal: rt.contextFiles, Approval: rt.approval, Policy: rt.policy}),
-		agenttools.ImageTools(agenttools.ImageDeps{Files: rt.workspaceFiles, Settings: rt.settings, Approval: rt.approval, Policy: rt.policy}),
+		agenttools.ImageTools(agenttools.ImageDeps{Files: rt.workspaceFiles, Settings: rt.settings, Paths: rt.paths, Approval: rt.approval, Policy: rt.policy}),
 		agenttools.ImportTaskTools(agenttools.ImportTaskDeps{Imports: rt.imports, Approval: rt.approval, Policy: rt.policy}),
 		agenttools.ArtifactTools(agenttools.ArtifactDeps{Artifacts: rt.artifacts, Approval: rt.approval, Policy: rt.policy}),
 	)

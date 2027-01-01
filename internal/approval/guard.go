@@ -22,6 +22,7 @@ type Guard struct {
 	filePath       string
 	protectedPaths []string          // 除 allowlist.json 外的控制面保护文件
 	alwaysRules    []Rule            // 持久化规则（allowlist.json）
+	trustedRoots   []string          // 路径可信根（规范化后的绝对路径）
 	sessionRules   map[string][]Rule // 内存会话级规则：sessionID -> []Rule
 
 	watcher *fsnotify.Watcher // 文件变更监听器；未调用 Watch 时为空
@@ -554,46 +555,65 @@ func removeToolRule(rules []Rule, toolName string) []Rule {
 }
 
 func (g *Guard) load() error {
-	rules, err := readAllowlistFile(g.filePath)
+	state, err := readAllowlistFile(g.filePath)
 	if err != nil {
 		return err
 	}
-	g.alwaysRules = rules
+	g.alwaysRules = state.rules
+	g.trustedRoots = state.trustedRoots
 	return nil
 }
 
+type allowlistState struct {
+	rules        []Rule
+	trustedRoots []string
+}
+
 // readAllowlistFile 读取 allowlist.json；文件不存在或为空时视为没有规则。
-func readAllowlistFile(filePath string) ([]Rule, error) {
+// 可信根在加载时规范化并校验，格式错误会让加载失败（保持旧规则），避免把写坏
+// 的配置误当成“没有规则”而意外放宽权限。
+func readAllowlistFile(filePath string) (allowlistState, error) {
 	if filePath == "" {
-		return nil, nil
+		return allowlistState{}, nil
 	}
 	data, err := os.ReadFile(filePath)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return allowlistState{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return allowlistState{}, err
 	}
 	if len(data) == 0 {
-		return nil, nil
+		return allowlistState{}, nil
 	}
 
 	var fileData AllowlistFile
 	if err := json.Unmarshal(data, &fileData); err != nil {
-		return nil, err
+		return allowlistState{}, err
 	}
-	return fileData.Rules, nil
+	state := allowlistState{rules: fileData.Rules}
+	for _, root := range fileData.TrustedRoots {
+		normalized, err := normalizeTrustedRoot(root)
+		if err != nil {
+			return allowlistState{}, fmt.Errorf("invalid trusted root %q: %w", root, err)
+		}
+		if !slices.Contains(state.trustedRoots, normalized) {
+			state.trustedRoots = append(state.trustedRoots, normalized)
+		}
+	}
+	return state, nil
 }
 
-// Reload 重新读取 allowlist.json 并替换内存中的持久化规则。
+// Reload 重新读取 allowlist.json 并替换内存中的持久化规则与可信根。
 // 文件解析失败时保留原有规则，避免写到一半的文件导致权限放开或收紧。
 func (g *Guard) Reload() error {
-	rules, err := readAllowlistFile(g.filePath)
+	state, err := readAllowlistFile(g.filePath)
 	if err != nil {
 		return err
 	}
 	g.mu.Lock()
-	g.alwaysRules = rules
+	g.alwaysRules = state.rules
+	g.trustedRoots = state.trustedRoots
 	g.mu.Unlock()
 	return nil
 }
@@ -715,8 +735,9 @@ func (g *Guard) saveLocked() error {
 	}
 
 	fileData := AllowlistFile{
-		Version: CurrentSchemaVersion,
-		Rules:   rules,
+		Version:      CurrentSchemaVersion,
+		Rules:        rules,
+		TrustedRoots: g.trustedRoots,
 	}
 
 	data, err := json.MarshalIndent(fileData, "", "  ")

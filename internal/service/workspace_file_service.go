@@ -308,7 +308,7 @@ func (s *WorkspaceFileService) WriteUserFileInHome(_ context.Context, rawTarget 
 	if err != nil {
 		return UserFileResult{}, err
 	}
-	if err := ensureWriteInHome(target); err != nil {
+	if err := ensurePathInHome(target); err != nil {
 		return UserFileResult{}, err
 	}
 	return writeUserFileToTarget(target, rawTarget, src, overwrite)
@@ -317,7 +317,8 @@ func (s *WorkspaceFileService) WriteUserFileInHome(_ context.Context, rawTarget 
 // UserFilePath 是文件工具解析后的绝对路径。
 type UserFilePath struct {
 	Path      string // 规范化后的绝对路径
-	InSession bool   // 是否位于当前会话目录内；否则位于用户主目录内
+	InSession bool   // 是否位于当前会话目录内
+	InHome    bool   // 是否位于当前用户主目录内（含会话目录）
 }
 
 // SessionDir 返回 sessionID 对应的会话目录绝对路径，必要时创建。
@@ -326,9 +327,9 @@ func (s *WorkspaceFileService) SessionDir(sessionID string) (string, error) {
 	return s.workspaces.WorkspaceDir(sessionID)
 }
 
-// ResolveUserFilePath 解析文件工具传入的路径。路径必须是绝对路径，目标必须位于
-// 当前会话目录或当前用户主目录内；相对路径、主目录之外的路径与符号链接目标一律拒绝。
-// 位于会话目录内时 InSession 为 true，位于主目录其他位置时为 false。
+// ResolveUserFilePath 解析文件工具传入的路径：必须是绝对路径，规范化并拒绝符号链接目标。
+// 会话目录内的路径可直接使用；位于用户主目录内的路径按各工具规则决定是否需要审批；
+// 主目录外的路径同样解析成功，由调用方要求用户审批后再访问。
 func (s *WorkspaceFileService) ResolveUserFilePath(sessionID, raw string) (UserFilePath, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsAny(raw, "\x00") {
@@ -343,7 +344,7 @@ func (s *WorkspaceFileService) ResolveUserFilePath(sessionID, raw string) (UserF
 	}
 	target, err := resolveUserPath(dir, raw)
 	if err == nil {
-		return UserFilePath{Path: target, InSession: true}, nil
+		return UserFilePath{Path: target, InSession: true, InHome: pathInHome(target)}, nil
 	}
 	if !errors.Is(err, errOutsideSessionDir) {
 		return UserFilePath{}, err
@@ -352,10 +353,7 @@ func (s *WorkspaceFileService) ResolveUserFilePath(sessionID, raw string) (UserF
 	if err != nil {
 		return UserFilePath{}, err
 	}
-	if err := ensureWriteInHome(target); err != nil {
-		return UserFilePath{}, fmt.Errorf("ark/service: 只能访问当前会话目录（%s）或用户主目录内的文件：%s", dir, raw)
-	}
-	return UserFilePath{Path: target}, nil
+	return UserFilePath{Path: target, InHome: pathInHome(target)}, nil
 }
 
 // WriteUserFilePath 按文件工具的路径规则写入绝对路径：目标必须位于当前会话目录或
@@ -383,26 +381,43 @@ func EnsureUserPathInHome(raw string) error {
 	if err != nil {
 		return err
 	}
-	return ensureWriteInHome(target)
+	return ensurePathInHome(target)
 }
 
-// ensureWriteInHome 校验写目标位于当前用户主目录内，拒绝主目录之外的路径。
+// ensurePathInHome 校验目标位于当前用户主目录内（含主目录本身），拒绝主目录之外的路径。
 // resolveAnyUserPath 已把父目录解析为真实路径（展开符号链接），这里对主目录
 // 做同样的展开后再比较，防止 ~/link -> /etc 这类符号链接逃逸出主目录。
-func ensureWriteInHome(target string) error {
+func ensurePathInHome(target string) error {
+	home, err := resolvedHomeDir()
+	if err != nil {
+		return err
+	}
+	target = filepath.Clean(target)
+	if target == home || strings.HasPrefix(target, home+string(filepath.Separator)) {
+		return nil
+	}
+	return fmt.Errorf("ark/service: 只能访问用户主目录内的路径：%s", target)
+}
+
+// pathInHome 报告已经解析过的路径是否位于当前用户主目录内（含主目录本身）。
+func pathInHome(target string) bool {
+	home, err := resolvedHomeDir()
+	if err != nil {
+		return false
+	}
+	target = filepath.Clean(target)
+	return target == home || strings.HasPrefix(target, home+string(filepath.Separator))
+}
+
+func resolvedHomeDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("ark/service: 获取用户主目录失败：%w", err)
+		return "", fmt.Errorf("ark/service: 获取用户主目录失败：%w", err)
 	}
 	if resolved, err := filepath.EvalSymlinks(home); err == nil {
 		home = resolved
 	}
-	home = filepath.Clean(home)
-	dir := filepath.Dir(target)
-	if dir == home || strings.HasPrefix(dir, home+string(filepath.Separator)) {
-		return nil
-	}
-	return fmt.Errorf("ark/service: 只能写入用户主目录内的文件：%s", target)
+	return filepath.Clean(home), nil
 }
 
 func resolveAnyUserPath(raw string) (string, error) {

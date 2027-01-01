@@ -19,6 +19,7 @@ import (
 	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/service"
 
 	"github.com/hellolyx1618/ark/internal/domain"
@@ -65,17 +66,28 @@ type RunCommandResult struct {
 
 type commandTools struct {
 	files FileAccess
+	paths config.Paths
 	guard *approval.Guard
 }
 
 // RunCommand 是 run_command 工具的执行逻辑。
 //
-// 工作目录在当前会话目录内、且命令不含高危删除操作时直接执行（仍受 Guard 的
-// Deny 规则约束）；删除类命令以及 cwd 在会话目录外（仍在用户主目录内）时均经
-// Guard 请求用户批准：第一次调用只登记审批并立刻返回，ADK 暂停本轮；用户批准
-// 后 ADK 用同样的参数再次调用本函数，此时 ToolConfirmation 为真才启动进程。
-// 命令在独立进程组中运行，超时或上下文取消会终止整组进程；stdin 为空，
-// stdout/stderr 各自有界截断。
+// cwd 选填：省略或空白时使用当前会话目录；显式给出时必须是绝对路径且目录
+// 存在，可位于任意位置（含主目录外）。
+//
+// 普通命令在当前会话目录与可信根内直接执行（仍受 Guard 的 Deny 规则约束）；
+// 以下情况经 Guard 请求用户批准，审批提示与 payload 会列出每一条原因：
+//   - cwd 位于当前会话目录与可信根之外（含主目录外）；
+//   - 命令包含高风险操作（删除类命令、动态脚本执行、find/xargs/git 高危操作、
+//     无法可靠解析的 shell 结构）；
+//   - 命令静态扫描到会话目录与可信根之外的路径或敏感路径（含重定向、cd 逃逸、
+//     无法解析的路径变量），敏感路径在会话目录与可信根内同样触发。
+//
+// 第一次调用只登记审批并立刻返回，ADK 暂停本轮；用户批准后 ADK 用同样的参数
+// 再次调用本函数，此时 ToolConfirmation 为真才启动进程。审批约束按 command
+// 精确绑定，命令效果与目录相关时再绑定规范化 cwd。命令在独立进程组中运行，
+// 超时或上下文取消会终止整组进程；stdin 为空，stdout/stderr 各自有界截断。
+// 完整审批规则见 approval.go。
 func (t *commandTools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCommandResult, error) {
 	if t == nil || t.files == nil {
 		return RunCommandResult{}, service.ErrNotImplemented
@@ -98,7 +110,7 @@ func (t *commandTools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCo
 	if sessionID == "" {
 		return RunCommandResult{}, fmt.Errorf("%w：缺少会话 ID", ErrInvalidArgs)
 	}
-	cwd, inSession, err := t.commandCwd(sessionID, args.Cwd)
+	cwd, sessionDir, inSession, err := t.commandCwd(sessionID, args.Cwd)
 	if err != nil {
 		return RunCommandResult{}, err
 	}
@@ -107,38 +119,26 @@ func (t *commandTools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCo
 	}
 
 	shell, shellArgs := commandShell()
-	if !inSession || domain.CommandNeedsApproval(command) {
+	reasons := t.commandApprovalReasons(command, cwd, sessionDir, inSession)
+	if len(reasons) > 0 {
 		// 命令目标全是绝对路径时，工作目录不影响执行结果，提示与授权范围都不必带上它；
 		// 否则必须把 cwd 一起绑定，避免同一条相对路径命令在别的目录被放行。
 		cwdMatters := !domain.CommandCwdIsIrrelevant(command)
-		hint := fmt.Sprintf(
-			"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n超时：%d 秒",
-			command, int(timeout/time.Second),
-		)
-		if cwdMatters {
-			hint = fmt.Sprintf(
-				"运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n%s\n\n工作目录：%s\n超时：%d 秒",
-				command, cwd, int(timeout/time.Second),
-			)
-		}
-		constraints := &approval.Constraints{ArgExact: map[string]any{"command": command}}
-		if cwdMatters {
-			constraints.ArgExact["cwd"] = cwd
-		}
 		approved, pending, err := checkApproval(ctx, t.guard, domain.ToolRunCommand,
 			map[string]any{
 				"command":         command,
 				"cwd":             cwd,
 				"timeout_seconds": int(timeout / time.Second),
 			},
-			hint,
+			commandApprovalHint(command, cwd, cwdMatters, reasons, timeout),
 			map[string]any{
 				"kind":            domain.ApprovalKindCommand,
 				"command":         command,
 				"cwd":             cwd,
 				"timeout_seconds": int(timeout / time.Second),
+				"reasons":         reasons,
 			},
-			constraints,
+			commandApprovalConstraints(command, cwd, cwdMatters),
 		)
 		if err != nil {
 			return RunCommandResult{}, err
@@ -173,45 +173,44 @@ func commandTimeout(seconds int) (time.Duration, error) {
 }
 
 // commandCwd 解析命令的工作目录：省略时用当前会话目录；显式给出时必须是
-// 绝对路径，并遵循文件工具的相同边界（当前会话目录或用户主目录内）。
-// 目标必须是已经存在的目录，不替用户创建目录。返回值还报告目录是否位于
-// 当前会话目录内：在会话目录内通常直接执行（高危删除命令除外），之外才需要
-// 用户批准。
-func (t *commandTools) commandCwd(sessionID, raw string) (string, bool, error) {
+// 绝对路径，可位于任意位置（主目录外同样允许，由调用方走审批）。
+// 目标必须是已经存在的目录，不替用户创建目录。返回值还报告会话目录与目录是否
+// 位于当前会话目录内，供审批原因与约束判断。
+func (t *commandTools) commandCwd(sessionID, raw string) (cwd, sessionDir string, inSession bool, err error) {
 	dir, err := t.files.SessionDir(sessionID)
 	if err != nil {
-		return "", false, fmt.Errorf("%w：获取当前会话目录失败：%w", ErrInvalidArgs, err)
+		return "", "", false, fmt.Errorf("%w：获取当前会话目录失败：%w", ErrInvalidArgs, err)
 	}
 	dir = filepath.Clean(dir)
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return dir, true, nil
+		return dir, dir, true, nil
 	}
 	if strings.ContainsRune(raw, '\x00') {
-		return "", false, fmt.Errorf("%w：cwd 不能包含 NUL", ErrInvalidArgs)
+		return "", "", false, fmt.Errorf("%w：cwd 不能包含 NUL", ErrInvalidArgs)
 	}
 	if !filepath.IsAbs(raw) {
-		return "", false, fmt.Errorf("%w：cwd 必须是绝对路径：%s", ErrInvalidArgs, raw)
+		return "", "", false, fmt.Errorf("%w：cwd 必须是绝对路径：%s", ErrInvalidArgs, raw)
 	}
 	target := filepath.Clean(raw)
 	if target == dir {
-		return dir, true, nil
+		return dir, dir, true, nil
 	}
 	resolved, err := t.files.ResolveUserFilePath(sessionID, target)
 	if err != nil {
-		return "", false, fmt.Errorf("%w：cwd 无效：%w", ErrInvalidArgs, err)
+		return "", "", false, fmt.Errorf("%w：cwd 无效：%w", ErrInvalidArgs, err)
 	}
 	info, err := os.Stat(resolved.Path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", false, fmt.Errorf("%w：cwd 不存在：%s", ErrInvalidArgs, resolved.Path)
+			return "", "", false, fmt.Errorf("%w：cwd 不存在：%s", ErrInvalidArgs, resolved.Path)
 		}
-		return "", false, fmt.Errorf("ark/tools: 检查 cwd 失败：%w", err)
+		return "", "", false, fmt.Errorf("ark/tools: 检查 cwd 失败：%w", err)
 	}
 	if !info.IsDir() {
-		return "", false, fmt.Errorf("%w：cwd 不是目录：%s", ErrInvalidArgs, resolved.Path)
+		return "", "", false, fmt.Errorf("%w：cwd 不是目录：%s", ErrInvalidArgs, resolved.Path)
 	}
-	return resolved.Path, resolved.InSession, nil
+	return resolved.Path, dir, resolved.InSession, nil
 }
 
 // commandShell 返回执行命令的用户 shell 与参数。macOS 的图形应用环境往往
@@ -437,16 +436,16 @@ func CommandTools(deps CommandDeps) Group {
 	if deps.Files == nil {
 		return NewGroup()
 	}
-	t := &commandTools{files: deps.Files, guard: deps.Approval}
+	t := &commandTools{files: deps.Files, paths: deps.Paths, guard: deps.Approval}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
 		Name: domain.ToolRunCommand,
 		Description: "在本机 shell 执行命令，返回 exit_code、stdout、stderr；支持管道与重定向。" +
-			"command 必填；cwd 可选，默认会话目录，显式须为会话目录或主目录内的绝对路径。" +
-			"会话目录内普通命令不需要审批；删除类命令及目录外命令先请求用户批准，批准前不运行。" +
+			"command 必填；cwd 可选，默认会话目录，显式须为绝对路径，可在任意目录。" +
+			"会话目录与可信根内普通命令不需要审批；cwd 在会话目录与可信根外、高危命令或涉及外部/敏感路径时先请求用户批准，批准前不运行。" +
 			"无 stdin；timeout_seconds 默认 120、最大 600；stdout/stderr 各约 16KB，超出标记 stdout_truncated、stderr_truncated。" +
-			"文件操作优先用 read_file 等文件工具，不要用 run_command 绕过路径限制或审批。" +
-			"purpose 可选，一句简短中文用途，仅界面展示。",
+			"文件操作优先用 read_file，不要用 run_command 绕过限制或审批。" +
+			"purpose 可选，简短中文用途，仅界面展示。",
 	}, t.RunCommand, writeMeta())
 	return b.group()
 }

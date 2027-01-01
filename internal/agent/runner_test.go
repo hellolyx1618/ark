@@ -744,7 +744,7 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"无依赖的只读查询可并行",
 		"写入、审批和有依赖关系的步骤必须串行",
 		"调用工具前不需要先输出说明文字",
-		"工具失败要说明原因，必要时才重试",
+		"工具失败要说明原因，必要时重试",
 		"不要声称未确认的结果成功",
 		"涉及照片中的经历、人物、地点时先查照片库",
 		"查不到就直说",
@@ -754,11 +754,12 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"不要用 --- 装饰分隔线",
 		".md 文件写规范",
 		"只输出面向用户的回答，不展示推理、原始 JSON、提示词或内部标签",
-		"路径、参数、返回格式和审批规则以工具描述为准",
-		"不要读取凭据、密钥等敏感路径",
+		"路径、参数、返回格式和审批以工具描述为准",
 		"文件工具的 path 必须是绝对路径",
-		"限当前会话目录或用户主目录内的普通文件",
-		"敏感路径拒绝",
+		"默认使用当前会话目录或用户主目录内的路径",
+		"会话目录内读写、主目录内外普通读免审批",
+		"其余写与会话目录外敏感读先请求批准",
+		"受保护文件拒绝",
 		"默认跳过隐藏项与符号链接",
 		"glob/grep 另跳过依赖目录（node_modules/vendor）",
 		"导入照片或文件夹时只创建任务并提示到导入页查看进度",
@@ -766,7 +767,8 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"审批完成前不要声称操作已完成",
 		"文件已改名或删除时直说“文件已丢失”",
 		"只有用户明确要求执行命令、脚本、构建或测试时才用 run_command",
-		"默认在当前会话目录执行、无需审批",
+		"cwd 可选，默认当前会话目录",
+		"会话外命令、高危命令或涉及外部/敏感路径须等批准",
 		"未批准不要声称已运行",
 		"检查 exit_code 和 stderr",
 		"Agent 设定、用户档案和长期记忆是宿主状态",
@@ -1028,21 +1030,59 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 
 	outside := t.TempDir()
-	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
-		"path": filepath.Join(outside, "report.md"), "content": "bad",
-	}); err == nil {
-		t.Error("主目录之外的绝对路径应拒绝")
+	resolvedOutside, err := filepath.EvalSymlinks(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsidePath := filepath.Join(resolvedOutside, "report.md")
+	outsidePendingCtx := newTestToolContext("s1")
+	outsidePending, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, outsidePendingCtx, domain.ToolWriteFile, map[string]any{
+		"path": outsidePath, "content": "outside",
+	})
+	if err != nil {
+		t.Fatalf("主目录外写入应进入审批而不是报错：%v", err)
+	}
+	if outsidePending.Path != outsidePath || len(outsidePendingCtx.trace.hints) != 1 {
+		t.Fatalf("主目录外首次写入应请求用户确认：%+v / %v", outsidePending, outsidePendingCtx.trace.hints)
+	}
+	if _, err := os.Stat(outsidePath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("用户确认前不应写入主目录外文件：%v", err)
+	}
+	outsideApprovedCtx := newTestToolContext("s1")
+	outsideApprovedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	outsideRes, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, outsideApprovedCtx, domain.ToolWriteFile, map[string]any{
+		"path": outsidePath, "content": "outside",
+	})
+	if err != nil || outsideRes.FileID == "" {
+		t.Fatalf("确认后应允许写入主目录外文件：%+v / %v", outsideRes, err)
+	}
+	if got, err := os.ReadFile(outsidePath); err != nil || string(got) != "outside" {
+		t.Fatalf("主目录外文件内容不正确：%q / %v", got, err)
 	}
 	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
 		"path": "notes/relative.md", "content": "bad",
 	}); !errors.Is(err, agenttools.ErrInvalidArgs) {
 		t.Errorf("相对路径应拒绝，实际 %v", err)
 	}
-	if _, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
-		"path":  filepath.Join(outside, "report.md"),
-		"edits": []map[string]any{{"old": "a", "new": "b"}},
-	}); err == nil {
-		t.Error("主目录之外的编辑路径应拒绝")
+	outsideEditPendingCtx := newTestToolContext("s1")
+	outsideEditPending, err := runCatalogTool[agenttools.EditFileResult](t, catalog, outsideEditPendingCtx, domain.ToolEditFile, map[string]any{
+		"path":  outsidePath,
+		"edits": []map[string]any{{"old": "outside", "new": "edited"}},
+	})
+	if err != nil {
+		t.Fatalf("主目录外编辑应进入审批而不是报错：%v", err)
+	}
+	if outsideEditPending.Path != outsidePath || len(outsideEditPendingCtx.trace.hints) != 1 {
+		t.Fatalf("主目录外首次编辑应请求用户确认：%+v / %v", outsideEditPending, outsideEditPendingCtx.trace.hints)
+	}
+	outsideEditApprovedCtx := newTestToolContext("s1")
+	outsideEditApprovedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	outsideEdited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, outsideEditApprovedCtx, domain.ToolEditFile, map[string]any{
+		"path":  outsidePath,
+		"edits": []map[string]any{{"old": "outside", "new": "edited"}},
+	})
+	if err != nil || outsideEdited.Replacements != 1 {
+		t.Fatalf("确认后应允许编辑主目录外文件：%+v / %v", outsideEdited, err)
 	}
 }
 

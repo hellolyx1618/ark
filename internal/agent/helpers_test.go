@@ -47,9 +47,9 @@ func (s *testServices) runnerDeps(registry *llm.Registry, ps *contextfiles.Store
 	catalog, err := agenttools.NewCatalog(
 		agenttools.PhotoTools(agenttools.PhotoDeps{Photos: s.PhotoService, Owners: owners, Approval: s.guard, Policy: policy}),
 		agenttools.FileTools(agenttools.FileDeps{Files: s.WorkspaceFileService, Personal: personal, Paths: s.paths, Approval: s.guard, Policy: policy}),
-		agenttools.CommandTools(agenttools.CommandDeps{Files: s.WorkspaceFileService, Approval: s.guard, Policy: policy}),
+		agenttools.CommandTools(agenttools.CommandDeps{Files: s.WorkspaceFileService, Paths: s.paths, Approval: s.guard, Policy: policy}),
 		agenttools.MemoryTools(agenttools.MemoryDeps{Personal: personal, Approval: s.guard, Policy: policy}),
-		agenttools.ImageTools(agenttools.ImageDeps{Files: s.WorkspaceFileService, Settings: s.SettingsService, Approval: s.guard, Policy: policy}),
+		agenttools.ImageTools(agenttools.ImageDeps{Files: s.WorkspaceFileService, Settings: s.SettingsService, Paths: s.paths, Approval: s.guard, Policy: policy}),
 		agenttools.ImportTaskTools(agenttools.ImportTaskDeps{Imports: s.ImportService, Approval: s.guard, Policy: policy}),
 		agenttools.ArtifactTools(agenttools.ArtifactDeps{Artifacts: s.ArtifactService, Approval: s.guard, Policy: policy}),
 	)

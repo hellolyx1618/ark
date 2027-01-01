@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/adk/v2/tool/toolconfirmation"
+
 	"github.com/hellolyx1618/ark/internal/service"
 
 	"github.com/hellolyx1618/ark/internal/domain"
@@ -104,13 +106,17 @@ func TestListDirectoryPolicyAndOrder(t *testing.T) {
 		t.Fatalf("主目录内显式路径应可列出：%+v / %v", explicit, err)
 	}
 
+	// 主目录本身也属于允许访问的范围。
+	homeRoot, err := ts.ListDirectory(ctx, ListDirectoryArgs{Path: home})
+	if err != nil || homeRoot.Path != home {
+		t.Fatalf("主目录本身应可列出：%+v / %v", homeRoot, err)
+	}
+
 	for _, tc := range []struct {
 		name, path string
 		want       error
 	}{
 		{"relative", "relative/dir", ErrInvalidArgs},
-		{"outside home", filepath.Dir(home), nil},
-		{"sensitive dir", filepath.Join(home, ".myark"), errSensitiveRead},
 		{"file as dir", filepath.Join(session, "a.md"), ErrInvalidArgs},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,6 +129,35 @@ func TestListDirectoryPolicyAndOrder(t *testing.T) {
 				t.Fatal("应拒绝越界路径")
 			}
 		})
+	}
+
+	// 主目录外普通目录免审批直接列出。
+	outsideDir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(outsideDir); err == nil {
+		outsideDir = resolved
+	}
+	writeSearchTestFile(t, filepath.Join(outsideDir, "outside.md"), "outside")
+	listed, err := ts.ListDirectory(ctx, ListDirectoryArgs{Path: outsideDir})
+	if err != nil || listed.Path != outsideDir || listed.Count != 1 || len(ctx.hints) != 0 {
+		t.Fatalf("主目录外目录应免审批列出：%+v / %v / %v", listed, err, ctx.hints)
+	}
+
+	// 主目录内的敏感目录需先审批。
+	sensitiveDir := filepath.Join(home, ".myark")
+	writeSearchTestFile(t, filepath.Join(sensitiveDir, "notes.md"), "key")
+	pendingCtx := newTestToolContext("s1")
+	pending, err := ts.ListDirectory(pendingCtx, ListDirectoryArgs{Path: sensitiveDir})
+	if err != nil {
+		t.Fatalf("敏感目录应先进入审批：%v", err)
+	}
+	if pending.Path != sensitiveDir || len(pending.Entries) != 0 || len(pendingCtx.hints) != 1 {
+		t.Fatalf("敏感目录应返回待审批结果：%+v / %v", pending, pendingCtx.hints)
+	}
+	approved := newTestToolContext("s1")
+	approved.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	listedSensitive, err := ts.ListDirectory(approved, ListDirectoryArgs{Path: sensitiveDir})
+	if err != nil || listedSensitive.Path != sensitiveDir || len(approved.hints) != 0 {
+		t.Fatalf("批准后应可列出敏感目录：%+v / %v / %v", listedSensitive, err, approved.hints)
 	}
 }
 

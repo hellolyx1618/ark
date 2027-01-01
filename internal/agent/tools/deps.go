@@ -89,6 +89,7 @@ type FileDeps struct {
 // CommandDeps 是命令工具的依赖。
 type CommandDeps struct {
 	Files    FileAccess
+	Paths    config.Paths
 	Approval *approval.Guard
 	Policy   arktool.PolicyProvider
 }
@@ -104,6 +105,7 @@ type MemoryDeps struct {
 type ImageDeps struct {
 	Files    FileAccess
 	Settings SettingsReader
+	Paths    config.Paths
 	Approval *approval.Guard
 	Policy   arktool.PolicyProvider
 }

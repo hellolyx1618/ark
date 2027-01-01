@@ -40,6 +40,23 @@ func approvalConfirmLine(act *ActivityState) string {
 	return strings.Join(parts, " ")
 }
 
+// commandApprovalReasonLine 取出 run_command 审批说明里的触发原因，供审批卡片
+// 在确认内容下方展示；没有原因或不是命令审批时返回空串。
+func commandApprovalReasonLine(act *ActivityState) string {
+	if act == nil || act.Action != domain.ToolRunCommand {
+		return ""
+	}
+	detail := strings.TrimSpace(act.Detail.Get())
+	if detail == "" {
+		return ""
+	}
+	info, ok := parseCommandApprovalDetail(detail)
+	if !ok || len(info.Reasons) == 0 {
+		return ""
+	}
+	return "审批原因：" + strings.Join(info.Reasons, "；")
+}
+
 // hasWaitingTurn 表示会话里还有等待人工决定的轮次。这时不能发送新消息，
 // 否则会留下永久的挂起 interrupt。
 func hasWaitingTurn(s *Session) bool {

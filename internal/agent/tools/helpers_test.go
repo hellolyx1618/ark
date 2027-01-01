@@ -46,7 +46,7 @@ func newFullTestCatalog(t *testing.T, guard *approval.Guard, paths config.Paths)
 		FileTools(FileDeps{Files: files, Personal: personal, Paths: paths, Approval: guard}),
 		CommandTools(CommandDeps{Files: files, Approval: guard}),
 		MemoryTools(MemoryDeps{Personal: personal, Approval: guard}),
-		ImageTools(ImageDeps{Files: files, Settings: new(service.SettingsService), Approval: guard}),
+		ImageTools(ImageDeps{Files: files, Settings: new(service.SettingsService), Paths: paths, Approval: guard}),
 		ImportTaskTools(ImportTaskDeps{Imports: new(service.ImportService), Approval: guard}),
 		ArtifactTools(ArtifactDeps{Artifacts: new(service.ArtifactService), Approval: guard}),
 	)

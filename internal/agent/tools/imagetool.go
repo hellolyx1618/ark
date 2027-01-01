@@ -13,6 +13,7 @@ import (
 	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/hellolyx1618/ark/internal/approval"
+	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/imagegen"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/utils"
@@ -40,6 +41,7 @@ type GenerateImageResult struct {
 type imageTools struct {
 	files    FileAccess
 	settings SettingsReader
+	paths    config.Paths
 	guard    *approval.Guard
 }
 
@@ -74,29 +76,36 @@ func (t *imageTools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (G
 			return GenerateImageResult{}, err
 		}
 		if !resolved.InSession {
-			hint := fmt.Sprintf("在会话目录外生成图片：%s", resolved.Path)
-			if args.Overwrite {
-				hint = fmt.Sprintf("覆盖会话目录外的图片：%s", resolved.Path)
-			}
-			approved, pending, err := checkApproval(ctx, t.guard, domain.ToolGenerateImage,
-				map[string]any{
-					"prompt":    prompt,
-					"path":      resolved.Path,
-					"size":      strings.TrimSpace(args.Size),
-					"overwrite": args.Overwrite,
-				},
-				hint,
-				map[string]any{"path": resolved.Path, "overwrite": args.Overwrite},
-				&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path, "overwrite": args.Overwrite}},
-			)
-			if err != nil {
-				return GenerateImageResult{}, err
-			}
-			if pending {
-				return GenerateImageResult{Path: resolved.Path}, nil
-			}
-			if !approved {
-				return GenerateImageResult{}, fmt.Errorf("ark/tools: 用户拒绝了生成图片：%s", resolved.Path)
+			trusted := t.guard.IsTrustedPath(resolved.Path)
+			sensitive := trusted && isSensitiveReadPath(resolved.Path, t.paths.RootDir)
+			if !trusted || sensitive {
+				hint := fmt.Sprintf("在会话目录外生成图片：%s", resolved.Path)
+				if args.Overwrite {
+					hint = fmt.Sprintf("覆盖会话目录外的图片：%s", resolved.Path)
+				}
+				if trusted {
+					hint = fmt.Sprintf("在可信目录中生成敏感路径：%s", resolved.Path)
+				}
+				approved, pending, err := checkApproval(ctx, t.guard, domain.ToolGenerateImage,
+					map[string]any{
+						"prompt":    prompt,
+						"path":      resolved.Path,
+						"size":      strings.TrimSpace(args.Size),
+						"overwrite": args.Overwrite,
+					},
+					hint,
+					map[string]any{"path": resolved.Path, "overwrite": args.Overwrite},
+					&approval.Constraints{ArgExact: map[string]any{"path": resolved.Path, "overwrite": args.Overwrite}},
+				)
+				if err != nil {
+					return GenerateImageResult{}, err
+				}
+				if pending {
+					return GenerateImageResult{Path: resolved.Path}, nil
+				}
+				if !approved {
+					return GenerateImageResult{}, fmt.Errorf("ark/tools: 用户拒绝了生成图片：%s", resolved.Path)
+				}
 			}
 		}
 		if !args.Overwrite {
@@ -155,11 +164,11 @@ func ImageTools(deps ImageDeps) Group {
 	if deps.Files == nil || !imagegen.Enabled {
 		return NewGroup()
 	}
-	t := &imageTools{files: deps.Files, settings: deps.Settings, guard: deps.Approval}
+	t := &imageTools{files: deps.Files, settings: deps.Settings, paths: deps.Paths, guard: deps.Approval}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
 		Name:        domain.ToolGenerateImage,
-		Description: "根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；目标在会话目录外时会先请求用户批准，批准前不会生成或写入。图片保存为真实文件并登记生成物索引。",
+		Description: "根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；目标在会话目录与可信根外时会先请求用户批准，批准前不会生成或写入。图片保存为真实文件并登记生成物索引。",
 	}, t.GenerateImage, writeMeta())
 	return b.group()
 }

@@ -33,10 +33,13 @@ const (
 
 const CurrentSchemaVersion = 1
 
-// AllowlistFile 对应本地持久化文件 allowlist.json 的结构
+// AllowlistFile 对应本地持久化文件 allowlist.json 的结构。
+// Rules 是工具级/参数级授权规则；TrustedRoots 是用户人工维护的路径可信根，
+// 保存后随文件监听热加载。
 type AllowlistFile struct {
-	Version int    `json:"version"`
-	Rules   []Rule `json:"rules"`
+	Version      int      `json:"version"`
+	Rules        []Rule   `json:"rules"`
+	TrustedRoots []string `json:"trusted_roots,omitempty"`
 }
 
 // Rule 定义一条白名单或黑名单规则

@@ -9,24 +9,93 @@ import (
 // 已经可直接阅读，payload 同时保留结构化字段，方便日后展示或审计。
 const ApprovalKindCommand = "command"
 
-// CommandNeedsApproval 报告命令是否包含高危删除操作。即使 cwd 位于会话目录内，
-// 这类命令也必须经 Guard 审批；审批仍走统一的 checkApproval，复用
-// once/session/always 与参数级约束。
-//
+// CommandNeedsApproval 报告命令是否包含高风险操作（删除、覆盖、动态脚本执行或
+// 无法可靠解析的 shell 结构）。即使 cwd 位于会话目录内，这类命令也必须经 Guard
+// 审批；审批仍走统一的 checkApproval，复用 once/session/always 与参数级约束。
+func CommandNeedsApproval(command string) bool {
+	return CommandApprovalReason(command) != ""
+}
+
+// CommandApprovalReason 返回命令需要审批的高风险原因；无需审批时返回空串。
 // 这里做轻量 shell 分词而非子串匹配：操作符按引号与转义状态识别，因此
 // echo "rm -f x" 不会误报；遇到引号未闭合、命令替换等无法可靠解析的结构时
-// 保守返回 true（fail-closed）。
-func CommandNeedsApproval(command string) bool {
+// 保守返回原因（fail-closed）。
+func CommandApprovalReason(command string) string {
 	segments, ok := splitShellSegments(command)
 	if !ok {
-		return true
+		return "命令结构无法可靠解析"
 	}
 	for _, words := range segments {
-		if segmentNeedsApproval(words) {
-			return true
+		if reason := segmentApprovalReason(words); reason != "" {
+			return reason
 		}
 	}
-	return false
+	return ""
+}
+
+func segmentApprovalReason(words []string) string {
+	i := commandWordIndex(words)
+	if i >= len(words) {
+		return ""
+	}
+	name := filepath.Base(words[i])
+	rest := words[i+1:]
+	switch {
+	case isDestructiveCommandName(name) && name != "truncate":
+		return "命令包含高危删除操作（" + name + "）"
+	case isDestructiveCommandName(name) && name == "truncate":
+		return "命令包含文件截断操作（truncate）"
+	case name == "eval":
+		return "命令包含动态脚本执行（eval）"
+	case name == "sh" || name == "bash" || name == "zsh" || name == "dash" || name == "ksh" || name == "fish":
+		for _, arg := range rest {
+			if arg == "-c" {
+				return "命令包含动态脚本执行（" + name + " -c）"
+			}
+		}
+	case name == "xargs":
+		for _, arg := range rest {
+			if isDestructiveCommandName(filepath.Base(arg)) {
+				return "命令通过 xargs 执行删除操作"
+			}
+		}
+	case name == "find":
+		for j, arg := range rest {
+			if arg == "-delete" {
+				return "命令包含 find 删除操作"
+			}
+			if (arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir") && j+1 < len(rest) {
+				if isDestructiveCommandName(filepath.Base(rest[j+1])) {
+					return "命令包含 find 删除操作"
+				}
+			}
+		}
+	case name == "git":
+		for j, arg := range rest {
+			if arg == "clean" || arg == "rm" {
+				return "命令包含高危 git 操作（git " + arg + "）"
+			}
+			if arg == "reset" {
+				for _, opt := range rest[j+1:] {
+					if opt == "--hard" {
+						return "命令包含高危 git 操作（git reset --hard）"
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// SplitCommandSegments 按 shell 逻辑分隔符拆分命令并返回词列表，供工具层做保守
+// 路径检查；第二返回值为 false 表示存在无法静态解析的 shell 结构。
+func SplitCommandSegments(command string) ([][]string, bool) {
+	return splitShellSegments(command)
+}
+
+// CommandWordIndex 跳过前置变量赋值与执行包装词，返回真正命令词的下标。
+func CommandWordIndex(words []string) int {
+	return commandWordIndex(words)
 }
 
 // CommandCwdIsIrrelevant 报告命令的执行效果是否完全由命令字符串决定、与工作目录无关。
@@ -159,56 +228,6 @@ func commandWordIndex(words []string) int {
 		break
 	}
 	return i
-}
-
-func segmentNeedsApproval(words []string) bool {
-	i := commandWordIndex(words)
-	if i >= len(words) {
-		return false
-	}
-	name := filepath.Base(words[i])
-	rest := words[i+1:]
-	switch {
-	case isDestructiveCommandName(name), name == "eval":
-		return true
-	case name == "sh" || name == "bash" || name == "zsh" || name == "dash" || name == "ksh" || name == "fish":
-		for _, arg := range rest {
-			if arg == "-c" {
-				return true
-			}
-		}
-	case name == "xargs":
-		for _, arg := range rest {
-			if isDestructiveCommandName(filepath.Base(arg)) {
-				return true
-			}
-		}
-	case name == "find":
-		for j, arg := range rest {
-			if arg == "-delete" {
-				return true
-			}
-			if (arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir") && j+1 < len(rest) {
-				if isDestructiveCommandName(filepath.Base(rest[j+1])) {
-					return true
-				}
-			}
-		}
-	case name == "git":
-		for j, arg := range rest {
-			if arg == "clean" || arg == "rm" {
-				return true
-			}
-			if arg == "reset" {
-				for _, opt := range rest[j+1:] {
-					if opt == "--hard" {
-						return true
-					}
-				}
-			}
-		}
-	}
-	return false
 }
 
 func isDestructiveCommandName(name string) bool {

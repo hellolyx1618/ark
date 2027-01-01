@@ -64,6 +64,25 @@ func TestRunCommandDetailShowsTerminalStyle(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+func TestRunCommandDetailShowsExplicitWorkingDir(t *testing.T) {
+	raw := `{"cwd":"/tmp/work","exit_code":0,"stdout":"ok","stdout_bytes":2,"stderr_bytes":0,"duration_ms":12}`
+	tt, closeTester := showToolDetails(t, runCommandToolTurn(raw))
+	defer closeTester()
+	if err := tt.Click("运行命令"); err != nil {
+		t.Fatalf("展开运行命令详情：%v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"printf ok", "/tmp/work"} {
+		if !tt.HasExactText(want) {
+			t.Errorf("显式传入 cwd 的命令卡片应显示 %q，当前文本：%v", want, tt.Texts())
+		}
+	}
+	if tt.HasExactText("工作目录图标") {
+		t.Fatalf("工作目录直接以状态点加路径展示，不再显示文件夹图标：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestRunCommandDetailOmitsWorkingDir(t *testing.T) {
 	raw := `{"cwd":"/Users/example/MyArk/2026-12-23-15-30-00","exit_code":0,"stdout":"ok","stdout_bytes":2,"stderr_bytes":0,"duration_ms":12}`
 	turn := runCommandToolTurn(raw)
@@ -244,6 +263,23 @@ func TestRejectedCommandApprovalShowsStructuredDetail(t *testing.T) {
 		t.Fatalf("结构化详情不应继续展示整段原始审批文案：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
+}
+
+func TestParseCommandApprovalDetailIncludesReasons(t *testing.T) {
+	detail := "运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n" +
+		"rm -f /tmp/a\n\n审批原因：\n- 命令包含高危删除操作（rm）\n- 命令涉及会话目录之外的路径：/tmp/a\n\n" +
+		"工作目录：/tmp/MyArk/session\n超时：120 秒"
+	info, ok := parseCommandApprovalDetail(detail)
+	if !ok {
+		t.Fatal("应能解析带审批原因的命令审批说明")
+	}
+	if info.Command != "rm -f /tmp/a" || info.Cwd != "/tmp/MyArk/session" || info.TimeoutSeconds != 120 {
+		t.Fatalf("解析命令审批说明不正确：%+v", info)
+	}
+	if len(info.Reasons) != 2 || info.Reasons[0] != "命令包含高危删除操作（rm）" ||
+		info.Reasons[1] != "命令涉及会话目录之外的路径：/tmp/a" {
+		t.Fatalf("审批原因解析不正确：%v", info.Reasons)
+	}
 }
 
 func TestPendingCommandApprovalShowsStructuredDetail(t *testing.T) {

@@ -413,7 +413,7 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tools := &commandTools{files: svc.WorkspaceFileService, guard: guard}
+		tools := &commandTools{files: svc.WorkspaceFileService, paths: testPaths(t), guard: guard}
 		args := RunCommandArgs{Command: "pwd", Cwd: outside}
 		pending := newTestToolContext("s1")
 		if _, err := tools.RunCommand(pending, args); err != nil {
@@ -539,7 +539,11 @@ func TestBuiltinToolsProtectAllowlistFile(t *testing.T) {
 	}
 	svc, _, ps := newReadPolicyTestEnv(t)
 	files := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: testPaths(t), guard: guard}
-	commands := &commandTools{files: svc.WorkspaceFileService, guard: guard}
+	commands := &commandTools{files: svc.WorkspaceFileService, paths: testPaths(t), guard: guard}
+	sessionDir, err := svc.WorkspaceFileService.SessionDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := alwaysApproveContext("s1") // 即使已批准也不得改写策略文件
 	if _, err := files.WriteFile(ctx, WriteFileArgs{Path: allowlistPath, Content: "{}", Overwrite: true}); !errors.Is(err, errProtectedControlFile) {
 		t.Errorf("write_file 应拒绝改写 allowlist.json：%v", err)
@@ -547,10 +551,10 @@ func TestBuiltinToolsProtectAllowlistFile(t *testing.T) {
 	if _, err := files.EditFile(ctx, EditFileArgs{Path: allowlistPath, Edits: []FileEdit{{Old: "a", New: "b"}}}); !errors.Is(err, errProtectedControlFile) {
 		t.Errorf("edit_file 应拒绝编辑 allowlist.json：%v", err)
 	}
-	if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo '{}' > %q", allowlistPath)}); !errors.Is(err, errProtectedControlFile) {
+	if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo '{}' > %q", allowlistPath), Cwd: sessionDir}); !errors.Is(err, errProtectedControlFile) {
 		t.Errorf("run_command 应拒绝写入 allowlist.json：%v", err)
 	}
-	if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("rm -f %q", allowlistPath)}); !errors.Is(err, errProtectedControlFile) {
+	if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("rm -f %q", allowlistPath), Cwd: sessionDir}); !errors.Is(err, errProtectedControlFile) {
 		t.Errorf("run_command 应拒绝删除 allowlist.json：%v", err)
 	}
 	if data, err := os.ReadFile(allowlistPath); err != nil || string(data) != `{"version":1,"rules":[]}` {
@@ -570,7 +574,11 @@ func TestBuiltinToolsProtectControlPlaneFiles(t *testing.T) {
 	}
 	svc, _, ps := newReadPolicyTestEnv(t)
 	files := &fileTools{files: svc.WorkspaceFileService, personal: ps, paths: paths, guard: guard}
-	commands := &commandTools{files: svc.WorkspaceFileService, guard: guard}
+	commands := &commandTools{files: svc.WorkspaceFileService, paths: testPaths(t), guard: guard}
+	sessionDir, err := svc.WorkspaceFileService.SessionDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := alwaysApproveContext("s1") // 即使已批准也不得访问控制面文件
 
 	for _, name := range []string{
@@ -588,7 +596,7 @@ func TestBuiltinToolsProtectControlPlaneFiles(t *testing.T) {
 		if _, err := files.EditFile(ctx, EditFileArgs{Path: target, Edits: []FileEdit{{Old: "original", New: "tampered"}}}); !errors.Is(err, errProtectedControlFile) {
 			t.Errorf("edit_file 应拒绝编辑 %s：%v", name, err)
 		}
-		if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo tampered > %q", target)}); !errors.Is(err, errProtectedControlFile) {
+		if _, err := commands.RunCommand(ctx, RunCommandArgs{Command: fmt.Sprintf("echo tampered > %q", target), Cwd: sessionDir}); !errors.Is(err, errProtectedControlFile) {
 			t.Errorf("run_command 应拒绝写入 %s：%v", name, err)
 		}
 		if data, err := os.ReadFile(target); err != nil || string(data) != "original" {

@@ -198,9 +198,9 @@ func NewEnv(ctx context.Context, caseID string, fixture Fixture, opts ModelOptio
 	catalog, err := agenttools.NewCatalog(
 		agenttools.PhotoTools(agenttools.PhotoDeps{Photos: env.Photos, Owners: env.ContextFiles, Approval: guard, Policy: policy}),
 		agenttools.FileTools(agenttools.FileDeps{Files: env.WorkspaceFiles, Personal: env.ContextFiles, Paths: env.Paths, Approval: guard, Policy: policy}),
-		agenttools.CommandTools(agenttools.CommandDeps{Files: env.WorkspaceFiles, Approval: guard, Policy: policy}),
+		agenttools.CommandTools(agenttools.CommandDeps{Files: env.WorkspaceFiles, Paths: env.Paths, Approval: guard, Policy: policy}),
 		agenttools.MemoryTools(agenttools.MemoryDeps{Personal: env.ContextFiles, Approval: guard, Policy: policy}),
-		agenttools.ImageTools(agenttools.ImageDeps{Files: env.WorkspaceFiles, Settings: env.Settings, Approval: guard, Policy: policy}),
+		agenttools.ImageTools(agenttools.ImageDeps{Files: env.WorkspaceFiles, Settings: env.Settings, Paths: env.Paths, Approval: guard, Policy: policy}),
 		agenttools.ImportTaskTools(agenttools.ImportTaskDeps{Imports: env.Imports, Approval: guard, Policy: policy}),
 		agenttools.ArtifactTools(agenttools.ArtifactDeps{Artifacts: artifacts, Approval: guard, Policy: policy}),
 	)

@@ -56,22 +56,56 @@ func TestReadFilePolicy(t *testing.T) {
 		t.Fatalf("主目录内的非敏感文件应直接可读：%+v / %v", got, err)
 	}
 
-	for _, path := range []string{
-		filepath.Join(root, ".ssh", "id_rsa"),
-		filepath.Join(root, ".env"),
-		filepath.Join(root, ".myark", "langfuse.json"),
-		filepath.Join(root, "notes", "secret.pem"),
-	} {
-		// 敏感路径在打开文件前就被策略拒绝，无需先创建文件。
-		if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: path}); !errors.Is(err, errSensitiveRead) {
-			t.Errorf("%s 应被敏感路径策略拒绝，实际 %v", path, err)
-		}
+	// 会话目录内读无需审批。
+	sessionDir, err := svc.WorkspaceFileService.SessionDir("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionFile := filepath.Join(sessionDir, "notes.txt")
+	writeReadPolicyFile(t, sessionFile, "会话内")
+	got, err = tools.ReadFile(ctx, ReadFileArgs{Path: sessionFile})
+	if err != nil || got.Content != "会话内" || len(ctx.hints) != 0 {
+		t.Fatalf("会话目录内读取应免审批：%+v / %v / %v", got, err, ctx.hints)
 	}
 
+	// 主目录外普通路径直接读取，无需审批。
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	writeReadPolicyFile(t, outside, "outside")
-	if _, err := tools.ReadFile(ctx, ReadFileArgs{Path: outside}); err == nil {
-		t.Fatal("主目录外的文件应被拒绝")
+	got, err = tools.ReadFile(ctx, ReadFileArgs{Path: outside})
+	if err != nil || got.Content != "outside" || len(ctx.hints) != 0 {
+		t.Fatalf("主目录外普通文件应免审批读取：%+v / %v / %v", got, err, ctx.hints)
+	}
+
+	// 主目录内的敏感目录/文件以及主目录外的敏感文件需先审批。
+	sensitiveFile := filepath.Join(root, ".myark", "langfuse.json")
+	writeReadPolicyFile(t, sensitiveFile, "{}")
+	pendingCtx := newTestToolContext("s1")
+	pending, err := tools.ReadFile(pendingCtx, ReadFileArgs{Path: sensitiveFile})
+	if err != nil {
+		t.Fatalf("敏感读取应先进入审批：%v", err)
+	}
+	if pending.Content != "" || pending.Path == "" || len(pendingCtx.hints) != 1 {
+		t.Fatalf("敏感读取应返回待审批结果：%+v / %v", pending, pendingCtx.hints)
+	}
+	approved := newTestToolContext("s1")
+	approved.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
+	if read, err := tools.ReadFile(approved, ReadFileArgs{Path: sensitiveFile}); err != nil || read.Content != "{}" {
+		t.Fatalf("批准后应可读取敏感文件：%+v / %v", read, err)
+	}
+	for _, path := range []string{
+		filepath.Join(root, ".env"),
+		filepath.Join(root, ".ssh", "id_rsa"),
+		filepath.Join(root, "notes", "secret.pem"),
+		filepath.Join(t.TempDir(), "outside.pem"),
+	} {
+		pendingCtx := newTestToolContext("s1")
+		pending, err := tools.ReadFile(pendingCtx, ReadFileArgs{Path: path})
+		if err != nil {
+			t.Fatalf("%s 敏感读取应先进入审批：%v", path, err)
+		}
+		if pending.Content != "" || pending.Path == "" || len(pendingCtx.hints) != 1 {
+			t.Fatalf("%s 敏感读取应返回待审批结果：%+v / %v", path, pending, pendingCtx.hints)
+		}
 	}
 
 	if err := ps.Write(contextfiles.User, "- 性别：男\n"); err != nil {

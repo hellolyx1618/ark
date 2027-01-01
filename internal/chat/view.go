@@ -723,6 +723,10 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 							s.Padding(s.Pad(1, 6)), s.Radius(999), s.NoShrink(true)).Label("审批拒绝状态")
 					})
 				})
+				if reasonLine := commandApprovalReasonLine(act); reasonLine != "" {
+					ui.Text(reasonLine).Style(s.FontSize(11), s.LineHeight(1.5), s.BreakAll(true),
+						s.TextColor(s.Palette.TextMuted)).Label("审批原因").Selectable()
+				}
 			}
 			ui.Show(func() bool { return act.FileDiff != nil && act.FileDiff.Get() != nil }, func() {
 				ui.Dynamic(func() { fileDiffView(act, act.FileDiff.Get()) })
