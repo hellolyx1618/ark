@@ -74,7 +74,10 @@ func TestStopDeliversUsageFromCancelledRun(t *testing.T) {
 		t.Fatalf("轮次状态 = %v，期望 TurnCancelled", turn.Status.Peek())
 	}
 	if !tt.HasExactText("用量 15 tok") {
-		t.Fatalf("停止后的轮次也应显示用量入口：%v", tt.Texts())
+		t.Fatalf("停止前已产生的用量仍应显示入口：%v", tt.Texts())
+	}
+	if _, ok := tt.Find("回答操作栏"); !ok {
+		t.Fatalf("停止轮次仍应显示回答操作栏：%v", tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
 }
@@ -394,4 +397,39 @@ func TestApplyHistoryRestoresCompaction(t *testing.T) {
 	if !turns[0].Compaction.Get() {
 		t.Fatal("历史回放应恢复压缩提示")
 	}
+}
+
+func TestHistoryStoppedTurnKeepsCompletedCallUsage(t *testing.T) {
+	started := time.Date(2027, 1, 2, 1, 59, 0, 0, time.Local)
+	m := NewModel(Deps{Paths: testPaths(t)})
+	s := m.Current()
+	history := []*session.Event{
+		{ID: "u1", InvocationID: "inv-1", Author: "user", Timestamp: started,
+			LLMResponse: model.LLMResponse{Content: genai.NewContentFromText("写今天的日记", genai.RoleUser)}},
+		{ID: "a1", InvocationID: "inv-1", Author: "ark_agent", Timestamp: started.Add(time.Second),
+			LLMResponse: model.LLMResponse{
+				UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+					PromptTokenCount: 1000, CandidatesTokenCount: 50, TotalTokenCount: 1050,
+				},
+			}},
+		{ID: "stop-1", InvocationID: "inv-1", Author: "ark_agent", Timestamp: started.Add(2 * time.Second),
+			LLMResponse: model.LLMResponse{ErrorCode: agent.RunStopCodeUserStopped, TurnComplete: true}},
+	}
+	m.applyHistory(s, history)
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	turns := s.Turns.Peek()
+	if len(turns) != 1 || turns[0].Status.Peek() != TurnCancelled {
+		t.Fatalf("历史应恢复为已停止轮次：%+v", turns)
+	}
+	if !tt.HasExactText("用量 1.1K tok") {
+		t.Fatalf("停止前已完成调用的用量应保留：%v", tt.Texts())
+	}
+	if !tt.HasExactText("用户已停止") {
+		t.Fatalf("停止轮次正文处应显示「用户已停止」：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
 }

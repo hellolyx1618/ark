@@ -517,10 +517,16 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 // 压缩摘要正文不展示。
 func bodyDivider(turn *Turn) {
 	ui.Show(func() bool {
+		st := turn.Status.Get()
+		// 用户停止的轮次正文处显示「用户已停止」，无论有没有处理过程都用分割线
+		// 把它与标题/处理过程区分开。
+		if st == TurnCancelled {
+			return true
+		}
 		if len(turn.Steps.Get()) == 0 {
 			return false
 		}
-		return turn.Status.Get() == TurnRunning || strings.TrimSpace(turn.Final.Get()) != ""
+		return st == TurnRunning || strings.TrimSpace(turn.Final.Get()) != ""
 	}, func() {
 		ui.Show(func() bool { return !turn.Compaction.Get() }, func() {
 			ui.Box().Label("正文分割线").Style(s.Width(s.Fill), s.Height(1),
@@ -1318,20 +1324,15 @@ func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
 	}
 }
 
+// statusNotice 在回答末尾提示轮次状态：用户停止时按正文样式提示「用户已停止」，
+// 等待人工处理沿用灰色小字。
 func statusNotice(turn *Turn) {
-	ui.Show(func() bool {
-		st := turn.Status.Get()
-		return st == TurnCancelled || st == TurnWaitingApproval
-	}, func() {
-		ui.Text(func() string {
-			switch turn.Status.Get() {
-			case TurnCancelled:
-				return "已停止"
-			case TurnWaitingApproval:
-				return "等待人工处理"
-			}
-			return ""
-		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("轮次状态提示")
+	ui.Show(func() bool { return turn.Status.Get() == TurnCancelled }, func() {
+		// 正文分割线后留出与下方文件区分割线一致的上间距，避免文字贴着分割线。
+		ui.Text("用户已停止").Style(s.FontSize(14), s.TextColor(s.Palette.Text), s.Margin(s.Pad(6, 0, 0))).Label("用户停止提示")
+	})
+	ui.Show(func() bool { return turn.Status.Get() == TurnWaitingApproval }, func() {
+		ui.Text("等待人工处理").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Label("轮次状态提示")
 	})
 }
 
@@ -1466,8 +1467,10 @@ func turnReplyTime(turn *Turn) time.Time {
 func replyFooter(m *Model, turn *Turn) {
 	ui.Show(func() bool {
 		st := turn.Status.Get()
-		// 失败轮次也可能已经消耗了 token，操作栏与正常完成的一轮保持一致。
-		return terminalStatus(st) && (strings.TrimSpace(turn.Final.Get()) != "" || len(turn.Usage.Get()) > 0)
+		// 失败轮次也可能已经消耗了 token，操作栏与正常完成的一轮保持一致；
+		// 用户停止的轮次即使没有正文与用量也保留操作栏（复制、点赞、时间）。
+		return terminalStatus(st) &&
+			(strings.TrimSpace(turn.Final.Get()) != "" || len(turn.Usage.Get()) > 0 || st == TurnCancelled)
 	}, func() {
 		copied := ui.NewSignal(false)
 		liked := func() bool { return turn.Feedback.Get() == ReplyFeedbackUp }

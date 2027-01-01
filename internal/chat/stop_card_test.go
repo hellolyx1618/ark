@@ -2,11 +2,14 @@ package chat
 
 import (
 	"testing"
+	"time"
 
 	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
+	"google.golang.org/genai"
 
+	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
@@ -151,5 +154,94 @@ func TestNonBudgetErrorKeepsErrorCard(t *testing.T) {
 	if !tt.HasExactText("模型炸了") || !tt.HasExactText("错误码：model_error") {
 		t.Fatalf("普通错误应保留原有红色错误卡内容：%v", tt.Texts())
 	}
+	uitest.CheckClean(t, tt)
+}
+
+// assertCancelledFooterWithoutUsage 校验没有用量记录的停止轮次：正文处显示
+// 「用户已停止」并保留回答操作栏（复制、点赞、点踩、时间），但不展示 token
+// 消耗入口。
+func assertCancelledFooterWithoutUsage(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if !tt.HasExactText("用户已停止") {
+		t.Fatalf("正文处应显示「用户已停止」：%v", tt.Texts())
+	}
+	if _, ok := tt.Find("正文分割线"); !ok {
+		t.Fatalf("停止轮次应有正文分割线：%v", tt.Texts())
+	}
+	if _, ok := tt.Find("回答操作栏"); !ok {
+		t.Fatalf("停止轮次应显示回答操作栏：%v", tt.Texts())
+	}
+	for _, label := range []string{"复制回答", "回答有帮助", "回答没有帮助", "回答时间"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("停止轮次操作栏缺少 %s：%v", label, tt.Texts())
+		}
+	}
+	if _, ok := tt.Find("本轮用量明细"); ok {
+		t.Fatalf("停止轮次不应显示 token 消耗入口：%v", tt.Texts())
+	}
+}
+
+func TestCancelledTurnShowsFooterWithoutUsage(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	turn := NewTurn("cancelled-1", "讲个笑话")
+	turn.Status.Set(TurnCancelled)
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	assertCancelledFooterWithoutUsage(t, tt)
+	uitest.CheckClean(t, tt)
+}
+
+func TestHistoryCancelledTurnShowsFooterWithoutUsage(t *testing.T) {
+	started := time.Date(2027, 1, 2, 1, 52, 1, 0, time.Local)
+	ended := started.Add(time.Second)
+	user := &session.Event{
+		ID: "u1", InvocationID: "inv-1", Author: "user", Timestamp: started,
+		Content: genai.NewContentFromText("讲个笑话", genai.RoleUser),
+	}
+	stopped := &session.Event{
+		ID: "stop-1", InvocationID: "inv-1", Author: "ark_agent", Timestamp: ended,
+	}
+	stopped.ErrorCode = agent.RunStopCodeUserStopped
+	stopped.TurnComplete = true
+
+	m := NewModel(Deps{Paths: testPaths(t)})
+	s := m.Current()
+	m.applyHistory(s, []*session.Event{user, stopped})
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	assertCancelledFooterWithoutUsage(t, tt)
+	if !tt.HasExactText(formatMessageTime(ended)) {
+		t.Fatalf("历史停止轮次应显示结束时间 %s：%v", formatMessageTime(ended), tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
+func TestCancelledTurnWithStepsSeparatesBody(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	turn := NewTurn("cancelled-steps", "写今天的日记")
+	turn.Status.Set(TurnCancelled)
+	step := NewStep("tools-1", StepTools, "执行过程")
+	tool := NewActivity("call-1", "write_file")
+	tool.Name = "写文件"
+	tool.Status.Set(ActivityCompleted)
+	step.Activities.Set([]*ActivityState{tool})
+	turn.Steps.Set([]*StepState{step})
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 760, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if _, ok := tt.Find("正文分割线"); !ok {
+		t.Fatalf("停止轮次有处理过程时，应画正文分割线把处理过程与「用户已停止」分开：%v", tt.Texts())
+	}
+	assertCancelledFooterWithoutUsage(t, tt)
 	uitest.CheckClean(t, tt)
 }
