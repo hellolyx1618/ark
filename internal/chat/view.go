@@ -1419,7 +1419,7 @@ func turnFilesView(m *Model, sess *Session, turn *Turn) {
 }
 
 func fileCard(m *Model, f *GeneratedFile) {
-	ui.ButtonBase().Label(func() string { return "交付文件卡片：" + f.Name }).Key("file-card-" + f.ID).
+	ui.ButtonBase().Group().Label(func() string { return "交付文件卡片：" + f.Name }).Key("file-card-" + f.ID).
 		Style(fileCardStyle).OnClick(func() {
 		m.selectGeneratedFile(f)
 	}).Children(func() {

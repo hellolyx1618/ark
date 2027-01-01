@@ -37,22 +37,14 @@ func TestFileSidebarShowsCurrentFileAndLoadsContent(t *testing.T) {
 	if tt.HasText("text/plain") {
 		t.Fatal("文件名下方不应显示文件类型")
 	}
-	if tt.HasText("/Users/example/MyArk/session/a.txt") {
-		t.Fatal("文件路径不应作为独立正文显示，只应放在悬浮提示里")
+	if !tt.HasText("/Users/example/MyArk/session/a.txt") {
+		t.Fatal("侧栏预览头应显示完整文件路径")
 	}
-	if _, ok := tt.Find("文件路径图标"); !ok {
-		t.Fatal("文件名右侧应显示文件路径图标")
+	if _, ok := tt.Find("复制文件路径"); ok {
+		t.Fatal("侧栏预览标题不应显示复制路径按钮")
 	}
 	if tt.HasText("a.txt · v") {
 		t.Fatal("方案 A 的生成物不应显示版本号")
-	}
-	if err := tt.Hover("文件路径图标"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Advance(700 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("/Users/example/MyArk/session/a.txt") {
-		t.Fatal("悬浮文件路径图标应显示完整路径")
 	}
 	titleBar, ok := tt.Find("对话标题栏")
 	if !ok {
@@ -177,31 +169,6 @@ func TestFileCardCopiesPathWithoutOpeningSidebar(t *testing.T) {
 	}
 	if m.sidebarOpen.Peek() {
 		t.Fatal("点击路径图标复制路径时不应打开侧栏")
-	}
-	uitest.CheckClean(t, tt)
-}
-
-func TestSidebarHeaderCopiesFilePath(t *testing.T) {
-	m := NewModel(Deps{Paths: testPaths(t)})
-	m.sidebarOpen.Set(true)
-	s := NewSession("s1", "测试")
-	a := fileSidebarTestFile("file-a", "a.txt", "/Users/example/MyArk/session/a.txt", "当前内容")
-	s.Files.Set([]*GeneratedFile{a})
-	m.sessionsByID[s.ID] = s
-	m.sessionRt[s.ID] = newSessionRuntime(s)
-	m.Sessions.Set([]*Session{s})
-	m.ActiveID.Set(s.ID)
-
-	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
-	defer tt.Close()
-	tt.Frame()
-	tt.SetClipboard("")
-	if err := tt.Click("复制文件路径"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if got := tt.Clipboard(); got != a.Path {
-		t.Fatalf("点击侧栏路径图标应复制完整文件路径：got %q, want %q", got, a.Path)
 	}
 	uitest.CheckClean(t, tt)
 }

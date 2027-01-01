@@ -252,17 +252,46 @@ func (m *Model) toggleSidebar() {
 }
 
 func sidebarTabStyle(selected func() bool) []s.Attr {
+	unselected := func() bool { return !selected() }
 	return []s.Attr{
 		s.Height(34), s.Radius(8), s.NoShrink(true), s.Align(s.Center),
 		s.BorderWidth(0), s.Cursor(s.CursorPointer),
-		s.Background(func() s.Color {
+		s.When(selected, s.Background(uikit.NavOn)),
+		// 悬浮只给未选中页签很轻的反馈，不与选中态的灰底混淆。
+		s.When(unselected, s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.6)))),
+		s.When(unselected, s.Pressed(s.Background(s.Palette.SurfacePressed))),
+	}
+}
+
+func sidebarTabIconStyle(selected func() bool) []s.Attr {
+	return []s.Attr{
+		s.Width(14), s.Height(14), s.NoShrink(true),
+		s.TextColor(func() s.Color {
 			if selected() {
-				return uikit.NavOn
+				return s.Palette.Accent
 			}
-			return s.Transparent
+			return s.Palette.Accent.Alpha(0.55)
 		}),
-		s.Hover(s.Background(s.Palette.SurfaceHover)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+		s.GroupHover(s.TextColor(s.Palette.Accent)),
+	}
+}
+
+func sidebarTabTextStyle(selected func() bool, maxWidth float32) []s.Attr {
+	return []s.Attr{
+		s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(maxWidth),
+		s.FontWeight(func() s.Weight {
+			if selected() {
+				return s.Semibold
+			}
+			return s.Regular
+		}),
+		s.TextColor(func() s.Color {
+			if selected() {
+				return s.Palette.Text
+			}
+			return s.Palette.TextMuted
+		}),
+		s.GroupHover(s.TextColor(s.Palette.Text)),
 	}
 }
 
@@ -279,10 +308,12 @@ var sidebarTabScrollStyle = s.Of(
 	s.Disabled(s.Background(s.Transparent)),
 )
 
+// 关闭按钮平时透明占位，悬浮或聚焦到所在页签时才显现；保留占位避免
+// 悬浮时页签宽度跳动。悬停不再画底色方块，只把图标颜色加深。
 var sidebarTabCloseStyle = s.Of(
 	s.Width(22), s.Height(22), s.Padding(0), s.BorderWidth(0), s.Radius(6),
 	s.Background(s.Transparent), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
-	s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)),
 )
 
 func sidebarTabChrome(
@@ -294,11 +325,12 @@ func sidebarTabChrome(
 	onClose func(),
 	content func(),
 ) {
-	ui.Row().Style(sidebarTabStyle(selected)...).Children(func() {
+	ui.Row().Group().Style(sidebarTabStyle(selected)...).Children(func() {
 		ui.ButtonBase().Label(label).Key(key).Style(sidebarTabSelectStyle).OnClick(onSelect).Children(content)
-		ui.ButtonBase().Label(closeLabel).Key("close-" + key).Style(sidebarTabCloseStyle).OnClick(onClose).Children(func() {
+		ui.ButtonBase().Label(closeLabel).Key("close-" + key).Style(sidebarTabCloseStyle).Group().OnClick(onClose).Children(func() {
 			ui.Icon(icons.X()).Label("关闭页签图标").
-				Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+				Style(s.Width(12), s.Height(12), s.NoShrink(true),
+					s.TextColor(s.Palette.TextMuted), s.GroupHover(s.TextColor(s.Palette.Text)))
 		})
 	})
 }
@@ -324,10 +356,9 @@ func fileSidebarTab(m *Model, f *GeneratedFile) {
 		func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(func() *ui.SVG { return fileCardIcon(f.Kind.Get()) }).Label("交付文件页签图标").
-					Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent))
-				ui.Text(f.Name).Style(
-					s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(110),
-				).Label("交付文件页签").TooltipTruncated()
+					Style(sidebarTabIconStyle(selected)...)
+				ui.Text(f.Name).Style(sidebarTabTextStyle(selected, 110)...).
+					Label("交付文件页签").TooltipTruncated()
 			})
 		},
 	)
@@ -343,27 +374,33 @@ func fileSidebarPreview(m *Model) {
 			return
 		}
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(12, 14, 8)), s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text(f.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).
-					Label("交付文件名称")
-				ui.Show(func() bool { return strings.TrimSpace(f.Path) != "" }, func() {
-					filePathCopyButton(f.Path, "copy-sidebar-path-"+f.ID, "文件路径图标")
-				})
+			// 预览头不再重复页签里的文件名，改为显示完整路径，信息量更大。
+			path := strings.TrimSpace(f.Path)
+			if path == "" {
+				path = f.Name
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Padding(s.Pad(10, 14, 10)), s.Gap(8), s.Align(s.Center),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+				ui.Text(path).Style(
+					s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0), s.Grow(1),
+				).Label("交付文件路径").TooltipTruncated()
 			})
 			fileSidebarBody(m, f)
 		})
 	})
 }
 
-// filePathCopyButton 是交付文件卡和侧栏标题里的路径图标：悬浮显示完整路径，
-// 点击把路径写入剪贴板并短暂显示对勾。它嵌在可点击的文件卡里，点击由最内层
-// 按钮处理，不会顺带打开文件。
+// filePathCopyButton 是交付文件卡里的路径图标：卡片悬浮或聚焦时显现，
+// 悬浮显示完整路径，点击把路径写入剪贴板并短暂显示对勾。它嵌在可点击的
+// 文件卡里，点击由最内层按钮处理，不会顺带打开文件。
 func filePathCopyButton(path, key, iconLabel string) {
 	copied := ui.NewSignal(false)
 	ui.ButtonBase().Key(key).Label("复制文件路径").Tooltip(path).Style(
 		s.Width(22), s.Height(22), s.Padding(s.Pad(3)), s.Radius(6),
 		s.BorderWidth(0), s.Background(s.Transparent), s.NoShrink(true),
 		s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfacePressed)),
+		s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)),
+		s.When(copied, s.Opacity(1)),
 	).OnClick(func() {
 		c := ui.Current()
 		c.WriteClipboard(path)
@@ -374,7 +411,7 @@ func filePathCopyButton(path, key, iconLabel string) {
 			if copied.Get() {
 				return icons.Check()
 			}
-			return icons.Monitor()
+			return icons.Copy()
 		}).Label(iconLabel).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color {
 			if copied.Get() {
 				return s.Palette.Success

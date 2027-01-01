@@ -397,9 +397,9 @@ func photoSidebarTab(m *Model) {
 		func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(icons.Images()).Label("照片结果页签图标").
-					Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.Accent))
+					Style(sidebarTabIconStyle(selected)...)
 				ui.Text(func() string { return fmt.Sprintf("照片结果 · %d 张", photoCount()) }).
-					Style(s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(150)).
+					Style(sidebarTabTextStyle(selected, 150)...).
 					Label("照片结果页签").TooltipTruncated()
 			})
 		},
