@@ -267,7 +267,7 @@ func TestRejectedCommandApprovalShowsStructuredDetail(t *testing.T) {
 
 func TestParseCommandApprovalDetailIncludesReasons(t *testing.T) {
 	detail := "运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\n" +
-		"rm -f /tmp/a\n\n审批原因：\n- 命令包含高危删除操作（rm）\n- 命令涉及会话目录之外的路径：/tmp/a\n\n" +
+		"rm -f /tmp/a\n\n审批原因：\n- 命令包含高危删除操作（rm）\n- cwd 在当前会话目录之外：/tmp\n\n" +
 		"工作目录：/tmp/MyArk/session\n超时：120 秒"
 	info, ok := parseCommandApprovalDetail(detail)
 	if !ok {
@@ -277,7 +277,7 @@ func TestParseCommandApprovalDetailIncludesReasons(t *testing.T) {
 		t.Fatalf("解析命令审批说明不正确：%+v", info)
 	}
 	if len(info.Reasons) != 2 || info.Reasons[0] != "命令包含高危删除操作（rm）" ||
-		info.Reasons[1] != "命令涉及会话目录之外的路径：/tmp/a" {
+		info.Reasons[1] != "cwd 在当前会话目录之外：/tmp" {
 		t.Fatalf("审批原因解析不正确：%v", info.Reasons)
 	}
 }

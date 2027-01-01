@@ -544,10 +544,6 @@ func TestRunCommandApprovalReasonsCoverRiskAndPaths(t *testing.T) {
 	if resolved, err := filepath.EvalSymlinks(outside); err == nil {
 		outside = resolved
 	}
-	inside := filepath.Join(dir, "inside.txt")
-	if err := os.WriteFile(inside, []byte("inside"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	for _, tc := range []struct {
 		name    string
@@ -555,13 +551,6 @@ func TestRunCommandApprovalReasonsCoverRiskAndPaths(t *testing.T) {
 		want    string
 	}{
 		{"destructive in session", `rm -f "inside.txt"`, "高危删除"},
-		{"external absolute path", fmt.Sprintf("cat %q", filepath.Join(outside, "x.txt")), "会话目录之外的路径"},
-		{"sensitive path", fmt.Sprintf("cat %q", filepath.Join(home, ".ssh", "id_rsa")), "敏感路径"},
-		{"home env path", "cat $HOME/.env", "敏感路径"},
-		{"cd outside", fmt.Sprintf("cd %q && ls", outside), "会话目录之外的路径"},
-		{"cd escape", "cd ../.. && ls", "会话目录之外的路径"},
-		{"redirect outside", fmt.Sprintf("printf ok > %q", filepath.Join(outside, "out.txt")), "会话目录之外的路径"},
-		{"unknown variable path", "cat $SECRET/file", "无法静态解析的路径"},
 		{"unparseable command", "echo $(rm -f a)", "无法可靠解析"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -586,6 +575,25 @@ func TestRunCommandApprovalReasonsCoverRiskAndPaths(t *testing.T) {
 	if err != nil || pending.DurationMS != 0 || len(outsideCtx.hints) != 1 ||
 		!strings.Contains(outsideCtx.hints[0], "cwd 在当前会话目录之外："+outside) {
 		t.Fatalf("会话目录外 cwd 应说明审批原因：%+v / %v / %v", pending, err, outsideCtx.hints)
+	}
+
+	// 命令字符串里的路径不再静态扫描：普通命令即使带外部/敏感/变量路径也直接执行。
+	for _, command := range []string{
+		fmt.Sprintf("cat %q", filepath.Join(outside, "missing.txt")),
+		fmt.Sprintf("cat %q", filepath.Join(home, ".ssh", "ark-test-missing")),
+		"cat $HOME/.env_ark_test_missing",
+		fmt.Sprintf("cd %q && ls", outside),
+		"cd ../.. && ls",
+		fmt.Sprintf("printf ok > %q", filepath.Join(outside, "out.txt")),
+		"cat $SECRET/file",
+	} {
+		ctx := newTestToolContext("s1")
+		if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: command, Cwd: dir}); err != nil {
+			t.Fatalf("普通命令应直接执行（%q）：%v", command, err)
+		}
+		if len(ctx.hints) != 0 {
+			t.Fatalf("普通命令不应因路径参数请求审批（%q）：%v", command, ctx.hints)
+		}
 	}
 
 	for _, command := range []string{

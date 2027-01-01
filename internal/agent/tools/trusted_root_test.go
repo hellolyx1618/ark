@@ -75,8 +75,8 @@ func TestTrustedRootSkipsPositionApprovalForWriteEditAndCommand(t *testing.T) {
 		t.Fatalf("可信根内敏感读取应审批：%v", sensitiveReadCtx.hints)
 	}
 
-	// 命令的 cwd 与路径位于可信根内时免审批；可信根外仍审批；可信根内敏感路径
-	// 与高危命令仍审批。
+	// 命令的 cwd 位于可信根内时免审批；可信根外 cwd 仍审批；高危命令仍审批。
+	// 命令字符串里的路径不做静态扫描，普通命令里的路径参数不影响审批。
 	commands := &commandTools{files: svc.WorkspaceFileService, paths: testPaths(t), guard: guard}
 	sessionDir, err := svc.WorkspaceFileService.SessionDir("s1")
 	if err != nil {
@@ -95,20 +95,20 @@ func TestTrustedRootSkipsPositionApprovalForWriteEditAndCommand(t *testing.T) {
 	absCtx := newTestToolContext("s1")
 	absOut := filepath.Join(trusted, "abs.txt")
 	if _, err := commands.RunCommand(absCtx, RunCommandArgs{Command: fmt.Sprintf("printf 'x' > %q", absOut), Cwd: sessionDir}); err != nil {
-		t.Fatalf("引用可信根路径应直接执行：%v", err)
+		t.Fatalf("普通命令应直接执行：%v", err)
 	}
 	if len(absCtx.hints) != 0 {
-		t.Fatalf("可信根内路径不应审批：%v", absCtx.hints)
+		t.Fatalf("普通命令不应审批：%v", absCtx.hints)
 	}
 	if _, err := os.Stat(absOut); err != nil {
 		t.Fatalf("应写出可信根内文件：%v", err)
 	}
 	cdCtx := newTestToolContext("s1")
 	if _, err := commands.RunCommand(cdCtx, RunCommandArgs{Command: fmt.Sprintf("cd %q && printf 'y' > cd.txt", trusted), Cwd: sessionDir}); err != nil {
-		t.Fatalf("cd 到可信根应直接执行：%v", err)
+		t.Fatalf("普通命令应直接执行：%v", err)
 	}
 	if len(cdCtx.hints) != 0 {
-		t.Fatalf("cd 到可信根不应审批：%v", cdCtx.hints)
+		t.Fatalf("普通命令不应审批：%v", cdCtx.hints)
 	}
 	outCtx := newTestToolContext("s1")
 	if _, err := commands.RunCommand(outCtx, RunCommandArgs{Command: "pwd", Cwd: untrusted}); err != nil {
@@ -116,13 +116,6 @@ func TestTrustedRootSkipsPositionApprovalForWriteEditAndCommand(t *testing.T) {
 	}
 	if len(outCtx.hints) != 1 || !strings.Contains(outCtx.hints[0], "cwd 在当前会话目录之外") {
 		t.Fatalf("可信根外 cwd 应审批并说明原因：%v", outCtx.hints)
-	}
-	secretCtx := newTestToolContext("s1")
-	if _, err := commands.RunCommand(secretCtx, RunCommandArgs{Command: "cat .env", Cwd: trusted}); err != nil {
-		t.Fatalf("可信根内敏感路径应进入审批：%v", err)
-	}
-	if len(secretCtx.hints) != 1 || !strings.Contains(secretCtx.hints[0], "敏感路径") {
-		t.Fatalf("可信根内敏感路径应审批并说明原因：%v", secretCtx.hints)
 	}
 	riskCtx := newTestToolContext("s1")
 	if _, err := commands.RunCommand(riskCtx, RunCommandArgs{Command: "rm -f -r .", Cwd: trusted}); err != nil {

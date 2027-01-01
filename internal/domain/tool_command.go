@@ -87,17 +87,6 @@ func segmentApprovalReason(words []string) string {
 	return ""
 }
 
-// SplitCommandSegments 按 shell 逻辑分隔符拆分命令并返回词列表，供工具层做保守
-// 路径检查；第二返回值为 false 表示存在无法静态解析的 shell 结构。
-func SplitCommandSegments(command string) ([][]string, bool) {
-	return splitShellSegments(command)
-}
-
-// CommandWordIndex 跳过前置变量赋值与执行包装词，返回真正命令词的下标。
-func CommandWordIndex(words []string) int {
-	return commandWordIndex(words)
-}
-
 // CommandCwdIsIrrelevant 报告命令的执行效果是否完全由命令字符串决定、与工作目录无关。
 // 仅在每段都是高危删除命令且所有目标参数都是显式绝对路径时返回 true；出现相对路径、
 // 变量、通配符或无法静态解析的 shell 结构时保守返回 false，让 cwd 继续参与授权约束。

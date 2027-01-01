@@ -768,7 +768,7 @@ func TestSystemInstructionSetsRules(t *testing.T) {
 		"文件已改名或删除时直说“文件已丢失”",
 		"只有用户明确要求执行命令、脚本、构建或测试时才用 run_command",
 		"cwd 可选，默认当前会话目录",
-		"会话外命令、高危命令或涉及外部/敏感路径须等批准",
+		"会话外 cwd 或高危命令须等批准",
 		"未批准不要声称已运行",
 		"检查 exit_code 和 stderr",
 		"Agent 设定、用户档案和长期记忆是宿主状态",
