@@ -170,7 +170,7 @@ func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, err err
 			rt := m.turnRuntimeFor(s, turn)
 			switch {
 			case err != nil:
-				failTurn(turn, rt, "对话失败："+streamErrorText(err), agent.RunErrorCode(err))
+				failTurn(turn, rt, "对话失败："+streamErrorText(err), agent.RunErrorCode(err), domain.RunErrorDetails{})
 			case ctx.Err() != nil:
 				turn.finish(TurnCancelled)
 			default:

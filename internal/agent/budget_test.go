@@ -250,7 +250,7 @@ func TestMaxLLMCallsStopsEndlessToolLoop(t *testing.T) {
 	if runErr.Code == nil || *runErr.Code != RunErrorCodeModelCallBudget {
 		t.Fatalf("RUN_ERROR code = %v，期望 %q", runErr.Code, RunErrorCodeModelCallBudget)
 	}
-	if runErr.Message != "本轮模型调用次数已达上限，已停止。" {
+	if runErr.Message != "本轮模型调用次数已达上限（3 次），已停止。" {
 		t.Fatalf("RUN_ERROR message = %q", runErr.Message)
 	}
 	if got := mdl.calls.Load(); got != 3 {
@@ -262,6 +262,16 @@ func TestMaxLLMCallsStopsEndlessToolLoop(t *testing.T) {
 	}
 	if stored[0].ErrorMessage != runErr.Message {
 		t.Fatalf("落库的错误文案应与 RUN_ERROR 一致：%q，期望 %q", stored[0].ErrorMessage, runErr.Message)
+	}
+	if got := fmt.Sprint(stored[0].CustomMetadata[domain.RunErrorLimitCustomMetadataKey]); got != "3" {
+		t.Fatalf("落库的上限 = %v，期望 3", got)
+	}
+	if got := fmt.Sprint(stored[0].CustomMetadata[domain.RunErrorUsedCustomMetadataKey]); got != "3" {
+		t.Fatalf("落库的已用量 = %v，期望 3", got)
+	}
+	if runErr.BaseEvent == nil || runErr.BaseEvent.Metadata[domain.RunErrorLimitMetadataKey] != 3 ||
+		runErr.BaseEvent.Metadata[domain.RunErrorUsedMetadataKey] != 3 {
+		t.Fatalf("RUN_ERROR 元数据应携带上限与已用量：%+v", runErr.BaseEvent)
 	}
 }
 

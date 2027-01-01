@@ -14,6 +14,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // loadSessionTurns 在打开会话时从 ADK 事件恢复完整历史。
@@ -199,7 +200,7 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 			break
 		}
 		if ev.ErrorMessage != "" || ev.ErrorCode != "" {
-			failTurn(turn, rt, ev.ErrorMessage, ev.ErrorCode)
+			failTurn(turn, rt, ev.ErrorMessage, ev.ErrorCode, historyErrorDetails(ev))
 			break
 		}
 		for _, aev := range conv.Convert(ev) {
@@ -229,6 +230,17 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 		turn.Usage.Set(usage)
 	}
 	return turn
+}
+
+// historyErrorDetails 从持久化失败事件的 CustomMetadata 还原上限与已用量。
+func historyErrorDetails(ev *session.Event) domain.RunErrorDetails {
+	if ev == nil || ev.CustomMetadata == nil {
+		return domain.RunErrorDetails{}
+	}
+	return domain.RunErrorDetails{
+		Limit: metadataInt(ev.CustomMetadata[domain.RunErrorLimitCustomMetadataKey]),
+		Used:  metadataInt(ev.CustomMetadata[domain.RunErrorUsedCustomMetadataKey]),
+	}
 }
 
 // restoreResolvedApprovals 在回放历史时把用户已经作出的审批决定补回界面状态。

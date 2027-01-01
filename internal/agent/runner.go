@@ -115,6 +115,7 @@ type RunInput struct {
 // 它们必须基于同一份快照，所以放在一起创建；sessionID 是 Run 归一化后的值。
 type turn struct {
 	sessionID    string
+	started      time.Time
 	policy       RunPolicy
 	tokenGuard   *guard.TokenBudgetGuard
 	toolGuard    *guard.ToolBudgetGuard
@@ -127,6 +128,7 @@ type turn struct {
 func newTurn(sessionID string, policy RunPolicy) *turn {
 	return &turn{
 		sessionID:    sessionID,
+		started:      time.Now(),
 		policy:       policy,
 		tokenGuard:   guard.NewTokenBudgetGuard(policy.MaxTotalTokens),
 		toolGuard:    guard.NewToolBudgetGuard(policy.ToolBudget),
@@ -317,10 +319,11 @@ func (r *Runner) streamAGUI(ctx context.Context, in RunInput, meta *agui.Session
 					e.Emit(c.FinishRunStopped()...)
 				}
 			case c.RunStarted():
+				details := runErrorDetails(err, t)
 				if persist {
-					r.persistRunFailure(ctx, in.SessionID, c.InvocationID(), err)
+					r.persistRunFailure(ctx, in.SessionID, c.InvocationID(), err, details)
 				}
-				e.Emit(c.ErrorRun(RunErrorMessage(err), RunErrorCode(err))...)
+				e.Emit(c.ErrorRunWithDetails(RunErrorMessageFor(err, details), RunErrorCode(err), details)...)
 			default:
 				yield(nil, err)
 			}

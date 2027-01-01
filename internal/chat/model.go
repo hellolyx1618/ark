@@ -566,9 +566,36 @@ func (m *Model) Send(feed *chatFeed) {
 		ui.Current().Toast("请先处理等待中的人工审批")
 		return
 	}
-	m.touchSession(s)
 	m.Draft.Set("")
 	m.Attachments.Set([]ImageAttachment{})
+	m.startTurn(s, q, attachments, feed)
+}
+
+// continueTurn 在当前会话末尾新开一轮，让模型接着说停下的任务。
+// 预算按轮计算，新轮会重新获得额度，同时沿用已落库的会话上下文。
+func (m *Model) continueTurn(s *Session, turn *Turn) {
+	if !canContinueTurn(s, turn) {
+		return
+	}
+	m.startTurn(s, "继续", nil, m.feed)
+}
+
+// canContinueTurn 判断失败轮次是否还能「继续本轮」：只能是会话最后一轮，
+// 当前没有在跑的轮次，也没有等待人工审批的轮次。
+func canContinueTurn(s *Session, turn *Turn) bool {
+	if s == nil || turn == nil {
+		return false
+	}
+	if s.Running.Get() || hasWaitingTurn(s) {
+		return false
+	}
+	turns := s.Turns.Get()
+	return len(turns) > 0 && turns[len(turns)-1] == turn && turn.Status.Get() == TurnFailed
+}
+
+// startTurn 为一轮新输入建 Turn、挂载到会话并启动回答链路。
+func (m *Model) startTurn(s *Session, q string, attachments []ImageAttachment, feed *chatFeed) {
+	m.touchSession(s)
 
 	realAgent := m.runner != nil
 	// 草稿会话的真实标题由 agent 的 session_meta 回传；其余情况立即用问句兜底。

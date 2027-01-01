@@ -19,21 +19,21 @@ const persistRunErrorTimeout = 2 * time.Second
 //
 // 写库不能沿用调用方的 ctx：墙钟到期时 ctx 已经结束。这里从 WithoutCancel
 // 派生一个短超时的独立写入 context。
-func (r *Runner) persistRunFailure(ctx context.Context, sessionID, invocationID string, err error) {
+func (r *Runner) persistRunFailure(ctx context.Context, sessionID, invocationID string, err error, details domain.RunErrorDetails) {
 	if err == nil {
 		return
 	}
 	// 与 RUN_ERROR 用同一份用户可读文案，历史恢复后不会变回原始英文错误。
-	r.persistRunEvent(ctx, sessionID, invocationID, RunErrorMessage(err), RunErrorCode(err))
+	r.persistRunEvent(ctx, sessionID, invocationID, RunErrorMessageFor(err, details), RunErrorCode(err), details)
 }
 
 // persistRunStopped 补写用户停止的会话事件。它只写 ErrorCode 标记，
 // 不写 ErrorMessage，避免 history 把它恢复成 TurnFailed。
 func (r *Runner) persistRunStopped(ctx context.Context, sessionID, invocationID string) {
-	r.persistRunEvent(ctx, sessionID, invocationID, "", RunStopCodeUserStopped)
+	r.persistRunEvent(ctx, sessionID, invocationID, "", RunStopCodeUserStopped, domain.RunErrorDetails{})
 }
 
-func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, message, code string) {
+func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, message, code string, details domain.RunErrorDetails) {
 	if r.sessions == nil || sessionID == "" || invocationID == "" || (message == "" && code == "") {
 		return
 	}
@@ -58,6 +58,12 @@ func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, m
 	event.Author = "ark_agent"
 	event.ErrorMessage = message
 	event.ErrorCode = code
+	if details.Limit > 0 || details.Used > 0 {
+		event.CustomMetadata = map[string]any{
+			domain.RunErrorLimitCustomMetadataKey: details.Limit,
+			domain.RunErrorUsedCustomMetadataKey:  details.Used,
+		}
+	}
 	event.TurnComplete = true
 	if appendErr := r.sessions.AppendEvent(writeCtx, resp.Session, event); appendErr != nil {
 		slog.Warn("ark/agent: 保存终态错误失败", "session", sessionID, "err", appendErr)

@@ -501,7 +501,7 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 		bodyDivider(turn)
 		generatingNotice(turn)
 		finalView(m, turn)
-		errorView(turn)
+		errorView(m, sess, turn)
 		statusNotice(turn)
 		// 照片区在正文之后展示，随后是交付文件分割线和文件区。
 		turnPhotoResultsDivider(turn)
@@ -1331,9 +1331,15 @@ func statusNotice(turn *Turn) {
 	})
 }
 
-func errorView(turn *Turn) {
+func errorView(m *Model, sess *Session, turn *Turn) {
+	ui.Show(func() bool { return isBudgetStopCode(turn.Error.Get().Code) }, func() {
+		stoppedTurnCard(m, sess, turn)
+	})
 	ui.Show(func() bool {
 		err := turn.Error.Get()
+		if isBudgetStopCode(err.Code) {
+			return false
+		}
 		return strings.TrimSpace(err.Message) != "" || strings.TrimSpace(err.Code) != ""
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(s.Pad(10, 12)), s.Radius(10),

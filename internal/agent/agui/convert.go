@@ -419,6 +419,12 @@ func (c *Converter) FinishRunStopped() []events.Event {
 // ErrorRun generates the RUN_ERROR event(s). message is the user-visible text;
 // code is the stable error code carried into the event. The caller owns both.
 func (c *Converter) ErrorRun(message, code string) []events.Event {
+	return c.ErrorRunWithDetails(message, code, domain.RunErrorDetails{})
+}
+
+// ErrorRunWithDetails 与 ErrorRun 相同，并把护栏类错误的进度（上限与已用量）
+// 写进事件元数据，供界面渲染结构化详情。
+func (c *Converter) ErrorRunWithDetails(message, code string, details domain.RunErrorDetails) []events.Event {
 	if message == "" {
 		message = code
 	}
@@ -434,7 +440,21 @@ func (c *Converter) ErrorRun(message, code string) []events.Event {
 	if code != "" {
 		opts = append(opts, events.WithErrorCode(code))
 	}
-	result = append(result, c.withContextMeta(events.NewRunErrorEvent(message, opts...)))
+	ev := c.withContextMeta(events.NewRunErrorEvent(message, opts...))
+	if base := ev.GetBaseEvent(); base != nil {
+		if details.Limit > 0 || details.Used > 0 {
+			if base.Metadata == nil {
+				base.Metadata = types.Metadata{}
+			}
+			if details.Limit > 0 {
+				base.Metadata[domain.RunErrorLimitMetadataKey] = details.Limit
+			}
+			if details.Used > 0 {
+				base.Metadata[domain.RunErrorUsedMetadataKey] = details.Used
+			}
+		}
+	}
+	result = append(result, ev)
 	return result
 }
 

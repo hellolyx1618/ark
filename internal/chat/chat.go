@@ -167,9 +167,12 @@ func NewStep(id string, kind StepKind, title string) *StepState {
 // ---------- Turn 模型：Final / Steps / Complete 各自成信号 ----------
 
 // TurnError 是一轮运行失败时的错误信息和错误码；零值表示没有错误。
+// Limit / Used 是护栏类错误的上限与已用量，单位随错误码而定。
 type TurnError struct {
 	Message string `json:"message"`
 	Code    string `json:"code,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Used    int    `json:"used,omitempty"`
 }
 
 // ReplyFeedback 是用户对一条助手回答的本地评价，两位互斥为单选。

@@ -180,13 +180,13 @@ func failRunningActivities(t *Turn) {
 
 // failTurn 把一轮运行错误收口：保留已产生的部分正文，失败正在进行的活动，
 // 写入错误信息并置为失败。调用后该轮不再接受后续事件。
-func failTurn(t *Turn, rt *turnRuntime, message, code string) {
+func failTurn(t *Turn, rt *turnRuntime, message, code string, details domain.RunErrorDetails) {
 	flushText(t, rt)
 	failRunningActivities(t)
 	if message == "" && code == "" {
 		message = "这一轮出错了"
 	}
-	t.Error.Set(TurnError{Message: message, Code: code})
+	t.Error.Set(TurnError{Message: message, Code: code, Limit: details.Limit, Used: details.Used})
 	t.finish(TurnFailed)
 }
 
@@ -362,7 +362,35 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev events.Event) {
 		if e.Code != nil {
 			code = *e.Code
 		}
-		failTurn(t, rt, e.Message, code)
+		failTurn(t, rt, e.Message, code, terminalErrorDetails(ev))
+	}
+}
+
+// terminalErrorDetails 从 RUN_ERROR 元数据里取护栏错误的上限与已用量。
+func terminalErrorDetails(ev events.Event) domain.RunErrorDetails {
+	base := ev.GetBaseEvent()
+	if base == nil || base.Metadata == nil {
+		return domain.RunErrorDetails{}
+	}
+	return domain.RunErrorDetails{
+		Limit: metadataInt(base.Metadata[domain.RunErrorLimitMetadataKey]),
+		Used:  metadataInt(base.Metadata[domain.RunErrorUsedMetadataKey]),
+	}
+}
+
+// metadataInt 读取元数据里的整数值；经 JSON 往返后可能是 float64。
+func metadataInt(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	case float32:
+		return int(n)
+	default:
+		return 0
 	}
 }
 
