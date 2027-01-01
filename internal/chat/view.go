@@ -1456,7 +1456,8 @@ func turnReplyTime(turn *Turn) time.Time {
 func replyFooter(m *Model, turn *Turn) {
 	ui.Show(func() bool {
 		st := turn.Status.Get()
-		return (st == TurnCompleted || st == TurnCancelled) && (strings.TrimSpace(turn.Final.Get()) != "" || len(turn.Usage.Get()) > 0)
+		// 失败轮次也可能已经消耗了 token，操作栏与正常完成的一轮保持一致。
+		return terminalStatus(st) && (strings.TrimSpace(turn.Final.Get()) != "" || len(turn.Usage.Get()) > 0)
 	}, func() {
 		copied := ui.NewSignal(false)
 		liked := func() bool { return turn.Feedback.Get() == ReplyFeedbackUp }

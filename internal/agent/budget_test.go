@@ -260,6 +260,9 @@ func TestMaxLLMCallsStopsEndlessToolLoop(t *testing.T) {
 	if len(stored) != 1 || stored[0].ErrorCode != RunErrorCodeModelCallBudget {
 		t.Fatalf("模型预算错误应补写进一条会话事件：%+v", stored)
 	}
+	if stored[0].ErrorMessage != runErr.Message {
+		t.Fatalf("落库的错误文案应与 RUN_ERROR 一致：%q，期望 %q", stored[0].ErrorMessage, runErr.Message)
+	}
 }
 
 func TestMaxTotalTokensStopsRun(t *testing.T) {

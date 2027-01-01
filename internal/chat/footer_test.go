@@ -106,6 +106,38 @@ func TestReplyFooterUsesCompactActionBar(t *testing.T) {
 	uitest.CheckClean(t, tt)
 }
 
+// 失败轮次的操作栏与正常完成的一轮一致：复制、赞、踩、用量与时间都保留。
+func TestReplyFooterShowsUsageOnFailedTurn(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	turn := replyFooterTestTurn()
+	turn.Status.Set(TurnFailed)
+	turn.Error.Set(TurnError{Message: "本轮模型调用次数已达上限，已停止。", Code: "model_call_budget"})
+	m.Current().Turns.Set([]*Turn{turn})
+
+	tt := ui.NewTesterWith(mountChat(m), 1000, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	if !tt.HasExactText("用量 28.6K tok") {
+		t.Fatalf("失败轮次也应显示 token 用量，当前文本：%v", tt.Texts())
+	}
+	if !tt.HasExactText("23:29") {
+		t.Fatalf("失败轮次也应显示回答时间，当前文本：%v", tt.Texts())
+	}
+	for _, label := range []string{"复制回答", "回答有帮助", "回答没有帮助"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("失败轮次操作栏应与正常轮次一致，缺少：%s", label)
+		}
+	}
+	if err := tt.Click("本轮用量明细"); err != nil {
+		t.Fatalf("失败轮次的用量入口应可展开：%v", err)
+	}
+	if !tt.HasExactText("本轮用量") {
+		t.Fatalf("失败轮次点击用量入口后应展开明细卡片：%v", tt.Texts())
+	}
+	uitest.CheckClean(t, tt)
+}
+
 func TestReplyFooterActions(t *testing.T) {
 	m := NewModel(Deps{Paths: testPaths(t)})
 	turn := replyFooterTestTurn()

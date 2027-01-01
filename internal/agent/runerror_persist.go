@@ -23,7 +23,8 @@ func (r *Runner) persistRunFailure(ctx context.Context, sessionID, invocationID 
 	if err == nil {
 		return
 	}
-	r.persistRunEvent(ctx, sessionID, invocationID, err.Error(), RunErrorCode(err))
+	// 与 RUN_ERROR 用同一份用户可读文案，历史恢复后不会变回原始英文错误。
+	r.persistRunEvent(ctx, sessionID, invocationID, RunErrorMessage(err), RunErrorCode(err))
 }
 
 // persistRunStopped 补写用户停止的会话事件。它只写 ErrorCode 标记，
