@@ -529,20 +529,14 @@ func TestParseRunPolicyZeroDisablesLimit(t *testing.T) {
 	}
 }
 
-func TestParseRunPolicyToolOutputBytesUnits(t *testing.T) {
+func TestParseRunPolicyToolOutputBytes(t *testing.T) {
 	defaults := defaultRunPolicy()
 	for _, tc := range []struct {
 		raw  string
 		want int
 	}{
 		{`131072`, 131072},
-		{`"64kb"`, 65536},
-		{`"256 KB"`, 262144},
-		{`"128KiB"`, 131072},
-		{`"1mb"`, 1048576},
-		{`"2 MiB"`, 2 * 1024 * 1024},
 		{`0`, 0},
-		{`"0"`, 0},
 	} {
 		got, err := parseRunPolicy([]byte(`{"tool_max_output_bytes":`+tc.raw+`}`), defaults)
 		if err != nil {
@@ -566,9 +560,8 @@ func TestParseRunPolicyRejectsInvalidValues(t *testing.T) {
 		`{"tool_max_calls":-1}`,
 		`{"max_total_tokens":-1}`,
 		`{"tool_max_output_bytes":-1}`,
-		`{"tool_max_output_bytes":"-1kb"}`,
-		`{"tool_max_output_bytes":"1.5mb"}`,
-		`{"tool_max_output_bytes":"128gb"}`,
+		`{"tool_max_output_bytes":"128kb"}`,
+		`{"tool_max_output_bytes":1.5}`,
 		`{"tool_max_output_bytes":""}`,
 		`{"unknown_field":1}`,
 		`{"max_llm_calls":1}{"max_llm_calls":2}`,

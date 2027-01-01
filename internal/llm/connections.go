@@ -121,14 +121,10 @@ func LoadConnections(ctx context.Context, s ConnectionStore) (connections []Conn
 	}
 	for i := range list {
 		conn := normalizeConnection(list[i])
-		canonical := CanonicalModelName(conn.Provider, conn.Model)
-		if canonical != conn.Model {
-			conn.Model = canonical
-		}
 		if conn != list[i] {
 			// 只写回真正变化的单条记录，不重写整张表。
 			if err := s.SaveConnection(ctx, conn); err != nil {
-				return nil, "", false, fmt.Errorf("升级对话模型连接 %s：%w", conn.ID, err)
+				return nil, "", false, fmt.Errorf("规范化对话模型连接 %s：%w", conn.ID, err)
 			}
 			list[i] = conn
 		}

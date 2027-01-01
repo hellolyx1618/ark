@@ -51,7 +51,6 @@ func (r *Registry) resolveTarget(id ProviderID, apiKey, baseURL, modelName strin
 	if modelName == "" {
 		modelName = p.DefaultModel
 	}
-	modelName = CanonicalModelName(id, modelName)
 	if baseURL == "" {
 		baseURL = p.DefaultBaseURL
 		if baseURL == "" && id == OpenAI {

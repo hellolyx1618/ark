@@ -702,11 +702,11 @@ func taskStatusText(status string) string {
 		return "进行中"
 	case "paused":
 		return "已暂停"
-	case "succeeded", "success":
+	case "succeeded":
 		return "已完成"
 	case "failed":
 		return "失败"
-	case "cancelled", "canceled":
+	case "canceled":
 		return "已取消"
 	}
 	return briefText(status, 12)

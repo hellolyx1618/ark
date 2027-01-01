@@ -54,11 +54,6 @@ func hasWaitingTurn(s *Session) bool {
 	return false
 }
 
-// decideApproval 是兼容入口：按单次授权记录审批决定。
-func (m *Model) decideApproval(s *Session, turn *Turn, act *ActivityState, approve bool) {
-	m.decideApprovalWithScope(s, turn, act, approve, approval.ScopeOnce)
-}
-
 // decideApprovalWithScope 记录用户对一项审批的决定。同一轮的全部待处理项都决定后，
 // 把它们作为一次 resume 一起交回 Runner；不能只恢复其中一个。
 func (m *Model) decideApprovalWithScope(s *Session, turn *Turn, act *ActivityState, approve bool, scope approval.Scope) {

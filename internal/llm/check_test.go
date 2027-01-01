@@ -38,16 +38,6 @@ func TestTestConnectionSuccess(t *testing.T) {
 	}
 }
 
-func TestTestConnectionUpgradesLegacyDefaultModel(t *testing.T) {
-	srv := modelsServer(t, "deepseek-flash", "deepseek-v4-pro")
-	defer srv.Close()
-	// 旧版本保存下来的默认名已不出现在 /models 列表里，但接口仍接受；
-	// 测试连接应先升级为正式名，而不是把上一版默认值误报成“模型不存在”。
-	if err := NewRegistry().TestConnection(context.Background(), DeepSeek, "sk-test-key", srv.URL, "deepseek-v4-flash"); err != nil {
-		t.Fatalf("旧默认名应升级为 deepseek-flash 并通过：%v", err)
-	}
-}
-
 func TestTestConnectionAcceptsFullChatCompletionsURL(t *testing.T) {
 	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

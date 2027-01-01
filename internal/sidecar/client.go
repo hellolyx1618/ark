@@ -384,6 +384,3 @@ func (c *Client) LoadModel(ctx context.Context, modelID string) error {
 func (c *Client) UnloadModel(ctx context.Context, modelID string) error {
 	return c.call(ctx, http.MethodPost, "/models/unload", modelIDRequest{ModelID: modelID}, nil)
 }
-
-// SwitchVLM 保留为旧接口；本方案固定 4B，不提供切换。
-func (c *Client) SwitchVLM(ctx context.Context, modelID string) error { return ErrNotImplemented }

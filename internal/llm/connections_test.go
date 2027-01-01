@@ -113,11 +113,11 @@ func TestSaveConnectionRoundTrip(t *testing.T) {
 	}
 }
 
-func TestLoadConnectionsCanonicalizesSingleRow(t *testing.T) {
+func TestLoadConnectionsNormalizesSingleRow(t *testing.T) {
 	ctx := context.Background()
 	s := &connStore{
 		list: []Connection{
-			{ID: "a", Provider: DeepSeek, Model: "deepseek-v4-flash", APIKey: "sk-a"},
+			{ID: "a", Provider: DeepSeek, Model: " deepseek-flash ", APIKey: "sk-a"},
 			{ID: "b", Provider: OpenAI, Model: "custom-model", APIKey: "sk-b"},
 		},
 		active: "a",
@@ -130,10 +130,10 @@ func TestLoadConnectionsCanonicalizesSingleRow(t *testing.T) {
 		t.Fatalf("stored=%v active=%q", stored, active)
 	}
 	if got[0].Model != "deepseek-flash" || s.list[0].Model != "deepseek-flash" {
-		t.Errorf("旧默认模型应升级并写回：%q / %q", got[0].Model, s.list[0].Model)
+		t.Errorf("空白字段应规范化并写回：%q / %q", got[0].Model, s.list[0].Model)
 	}
 	if got[1].Model != "custom-model" || s.list[1].Model != "custom-model" {
-		t.Errorf("自定义模型名不应改写：%q", got[1].Model)
+		t.Errorf("已规范的模型名不应改写：%q", got[1].Model)
 	}
 }
 

@@ -105,30 +105,6 @@ func TestBuildCreatesOpenAICompatibleModels(t *testing.T) {
 	}
 }
 
-func TestCanonicalModelNameUpgradesOnlyShippedLegacyDefault(t *testing.T) {
-	if got := CanonicalModelName(DeepSeek, "deepseek-v4-flash"); got != "deepseek-flash" {
-		t.Errorf("旧 DeepSeek 默认模型应升级为 deepseek-flash，实际 %q", got)
-	}
-	for _, name := range []string{"deepseek-v4-pro", "deepseek-chat", "my-custom-model"} {
-		if got := CanonicalModelName(DeepSeek, name); got != name {
-			t.Errorf("用户自选的模型名 %q 不应被改写，实际 %q", name, got)
-		}
-	}
-	if got := CanonicalModelName(OpenAI, "deepseek-v4-flash"); got != "deepseek-v4-flash" {
-		t.Errorf("其它供应商下的同名值不应被改写，实际 %q", got)
-	}
-}
-
-func TestBuildUsesCanonicalModelForLegacyDefault(t *testing.T) {
-	m, err := NewRegistry().Build(context.Background(), DeepSeek, "test-key", "", "deepseek-v4-flash")
-	if err != nil {
-		t.Fatalf("Build() = %v", err)
-	}
-	if got := m.Name(); got != "deepseek-flash" {
-		t.Errorf("构建出的模型名 = %q，期望 deepseek-flash", got)
-	}
-}
-
 // TestOpenAICompatibleCustomBaseURLReplaysReasoning 验证自定义 BaseURL 的
 // OpenAI 兼容服务会按 text dialect 解码并回传 reasoning_content。火山方舟的
 // 豆包等思考模型在工具调用后的下一轮需要这份历史；官方 OpenAI 接口不会

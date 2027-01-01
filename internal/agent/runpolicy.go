@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -93,7 +91,7 @@ func (p RunPolicy) ResolveTimeout(name string, codeDefault time.Duration) time.D
 // runPolicyFile 是 ~/.myark/policy.json 的平铺结构，键名与 RunPolicy 字段一一对应：
 // tool_ 前缀对应 ToolBudget，compaction_ 前缀对应压缩配置。所有字段都可省略，
 // 省略时沿用代码默认值；指针用于区分“没配置”和“显式配成 0”。
-// tool_max_output_bytes 同时接受整数字节与带单位字符串（如 "128kb"、"1mb"）。
+// tool_max_output_bytes 的单位是字节。
 type runPolicyFile struct {
 	WallClock                    string            `json:"wall_clock"`
 	MaxLLMCalls                  *int              `json:"max_llm_calls"`
@@ -101,7 +99,7 @@ type runPolicyFile struct {
 	ToolMaxCalls                 *int              `json:"tool_max_calls"`
 	ToolMaxSameCall              *int              `json:"tool_max_same_call"`
 	ToolMaxErrorStreak           *int              `json:"tool_max_error_streak"`
-	ToolMaxOutputBytes           byteSizeValue     `json:"tool_max_output_bytes"`
+	ToolMaxOutputBytes           *int              `json:"tool_max_output_bytes"`
 	ToolTimeout                  string            `json:"tool_timeout"`
 	ToolTimeouts                 map[string]string `json:"tool_timeouts"`
 	CompactionThresholdRatio     *float64          `json:"compaction_threshold_ratio"`
@@ -160,8 +158,11 @@ func parseRunPolicy(data []byte, defaults RunPolicy) (RunPolicy, error) {
 		}
 		policy.ToolBudget.MaxToolErrorStreak = *file.ToolMaxErrorStreak
 	}
-	if file.ToolMaxOutputBytes.set {
-		policy.ToolBudget.MaxOutputBytes = file.ToolMaxOutputBytes.bytes
+	if file.ToolMaxOutputBytes != nil {
+		if *file.ToolMaxOutputBytes < 0 {
+			return RunPolicy{}, errors.New("tool_max_output_bytes 不能为负数")
+		}
+		policy.ToolBudget.MaxOutputBytes = *file.ToolMaxOutputBytes
 	}
 	if timeout := strings.TrimSpace(file.ToolTimeout); timeout != "" {
 		d, err := time.ParseDuration(timeout)
@@ -220,76 +221,6 @@ func parseRunPolicy(data []byte, defaults RunPolicy) (RunPolicy, error) {
 	return policy, nil
 }
 
-// byteSizeValue 兼容 policy.json 里的整数字节与带单位字符串（按 1024 进制）。
-// set 用于区分字段省略与显式配置 0；序列化回写时统一输出整数字节。
-type byteSizeValue struct {
-	set   bool
-	bytes int
-}
-
-func (b *byteSizeValue) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimSpace(data)
-	if bytes.Equal(trimmed, []byte("null")) {
-		*b = byteSizeValue{}
-		return nil
-	}
-	var raw string
-	if len(trimmed) > 0 && trimmed[0] == '"' {
-		if err := json.Unmarshal(trimmed, &raw); err != nil {
-			return err
-		}
-	} else {
-		raw = string(trimmed)
-	}
-	n, err := parseByteSize(raw)
-	if err != nil {
-		return err
-	}
-	*b = byteSizeValue{set: true, bytes: n}
-	return nil
-}
-
-func (b byteSizeValue) MarshalJSON() ([]byte, error) {
-	if !b.set {
-		return []byte("null"), nil
-	}
-	return json.Marshal(b.bytes)
-}
-
-func byteSizeOf(value int) byteSizeValue {
-	return byteSizeValue{set: true, bytes: value}
-}
-
-// parseByteSize 解析整数字节或 "128kb" / "1mib" 这类带单位字符串，统一按 1024 进制。
-func parseByteSize(raw string) (int, error) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return 0, errors.New("不能为空")
-	}
-	lower := strings.ToLower(s)
-	factor := 1
-	for _, unit := range []struct {
-		suffix string
-		size   int
-	}{
-		{"kib", 1024},
-		{"kb", 1024},
-		{"mib", 1024 * 1024},
-		{"mb", 1024 * 1024},
-	} {
-		if strings.HasSuffix(lower, unit.suffix) {
-			factor = unit.size
-			s = strings.TrimSpace(s[:len(s)-len(unit.suffix)])
-			break
-		}
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 0 || n > math.MaxInt/factor {
-		return 0, fmt.Errorf("tool_max_output_bytes 不合法：%q（支持整数字节或 \"128kb\" / \"1mb\"）", raw)
-	}
-	return n * factor, nil
-}
-
 func defaultRunPolicyFile(policy RunPolicy) runPolicyFile {
 	return runPolicyFile{
 		WallClock:                    policy.WallClock.String(),
@@ -298,7 +229,7 @@ func defaultRunPolicyFile(policy RunPolicy) runPolicyFile {
 		ToolMaxCalls:                 intPtr(policy.ToolBudget.MaxToolCalls),
 		ToolMaxSameCall:              intPtr(policy.ToolBudget.MaxSameToolCall),
 		ToolMaxErrorStreak:           intPtr(policy.ToolBudget.MaxToolErrorStreak),
-		ToolMaxOutputBytes:           byteSizeOf(policy.ToolBudget.MaxOutputBytes),
+		ToolMaxOutputBytes:           intPtr(policy.ToolBudget.MaxOutputBytes),
 		ToolTimeout:                  policy.ToolTimeout.String(),
 		ToolTimeouts:                 durationStrings(policy.ToolTimeouts),
 		CompactionThresholdRatio:     floatPtr(policy.CompactionThresholdRatio),
