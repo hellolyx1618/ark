@@ -16,7 +16,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 func newReadPolicyTestEnv(t *testing.T) (*testServices, string, *contextfiles.Store) {
@@ -318,10 +318,10 @@ func TestWriteIdentityShowsDiffAndRequiresApproval(t *testing.T) {
 	if len(ctx.hints) != 1 {
 		t.Fatalf("写入 IDENTITY.md 应先请求用户批准：%v", ctx.hints)
 	}
-	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != domain.ApprovalKindFileDiff {
+	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != agui.ApprovalKindFileDiff {
 		t.Fatalf("审批 payload 应携带结构化 diff：%#v", ctx.payloads)
 	}
-	if payloadDiff, ok := ctx.payloads[0]["diff"].(*domain.FileDiff); !ok || payloadDiff == nil || payloadDiff.Path != path {
+	if payloadDiff, ok := ctx.payloads[0]["diff"].(*agui.FileDiff); !ok || payloadDiff == nil || payloadDiff.Path != path {
 		t.Fatalf("审批 payload 的 diff 不正确：%#v", ctx.payloads[0]["diff"])
 	}
 	hint := ctx.hints[0]
@@ -346,7 +346,7 @@ func TestWriteIdentityShowsDiffAndRequiresApproval(t *testing.T) {
 	if got, err := ps.Read(contextfiles.Identity); err != nil || got != after {
 		t.Fatalf("批准后应写入新内容：%q / %v", got, err)
 	}
-	if got, ok := approved.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff); !ok || got.CallID != "call-write-1" || got.Added != 1 {
+	if got, ok := approved.actions.StateDelta[agui.FileDiffStateKey].(*agui.FileDiff); !ok || got.CallID != "call-write-1" || got.Added != 1 {
 		t.Fatalf("成功写入后应通过 StateDelta 送出文件 diff：%#v", approved.actions.StateDelta)
 	}
 
@@ -376,7 +376,7 @@ func TestEditSoulShowsDiffAndRequiresApproval(t *testing.T) {
 	if res.Path != path || len(ctx.hints) != 1 {
 		t.Fatalf("编辑 SOUL.md 应先请求用户批准：%+v / %v", res, ctx.hints)
 	}
-	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != domain.ApprovalKindFileDiff {
+	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != agui.ApprovalKindFileDiff {
 		t.Fatalf("审批 payload 应携带结构化 diff：%#v", ctx.payloads)
 	}
 	hint := ctx.hints[0]
@@ -403,7 +403,7 @@ func TestEditSoulShowsDiffAndRequiresApproval(t *testing.T) {
 	if got, err := ps.Read(contextfiles.Soul); err != nil || got != want {
 		t.Fatalf("批准后的 SOUL.md 不正确：%q / %v", got, err)
 	}
-	if got, ok := approved.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff); !ok || got.CallID != "call-edit-1" || got.Deleted != 1 || got.Added != 1 {
+	if got, ok := approved.actions.StateDelta[agui.FileDiffStateKey].(*agui.FileDiff); !ok || got.CallID != "call-edit-1" || got.Deleted != 1 || got.Added != 1 {
 		t.Fatalf("成功编辑后应通过 StateDelta 送出文件 diff：%#v", approved.actions.StateDelta)
 	}
 }
@@ -446,7 +446,7 @@ func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
 	if _, err := tools.WriteFile(writeCtx, WriteFileArgs{Path: path, Content: "one\ntwo\n"}); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := writeCtx.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff)
+	got, ok := writeCtx.actions.StateDelta[agui.FileDiffStateKey].(*agui.FileDiff)
 	if !ok || got == nil {
 		t.Fatalf("新建文件后应通过 StateDelta 送出 diff：%#v", writeCtx.actions.StateDelta)
 	}
@@ -459,7 +459,7 @@ func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
 	if _, err := tools.EditFile(editCtx, EditFileArgs{Path: path, Edits: []FileEdit{{Old: "two", New: "TWO"}}}); err != nil {
 		t.Fatal(err)
 	}
-	got, ok = editCtx.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff)
+	got, ok = editCtx.actions.StateDelta[agui.FileDiffStateKey].(*agui.FileDiff)
 	if !ok || got == nil {
 		t.Fatalf("编辑文件后应通过 StateDelta 送出 diff：%#v", editCtx.actions.StateDelta)
 	}
@@ -472,7 +472,7 @@ func TestWriteAndEditGeneratedFileRecordFileDiff(t *testing.T) {
 	if _, err := tools.WriteFile(rewriteCtx, WriteFileArgs{Path: path, Content: "one\nthree\n", Overwrite: true}); err != nil {
 		t.Fatal(err)
 	}
-	got, ok = rewriteCtx.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff)
+	got, ok = rewriteCtx.actions.StateDelta[agui.FileDiffStateKey].(*agui.FileDiff)
 	if !ok || got == nil || got.Added != 1 || got.Deleted != 1 {
 		t.Fatalf("覆盖已有文件也应展示前后差异：%#v", rewriteCtx.actions.StateDelta)
 	}
@@ -508,7 +508,7 @@ func TestEditFileApprovalScopeAlwaysPersists(t *testing.T) {
 	if len(pendingCtx.payloads) != 1 {
 		t.Fatalf("审批 payload 数量 = %d", len(pendingCtx.payloads))
 	}
-	if pendingCtx.payloads[0]["tool_name"] != domain.ToolEditFile {
+	if pendingCtx.payloads[0]["tool_name"] != agui.ToolEditFile {
 		t.Fatalf("审批 payload 缺少 tool_name：%#v", pendingCtx.payloads[0])
 	}
 	options, ok := pendingCtx.payloads[0]["options"].([]approval.Scope)
@@ -552,13 +552,13 @@ func TestEditFileApprovalScopeAlwaysPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reloaded.Evaluate("s3", domain.ToolEditFile, map[string]any{"path": path}); got != approval.DecisionAllow {
+	if got := reloaded.Evaluate("s3", agui.ToolEditFile, map[string]any{"path": path}); got != approval.DecisionAllow {
 		t.Fatalf("重新加载 allowlist 后同路径 Evaluate = %v，期望 allow", got)
 	}
-	if got := reloaded.Evaluate("s3", domain.ToolEditFile, map[string]any{"path": "/tmp/other.md"}); got != approval.DecisionAsk {
+	if got := reloaded.Evaluate("s3", agui.ToolEditFile, map[string]any{"path": "/tmp/other.md"}); got != approval.DecisionAsk {
 		t.Fatalf("重新加载 allowlist 后其他路径 Evaluate = %v，期望 ask", got)
 	}
-	if got := reloaded.Evaluate("s3", domain.ToolEditFile, map[string]any{}); got != approval.DecisionAsk {
+	if got := reloaded.Evaluate("s3", agui.ToolEditFile, map[string]any{}); got != approval.DecisionAsk {
 		t.Fatalf("重新加载 allowlist 后无路径参数 Evaluate = %v，期望 ask", got)
 	}
 }

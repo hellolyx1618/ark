@@ -6,7 +6,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/utils"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 // approvalDiffLine 是审批 diff 里的一行：op 为 ' '（未变）、'-'（删除）、'+'（新增）。
@@ -17,12 +17,12 @@ type approvalDiffLine struct {
 
 // buildFileDiff 把 before/after 的逐行差异整理成界面用的 FileDiff。
 // 只有内容不同才返回非 nil；Added/Deleted 是全文的增减行数，不受上下文裁剪影响。
-func buildFileDiff(path, before, after string) *domain.FileDiff {
+func buildFileDiff(path, before, after string) *agui.FileDiff {
 	if before == after {
 		return nil
 	}
 	ops := lineDiff(approvalSplitLines(before), approvalSplitLines(after))
-	diff := &domain.FileDiff{Path: path}
+	diff := &agui.FileDiff{Path: path}
 
 	const contextLines = 2
 	include := make([]bool, len(ops))
@@ -57,26 +57,26 @@ func buildFileDiff(path, before, after string) *domain.FileDiff {
 	oldNo, newNo := 0, 0
 	lastIncluded := -1
 	for i, op := range ops {
-		var line domain.FileDiffLine
+		var line agui.FileDiffLine
 		switch op.op {
 		case ' ':
 			oldNo++
 			newNo++
-			line = domain.FileDiffLine{Op: domain.DiffOpContext, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo, NewLine: newNo}
+			line = agui.FileDiffLine{Op: agui.DiffOpContext, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo, NewLine: newNo}
 		case '-':
 			oldNo++
-			line = domain.FileDiffLine{Op: domain.DiffOpDeleted, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo}
+			line = agui.FileDiffLine{Op: agui.DiffOpDeleted, Text: utils.CleanInvisibleText(op.text), OldLine: oldNo}
 		case '+':
 			newNo++
-			line = domain.FileDiffLine{Op: domain.DiffOpAdded, Text: utils.CleanInvisibleText(op.text), NewLine: newNo}
+			line = agui.FileDiffLine{Op: agui.DiffOpAdded, Text: utils.CleanInvisibleText(op.text), NewLine: newNo}
 		}
 		if !include[i] {
 			continue
 		}
 		if lastIncluded >= 0 && i > lastIncluded+1 {
 			gap := i - lastIncluded - 1
-			diff.Lines = append(diff.Lines, domain.FileDiffLine{
-				Op:   domain.DiffOpGap,
+			diff.Lines = append(diff.Lines, agui.FileDiffLine{
+				Op:   agui.DiffOpGap,
 				Text: "⋯ " + strconv.Itoa(gap) + " 行未修改",
 			})
 		}
@@ -101,13 +101,13 @@ func approvalDiffText(before, after string) string {
 	b.WriteString("--- 修改前\n+++ 修改后\n")
 	for _, line := range diff.Lines {
 		switch line.Op {
-		case domain.DiffOpGap:
+		case agui.DiffOpGap:
 			b.WriteString("…\n")
-		case domain.DiffOpContext:
+		case agui.DiffOpContext:
 			b.WriteString("  " + line.Text + "\n")
-		case domain.DiffOpAdded:
+		case agui.DiffOpAdded:
 			b.WriteString("+ " + line.Text + "\n")
-		case domain.DiffOpDeleted:
+		case agui.DiffOpDeleted:
 			b.WriteString("- " + line.Text + "\n")
 		}
 	}

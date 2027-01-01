@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"google.golang.org/adk/v2/session"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -120,8 +120,8 @@ func TestHistoryRestoresStoppedTurnDetails(t *testing.T) {
 		ErrorMessage: "本轮模型调用次数已达上限（30 次），已停止。",
 		ErrorCode:    "model_call_budget",
 		CustomMetadata: map[string]any{
-			domain.RunErrorLimitCustomMetadataKey: float64(30),
-			domain.RunErrorUsedCustomMetadataKey:  float64(30),
+			agui.RunErrorLimitCustomMetadataKey: float64(30),
+			agui.RunErrorUsedCustomMetadataKey:  float64(30),
 		},
 	}
 	turn := buildHistoryTurn(s, invocationGroup{InvocationID: "inv-1", Events: []*session.Event{ev}})

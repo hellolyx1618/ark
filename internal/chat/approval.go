@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hellolyx1618/ark/internal/agent"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/approval"
-	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // approvalConfirmLine 把审批说明压成一行确认内容。命令审批只保留命令本身，
@@ -25,7 +25,7 @@ func approvalConfirmLine(act *ActivityState) string {
 	if detail == "" {
 		return ""
 	}
-	if act.Action == domain.ToolRunCommand {
+	if act.Action == agui.ToolRunCommand {
 		if info, ok := parseCommandApprovalDetail(detail); ok {
 			return strings.TrimSpace(info.Command)
 		}
@@ -43,7 +43,7 @@ func approvalConfirmLine(act *ActivityState) string {
 // commandApprovalReasonLine 取出 run_command 审批说明里的触发原因，供审批卡片
 // 在确认内容下方展示；没有原因或不是命令审批时返回空串。
 func commandApprovalReasonLine(act *ActivityState) string {
-	if act == nil || act.Action != domain.ToolRunCommand {
+	if act == nil || act.Action != agui.ToolRunCommand {
 		return ""
 	}
 	detail := strings.TrimSpace(act.Detail.Get())

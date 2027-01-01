@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
-	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -30,13 +29,13 @@ func approvalActivityFromTurn(t *testing.T, turn *Turn) *ActivityState {
 func TestApprovalInterruptUsesStructuredFileDiff(t *testing.T) {
 	turn := NewTurn("t1", "改一下说话风格")
 	rt := newTurnRuntime(turn)
-	diff := &domain.FileDiff{
+	diff := &agentagui.FileDiff{
 		Path:    "/Users/example/.myark/persona/SOUL.md",
 		Added:   1,
 		Deleted: 1,
-		Lines: []domain.FileDiffLine{
-			{Op: domain.DiffOpDeleted, Text: "- 语气自然。", OldLine: 2},
-			{Op: domain.DiffOpAdded, Text: "- 语气轻快。", NewLine: 2},
+		Lines: []agentagui.FileDiffLine{
+			{Op: agentagui.DiffOpDeleted, Text: "- 语气自然。", OldLine: 2},
+			{Op: agentagui.DiffOpAdded, Text: "- 语气轻快。", NewLine: 2},
 		},
 	}
 	note := "将编辑 Agent 设定文件 SOUL.md。\n这会改变 Agent 之后会话中的行为。"
@@ -48,7 +47,7 @@ func TestApprovalInterruptUsesStructuredFileDiff(t *testing.T) {
 		Metadata: types.Metadata{
 			"toolName": "edit_file",
 			"payload": map[string]any{
-				"kind": domain.ApprovalKindFileDiff,
+				"kind": agentagui.ApprovalKindFileDiff,
 				"note": note,
 				"diff": diff,
 			},
@@ -63,7 +62,7 @@ func TestApprovalInterruptUsesStructuredFileDiff(t *testing.T) {
 	if act.ToolCallID != "call-1" {
 		t.Fatalf("审批活动应记录对应的工具调用 ID，实际 %q", act.ToolCallID)
 	}
-	if len(got.Lines) != 2 || got.Lines[0].Op != domain.DiffOpDeleted {
+	if len(got.Lines) != 2 || got.Lines[0].Op != agentagui.DiffOpDeleted {
 		t.Fatalf("diff 行不正确：%#v", got.Lines)
 	}
 	if gotDetail := act.Detail.Peek(); gotDetail != note {
@@ -77,13 +76,13 @@ func TestToolResultMetadataUsesStructuredFileDiff(t *testing.T) {
 	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", "edit_file"))
 	result := aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"path":"/tmp/note.md","replacements":1}`)
 	result.Metadata = types.Metadata{
-		domain.FileDiffMetadataKey: &domain.FileDiff{
+		agentagui.FileDiffMetadataKey: &agentagui.FileDiff{
 			Path:    "/tmp/note.md",
 			CallID:  "call-1",
 			Added:   1,
 			Deleted: 1,
-			Lines: []domain.FileDiffLine{
-				{Op: domain.DiffOpAdded, Text: "新的一行", NewLine: 1},
+			Lines: []agentagui.FileDiffLine{
+				{Op: agentagui.DiffOpAdded, Text: "新的一行", NewLine: 1},
 			},
 		},
 	}
@@ -106,12 +105,12 @@ func TestEditActivityRowUsesDiffStatsOutcome(t *testing.T) {
 	turn := NewTurn("t1", "改一下")
 	turn.Final.Set("改好了")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", domain.ToolEditFile)
+	act := NewActivity("call-1", agentagui.ToolEditFile)
 	act.Name = "编辑文件"
 	act.Args.Set(`{"path":"/tmp/note.md"}`)
 	act.Result.Set(`{"path":"/tmp/note.md","replacements":1,"size":8}`)
 	act.Status.Set(ActivityCompleted)
-	act.FileDiff.Set(&domain.FileDiff{Path: "/tmp/note.md", Added: 1, Deleted: 3})
+	act.FileDiff.Set(&agentagui.FileDiff{Path: "/tmp/note.md", Added: 1, Deleted: 3})
 	step.Activities.Set([]*ActivityState{act})
 	turn.Steps.Set([]*StepState{step})
 	turn.Status.Set(TurnCompleted)
@@ -137,19 +136,19 @@ func TestToolResultWithoutDiffKeepsJSONDetail(t *testing.T) {
 }
 
 func TestFileDiffViewRenders(t *testing.T) {
-	diff := &domain.FileDiff{
+	diff := &agentagui.FileDiff{
 		Path:    "/tmp/note.md",
 		Added:   1,
 		Deleted: 1,
-		Lines: []domain.FileDiffLine{
-			{Op: domain.DiffOpContext, Text: "# 标题", OldLine: 1, NewLine: 1},
-			{Op: domain.DiffOpDeleted, Text: "旧内容", OldLine: 2},
-			{Op: domain.DiffOpAdded, Text: "新内容", NewLine: 2},
-			{Op: domain.DiffOpGap, Text: "⋯ 3 行未修改"},
-			{Op: domain.DiffOpContext, Text: "末行", OldLine: 6, NewLine: 6},
+		Lines: []agentagui.FileDiffLine{
+			{Op: agentagui.DiffOpContext, Text: "# 标题", OldLine: 1, NewLine: 1},
+			{Op: agentagui.DiffOpDeleted, Text: "旧内容", OldLine: 2},
+			{Op: agentagui.DiffOpAdded, Text: "新内容", NewLine: 2},
+			{Op: agentagui.DiffOpGap, Text: "⋯ 3 行未修改"},
+			{Op: agentagui.DiffOpContext, Text: "末行", OldLine: 6, NewLine: 6},
 		},
 	}
-	act := NewActivity("diff-1", domain.ToolEditFile)
+	act := NewActivity("diff-1", agentagui.ToolEditFile)
 	tt := ui.NewTesterWith(func() { fileDiffView(act, diff) }, 640, 360, ui.TesterOptions{})
 	defer tt.Close()
 	tt.Frame()
@@ -181,14 +180,14 @@ func accessHasLine(tt *ui.Tester, role ui.AccessRole, text string) bool {
 }
 
 func TestFileDiffPatchBuildsHunks(t *testing.T) {
-	diff := &domain.FileDiff{
+	diff := &agentagui.FileDiff{
 		Path: "/tmp/note.md",
-		Lines: []domain.FileDiffLine{
-			{Op: domain.DiffOpContext, Text: "第一行", OldLine: 1, NewLine: 1},
-			{Op: domain.DiffOpAdded, Text: "新增", NewLine: 2},
-			{Op: domain.DiffOpGap, Text: "⋯ 3 行未修改"},
-			{Op: domain.DiffOpContext, Text: "第五行", OldLine: 5, NewLine: 5},
-			{Op: domain.DiffOpDeleted, Text: "删掉", OldLine: 6},
+		Lines: []agentagui.FileDiffLine{
+			{Op: agentagui.DiffOpContext, Text: "第一行", OldLine: 1, NewLine: 1},
+			{Op: agentagui.DiffOpAdded, Text: "新增", NewLine: 2},
+			{Op: agentagui.DiffOpGap, Text: "⋯ 3 行未修改"},
+			{Op: agentagui.DiffOpContext, Text: "第五行", OldLine: 5, NewLine: 5},
+			{Op: agentagui.DiffOpDeleted, Text: "删掉", OldLine: 6},
 		},
 	}
 	patch := fileDiffPatch(diff)
@@ -210,11 +209,11 @@ func TestFileDiffPatchBuildsHunks(t *testing.T) {
 		t.Fatalf("第二个 hunk 的行不正确：%#v", second.Lines)
 	}
 
-	added := fileDiffPatch(&domain.FileDiff{
+	added := fileDiffPatch(&agentagui.FileDiff{
 		Path: "/tmp/new.go",
-		Lines: []domain.FileDiffLine{
-			{Op: domain.DiffOpAdded, Text: "package main", NewLine: 1},
-			{Op: domain.DiffOpAdded, Text: "", NewLine: 2},
+		Lines: []agentagui.FileDiffLine{
+			{Op: agentagui.DiffOpAdded, Text: "package main", NewLine: 1},
+			{Op: agentagui.DiffOpAdded, Text: "", NewLine: 2},
 		},
 	})
 	if len(added.Hunks) != 1 {

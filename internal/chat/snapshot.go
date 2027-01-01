@@ -7,6 +7,7 @@ import (
 	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
 )
 
@@ -20,7 +21,7 @@ type ActivitySnapshot struct {
 	Decision   string            `json:"decision"`
 	FileIDs    []string          `json:"fileIds"`
 	Photos     []domain.PhotoHit `json:"photos,omitempty"`
-	FileDiff   *domain.FileDiff  `json:"fileDiff,omitempty"`
+	FileDiff   *agui.FileDiff    `json:"fileDiff,omitempty"`
 	ToolCallID string            `json:"toolCallId,omitempty"`
 }
 
@@ -35,17 +36,17 @@ type StepSnapshot struct {
 
 // TurnSnapshot 是一轮对话的纯值快照，写到 sessions 目录时一行一个。
 type TurnSnapshot struct {
-	ID          string            `json:"id"`
-	Prompt      string            `json:"prompt"`
-	Attachments []AttachmentRef   `json:"attachments,omitempty"`
-	Started     time.Time         `json:"started"`
-	Ended   time.Time           `json:"ended,omitempty"`
-	Final   string              `json:"final"`
-	Error   TurnError           `json:"error"`
-	Steps   []StepSnapshot      `json:"steps"`
-	Status  string              `json:"status"`
-	FileIDs []string            `json:"fileIds"`
-	Usage   []aguiev.TokenUsage `json:"usage"`
+	ID          string              `json:"id"`
+	Prompt      string              `json:"prompt"`
+	Attachments []AttachmentRef     `json:"attachments,omitempty"`
+	Started     time.Time           `json:"started"`
+	Ended       time.Time           `json:"ended,omitempty"`
+	Final       string              `json:"final"`
+	Error       TurnError           `json:"error"`
+	Steps       []StepSnapshot      `json:"steps"`
+	Status      string              `json:"status"`
+	FileIDs     []string            `json:"fileIds"`
+	Usage       []aguiev.TokenUsage `json:"usage"`
 }
 
 // FileSnapshot 是当前会话生成物文件索引的纯值快照。
@@ -92,12 +93,12 @@ func (a *ActivityState) ToSnapshot() ActivitySnapshot {
 	}
 }
 
-func cloneFileDiff(diff *domain.FileDiff) *domain.FileDiff {
+func cloneFileDiff(diff *agui.FileDiff) *agui.FileDiff {
 	if diff == nil {
 		return nil
 	}
 	out := *diff
-	out.Lines = append([]domain.FileDiffLine(nil), diff.Lines...)
+	out.Lines = append([]agui.FileDiffLine(nil), diff.Lines...)
 	return &out
 }
 
@@ -138,13 +139,13 @@ func (t *Turn) ToSnapshot() TurnSnapshot {
 		Prompt:      t.Prompt,
 		Attachments: refs,
 		Started:     t.Started,
-		Ended:   t.Ended,
-		Final:   snapshotSignalValue(t.Final),
-		Error:   snapshotSignalValue(t.Error),
-		Steps:   make([]StepSnapshot, 0, len(steps)),
-		Status:  turnStatusName(snapshotSignalValue(t.Status)),
-		FileIDs: copyStrings(snapshotSignalValue(t.FileIDs)),
-		Usage:   append([]aguiev.TokenUsage{}, snapshotSignalValue(t.Usage)...),
+		Ended:       t.Ended,
+		Final:       snapshotSignalValue(t.Final),
+		Error:       snapshotSignalValue(t.Error),
+		Steps:       make([]StepSnapshot, 0, len(steps)),
+		Status:      turnStatusName(snapshotSignalValue(t.Status)),
+		FileIDs:     copyStrings(snapshotSignalValue(t.FileIDs)),
+		Usage:       append([]aguiev.TokenUsage{}, snapshotSignalValue(t.Usage)...),
 	}
 	for _, step := range steps {
 		if step != nil {

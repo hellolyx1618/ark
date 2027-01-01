@@ -1,13 +1,9 @@
-package domain
+package approval
 
 import (
 	"path/filepath"
 	"strings"
 )
-
-// ApprovalKindCommand 是 run_command 审批 payload 的 kind 值。审批文案本身
-// 已经可直接阅读，payload 同时保留结构化字段，方便日后展示或审计。
-const ApprovalKindCommand = "command"
 
 // CommandNeedsApproval 报告命令是否包含高风险操作（删除、覆盖、动态脚本执行或
 // 无法可靠解析的 shell 结构）。即使 cwd 位于会话目录内，这类命令也必须经 Guard

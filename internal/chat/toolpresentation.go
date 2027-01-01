@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/mcp"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
@@ -24,7 +25,7 @@ type toolRow struct {
 
 // toolPresenter 只需声明中文动作名、是否是文件工具、以及结果如何量化。
 // 用途描述走统一规则，不为每个工具维护一套参数解析。
-// 以 domain.Tool* 常量为键；MCP 与未知工具走 presenterFor 的兜底分支。
+// 以 agui.Tool* 常量为键；MCP 与未知工具走 presenterFor 的兜底分支。
 type toolPresenter struct {
 	name    string
 	file    bool
@@ -32,29 +33,29 @@ type toolPresenter struct {
 }
 
 var toolPresenters = map[string]toolPresenter{
-	domain.ToolQueryPhotosByContent: {name: "照片语义检索", outcome: summarizePhotoResult},
-	domain.ToolQueryPhotosByTime:    {name: "按时间查照片", outcome: summarizePhotoResult},
-	domain.ToolQueryPhotosByPeople:  {name: "按人物找照片", outcome: summarizePhotoResult},
-	domain.ToolQueryPhotosByPlace:   {name: "按地点找照片", outcome: summarizePhotoResult},
-	domain.ToolReadFile:             {name: "读文件", file: true, outcome: summarizeReadFileResult},
-	domain.ToolEditFile:             {name: "编辑文件", file: true, outcome: summarizeEditFileResult},
-	domain.ToolWriteFile:            {name: "写文件", file: true, outcome: summarizeWriteFileResult},
-	domain.ToolListDirectory:        {name: "查看目录", outcome: summarizeListDirectoryResult},
-	domain.ToolGlob:                 {name: "按文件名查找", outcome: summarizeGlobFilesResult},
-	domain.ToolGrep:                 {name: "按内容检索", outcome: summarizeGrepFilesResult},
-	domain.ToolRunCommand:           {name: "运行命令", outcome: summarizeRunCommandResult},
-	domain.ToolGenerateImage:        {name: "生成图片", outcome: summarizeGenerateImageResult},
-	domain.ToolCreateImportTask:     {name: "创建导入任务", outcome: summarizeTaskResult},
-	domain.ToolGetImportTask:        {name: "查询导入任务", outcome: summarizeTaskResult},
-	domain.ToolListImportTasks:      {name: "导入任务列表", outcome: summarizeTaskResult},
-	domain.ToolCancelImportTask:     {name: "取消导入任务", outcome: summarizeTaskResult},
-	domain.ToolRetryImportTask:      {name: "重试导入任务", outcome: summarizeTaskResult},
-	domain.ToolListArtifacts:        {name: "文件列表", outcome: summarizeResult},
-	domain.ToolLoadArtifacts:        {name: "读取文件", outcome: summarizeResult},
-	domain.ToolMemory:               {name: "记忆", outcome: summarizeResult},
-	domain.ToolListSkills:           {name: "查看可用技能", outcome: summarizeListSkillsResult},
-	domain.ToolLoadSkill:            {name: "加载技能", outcome: summarizeLoadSkillResult},
-	domain.ToolLoadSkillResource:    {name: "读取技能资源", outcome: summarizeLoadSkillResourceResult},
+	agui.ToolQueryPhotosByContent: {name: "照片语义检索", outcome: summarizePhotoResult},
+	agui.ToolQueryPhotosByTime:    {name: "按时间查照片", outcome: summarizePhotoResult},
+	agui.ToolQueryPhotosByPeople:  {name: "按人物找照片", outcome: summarizePhotoResult},
+	agui.ToolQueryPhotosByPlace:   {name: "按地点找照片", outcome: summarizePhotoResult},
+	agui.ToolReadFile:             {name: "读文件", file: true, outcome: summarizeReadFileResult},
+	agui.ToolEditFile:             {name: "编辑文件", file: true, outcome: summarizeEditFileResult},
+	agui.ToolWriteFile:            {name: "写文件", file: true, outcome: summarizeWriteFileResult},
+	agui.ToolListDirectory:        {name: "查看目录", outcome: summarizeListDirectoryResult},
+	agui.ToolGlob:                 {name: "按文件名查找", outcome: summarizeGlobFilesResult},
+	agui.ToolGrep:                 {name: "按内容检索", outcome: summarizeGrepFilesResult},
+	agui.ToolRunCommand:           {name: "运行命令", outcome: summarizeRunCommandResult},
+	agui.ToolGenerateImage:        {name: "生成图片", outcome: summarizeGenerateImageResult},
+	agui.ToolCreateImportTask:     {name: "创建导入任务", outcome: summarizeTaskResult},
+	agui.ToolGetImportTask:        {name: "查询导入任务", outcome: summarizeTaskResult},
+	agui.ToolListImportTasks:      {name: "导入任务列表", outcome: summarizeTaskResult},
+	agui.ToolCancelImportTask:     {name: "取消导入任务", outcome: summarizeTaskResult},
+	agui.ToolRetryImportTask:      {name: "重试导入任务", outcome: summarizeTaskResult},
+	agui.ToolListArtifacts:        {name: "文件列表", outcome: summarizeResult},
+	agui.ToolLoadArtifacts:        {name: "读取文件", outcome: summarizeResult},
+	agui.ToolMemory:               {name: "记忆", outcome: summarizeResult},
+	agui.ToolListSkills:           {name: "查看可用技能", outcome: summarizeListSkillsResult},
+	agui.ToolLoadSkill:            {name: "加载技能", outcome: summarizeLoadSkillResult},
+	agui.ToolLoadSkillResource:    {name: "读取技能资源", outcome: summarizeLoadSkillResourceResult},
 }
 
 // fallbackArg 在缺少展示用途时只回退结构化、低歧义的参数：
@@ -183,8 +184,8 @@ func summarizeToolResult(name, raw string) string {
 // isPhotoToolName 报告该动作是否属于照片检索工具。
 func isPhotoToolName(name string) bool {
 	switch name {
-	case domain.ToolQueryPhotosByContent, domain.ToolQueryPhotosByTime,
-		domain.ToolQueryPhotosByPeople, domain.ToolQueryPhotosByPlace:
+	case agui.ToolQueryPhotosByContent, agui.ToolQueryPhotosByTime,
+		agui.ToolQueryPhotosByPeople, agui.ToolQueryPhotosByPlace:
 		return true
 	}
 	return false
@@ -614,7 +615,7 @@ func summarizeValue(value any, depth int) string {
 func summarizeObject(m map[string]any) string {
 	keys := make([]string, 0, len(m))
 	for key := range m {
-		if key == domain.ToolOutputProvenanceKey {
+		if key == agui.ToolOutputProvenanceKey {
 			continue // 宿主来源标注不参与工具行的结果摘要
 		}
 		keys = append(keys, key)

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/functiontool"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/regions"
@@ -95,7 +96,7 @@ func (t *photoTools) SearchPhotos(ctx agent.Context, args SearchPhotosArgs) ([]d
 		}
 		return nil, err
 	}
-	return domain.PhotoHits(items), nil
+	return service.PhotoHits(items), nil
 }
 
 // ---------- query_photos_by_time ----------
@@ -120,7 +121,7 @@ func (t *photoTools) QueryPhotoTimeline(ctx agent.Context, args QueryTimelineArg
 	if err != nil {
 		return nil, err
 	}
-	return domain.PhotoHits(items), nil
+	return service.PhotoHits(items), nil
 }
 
 func parsePhotoToolTime(field, value string) (time.Time, error) {
@@ -147,7 +148,7 @@ func (t *photoTools) QueryPhotosByPerson(ctx agent.Context, args QueryPeopleArgs
 	if err != nil {
 		return nil, err
 	}
-	return domain.PhotoHits(items), nil
+	return service.PhotoHits(items), nil
 }
 
 // resolvePersonFilterName 解析一个人物筛选项；「我」沿用人物页的本人绑定。
@@ -344,7 +345,7 @@ func (t *photoTools) QueryPhotosByPlace(ctx agent.Context, args QueryPhotosByPla
 	if matches == nil {
 		matches = []domain.Photo{}
 	}
-	return domain.PhotoHits(matches), nil
+	return service.PhotoHits(matches), nil
 }
 
 // sortPhotosNewestFirst 把照片按拍摄时间从新到旧排，时间未知的放最后；
@@ -375,19 +376,19 @@ func PhotoTools(deps PhotoDeps) Group {
 	t := &photoTools{photos: deps.Photos, owners: deps.Owners, guard: deps.Approval}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolQueryPhotosByContent,
+		Name:        agui.ToolQueryPhotosByContent,
 		Description: "按画面内容或照片中文字做语义检索本机照片库。适合按画面描述找照片；按时间范围找用 query_photos_by_time，按地名找用 query_photos_by_place，按人物找用 query_photos_by_people。",
 	}, t.SearchPhotos, readOnlyMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolQueryPhotosByTime,
+		Name:        agui.ToolQueryPhotosByTime,
 		Description: "按拍摄时间范围查本机照片。start、end 都需要是 RFC 3339 时间（例如 2024-01-01T00:00:00+08:00），范围包含两端，结果按拍摄时间从早到晚排列。只知道年份或地点的模糊问题先用 query_photos_by_content 或 query_photos_by_place；明确给了日期区间才用这个。",
 	}, t.QueryPhotoTimeline, readOnlyMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolQueryPhotosByPeople,
+		Name:        agui.ToolQueryPhotosByPeople,
 		Description: "按人物名称查与该人相关的照片。用户提到某个人的名字时调用。",
 	}, t.QueryPhotosByPerson, readOnlyMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolQueryPhotosByPlace,
+		Name:        agui.ToolQueryPhotosByPlace,
 		Description: "按地名查带坐标照片，可叠加时间与人物筛选：地名离线解析为行政区划边界后按经纬度匹配，不联网。用户提到地点或组合问句时优先用，不要只靠 query_photos_by_content 猜。place 用省 / 市 / 区县名；start、end 为 RFC 3339 含两端；people 为人物名列表（含「我」）；peopleMatch 默认 any（任一人），all 需同框；结果按时间倒序，默认 20 张、最多 50。查不到或有歧义会报错，先确认完整地名。",
 	}, t.QueryPhotosByPlace, readOnlyMeta())
 	return b.group()

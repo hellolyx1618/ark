@@ -10,7 +10,7 @@ import (
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -23,8 +23,8 @@ func runCommandToolTurn(raw string) *Turn {
 	turn := NewTurn("t1", "跑一下命令")
 	turn.Final.Set("最终回答")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", domain.ToolRunCommand)
-	act.Name = toolDisplayName(domain.ToolRunCommand)
+	act := NewActivity("call-1", agui.ToolRunCommand)
+	act.Name = toolDisplayName(agui.ToolRunCommand)
 	act.Args.Set(`{"command":"printf ok","cwd":"/tmp/work"}`)
 	act.Result.Set(raw)
 	act.Status.Set(ActivityCompleted)
@@ -224,15 +224,15 @@ func TestRejectedCommandApprovalShowsStructuredDetail(t *testing.T) {
 	turn := NewTurn("t1", "跑一下命令")
 	turn.Final.Set("已取消")
 
-	tool := NewActivity("call-1", domain.ToolRunCommand)
-	tool.Name = toolDisplayName(domain.ToolRunCommand)
+	tool := NewActivity("call-1", agui.ToolRunCommand)
+	tool.Name = toolDisplayName(agui.ToolRunCommand)
 	tool.Args.Set(`{"command":"sleep 5","timeout_seconds":1}`)
 	tool.Status.Set(ActivityFailed)
 	toolsStep := NewStep("tools-1", StepTools, "执行过程")
 	toolsStep.Activities.Set([]*ActivityState{tool})
 
-	approval := NewActivity("conf-1", domain.ToolRunCommand)
-	approval.Name = toolDisplayName(domain.ToolRunCommand)
+	approval := NewActivity("conf-1", agui.ToolRunCommand)
+	approval.Name = toolDisplayName(agui.ToolRunCommand)
 	approval.Detail.Set(commandApprovalText("sleep 5", cwd, 1))
 	approval.Decision.Set(ApprovalRejected)
 	approval.ToolCallID = "call-1"
@@ -283,8 +283,8 @@ func TestParseCommandApprovalDetailIncludesReasons(t *testing.T) {
 }
 
 func TestPendingCommandApprovalShowsStructuredDetail(t *testing.T) {
-	approval := NewActivity("conf-1", domain.ToolRunCommand)
-	approval.Name = toolDisplayName(domain.ToolRunCommand)
+	approval := NewActivity("conf-1", agui.ToolRunCommand)
+	approval.Name = toolDisplayName(agui.ToolRunCommand)
 	approval.Detail.Set(commandApprovalText("sleep 5", "/Users/example/MyArk/session", 1))
 	approval.Decision.Set(ApprovalPending)
 	approval.ToolCallID = "call-1"
@@ -330,8 +330,8 @@ func TestPendingCommandApprovalWithoutCwdOmitsWorkDir(t *testing.T) {
 		t.Fatalf("解析无工作目录的审批说明失败：%+v, ok=%v", info, ok)
 	}
 
-	approval := NewActivity("conf-1", domain.ToolRunCommand)
-	approval.Name = toolDisplayName(domain.ToolRunCommand)
+	approval := NewActivity("conf-1", agui.ToolRunCommand)
+	approval.Name = toolDisplayName(agui.ToolRunCommand)
 	approval.Detail.Set(detail)
 	approval.Decision.Set(ApprovalPending)
 	approval.ToolCallID = "call-1"
@@ -366,8 +366,8 @@ func readFileToolTurn(raw string) *Turn {
 	turn := NewTurn("t1", "看看这个文件")
 	turn.Final.Set("最终回答")
 	step := NewStep("tools-1", StepTools, "执行过程")
-	act := NewActivity("call-1", domain.ToolReadFile)
-	act.Name = toolDisplayName(domain.ToolReadFile)
+	act := NewActivity("call-1", agui.ToolReadFile)
+	act.Name = toolDisplayName(agui.ToolReadFile)
 	act.Args.Set(`{"path":"/tmp/note.md"}`)
 	act.Result.Set(raw)
 	act.Status.Set(ActivityCompleted)

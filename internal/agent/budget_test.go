@@ -19,6 +19,7 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/store"
 )
@@ -264,14 +265,14 @@ func TestMaxLLMCallsStopsEndlessToolLoop(t *testing.T) {
 	if stored[0].ErrorMessage != runErr.Message {
 		t.Fatalf("落库的错误文案应与 RUN_ERROR 一致：%q，期望 %q", stored[0].ErrorMessage, runErr.Message)
 	}
-	if got := fmt.Sprint(stored[0].CustomMetadata[domain.RunErrorLimitCustomMetadataKey]); got != "3" {
+	if got := fmt.Sprint(stored[0].CustomMetadata[agui.RunErrorLimitCustomMetadataKey]); got != "3" {
 		t.Fatalf("落库的上限 = %v，期望 3", got)
 	}
-	if got := fmt.Sprint(stored[0].CustomMetadata[domain.RunErrorUsedCustomMetadataKey]); got != "3" {
+	if got := fmt.Sprint(stored[0].CustomMetadata[agui.RunErrorUsedCustomMetadataKey]); got != "3" {
 		t.Fatalf("落库的已用量 = %v，期望 3", got)
 	}
-	if runErr.BaseEvent == nil || runErr.BaseEvent.Metadata[domain.RunErrorLimitMetadataKey] != 3 ||
-		runErr.BaseEvent.Metadata[domain.RunErrorUsedMetadataKey] != 3 {
+	if runErr.BaseEvent == nil || runErr.BaseEvent.Metadata[agui.RunErrorLimitMetadataKey] != 3 ||
+		runErr.BaseEvent.Metadata[agui.RunErrorUsedMetadataKey] != 3 {
 		t.Fatalf("RUN_ERROR 元数据应携带上限与已用量：%+v", runErr.BaseEvent)
 	}
 }

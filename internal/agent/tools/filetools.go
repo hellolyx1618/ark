@@ -17,7 +17,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 	"github.com/hellolyx1618/ark/internal/service"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 // ---------- 文件读写 ----------
@@ -158,7 +158,7 @@ func (t *fileTools) ReadFile(ctx agent.Context, args ReadFileArgs) (ReadFileResu
 		return ReadFileResult{}, fmt.Errorf("ark/tools: 读取被拒绝：%w", err)
 	}
 	if !resolved.InSession && isSensitiveReadPath(resolved.Path, t.paths.RootDir) {
-		pending, err := approvePathAccess(ctx, t.guard, domain.ToolReadFile, resolved.Path, "读取敏感路径")
+		pending, err := approvePathAccess(ctx, t.guard, agui.ToolReadFile, resolved.Path, "读取敏感路径")
 		if err != nil {
 			return ReadFileResult{}, err
 		}
@@ -273,11 +273,11 @@ func (t *fileTools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileR
 			return WriteFileResult{Path: path, Size: int64(len(args.Content))}, nil
 		}
 		diff := buildFileDiff(path, before, args.Content)
-		approved, pending, err := checkApproval(ctx, t.guard, domain.ToolWriteFile,
+		approved, pending, err := checkApproval(ctx, t.guard, agui.ToolWriteFile,
 			map[string]any{"path": path, "content": args.Content, "overwrite": args.Overwrite},
 			personaApprovalHint("写入", file, path, before, args.Content),
 			map[string]any{
-				"kind": domain.ApprovalKindFileDiff,
+				"kind": agui.ApprovalKindFileDiff,
 				"path": path,
 				"file": string(file),
 				"note": personaApprovalNote("写入", file, path),
@@ -325,7 +325,7 @@ func (t *fileTools) WriteFile(ctx agent.Context, args WriteFileArgs) (WriteFileR
 			if trusted {
 				hint = fmt.Sprintf("写入可信目录中的敏感路径：%s", resolved.Path)
 			}
-			approved, pending, err := checkApproval(ctx, t.guard, domain.ToolWriteFile,
+			approved, pending, err := checkApproval(ctx, t.guard, agui.ToolWriteFile,
 				map[string]any{"path": resolved.Path, "content": args.Content, "overwrite": args.Overwrite},
 				hint,
 				map[string]any{"path": resolved.Path, "overwrite": args.Overwrite},
@@ -429,7 +429,7 @@ func readFileContentForDiff(path string) string {
 
 // recordFileDiff 把成功写入/编辑后的 diff 放进本事件的 StateDelta，供 AG-UI
 // 转换层附到工具结果事件上。它不会进入工具结果 JSON，也不影响模型上下文。
-func recordFileDiff(ctx agent.Context, diff *domain.FileDiff) {
+func recordFileDiff(ctx agent.Context, diff *agui.FileDiff) {
 	if diff == nil || ctx == nil {
 		return
 	}
@@ -441,7 +441,7 @@ func recordFileDiff(ctx agent.Context, diff *domain.FileDiff) {
 	if actions.StateDelta == nil {
 		actions.StateDelta = map[string]any{}
 	}
-	actions.StateDelta[domain.FileDiffStateKey] = diff
+	actions.StateDelta[agui.FileDiffStateKey] = diff
 }
 
 func applyFileEdits(content string, edits []FileEdit) (string, int, error) {
@@ -511,7 +511,7 @@ func (t *fileTools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResu
 				if trusted {
 					hint = fmt.Sprintf("编辑可信目录中的敏感路径：%s（%d 处修改）", resolved.Path, len(args.Edits))
 				}
-				approved, pending, err := checkApproval(ctx, t.guard, domain.ToolEditFile,
+				approved, pending, err := checkApproval(ctx, t.guard, agui.ToolEditFile,
 					map[string]any{"path": resolved.Path, "edits": args.Edits},
 					hint,
 					map[string]any{
@@ -553,11 +553,11 @@ func (t *fileTools) EditFile(ctx agent.Context, args EditFileArgs) (EditFileResu
 			return EditFileResult{}, err
 		}
 		diff := buildFileDiff(path, current.Content, next)
-		approved, pending, err := checkApproval(ctx, t.guard, domain.ToolEditFile,
+		approved, pending, err := checkApproval(ctx, t.guard, agui.ToolEditFile,
 			map[string]any{"path": path, "edits": args.Edits},
 			personaApprovalHint("编辑", file, path, current.Content, next),
 			map[string]any{
-				"kind":  domain.ApprovalKindFileDiff,
+				"kind":  agui.ApprovalKindFileDiff,
 				"path":  path,
 				"file":  string(file),
 				"edits": len(args.Edits),
@@ -610,27 +610,27 @@ func FileTools(deps FileDeps) Group {
 	t := &fileTools{files: deps.Files, personal: deps.Personal, paths: deps.Paths, guard: deps.Approval}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolReadFile,
+		Name:        agui.ToolReadFile,
 		Description: "按行读文本文件：start_line 起始行号（默认 1），limit 最多行数（默认 500，上限 2000），单批 ≤32KB；返回 end_line、total_lines。truncated=true 且 next_start_line 非 0 时用 start_line=next_start_line 续读，不要假设未返回内容。只在需要核对或引用时调用。位置见 <host_context> 与 <paths>。",
 	}, t.ReadFile, readOnlyMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolEditFile,
+		Name:        agui.ToolEditFile,
 		Description: "对已有文本文件做局部精确替换。先 read_file 获取原文；每个 old 必须完全匹配，默认只替换唯一命中处，replace_all 才替换全部。Agent 设定文件（IDENTITY.md / SOUL.md）按 <paths> 更新，不产生生成物，修改前展示 diff 并请求用户批准，批准前不会修改；其他文件登记生成物索引；会话目录与可信根之外也会先请求用户批准。长期记忆与用户档案请用 memory 工具修改。",
 	}, t.EditFile, writeMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolWriteFile,
+		Name:        agui.ToolWriteFile,
 		Description: "写入文本文件。默认不覆盖；更新已有文件需 overwrite=true。Agent 设定文件（IDENTITY.md / SOUL.md）只改真实文件、不产生生成物，内容受字符上限约束，写入前展示 diff 并请求用户批准，批准前不会写入；其他文件登记生成物索引；会话目录与可信根之外也会先请求用户批准。长期记忆与用户档案请使用 memory 工具。",
 	}, t.WriteFile, writeMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolListDirectory,
+		Name:        agui.ToolListDirectory,
 		Description: "列出目录直接子项（目录在前、按名称排序），返回 name、path、is_dir、size。path 省略默认当前会话目录。include_hidden=true 可含隐藏项（敏感仍拒绝）。按名找文件用 glob，按内容找用 grep。",
 	}, t.ListDirectory, readOnlyMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolGlob,
+		Name:        agui.ToolGlob,
 		Description: "按文件名模式递归找文件。pattern 必填：不含 / 匹配文件名（*.md），含 / 匹配相对路径且支持 **（**/*.go）；max_results 默认 100、上限 200，truncated 表示还有更多。include_hidden=true 可含隐藏项（敏感与依赖目录仍拒绝）。命中后用 read_file 核对。",
 	}, t.GlobFiles, readOnlyMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolGrep,
+		Name:        agui.ToolGrep,
 		Description: "按正则或字面量逐行检索文本，可直接指向单个文件；跳过二进制文件。pattern 必填（Go 正则；literal=true 按纯文本，ignore_case=true 忽略大小写）；glob 可选，过滤文件名或相对路径。返回 path、从 1 起的行号 line 与行文本 text（长行截断）；max_results 默认 50、上限 100，truncated 表示还有更多，files_searched 为实际检索文件数。命中后用 read_file 看上下文。",
 	}, t.GrepFiles, readOnlyMeta())
 	return b.group()

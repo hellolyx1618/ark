@@ -117,7 +117,7 @@ func (m *Model) applyGUIEvent(s *Session, turn *Turn, ev aguiev.Event) {
 	if e, ok := ev.(*aguiev.RunStartedEvent); ok {
 		invocationID := e.RunID()
 		if base := e.GetBaseEvent(); base != nil {
-			if id, ok := base.Metadata[domain.InvocationIDMetadataKey].(string); ok && id != "" {
+			if id, ok := base.Metadata[agentagui.InvocationIDMetadataKey].(string); ok && id != "" {
 				invocationID = id
 			}
 		}
@@ -170,7 +170,7 @@ func (m *Model) finishStreamReply(c *ui.Context, s *Session, turn *Turn, err err
 			rt := m.turnRuntimeFor(s, turn)
 			switch {
 			case err != nil:
-				failTurn(turn, rt, "对话失败："+streamErrorText(err), agent.RunErrorCode(err), domain.RunErrorDetails{})
+				failTurn(turn, rt, "对话失败："+streamErrorText(err), agent.RunErrorCode(err), agentagui.RunErrorDetails{})
 			case ctx.Err() != nil:
 				turn.finish(TurnCancelled)
 			default:
@@ -196,14 +196,14 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string)
 			}
 			rt := m.turnRuntimeFor(s, turn)
 			step := NewStep("local-tools-"+turn.ID, StepTools, "执行过程")
-			act := NewActivity("local-search", domain.ToolQueryPhotosByContent)
-			act.Name = toolDisplayName(domain.ToolQueryPhotosByContent)
+			act := NewActivity("local-search", agentagui.ToolQueryPhotosByContent)
+			act.Name = toolDisplayName(agentagui.ToolQueryPhotosByContent)
 			if err != nil {
 				act.Status.Set(ActivityFailed)
 				act.Result.Set(`{"error":{"message":"检索失败：` + streamErrorText(err) + `"}}`)
 			} else {
 				act.Status.Set(ActivityCompleted)
-				hits := domain.PhotoHits(items)
+				hits := service.PhotoHits(items)
 				encoded, marshalErr := json.Marshal(hits)
 				if marshalErr == nil {
 					act.Result.Set(`{"result":` + string(encoded) + `}`)
@@ -224,8 +224,8 @@ func (m *Model) localSearch(c *ui.Context, s *Session, turn *Turn, query string)
 func (m *Model) sampleAnswer(s *Session, turn *Turn, query string) {
 	rt := m.turnRuntimeFor(s, turn)
 	step := NewStep("sample-tools-"+turn.ID, StepTools, "执行过程")
-	act := NewActivity("sample-search", domain.ToolQueryPhotosByContent)
-	act.Name = toolDisplayName(domain.ToolQueryPhotosByContent)
+	act := NewActivity("sample-search", agentagui.ToolQueryPhotosByContent)
+	act.Name = toolDisplayName(agentagui.ToolQueryPhotosByContent)
 	act.Status.Set(ActivityCompleted)
 	act.Result.Set(`{"result":[{"id":1}]}`)
 	appendStep(turn, rt, step)

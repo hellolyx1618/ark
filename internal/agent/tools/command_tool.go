@@ -22,7 +22,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/config"
 	"github.com/hellolyx1618/ark/internal/service"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 const (
@@ -123,8 +123,8 @@ func (t *commandTools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCo
 	if len(reasons) > 0 {
 		// 命令目标全是绝对路径时，工作目录不影响执行结果，提示与授权范围都不必带上它；
 		// 否则必须把 cwd 一起绑定，避免同一条相对路径命令在别的目录被放行。
-		cwdMatters := !domain.CommandCwdIsIrrelevant(command)
-		approved, pending, err := checkApproval(ctx, t.guard, domain.ToolRunCommand,
+		cwdMatters := !approval.CommandCwdIsIrrelevant(command)
+		approved, pending, err := checkApproval(ctx, t.guard, agui.ToolRunCommand,
 			map[string]any{
 				"command":         command,
 				"cwd":             cwd,
@@ -132,7 +132,7 @@ func (t *commandTools) RunCommand(ctx agent.Context, args RunCommandArgs) (RunCo
 			},
 			commandApprovalHint(command, cwd, cwdMatters, reasons, timeout),
 			map[string]any{
-				"kind":            domain.ApprovalKindCommand,
+				"kind":            agui.ApprovalKindCommand,
 				"command":         command,
 				"cwd":             cwd,
 				"timeout_seconds": int(timeout / time.Second),
@@ -439,7 +439,7 @@ func CommandTools(deps CommandDeps) Group {
 	t := &commandTools{files: deps.Files, paths: deps.Paths, guard: deps.Approval}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
-		Name: domain.ToolRunCommand,
+		Name: agui.ToolRunCommand,
 		Description: "在本机 shell 执行命令，返回 exit_code、stdout、stderr；支持管道与重定向。" +
 			"command 必填；cwd 可选，默认会话目录，显式须为绝对路径，可在任意目录。" +
 			"会话目录与可信根内普通命令不需要审批；cwd 在会话目录与可信根外或高危命令时先请求用户批准，批准前不运行。" +

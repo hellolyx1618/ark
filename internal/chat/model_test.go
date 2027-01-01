@@ -71,7 +71,7 @@ func (f *fakeChatRunner) inputAt(index int) (agent.RunInput, bool) {
 
 func runStartedWithInvocation(threadID, runID, invocationID string) *aguiev.RunStartedEvent {
 	start := aguiev.NewRunStartedEvent(threadID, runID)
-	start.BaseEvent.Metadata = types.Metadata{domain.InvocationIDMetadataKey: invocationID}
+	start.BaseEvent.Metadata = types.Metadata{agentagui.InvocationIDMetadataKey: invocationID}
 	return start
 }
 
@@ -938,9 +938,9 @@ func TestToSnapshotCopiesNestedState(t *testing.T) {
 	act.Name = "照片检索"
 	act.Detail.Set("找到 3 张照片")
 	act.Photos.Set([]domain.PhotoHit{{ID: 7, Caption: "海边日落", People: []string{"人物甲"}}})
-	act.FileDiff.Set(&domain.FileDiff{
+	act.FileDiff.Set(&agentagui.FileDiff{
 		Path: "/tmp/note.md", Added: 1, Deleted: 1,
-		Lines: []domain.FileDiffLine{{Op: domain.DiffOpAdded, Text: "新内容", NewLine: 1}},
+		Lines: []agentagui.FileDiffLine{{Op: agentagui.DiffOpAdded, Text: "新内容", NewLine: 1}},
 	})
 	act.Status.Set(ActivityCompleted)
 	step.Activities.Set([]*ActivityState{act})

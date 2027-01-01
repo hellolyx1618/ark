@@ -10,7 +10,7 @@ import (
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/usage"
 )
 
@@ -58,7 +58,7 @@ func (t *contextUsageTracker) AfterModel(_ agent.Context, resp *adkmodel.LLMResp
 	if resp.CustomMetadata == nil {
 		resp.CustomMetadata = map[string]any{}
 	}
-	resp.CustomMetadata[domain.ContextBreakdownCustomMetadataKey] = map[string]any{
+	resp.CustomMetadata[agui.ContextBreakdownCustomMetadataKey] = map[string]any{
 		"system":   bd.System,
 		"tools":    bd.Tools,
 		"messages": bd.Messages,

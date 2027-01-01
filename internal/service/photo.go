@@ -264,3 +264,22 @@ func (s *PhotoService) Search(ctx context.Context, query string, limit int) ([]d
 	}
 	return s.photos.SearchPhotosRelevant(ctx, vectors[0], limit)
 }
+
+// PhotoHits 把照片库记录转成给模型看的精简命中。
+func PhotoHits(items []domain.Photo) []domain.PhotoHit {
+	out := make([]domain.PhotoHit, 0, len(items))
+	for _, it := range items {
+		hit := domain.PhotoHit{
+			ID:         it.ID,
+			Caption:    it.Caption,
+			PlaceName:  it.PlaceName,
+			People:     it.People,
+			OriginPath: it.OriginPath,
+		}
+		if it.TsStart != nil {
+			hit.TsStart = it.TsStart.Local().Format("2006-01-02 15:04")
+		}
+		out = append(out, hit)
+	}
+	return out
+}

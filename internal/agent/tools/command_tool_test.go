@@ -16,7 +16,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/approval"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 func commandTestTools(t *testing.T) (*commandTools, *testServices, string) {
@@ -45,7 +45,7 @@ func TestRunCommandRegisteredAsWriteToolWithTimeout(t *testing.T) {
 	found := false
 	description := ""
 	for _, tool := range built {
-		if tool.Name() == domain.ToolRunCommand {
+		if tool.Name() == agui.ToolRunCommand {
 			found = true
 			description = tool.Description()
 		}
@@ -53,7 +53,7 @@ func TestRunCommandRegisteredAsWriteToolWithTimeout(t *testing.T) {
 	if !found {
 		t.Fatal("有工作区文件服务时应注册 run_command")
 	}
-	meta := toolMetaByName(t, catalog, domain.ToolRunCommand)
+	meta := toolMetaByName(t, catalog, agui.ToolRunCommand)
 	if meta.ReadOnly {
 		t.Error("run_command 会修改本机状态，不能登记为只读工具")
 	}
@@ -160,7 +160,7 @@ func TestRunCommandOutsideSessionNeedsApproval(t *testing.T) {
 		t.Fatalf("应登记一条结构化审批 payload：%#v", ctx.payloads)
 	}
 	payload := ctx.payloads[0]
-	if payload["kind"] != domain.ApprovalKindCommand || payload["command"] != args.Command ||
+	if payload["kind"] != agui.ApprovalKindCommand || payload["command"] != args.Command ||
 		payload["cwd"] != resolved.Path || payload["timeout_seconds"] != 120 {
 		t.Fatalf("审批 payload 不正确：%#v", payload)
 	}
@@ -429,7 +429,7 @@ func TestRunCommandDestructiveInSessionNeedsApproval(t *testing.T) {
 	if _, err := tools.RunCommand(ctx, RunCommandArgs{Command: command, Cwd: dir}); err != nil {
 		t.Fatalf("会话目录内的高危命令应登记审批：%v", err)
 	}
-	assertApprovalRequest(t, ctx, domain.ToolRunCommand)
+	assertApprovalRequest(t, ctx, agui.ToolRunCommand)
 	if !strings.Contains(ctx.hints[0], "审批原因") || !strings.Contains(ctx.hints[0], "高危删除") {
 		t.Fatalf("审批提示应说明高危原因：%q", ctx.hints[0])
 	}
@@ -464,11 +464,11 @@ func TestRunCommandAlwaysScopeIsCommandSpecific(t *testing.T) {
 		t.Fatalf("始终允许后应执行删除：%v", err)
 	}
 	same := map[string]any{"command": command, "cwd": resolved.Path, "timeout_seconds": 120}
-	if got := guard.Evaluate("s2", domain.ToolRunCommand, same); got != approval.DecisionAllow {
+	if got := guard.Evaluate("s2", agui.ToolRunCommand, same); got != approval.DecisionAllow {
 		t.Fatalf("同命令同目录 Evaluate = %v，期望 allow", got)
 	}
 	other := map[string]any{"command": "rm -f b.md", "cwd": resolved.Path, "timeout_seconds": 120}
-	if got := guard.Evaluate("s2", domain.ToolRunCommand, other); got != approval.DecisionAsk {
+	if got := guard.Evaluate("s2", agui.ToolRunCommand, other); got != approval.DecisionAsk {
 		t.Fatalf("其他删除命令 Evaluate = %v，期望 ask", got)
 	}
 	next := newTestToolContext("s1")
@@ -506,7 +506,7 @@ func TestRunCommandAbsoluteTargetApprovalOmitsCwd(t *testing.T) {
 	if _, err := tools.RunCommand(ctx, args); err != nil {
 		t.Fatalf("会话目录外命令应登记审批：%v", err)
 	}
-	assertApprovalRequest(t, ctx, domain.ToolRunCommand)
+	assertApprovalRequest(t, ctx, agui.ToolRunCommand)
 	hint := ctx.hints[0]
 	if !strings.Contains(hint, command) || !strings.Contains(hint, "超时：120 秒") {
 		t.Fatalf("审批文案缺少命令或超时：%q", hint)
@@ -525,11 +525,11 @@ func TestRunCommandAbsoluteTargetApprovalOmitsCwd(t *testing.T) {
 		t.Fatalf("批准后目标文件应已删除：%v", err)
 	}
 	sameCommandOtherCwd := map[string]any{"command": command, "cwd": "/tmp/other", "timeout_seconds": 120}
-	if got := guard.Evaluate("s2", domain.ToolRunCommand, sameCommandOtherCwd); got != approval.DecisionAllow {
+	if got := guard.Evaluate("s2", agui.ToolRunCommand, sameCommandOtherCwd); got != approval.DecisionAllow {
 		t.Fatalf("绝对路径命令换工作目录 Evaluate = %v，期望 allow", got)
 	}
 	other := map[string]any{"command": "rm -f other.md", "cwd": resolvedCwd.Path, "timeout_seconds": 120}
-	if got := guard.Evaluate("s2", domain.ToolRunCommand, other); got != approval.DecisionAsk {
+	if got := guard.Evaluate("s2", agui.ToolRunCommand, other); got != approval.DecisionAsk {
 		t.Fatalf("其他删除命令 Evaluate = %v，期望 ask", got)
 	}
 }
@@ -627,8 +627,8 @@ func TestCommandCwdIsIrrelevant(t *testing.T) {
 		{command: "rm -f /tmp/a.md $(echo hi)", want: false},
 	}
 	for _, tc := range cases {
-		if got := domain.CommandCwdIsIrrelevant(tc.command); got != tc.want {
-			t.Errorf("domain.CommandCwdIsIrrelevant(%q) = %v, want %v", tc.command, got, tc.want)
+		if got := approval.CommandCwdIsIrrelevant(tc.command); got != tc.want {
+			t.Errorf("approval.CommandCwdIsIrrelevant(%q) = %v, want %v", tc.command, got, tc.want)
 		}
 	}
 }
@@ -637,7 +637,7 @@ func TestCommandToolNotRegisteredWithoutWorkspaceFiles(t *testing.T) {
 	catalog := mustCatalog(t, CommandTools(CommandDeps{Approval: newTestGuard(t)}))
 	built := catalog.All()
 	for _, tool := range built {
-		if tool.Name() == domain.ToolRunCommand {
+		if tool.Name() == agui.ToolRunCommand {
 			t.Fatal("没有工作区文件服务时不应暴露 run_command")
 		}
 	}

@@ -14,7 +14,6 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	"github.com/hellolyx1618/ark/internal/agent/agui"
-	"github.com/hellolyx1618/ark/internal/domain"
 	usagepkg "github.com/hellolyx1618/ark/internal/usage"
 )
 
@@ -260,13 +259,13 @@ func buildHistoryTurn(s *Session, group invocationGroup) *Turn {
 }
 
 // historyErrorDetails 从持久化失败事件的 CustomMetadata 还原上限与已用量。
-func historyErrorDetails(ev *session.Event) domain.RunErrorDetails {
+func historyErrorDetails(ev *session.Event) agui.RunErrorDetails {
 	if ev == nil || ev.CustomMetadata == nil {
-		return domain.RunErrorDetails{}
+		return agui.RunErrorDetails{}
 	}
-	return domain.RunErrorDetails{
-		Limit: metadataInt(ev.CustomMetadata[domain.RunErrorLimitCustomMetadataKey]),
-		Used:  metadataInt(ev.CustomMetadata[domain.RunErrorUsedCustomMetadataKey]),
+	return agui.RunErrorDetails{
+		Limit: metadataInt(ev.CustomMetadata[agui.RunErrorLimitCustomMetadataKey]),
+		Used:  metadataInt(ev.CustomMetadata[agui.RunErrorUsedCustomMetadataKey]),
 	}
 }
 

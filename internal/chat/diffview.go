@@ -7,13 +7,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 // fileDiffView 画一份结构化文件 diff：顶部是增删统计，下面是 mygo 的只读
 // 差分视图（统一布局、语法高亮、行号，改动词内联高亮）。审批卡片和
 // write/edit 的展开详情共用这一份。
-func fileDiffView(act *ActivityState, diff *domain.FileDiff) {
+func fileDiffView(act *ActivityState, diff *agui.FileDiff) {
 	if diff == nil {
 		return
 	}
@@ -27,7 +27,7 @@ func fileDiffView(act *ActivityState, diff *domain.FileDiff) {
 	})
 }
 
-func fileDiffStatsText(diff *domain.FileDiff) string {
+func fileDiffStatsText(diff *agui.FileDiff) string {
 	if diff == nil {
 		return ""
 	}
@@ -36,7 +36,7 @@ func fileDiffStatsText(diff *domain.FileDiff) string {
 
 // fileDiffState 返回活动当前 diff 的只读差分视图状态。差异指针变化时新建
 // 状态并重建局部补丁，避免信号更新时重建视图丢失展开状态。
-func (a *ActivityState) fileDiffState(diff *domain.FileDiff) *editor.DiffState {
+func (a *ActivityState) fileDiffState(diff *agui.FileDiff) *editor.DiffState {
 	if a.diffView == nil || a.diffViewShown != diff {
 		st := &editor.DiffState{
 			Layout:      editor.DiffUnified,
@@ -53,7 +53,7 @@ func (a *ActivityState) fileDiffState(diff *domain.FileDiff) *editor.DiffState {
 
 // fileDiffPatch 把结构化的逐行差异转成 mygo 的局部补丁：省略行把差异拆成
 // 多个 hunk，每行带 +/-/空格前缀，hunk 头带上真实的原文件与新文件行号。
-func fileDiffPatch(diff *domain.FileDiff) editor.FilePatch {
+func fileDiffPatch(diff *agui.FileDiff) editor.FilePatch {
 	patch := editor.FilePatch{OldName: diff.Path, NewName: diff.Path}
 	if diff == nil {
 		return patch
@@ -75,17 +75,17 @@ func fileDiffPatch(diff *domain.FileDiff) editor.FilePatch {
 		cur = nil
 	}
 	for _, line := range diff.Lines {
-		if line.Op == domain.DiffOpGap {
+		if line.Op == agui.DiffOpGap {
 			flush()
 			continue
 		}
 		var prefix string
 		switch line.Op {
-		case domain.DiffOpContext:
+		case agui.DiffOpContext:
 			prefix = " "
-		case domain.DiffOpAdded:
+		case agui.DiffOpAdded:
 			prefix = "+"
-		case domain.DiffOpDeleted:
+		case agui.DiffOpDeleted:
 			prefix = "-"
 		default:
 			continue
@@ -94,13 +94,13 @@ func fileDiffPatch(diff *domain.FileDiff) editor.FilePatch {
 			cur = &editor.PatchHunk{}
 		}
 		cur.Lines = append(cur.Lines, prefix+line.Text)
-		if line.Op != domain.DiffOpAdded {
+		if line.Op != agui.DiffOpAdded {
 			cur.OldLines++
 			if cur.OldStart == 0 {
 				cur.OldStart = line.OldLine
 			}
 		}
-		if line.Op != domain.DiffOpDeleted {
+		if line.Op != agui.DiffOpDeleted {
 			cur.NewLines++
 			if cur.NewStart == 0 {
 				cur.NewStart = line.NewLine

@@ -13,7 +13,6 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/usage"
 )
 
@@ -439,7 +438,7 @@ func TestStartRunCarriesRunAndInvocationIDs(t *testing.T) {
 	if start.RunID() != "run-1" {
 		t.Fatalf("runId = %q，期望 run-1", start.RunID())
 	}
-	if got, _ := start.BaseEvent.Metadata[domain.InvocationIDMetadataKey].(string); got != "inv-1" {
+	if got, _ := start.BaseEvent.Metadata[InvocationIDMetadataKey].(string); got != "inv-1" {
 		t.Fatalf("invocationId 元数据 = %q，期望 inv-1", got)
 	}
 	if again := conv.StartRun("inv-2"); again != nil {
@@ -526,14 +525,14 @@ func TestStateDeltaEscapesJSONPointerAndRemovesNil(t *testing.T) {
 }
 
 func TestToolResultCarriesFileDiffFromStateDelta(t *testing.T) {
-	diff := &domain.FileDiff{
+	diff := &FileDiff{
 		Path:    "/tmp/note.md",
 		CallID:  "call-1",
 		Added:   1,
 		Deleted: 1,
-		Lines: []domain.FileDiffLine{
-			{Op: domain.DiffOpAdded, Text: "new", NewLine: 1},
-			{Op: domain.DiffOpDeleted, Text: "old", OldLine: 1},
+		Lines: []FileDiffLine{
+			{Op: DiffOpAdded, Text: "new", NewLine: 1},
+			{Op: DiffOpDeleted, Text: "old", OldLine: 1},
 		},
 	}
 	ev := &session.Event{
@@ -553,8 +552,8 @@ func TestToolResultCarriesFileDiffFromStateDelta(t *testing.T) {
 		}},
 	}
 	ev.Actions.StateDelta = map[string]any{
-		domain.FileDiffStateKey: diff,
-		"keep":                  1,
+		FileDiffStateKey: diff,
+		"keep":           1,
 	}
 
 	c, _ := run(t, ev)
@@ -562,9 +561,9 @@ func TestToolResultCarriesFileDiffFromStateDelta(t *testing.T) {
 	if !ok || result == nil {
 		t.Fatal("应产出 TOOL_CALL_RESULT 事件")
 	}
-	got, ok := result.Metadata[domain.FileDiffMetadataKey].(*domain.FileDiff)
+	got, ok := result.Metadata[FileDiffMetadataKey].(*FileDiff)
 	if !ok || got.Path != "/tmp/note.md" || got.Added != 1 || got.Deleted != 1 {
-		t.Fatalf("工具结果应带结构化 diff 元数据：%#v", result.Metadata[domain.FileDiffMetadataKey])
+		t.Fatalf("工具结果应带结构化 diff 元数据：%#v", result.Metadata[FileDiffMetadataKey])
 	}
 	if got.CallID != "call-1" {
 		t.Fatalf("diff 的 CallID = %q", got.CallID)
@@ -593,11 +592,11 @@ func TestFileDiffOnlyStateDeltaEmitsNoStateDeltaEvent(t *testing.T) {
 		}},
 	}
 	ev.Actions.StateDelta = map[string]any{
-		domain.FileDiffStateKey: &domain.FileDiff{Path: "/tmp/a.md", CallID: "call-1", Added: 1},
+		FileDiffStateKey: &FileDiff{Path: "/tmp/a.md", CallID: "call-1", Added: 1},
 	}
 	c, _ := run(t, ev)
 	result, _ := c.find(aguiev.EventTypeToolCallResult).(*aguiev.ToolCallResultEvent)
-	if result == nil || result.Metadata[domain.FileDiffMetadataKey] == nil {
+	if result == nil || result.Metadata[FileDiffMetadataKey] == nil {
 		t.Fatal("file diff 应仍挂到对应的工具结果上")
 	}
 	if got := c.count(aguiev.EventTypeStateDelta); got != 0 {
@@ -709,7 +708,7 @@ func TestConverterContextStateMatchesTerminalMetadata(t *testing.T) {
 		PromptTokenCount: 1000, CandidatesTokenCount: 10, TotalTokenCount: 1010,
 	}
 	resp.CustomMetadata = map[string]any{
-		domain.ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700},
+		ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700},
 	}
 	conv.Convert(resp)
 	used, estimated, bd := conv.ContextState()
@@ -731,7 +730,7 @@ func TestReplayConverterOnlyConvertsEvents(t *testing.T) {
 		PromptTokenCount: 1000, CandidatesTokenCount: 10, TotalTokenCount: 1010,
 	}
 	resp.CustomMetadata = map[string]any{
-		domain.ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700},
+		ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700},
 	}
 	if out := conv.Convert(resp); len(out) == 0 {
 		t.Fatal("回放转换器仍应产出正文事件")
@@ -744,10 +743,10 @@ func TestReplayConverterOnlyConvertsEvents(t *testing.T) {
 			continue
 		}
 		meta := ev.GetBaseEvent().Metadata
-		if _, ok := meta[domain.ContextUsedMetadataKey]; ok {
+		if _, ok := meta[ContextUsedMetadataKey]; ok {
 			t.Fatalf("回放终态不应带上下文占用：%+v", meta)
 		}
-		if _, ok := meta[domain.ContextBreakdownMetadataKey]; ok {
+		if _, ok := meta[ContextBreakdownMetadataKey]; ok {
 			t.Fatalf("回放终态不应带上下文分项：%+v", meta)
 		}
 	}
@@ -810,7 +809,7 @@ func TestConvertTerminalCarriesLastRequestContextOnly(t *testing.T) {
 	first := textEvent("ev-1", "inv-1", "ark_agent", "first", false)
 	first.UsageMetadata = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 1000}
 	first.CustomMetadata = map[string]any{
-		domain.ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700},
+		ContextBreakdownCustomMetadataKey: map[string]any{"system": 100, "tools": 200, "messages": 700},
 	}
 	conv.Convert(first)
 	if bd, ok := ContextBreakdownFromCustomMetadata(first.CustomMetadata); !ok || !conv.hasBreakdown(bd) {
@@ -820,7 +819,7 @@ func TestConvertTerminalCarriesLastRequestContextOnly(t *testing.T) {
 	second := textEvent("ev-2", "inv-1", "ark_agent", "second", false)
 	second.UsageMetadata = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 1500}
 	second.CustomMetadata = map[string]any{
-		domain.ContextBreakdownCustomMetadataKey: map[string]any{"system": 150, "tools": 250, "messages": 1100},
+		ContextBreakdownCustomMetadataKey: map[string]any{"system": 150, "tools": 250, "messages": 1100},
 	}
 	conv.Convert(second)
 
@@ -834,10 +833,10 @@ func TestConvertTerminalCarriesLastRequestContextOnly(t *testing.T) {
 	if terminal == nil {
 		t.Fatalf("缺少 RUN_FINISHED：%+v", fin)
 	}
-	if got, ok := terminal.GetBaseEvent().Metadata[domain.ContextUsedMetadataKey].(int64); !ok || got != 1502 {
-		t.Fatalf("终态 contextUsed = %v，期望最近一次请求 1500 加尾部估算 2", terminal.GetBaseEvent().Metadata[domain.ContextUsedMetadataKey])
+	if got, ok := terminal.GetBaseEvent().Metadata[ContextUsedMetadataKey].(int64); !ok || got != 1502 {
+		t.Fatalf("终态 contextUsed = %v，期望最近一次请求 1500 加尾部估算 2", terminal.GetBaseEvent().Metadata[ContextUsedMetadataKey])
 	}
-	bd, ok := terminal.GetBaseEvent().Metadata[domain.ContextBreakdownMetadataKey].(usage.ContextUsageBreakdown)
+	bd, ok := terminal.GetBaseEvent().Metadata[ContextBreakdownMetadataKey].(usage.ContextUsageBreakdown)
 	if !ok || bd.System != 150 || bd.Tools != 250 || bd.Messages != 1100 {
 		t.Fatalf("终态 contextBreakdown 应只取最近一次请求：%+v %v", bd, ok)
 	}
@@ -974,12 +973,12 @@ func TestConvertTerminalCarriesEstimatedContextTail(t *testing.T) {
 		t.Fatal("缺少 RUN_FINISHED")
 	}
 	meta := terminal.GetBaseEvent().Metadata
-	used, ok := meta[domain.ContextUsedMetadataKey].(int64)
+	used, ok := meta[ContextUsedMetadataKey].(int64)
 	if !ok || used <= 1000 {
-		t.Fatalf("上下文占用应包含未测尾部估算：%v", meta[domain.ContextUsedMetadataKey])
+		t.Fatalf("上下文占用应包含未测尾部估算：%v", meta[ContextUsedMetadataKey])
 	}
-	if estimated, _ := meta[domain.ContextEstimatedMetadataKey].(bool); !estimated {
-		t.Fatalf("含未测尾部时应标记估算：%v", meta[domain.ContextEstimatedMetadataKey])
+	if estimated, _ := meta[ContextEstimatedMetadataKey].(bool); !estimated {
+		t.Fatalf("含未测尾部时应标记估算：%v", meta[ContextEstimatedMetadataKey])
 	}
 }
 
@@ -1016,11 +1015,11 @@ func TestConvertCompactionResetsContextEstimate(t *testing.T) {
 		t.Fatal("缺少 RUN_FINISHED")
 	}
 	meta := terminal.GetBaseEvent().Metadata
-	used, ok := meta[domain.ContextUsedMetadataKey].(int64)
+	used, ok := meta[ContextUsedMetadataKey].(int64)
 	if !ok || used >= 1000 {
-		t.Fatalf("压缩后上下文占用应从摘要估算重新开始：%v", meta[domain.ContextUsedMetadataKey])
+		t.Fatalf("压缩后上下文占用应从摘要估算重新开始：%v", meta[ContextUsedMetadataKey])
 	}
-	if estimated, _ := meta[domain.ContextEstimatedMetadataKey].(bool); !estimated {
-		t.Fatalf("压缩后的摘要估算应标记为估算：%v", meta[domain.ContextEstimatedMetadataKey])
+	if estimated, _ := meta[ContextEstimatedMetadataKey].(bool); !estimated {
+		t.Fatalf("压缩后的摘要估算应标记为估算：%v", meta[ContextEstimatedMetadataKey])
 	}
 }

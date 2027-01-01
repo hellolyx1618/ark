@@ -7,7 +7,7 @@ import (
 
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 const defaultRetryBackoff = 100 * time.Millisecond
@@ -64,26 +64,26 @@ const (
 // defaultToolTimeouts 是内置工具按阻塞风险的默认超时，既是工具自身代码默认，
 // 也是 policy.json 首次写入 tool_timeouts 的内容。
 var defaultToolTimeouts = map[string]time.Duration{
-	domain.ToolGenerateImage:        timeoutGenerateImage,
-	domain.ToolQueryPhotosByContent: timeoutPhotoContent,
-	domain.ToolQueryPhotosByTime:    timeoutLocal,
-	domain.ToolQueryPhotosByPeople:  timeoutLocal,
-	domain.ToolQueryPhotosByPlace:   timeoutLocal,
-	domain.ToolReadFile:             timeoutLocal,
-	domain.ToolWriteFile:            timeoutLocal,
-	domain.ToolEditFile:             timeoutLocal,
-	domain.ToolListDirectory:        timeoutLocal,
-	domain.ToolGlob:                 timeoutLocal,
-	domain.ToolGrep:                 timeoutLocal,
-	domain.ToolRunCommand:           timeoutRunCommand,
-	domain.ToolMemory:               timeoutLocal,
-	domain.ToolCreateImportTask:     timeoutLocal,
-	domain.ToolGetImportTask:        timeoutLocal,
-	domain.ToolListImportTasks:      timeoutLocal,
-	domain.ToolCancelImportTask:     timeoutLocal,
-	domain.ToolRetryImportTask:      timeoutLocal,
-	domain.ToolListArtifacts:        timeoutLocal,
-	domain.ToolLoadArtifacts:        timeoutLoadArtifacts,
+	agui.ToolGenerateImage:        timeoutGenerateImage,
+	agui.ToolQueryPhotosByContent: timeoutPhotoContent,
+	agui.ToolQueryPhotosByTime:    timeoutLocal,
+	agui.ToolQueryPhotosByPeople:  timeoutLocal,
+	agui.ToolQueryPhotosByPlace:   timeoutLocal,
+	agui.ToolReadFile:             timeoutLocal,
+	agui.ToolWriteFile:            timeoutLocal,
+	agui.ToolEditFile:             timeoutLocal,
+	agui.ToolListDirectory:        timeoutLocal,
+	agui.ToolGlob:                 timeoutLocal,
+	agui.ToolGrep:                 timeoutLocal,
+	agui.ToolRunCommand:           timeoutRunCommand,
+	agui.ToolMemory:               timeoutLocal,
+	agui.ToolCreateImportTask:     timeoutLocal,
+	agui.ToolGetImportTask:        timeoutLocal,
+	agui.ToolListImportTasks:      timeoutLocal,
+	agui.ToolCancelImportTask:     timeoutLocal,
+	agui.ToolRetryImportTask:      timeoutLocal,
+	agui.ToolListArtifacts:        timeoutLocal,
+	agui.ToolLoadArtifacts:        timeoutLoadArtifacts,
 }
 
 // DefaultTimeouts 返回内置工具默认超时的副本，供 policy.json 默认值与首次写入使用。

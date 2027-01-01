@@ -12,7 +12,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/service"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 func newFileSearchTestEnv(t *testing.T) (*fileTools, string, string) {
@@ -44,7 +44,7 @@ func TestFileSearchToolsRegisteredReadOnly(t *testing.T) {
 		Paths:    testPaths(t),
 		Approval: newTestGuard(t),
 	}))
-	for _, name := range []string{domain.ToolListDirectory, domain.ToolGlob, domain.ToolGrep} {
+	for _, name := range []string{agui.ToolListDirectory, agui.ToolGlob, agui.ToolGrep} {
 		meta := toolMetaByName(t, catalog, name)
 		if !meta.ReadOnly {
 			t.Errorf("%s 应注册为只读工具", name)

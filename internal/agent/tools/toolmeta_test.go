@@ -12,7 +12,7 @@ import (
 
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 type registerProbeArgs struct {
@@ -48,7 +48,7 @@ func TestGroupBuilderRejectsMissingDefaultTimeout(t *testing.T) {
 
 func TestGroupBuilderRequiresGuard(t *testing.T) {
 	b := newGroupBuilder(nil, nil)
-	b.addFunc(functiontool.Config{Name: domain.ToolReadFile, Description: "test"},
+	b.addFunc(functiontool.Config{Name: agui.ToolReadFile, Description: "test"},
 		func(adkagent.Context, registerProbeArgs) (registerProbeResult, error) {
 			return registerProbeResult{OK: true}, nil
 		}, readOnlyMeta())
@@ -73,7 +73,7 @@ func TestFunctionToolEnforcesTimeout(t *testing.T) {
 	meta := readOnlyMeta()
 	meta.Timeout = 20 * time.Millisecond
 	built, err := arktool.NewFunctionTool(
-		functiontool.Config{Name: domain.ToolReadFile, Description: "test"},
+		functiontool.Config{Name: agui.ToolReadFile, Description: "test"},
 		func(ctx adkagent.Context, _ registerProbeArgs) (registerProbeResult, error) {
 			select {
 			case <-ctx.Done():
@@ -116,18 +116,18 @@ func TestDefaultTimeoutsCoverBuiltinTools(t *testing.T) {
 	}
 	got := DefaultTimeouts()
 	for name, want := range map[string]time.Duration{
-		domain.ToolGenerateImage:        5*time.Minute + 30*time.Second,
-		domain.ToolQueryPhotosByContent: 2*time.Minute + 30*time.Second,
-		domain.ToolLoadArtifacts:        time.Minute,
-		domain.ToolReadFile:             30 * time.Second,
-		domain.ToolRunCommand:           MaxCommandTimeout + 30*time.Second,
+		agui.ToolGenerateImage:        5*time.Minute + 30*time.Second,
+		agui.ToolQueryPhotosByContent: 2*time.Minute + 30*time.Second,
+		agui.ToolLoadArtifacts:        time.Minute,
+		agui.ToolReadFile:             30 * time.Second,
+		agui.ToolRunCommand:           MaxCommandTimeout + 30*time.Second,
 	} {
 		if got[name] != want {
 			t.Errorf("DefaultTimeouts()[%q] = %v，期望 %v", name, got[name], want)
 		}
 	}
-	got[domain.ToolReadFile] = time.Second
-	if DefaultTimeouts()[domain.ToolReadFile] != 30*time.Second {
+	got[agui.ToolReadFile] = time.Second
+	if DefaultTimeouts()[agui.ToolReadFile] != 30*time.Second {
 		t.Fatal("DefaultTimeouts 应返回副本，修改不影响全局默认")
 	}
 }
@@ -143,7 +143,7 @@ func TestManagedToolResolvesTimeoutViaProvider(t *testing.T) {
 	var memory ToolMeta
 	found := false
 	for _, tw := range list {
-		if tw.Name() == domain.ToolMemory {
+		if tw.Name() == agui.ToolMemory {
 			memory = tw.(MetaProvider).Meta()
 			found = true
 		}
@@ -154,13 +154,13 @@ func TestManagedToolResolvesTimeoutViaProvider(t *testing.T) {
 	if memory.Timeout != 7*time.Second {
 		t.Fatalf("Meta().Timeout = %v，期望 provider 给的 7s", memory.Timeout)
 	}
-	if provider.seenName != domain.ToolMemory || provider.seenDefault != timeoutLocal {
+	if provider.seenName != agui.ToolMemory || provider.seenDefault != timeoutLocal {
 		t.Fatalf("provider 入参不正确：name=%q codeDefault=%v", provider.seenName, provider.seenDefault)
 	}
 	// 策略实时变化：下一次 Meta() 立即反映新值。
 	provider.timeout = 2 * time.Second
 	for _, tw := range list {
-		if tw.Name() == domain.ToolMemory && tw.(MetaProvider).Meta().Timeout != 2*time.Second {
+		if tw.Name() == agui.ToolMemory && tw.(MetaProvider).Meta().Timeout != 2*time.Second {
 			t.Fatalf("实时解析应反映新值，实际 %v", tw.(MetaProvider).Meta().Timeout)
 		}
 	}

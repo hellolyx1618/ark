@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -28,7 +28,7 @@ type readFileResult struct {
 // readFileDetailResult 从 read_file 的工具结果 JSON 中解出文本内容。错误结果、
 // 未完成结果和解析失败都返回 false，调用方回退到原来的输入/输出 JSON 详情。
 func readFileDetailResult(act *ActivityState) (readFileResult, bool) {
-	if act == nil || act.Action != domain.ToolReadFile || act.Result == nil {
+	if act == nil || act.Action != agui.ToolReadFile || act.Result == nil {
 		return readFileResult{}, false
 	}
 	raw := strings.TrimSpace(act.Result.Get())

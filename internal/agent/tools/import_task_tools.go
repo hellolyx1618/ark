@@ -7,6 +7,7 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool/functiontool"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 )
@@ -94,23 +95,23 @@ func ImportTaskTools(deps ImportTaskDeps) Group {
 	t := &importTools{imports: deps.Imports}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolCreateImportTask,
+		Name:        agui.ToolCreateImportTask,
 		Description: "用户明确要求导入本地照片文件或文件夹时调用。单张照片也创建只含 1 个文件的任务。只创建任务并立即返回 task_id，不等待导入完成。paths 可以是用户明确说出的单张图片文件，也可以是用户确认或明确说出的文件夹。",
 	}, t.CreateImportTask, writeMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolGetImportTask,
+		Name:        agui.ToolGetImportTask,
 		Description: "按 task_id 查询导入任务的状态、进度、统计和最近失败项。",
 	}, t.GetImportTask, readOnlyMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolListImportTasks,
+		Name:        agui.ToolListImportTasks,
 		Description: "列出最近的导入任务。用户问“我之前的导入怎么样了”时调用。",
 	}, t.ListImportTasks, readOnlyMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolCancelImportTask,
+		Name:        agui.ToolCancelImportTask,
 		Description: "取消排队、运行或暂停中的导入任务；已入库的照片不会被删除。只在用户明确要求取消时调用。",
 	}, t.CancelImportTask, writeMeta())
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolRetryImportTask,
+		Name:        agui.ToolRetryImportTask,
 		Description: "重试导入任务的失败项；item_ids 为空表示重试全部失败项。",
 	}, t.RetryImportTask, writeMeta())
 	return b.group()

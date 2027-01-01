@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/hellolyx1618/ark/internal/agent"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/usage"
@@ -112,7 +113,7 @@ type ActivityState struct {
 	Decision   *ui.Signal[ApprovalDecision]  // 仅审批 Activity 使用
 	FileIDs    *ui.Signal[[]string]          // 该活动产生的生成物文件 ID
 	Photos     *ui.Signal[[]domain.PhotoHit] // 照片检索命中的证据；只由结果事件写入
-	FileDiff   *ui.Signal[*domain.FileDiff]  // write/edit 的结构化文件差异；审批与工具详情共用
+	FileDiff   *ui.Signal[*agui.FileDiff]    // write/edit 的结构化文件差异；审批与工具详情共用
 	ToolCallID string                        // 审批 Activity 对应的原始工具调用 ID
 	// ApprovalScopes 是审批请求支持的授权范围；nil 表示旧式审批，仅支持单次批准。
 	ApprovalScopes []approval.Scope
@@ -123,7 +124,7 @@ type ActivityState struct {
 	// diffView 是 FileDiff 对应的只读差分视图状态，diffViewShown 记录它当前
 	// 展示的差异指针；重复渲染时复用同一份，避免展开与滚动状态丢失。
 	diffView      *editor.DiffState
-	diffViewShown *domain.FileDiff
+	diffViewShown *agui.FileDiff
 	// readFileEditor 是 read_file 详情里只读代码编辑器的状态，readFileShown
 	// 记录当前已载入的正文；结果刷新与重复渲染时复用同一份状态。
 	readFileEditor *editor.State
@@ -141,7 +142,7 @@ func NewActivity(id, action string) *ActivityState {
 		Decision: ui.NewSignal(ApprovalPending),
 		FileIDs:  ui.NewSignalFunc([]string{}, nil),
 		Photos:   ui.NewSignalFunc([]domain.PhotoHit{}, nil),
-		FileDiff: ui.NewSignal[*domain.FileDiff](nil),
+		FileDiff: ui.NewSignal[*agui.FileDiff](nil),
 	}
 }
 

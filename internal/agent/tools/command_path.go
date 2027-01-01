@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/hellolyx1618/ark/internal/approval"
-	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // commandApprovalReasons 汇总 run_command 需要审批的原因：cwd 在会话目录与
@@ -18,7 +17,7 @@ func (t *commandTools) commandApprovalReasons(command, cwd string, inSession boo
 	if !trustedCwd {
 		reasons = append(reasons, "cwd 在当前会话目录之外："+cwd)
 	}
-	if reason := domain.CommandApprovalReason(command); reason != "" {
+	if reason := approval.CommandApprovalReason(command); reason != "" {
 		reasons = append(reasons, reason)
 	}
 	return dedupeStrings(reasons)

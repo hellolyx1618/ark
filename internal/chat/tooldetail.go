@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 )
 
@@ -87,7 +87,7 @@ func stripToolDetailFields(raw string, keys ...string) string {
 // stripToolProvenance 移除结果里的宿主来源标注 _provenance。
 // 该字段用于给模型标明「工具输出是不可信数据」，界面详情不需要呈现。
 func stripToolProvenance(raw string) string {
-	return stripToolDetailFields(raw, domain.ToolOutputProvenanceKey)
+	return stripToolDetailFields(raw, agui.ToolOutputProvenanceKey)
 }
 
 // stripToolDisplayArg 移除入参里的展示用字段（purpose 及其兼容别名）。
@@ -123,7 +123,7 @@ func fileArgName(path string) string {
 // 其它工具或参数解析失败时返回空串。presentToolRow 用它给文件工具显示文件名并打开右侧栏预览。
 func toolFileArgPath(name, raw string) string {
 	switch name {
-	case domain.ToolReadFile, domain.ToolEditFile, domain.ToolWriteFile:
+	case agui.ToolReadFile, agui.ToolEditFile, agui.ToolWriteFile:
 	default:
 		return ""
 	}

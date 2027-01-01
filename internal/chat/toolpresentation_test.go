@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 // toolRowDetailText 按界面顺序拼出动作名之外的展示文本。
@@ -40,7 +40,7 @@ func TestMCPToolNamePresentation(t *testing.T) {
 
 func TestSummarizeTruncatedReadFile(t *testing.T) {
 	raw := `{"path":"/Users/example/notes.md","content":"abc","start_line":1,"end_line":40,"total_lines":120,"size":4096,"total_size":40960,"truncated":true,"next_start_line":41}`
-	row := presentToolRow(domain.ToolReadFile, `{"path":"/Users/example/notes.md"}`, raw)
+	row := presentToolRow(agui.ToolReadFile, `{"path":"/Users/example/notes.md"}`, raw)
 	if got, want := toolRowDetailText(row), "notes.md · 已读取 L1-40 / 共 120 行 · 4.0 KB / 共 40.0 KB（已截断）"; got != want {
 		t.Errorf("truncated read row = %q, want %q", got, want)
 	}
@@ -92,21 +92,21 @@ func TestFileToolResultsShowFileNameThenOutcome(t *testing.T) {
 	}{
 		{
 			name: "read",
-			tool: domain.ToolReadFile,
+			tool: agui.ToolReadFile,
 			args: `{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","content":"abc","start_line":1,"end_line":1,"total_lines":1,"size":3,"total_size":3}`,
 			want: "2026-12-21-notes.md · 已读取 L1 / 共 1 行 · 3 字节",
 		},
 		{
 			name: "edit",
-			tool: domain.ToolEditFile,
+			tool: agui.ToolEditFile,
 			args: `{"path":"/Users/example/MyArk/2026-12-21-notes.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/2026-12-21-notes.md","replacements":1,"size":8}`,
 			want: "2026-12-21-notes.md · 已编辑 1 处",
 		},
 		{
 			name: "write",
-			tool: domain.ToolWriteFile,
+			tool: agui.ToolWriteFile,
 			args: `{"path":"/Users/example/MyArk/report.md"}`,
 			raw:  `{"path":"/Users/example/MyArk/report.md","size":8}`,
 			want: "report.md · 已保存",
@@ -226,7 +226,7 @@ escape
 		{"error", `{"error":{"message":"扫描失败"}}`, "错误：扫描失败"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := summarizeToolResult(domain.ToolListSkills, tc.raw); got != tc.want {
+			if got := summarizeToolResult(agui.ToolListSkills, tc.raw); got != tc.want {
 				t.Errorf("list_skills 摘要 = %q，想要 %q", got, tc.want)
 			}
 		})
@@ -236,10 +236,10 @@ escape
 		skills[1].Description != "描述里有 <script> 标签" {
 		t.Fatalf("技能清单解析结果 = %+v, ok=%v", skills, ok)
 	}
-	if got := summarizeToolResult(domain.ToolLoadSkill, `{"result":{"skill_name":"weekly-report","instructions":"..."}}`); got != "已加载 weekly-report" {
+	if got := summarizeToolResult(agui.ToolLoadSkill, `{"result":{"skill_name":"weekly-report","instructions":"..."}}`); got != "已加载 weekly-report" {
 		t.Errorf("load_skill 摘要 = %q", got)
 	}
-	if got := summarizeToolResult(domain.ToolLoadSkillResource,
+	if got := summarizeToolResult(agui.ToolLoadSkillResource,
 		`{"result":{"skill_name":"weekly-report","path":"references/template.md","content":"..."}}`); got != "已读取 references/template.md" {
 		t.Errorf("load_skill_resource 摘要 = %q", got)
 	}
@@ -337,28 +337,28 @@ func TestToolRowDescriptionPriorityAndFileQuantification(t *testing.T) {
 	}{
 		{
 			name:    "time photo description",
-			tool:    domain.ToolQueryPhotosByTime,
+			tool:    agui.ToolQueryPhotosByTime,
 			args:    `{"purpose":"找去年夏天的照片","start":"2024-06-01T00:00:00+08:00","end":"2024-08-31T23:59:00+08:00"}`,
 			raw:     `[{"id":1,"caption":"海边"}]`,
 			wantArg: "找去年夏天的照片", wantOutcome: "找到 1 张照片",
 		},
 		{
 			name:    "read file with description",
-			tool:    domain.ToolReadFile,
+			tool:    agui.ToolReadFile,
 			args:    `{"purpose":"查看笔记内容","path":"/Users/example/notes.md"}`,
 			raw:     `{"path":"/Users/example/notes.md","content":"abc","start_line":1,"end_line":1,"total_lines":1,"size":3,"total_size":3}`,
 			wantArg: "查看笔记内容", wantFile: "/Users/example/notes.md", wantOutcome: "已读取 L1 / 共 1 行 · 3 字节",
 		},
 		{
 			name:    "edit file with description",
-			tool:    domain.ToolEditFile,
+			tool:    agui.ToolEditFile,
 			args:    `{"purpose":"修正两处标题","path":"/Users/example/notes.md"}`,
 			raw:     `{"path":"/Users/example/notes.md","replacements":2,"size":8}`,
 			wantArg: "修正两处标题", wantFile: "/Users/example/notes.md", wantOutcome: "已编辑 2 处",
 		},
 		{
 			name:    "write file with description",
-			tool:    domain.ToolWriteFile,
+			tool:    agui.ToolWriteFile,
 			args:    `{"purpose":"写入周报","path":"/Users/example/report.md"}`,
 			raw:     `{"path":"/Users/example/report.md","size":8}`,
 			wantArg: "写入周报", wantFile: "/Users/example/report.md", wantOutcome: "已保存",

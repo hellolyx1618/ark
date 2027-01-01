@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 func TestApprovalDiffTextShowsChangeWithContext(t *testing.T) {
@@ -51,7 +51,7 @@ func TestBuildFileDiffLinesAndStats(t *testing.T) {
 		t.Fatalf("路径或增删统计不正确：%#v", diff)
 	}
 	// 变化行 b/B 前后各保留两行上下文。
-	wantOps := []string{domain.DiffOpContext, domain.DiffOpDeleted, domain.DiffOpAdded, domain.DiffOpContext, domain.DiffOpContext}
+	wantOps := []string{agui.DiffOpContext, agui.DiffOpDeleted, agui.DiffOpAdded, agui.DiffOpContext, agui.DiffOpContext}
 	if len(diff.Lines) != len(wantOps) {
 		t.Fatalf("diff 行数 = %d，期望 %d：%#v", len(diff.Lines), len(wantOps), diff.Lines)
 	}
@@ -70,7 +70,7 @@ func TestBuildFileDiffNewFileAndGap(t *testing.T) {
 	if diff == nil || diff.Added != 1 || diff.Deleted != 0 {
 		t.Fatalf("新文件应只有一行新增：%#v", diff)
 	}
-	if len(diff.Lines) != 1 || diff.Lines[0].Op != domain.DiffOpAdded || diff.Lines[0].NewLine != 1 {
+	if len(diff.Lines) != 1 || diff.Lines[0].Op != agui.DiffOpAdded || diff.Lines[0].NewLine != 1 {
 		t.Fatalf("新文件的 diff 行不正确：%#v", diff.Lines)
 	}
 
@@ -82,7 +82,7 @@ func TestBuildFileDiffNewFileAndGap(t *testing.T) {
 	}
 	foundGap := false
 	for _, line := range diff.Lines {
-		if line.Op == domain.DiffOpGap {
+		if line.Op == agui.DiffOpGap {
 			foundGap = true
 		}
 	}

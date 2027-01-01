@@ -54,15 +54,6 @@ func (t ImportTask) Percent() float64 {
 	return float64(t.Done) / float64(t.Total)
 }
 
-// IsActive 表示任务还在进行中（含排队、暂停和终端前的失败态）。
-func (t ImportTask) IsActive() bool {
-	switch t.Status {
-	case ImportTaskQueued, ImportTaskRunning, ImportTaskPaused, ImportTaskPartial, ImportTaskFailed:
-		return true
-	}
-	return false
-}
-
 // ImportTaskItem 是导入任务里的一个文件。重试只更新同一行，不新增明细。
 type ImportTaskItem struct {
 	ID         int64     `json:"id"`

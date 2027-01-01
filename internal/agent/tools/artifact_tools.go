@@ -19,6 +19,7 @@ import (
 	"google.golang.org/adk/v2/tool/toolutils"
 	"google.golang.org/genai"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 	"github.com/hellolyx1618/ark/internal/utils"
@@ -83,7 +84,7 @@ func newLoadArtifactsTool(artifacts ArtifactQueries, policy arktool.PolicyProvid
 	return &loadArtifactsTool{artifacts: artifacts, policy: policy}
 }
 
-func (*loadArtifactsTool) Name() string { return domain.ToolLoadArtifacts }
+func (*loadArtifactsTool) Name() string { return agui.ToolLoadArtifacts }
 func (*loadArtifactsTool) Description() string {
 	return "Loads the artifacts and adds them to the session."
 }
@@ -92,13 +93,13 @@ func (*loadArtifactsTool) IsLongRunning() bool { return false }
 // Meta 通过 MetaProvider 暴露生成物工具的生命周期元数据；超时经 provider 动态解析。
 func (t *loadArtifactsTool) Meta() ToolMeta {
 	meta := readOnlyMeta()
-	meta.Timeout = resolveToolTimeout(t.policy, domain.ToolLoadArtifacts, defaultToolTimeouts[domain.ToolLoadArtifacts])
+	meta.Timeout = resolveToolTimeout(t.policy, agui.ToolLoadArtifacts, defaultToolTimeouts[agui.ToolLoadArtifacts])
 	return meta
 }
 
 func (*loadArtifactsTool) Declaration() *genai.FunctionDeclaration {
 	return &genai.FunctionDeclaration{
-		Name:        domain.ToolLoadArtifacts,
+		Name:        agui.ToolLoadArtifacts,
 		Description: "Loads the artifacts and adds them to the session.",
 		Parameters: &genai.Schema{
 			Type: "OBJECT",
@@ -625,7 +626,7 @@ func ArtifactTools(deps ArtifactDeps) Group {
 	t := &artifactTools{artifacts: deps.Artifacts}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
-		Name: domain.ToolListArtifacts,
+		Name: agui.ToolListArtifacts,
 		Description: "列出当前会话可用的生成物及各自保留的版本。查看内容用 load_artifacts 按名称加载；" +
 			"只在需要了解生成物时调用，不要每轮都调用。",
 	}, t.ListArtifacts, readOnlyMeta())

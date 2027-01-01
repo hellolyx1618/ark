@@ -56,7 +56,7 @@ import (
 // 可以位于任意位置（含主目录外）。以下任一情况先审批，批准前不启动进程：
 //
 //   - cwd 位于当前会话目录与可信根之外（含主目录外）；
-//   - 命令包含高风险操作（domain.CommandApprovalReason）：删除类命令
+//   - 命令包含高风险操作（approval.CommandApprovalReason）：删除类命令
 //     （rm/rmdir/unlink/shred/srm/truncate）、动态脚本执行（eval、sh/bash/zsh/dash/
 //     ksh/fish -c）、xargs 接删除类命令、find -delete 或 -exec/-execdir/-ok/-okdir
 //     删除、git clean/rm/reset --hard，以及引号未闭合、命令替换 $(...)、反引号
@@ -66,7 +66,7 @@ import (
 // 只按实际 cwd 与高危操作判断。
 //
 // 命令审批说明包含“审批原因”列表；审批约束按 command 精确绑定，命令效果与
-// 目录相关（!domain.CommandCwdIsIrrelevant）时再绑定规范化后的 cwd。
+// 目录相关（!approval.CommandCwdIsIrrelevant）时再绑定规范化后的 cwd。
 //
 // 三、其他工具与通用机制
 //

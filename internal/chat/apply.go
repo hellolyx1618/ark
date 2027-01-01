@@ -181,7 +181,7 @@ func failRunningActivities(t *Turn) {
 
 // failTurn 把一轮运行错误收口：保留已产生的部分正文，失败正在进行的活动，
 // 写入错误信息并置为失败。调用后该轮不再接受后续事件。
-func failTurn(t *Turn, rt *turnRuntime, message, code string, details domain.RunErrorDetails) {
+func failTurn(t *Turn, rt *turnRuntime, message, code string, details agentagui.RunErrorDetails) {
 	flushText(t, rt)
 	failRunningActivities(t)
 	if message == "" && code == "" {
@@ -333,7 +333,7 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev aguiev.Event) {
 			act.FileDiff.Set(diff)
 		}
 		if isPhotoToolName(name) {
-			act.Photos.Set(domain.PhotoHitsFromResult([]byte(e.Content)))
+			act.Photos.Set(photoHitsFromResult([]byte(e.Content)))
 		}
 		// 工具结果只给出 agent_session_files 的文件 ID。
 		if ref, ok := toolResultFileRef(e.Content); ok {
@@ -370,14 +370,14 @@ func applyTurnEvent(t *Turn, rt *turnRuntime, ev aguiev.Event) {
 }
 
 // terminalErrorDetails 从 RUN_ERROR 元数据里取护栏错误的上限与已用量。
-func terminalErrorDetails(ev aguiev.Event) domain.RunErrorDetails {
+func terminalErrorDetails(ev aguiev.Event) agentagui.RunErrorDetails {
 	base := ev.GetBaseEvent()
 	if base == nil || base.Metadata == nil {
-		return domain.RunErrorDetails{}
+		return agentagui.RunErrorDetails{}
 	}
-	return domain.RunErrorDetails{
-		Limit: metadataInt(base.Metadata[domain.RunErrorLimitMetadataKey]),
-		Used:  metadataInt(base.Metadata[domain.RunErrorUsedMetadataKey]),
+	return agentagui.RunErrorDetails{
+		Limit: metadataInt(base.Metadata[agentagui.RunErrorLimitMetadataKey]),
+		Used:  metadataInt(base.Metadata[agentagui.RunErrorUsedMetadataKey]),
 	}
 }
 
@@ -404,11 +404,11 @@ func terminalContextUsage(ev aguiev.Event) (int64, bool) {
 	if base == nil || base.Metadata == nil {
 		return 0, false
 	}
-	used, ok := base.Metadata[domain.ContextUsedMetadataKey].(int64)
+	used, ok := base.Metadata[agentagui.ContextUsedMetadataKey].(int64)
 	if !ok || used <= 0 {
 		return 0, false
 	}
-	estimated, _ := base.Metadata[domain.ContextEstimatedMetadataKey].(bool)
+	estimated, _ := base.Metadata[agentagui.ContextEstimatedMetadataKey].(bool)
 	return used, estimated
 }
 
@@ -423,4 +423,42 @@ func terminalContextBreakdown(ev aguiev.Event) *usage.ContextUsageBreakdown {
 		return nil
 	}
 	return &bd
+}
+
+// photoHitsFromResult 从工具返回的原始 JSON 里解出照片命中。
+//
+// 工具结果有三种形状：直接数组、包在 result 里的数组、包在 output 里的数组。
+func photoHitsFromResult(raw []byte) []domain.PhotoHit {
+	if len(raw) == 0 {
+		return nil
+	}
+	var wrapped struct {
+		Result []domain.PhotoHit `json:"result"`
+		Output []domain.PhotoHit `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &wrapped); err == nil {
+		if items := cleanPhotoHits(wrapped.Result); len(items) > 0 {
+			return items
+		}
+		if items := cleanPhotoHits(wrapped.Output); len(items) > 0 {
+			return items
+		}
+	}
+	var direct []domain.PhotoHit
+	if err := json.Unmarshal(raw, &direct); err == nil {
+		return cleanPhotoHits(direct)
+	}
+	return nil
+}
+
+// cleanPhotoHits 丢掉空条目。
+func cleanPhotoHits(items []domain.PhotoHit) []domain.PhotoHit {
+	out := make([]domain.PhotoHit, 0, len(items))
+	for _, item := range items {
+		if item.ID == 0 && item.OriginPath == "" && item.Caption == "" {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }

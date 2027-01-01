@@ -9,7 +9,7 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 func newApprovedMemoryContext(sessionID string) *testToolContext {
@@ -99,10 +99,10 @@ func TestMemoryApprovalShowsDiffAndBlocksWrite(t *testing.T) {
 	if !strings.Contains(ctx.hints[0], "新增一条长期记忆") || !strings.Contains(ctx.hints[0], "+ - 用户不吃香菜") {
 		t.Fatalf("审批文案应说明操作并带 diff：%q", ctx.hints[0])
 	}
-	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != domain.ApprovalKindFileDiff {
+	if len(ctx.payloads) != 1 || ctx.payloads[0]["kind"] != agui.ApprovalKindFileDiff {
 		t.Fatalf("memory 审批 payload 应带结构化 diff：%#v", ctx.payloads)
 	}
-	if diff, ok := ctx.payloads[0]["diff"].(*domain.FileDiff); !ok || diff == nil || diff.Added != 2 || diff.Deleted != 0 {
+	if diff, ok := ctx.payloads[0]["diff"].(*agui.FileDiff); !ok || diff == nil || diff.Added != 2 || diff.Deleted != 0 {
 		t.Fatalf("memory 审批 payload 的 diff 不正确：%#v", ctx.payloads[0]["diff"])
 	}
 	if got, _ := ps.Read(contextfiles.Memory); got != before {
@@ -117,7 +117,7 @@ func TestMemoryApprovalShowsDiffAndBlocksWrite(t *testing.T) {
 	if got, _ := ps.Read(contextfiles.Memory); !strings.Contains(got, "不吃香菜") {
 		t.Fatalf("批准后应写入长期记忆：%q", got)
 	}
-	if diff, ok := approved.actions.StateDelta[domain.FileDiffStateKey].(*domain.FileDiff); !ok ||
+	if diff, ok := approved.actions.StateDelta[agui.FileDiffStateKey].(*agui.FileDiff); !ok ||
 		diff == nil || diff.CallID != "call-memory" || diff.Added != 2 {
 		t.Fatalf("批准后的 memory 写入应送出 diff：%#v", approved.actions.StateDelta)
 	}

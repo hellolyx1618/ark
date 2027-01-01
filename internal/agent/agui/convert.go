@@ -13,7 +13,6 @@ import (
 	"google.golang.org/adk/v2/tool/toolconfirmation"
 	"google.golang.org/genai"
 
-	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/usage"
 )
 
@@ -22,7 +21,7 @@ func ContextBreakdownFromCustomMetadata(meta map[string]any) (usage.ContextUsage
 	if meta == nil {
 		return usage.ContextUsageBreakdown{}, false
 	}
-	return decodeContextBreakdown(meta[domain.ContextBreakdownCustomMetadataKey])
+	return decodeContextBreakdown(meta[ContextBreakdownCustomMetadataKey])
 }
 
 // ContextBreakdownFromTerminalMetadata 从 AG-UI 终态事件元数据里解析一次模型请求的分项。
@@ -30,7 +29,7 @@ func ContextBreakdownFromTerminalMetadata(meta map[string]any) (usage.ContextUsa
 	if meta == nil {
 		return usage.ContextUsageBreakdown{}, false
 	}
-	return decodeContextBreakdown(meta[domain.ContextBreakdownMetadataKey])
+	return decodeContextBreakdown(meta[ContextBreakdownMetadataKey])
 }
 
 func decodeContextBreakdown(raw any) (usage.ContextUsageBreakdown, bool) {
@@ -235,13 +234,13 @@ func (c *Converter) Convert(ev *session.Event) []aguiev.Event {
 }
 
 // decodeFileDiff 从 StateDelta 的值解出结构化 diff。真实运行时值是
-// *domain.FileDiff，历史回放里可能是 JSON 往返后的 map，两种都接受。
-func decodeFileDiff(value any) *domain.FileDiff {
+// *FileDiff，历史回放里可能是 JSON 往返后的 map，两种都接受。
+func decodeFileDiff(value any) *FileDiff {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil
 	}
-	var diff domain.FileDiff
+	var diff FileDiff
 	if err := json.Unmarshal(raw, &diff); err != nil || diff.CallID == "" {
 		return nil
 	}
@@ -251,7 +250,7 @@ func decodeFileDiff(value any) *domain.FileDiff {
 // handleFileDiff 把 StateDelta 旁路里的文件 diff 挂到同一事件已产出的
 // ToolCallResultEvent 上。它不改普通状态增量：handleStateDelta 会跳过这个内部键。
 func (c *Converter) handleFileDiff(delta map[string]any, out []aguiev.Event) []aguiev.Event {
-	value, ok := delta[domain.FileDiffStateKey]
+	value, ok := delta[FileDiffStateKey]
 	if !ok {
 		return out
 	}
@@ -267,7 +266,7 @@ func (c *Converter) handleFileDiff(delta map[string]any, out []aguiev.Event) []a
 		if result.Metadata == nil {
 			result.Metadata = types.Metadata{}
 		}
-		result.Metadata[domain.FileDiffMetadataKey] = fileDiff
+		result.Metadata[FileDiffMetadataKey] = fileDiff
 	}
 	return out
 }
@@ -376,7 +375,7 @@ func (c *Converter) StartRun(invocationID string) aguiev.Event {
 	c.invocationID = invocationID
 	ev := aguiev.NewRunStartedEvent(c.threadID, c.runID)
 	if invocationID != "" {
-		ev.BaseEvent.Metadata = types.Metadata{domain.InvocationIDMetadataKey: invocationID}
+		ev.BaseEvent.Metadata = types.Metadata{InvocationIDMetadataKey: invocationID}
 	}
 	return ev
 }
@@ -465,12 +464,12 @@ func (c *Converter) FinishRunStopped() []aguiev.Event {
 // ErrorRun generates the RUN_ERROR event(s). message is the user-visible text;
 // code is the stable error code carried into the event. The caller owns both.
 func (c *Converter) ErrorRun(message, code string) []aguiev.Event {
-	return c.ErrorRunWithDetails(message, code, domain.RunErrorDetails{})
+	return c.ErrorRunWithDetails(message, code, RunErrorDetails{})
 }
 
 // ErrorRunWithDetails 与 ErrorRun 相同，并把护栏类错误的进度（上限与已用量）
 // 写进事件元数据，供界面渲染结构化详情。
-func (c *Converter) ErrorRunWithDetails(message, code string, details domain.RunErrorDetails) []aguiev.Event {
+func (c *Converter) ErrorRunWithDetails(message, code string, details RunErrorDetails) []aguiev.Event {
 	if message == "" {
 		message = code
 	}
@@ -493,10 +492,10 @@ func (c *Converter) ErrorRunWithDetails(message, code string, details domain.Run
 				base.Metadata = types.Metadata{}
 			}
 			if details.Limit > 0 {
-				base.Metadata[domain.RunErrorLimitMetadataKey] = details.Limit
+				base.Metadata[RunErrorLimitMetadataKey] = details.Limit
 			}
 			if details.Used > 0 {
-				base.Metadata[domain.RunErrorUsedMetadataKey] = details.Used
+				base.Metadata[RunErrorUsedMetadataKey] = details.Used
 			}
 		}
 	}
@@ -523,13 +522,13 @@ func (c *Converter) withContextMeta(ev aguiev.Event) aguiev.Event {
 		base.Metadata = types.Metadata{}
 	}
 	if c.lastBreakdown != nil {
-		base.Metadata[domain.ContextBreakdownMetadataKey] = *c.lastBreakdown
+		base.Metadata[ContextBreakdownMetadataKey] = *c.lastBreakdown
 	}
 	if used > 0 {
-		base.Metadata[domain.ContextUsedMetadataKey] = used
+		base.Metadata[ContextUsedMetadataKey] = used
 	}
 	if estimated {
-		base.Metadata[domain.ContextEstimatedMetadataKey] = true
+		base.Metadata[ContextEstimatedMetadataKey] = true
 	}
 	return ev
 }
@@ -776,7 +775,7 @@ func (c *Converter) removePending(id string) {
 func (c *Converter) handleStateDelta(delta map[string]any) []aguiev.Event {
 	keys := make([]string, 0, len(delta))
 	for key := range delta {
-		if key == domain.FileDiffStateKey {
+		if key == FileDiffStateKey {
 			continue // 内部 UI 旁路键由 handleFileDiff 处理，不作为普通状态下发
 		}
 		keys = append(keys, key)

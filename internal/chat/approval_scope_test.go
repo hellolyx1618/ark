@@ -10,7 +10,6 @@ import (
 
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/approval"
-	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
 
@@ -143,7 +142,7 @@ func TestApproveRestoredPendingTurnResumes(t *testing.T) {
 			Reason:     agentagui.InterruptReasonToolCall,
 			ToolCallID: "call-1",
 			Message:    "运行命令",
-			Metadata:   types.Metadata{"toolName": domain.ToolRunCommand},
+			Metadata:   types.Metadata{"toolName": agentagui.ToolRunCommand},
 		}})))
 	s.Turns.Set([]*Turn{turn})
 	m.sessionRt[s.ID] = newSessionRuntime(s)
@@ -171,7 +170,7 @@ func TestApprovalConfirmLine(t *testing.T) {
 	}{
 		{
 			name:   "command_only",
-			action: domain.ToolRunCommand,
+			action: agentagui.ToolRunCommand,
 			detail: "运行本地命令（以当前用户身份在本机执行，不受沙箱限制）：\n\nrm -f /tmp/a.md\n\n工作目录：/tmp\n超时：120 秒",
 			want:   "rm -f /tmp/a.md",
 		},

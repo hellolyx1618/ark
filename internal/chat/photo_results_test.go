@@ -8,6 +8,7 @@ import (
 	aguiev "github.com/ag-ui-protocol/ag-ui/sdks/community/go/pkg/core/events"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 )
@@ -16,8 +17,8 @@ func addPhotoResultActivity(t *testing.T, turn *Turn, id string, hits []domain.P
 	t.Helper()
 	rt := newTurnRuntime(turn)
 	step := groupStep(turn, rt, StepTools, "tools-"+id, "执行过程")
-	act := NewActivity(id, domain.ToolQueryPhotosByContent)
-	act.Name = toolDisplayName(domain.ToolQueryPhotosByContent)
+	act := NewActivity(id, agui.ToolQueryPhotosByContent)
+	act.Name = toolDisplayName(agui.ToolQueryPhotosByContent)
 	encoded, err := json.Marshal(hits)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +69,7 @@ func TestPhotoResultVisibleCountFitsWidth(t *testing.T) {
 func TestToolResultStoresPhotoHits(t *testing.T) {
 	turn := NewTurn("t1", "找海边照片")
 	rt := newTurnRuntime(turn)
-	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", domain.ToolQueryPhotosByContent))
+	applyTurnEvent(turn, rt, aguiev.NewToolCallStartEvent("call-1", agui.ToolQueryPhotosByContent))
 	applyTurnEvent(turn, rt, aguiev.NewToolCallResultEvent("tool-msg-1", "call-1", `{"result":[`+
 		`{"id":7,"caption":"海边日落","placeName":"青岛","tsStart":"2026-12-10 01:40","people":["人物甲"],"originPath":"/photos/7.jpg"},`+
 		`{"id":9,"caption":"栈桥","tsStart":"2026-12-10 02:10","originPath":"/photos/9.jpg"}]}`))

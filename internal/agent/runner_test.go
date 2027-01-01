@@ -592,7 +592,7 @@ func TestRunPersistsTurnContextAsTurnUsageSideEvent(t *testing.T) {
 		switch e := ev.(type) {
 		case *aguiev.RunStartedEvent:
 			if base := e.GetBaseEvent(); base != nil {
-				invocationID, _ = base.Metadata[domain.InvocationIDMetadataKey].(string)
+				invocationID, _ = base.Metadata[agentagui.InvocationIDMetadataKey].(string)
 			}
 		case *aguiev.RunFinishedEvent:
 			terminal = e
@@ -602,11 +602,11 @@ func TestRunPersistsTurnContextAsTurnUsageSideEvent(t *testing.T) {
 		t.Fatal("缺少带元数据的 RUN_FINISHED")
 	}
 	meta := terminal.GetBaseEvent().Metadata
-	termUsed, ok := meta[domain.ContextUsedMetadataKey].(int64)
+	termUsed, ok := meta[agentagui.ContextUsedMetadataKey].(int64)
 	if !ok || termUsed != 17 {
-		t.Fatalf("终态 contextUsed = %v，期望 17（实测输入 15 + 回复“好的”估算 2）", meta[domain.ContextUsedMetadataKey])
+		t.Fatalf("终态 contextUsed = %v，期望 17（实测输入 15 + 回复“好的”估算 2）", meta[agentagui.ContextUsedMetadataKey])
 	}
-	if estimated, _ := meta[domain.ContextEstimatedMetadataKey].(bool); !estimated {
+	if estimated, _ := meta[agentagui.ContextEstimatedMetadataKey].(bool); !estimated {
 		t.Fatalf("含回复估算尾部时应标记估算：%v", meta)
 	}
 
@@ -1195,7 +1195,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	target = filepath.Join(resolvedDir, filepath.Base(target))
 	pendingCtx := newTestToolContext("s1")
-	res, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, pendingCtx, domain.ToolWriteFile, map[string]any{
+	res, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, pendingCtx, agentagui.ToolWriteFile, map[string]any{
 		"path": target, "content": "hello",
 	})
 	if err != nil {
@@ -1209,7 +1209,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	approvedCtx := newTestToolContext("s1")
 	approvedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
-	res, err = runCatalogTool[agenttools.WriteFileResult](t, catalog, approvedCtx, domain.ToolWriteFile, map[string]any{
+	res, err = runCatalogTool[agenttools.WriteFileResult](t, catalog, approvedCtx, agentagui.ToolWriteFile, map[string]any{
 		"path": target, "content": "hello",
 	})
 	if err != nil {
@@ -1226,7 +1226,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res2, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, approvedCtx, domain.ToolWriteFile, map[string]any{
+	res2, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, approvedCtx, agentagui.ToolWriteFile, map[string]any{
 		"path": other, "content": "world",
 	})
 	if err != nil {
@@ -1242,7 +1242,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 		"edits": []map[string]any{{"old": "hello", "new": "hi"}},
 	}
 	editPendingCtx := newTestToolContext("s1")
-	pendingEdit, err := runCatalogTool[agenttools.EditFileResult](t, catalog, editPendingCtx, domain.ToolEditFile, editArgs)
+	pendingEdit, err := runCatalogTool[agenttools.EditFileResult](t, catalog, editPendingCtx, agentagui.ToolEditFile, editArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1254,7 +1254,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	editApprovedCtx := newTestToolContext("s1")
 	editApprovedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
-	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, editApprovedCtx, domain.ToolEditFile, editArgs)
+	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, editApprovedCtx, agentagui.ToolEditFile, editArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1269,7 +1269,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	outsidePath := filepath.Join(resolvedOutside, "report.md")
 	outsidePendingCtx := newTestToolContext("s1")
-	outsidePending, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, outsidePendingCtx, domain.ToolWriteFile, map[string]any{
+	outsidePending, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, outsidePendingCtx, agentagui.ToolWriteFile, map[string]any{
 		"path": outsidePath, "content": "outside",
 	})
 	if err != nil {
@@ -1283,7 +1283,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	outsideApprovedCtx := newTestToolContext("s1")
 	outsideApprovedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
-	outsideRes, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, outsideApprovedCtx, domain.ToolWriteFile, map[string]any{
+	outsideRes, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, outsideApprovedCtx, agentagui.ToolWriteFile, map[string]any{
 		"path": outsidePath, "content": "outside",
 	})
 	if err != nil || outsideRes.FileID == "" {
@@ -1292,13 +1292,13 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	if got, err := os.ReadFile(outsidePath); err != nil || string(got) != "outside" {
 		t.Fatalf("主目录外文件内容不正确：%q / %v", got, err)
 	}
-	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, agentagui.ToolWriteFile, map[string]any{
 		"path": "notes/relative.md", "content": "bad",
 	}); !errors.Is(err, agenttools.ErrInvalidArgs) {
 		t.Errorf("相对路径应拒绝，实际 %v", err)
 	}
 	outsideEditPendingCtx := newTestToolContext("s1")
-	outsideEditPending, err := runCatalogTool[agenttools.EditFileResult](t, catalog, outsideEditPendingCtx, domain.ToolEditFile, map[string]any{
+	outsideEditPending, err := runCatalogTool[agenttools.EditFileResult](t, catalog, outsideEditPendingCtx, agentagui.ToolEditFile, map[string]any{
 		"path":  outsidePath,
 		"edits": []map[string]any{{"old": "outside", "new": "edited"}},
 	})
@@ -1310,7 +1310,7 @@ func TestWriteGeneratedFileToAbsolutePath(t *testing.T) {
 	}
 	outsideEditApprovedCtx := newTestToolContext("s1")
 	outsideEditApprovedCtx.confirmation = &toolconfirmation.ToolConfirmation{Confirmed: true}
-	outsideEdited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, outsideEditApprovedCtx, domain.ToolEditFile, map[string]any{
+	outsideEdited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, outsideEditApprovedCtx, agentagui.ToolEditFile, map[string]any{
 		"path":  outsidePath,
 		"edits": []map[string]any{{"old": "outside", "new": "edited"}},
 	})
@@ -1537,7 +1537,7 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	path := ps.Path(contextfiles.Soul)
 	content := "- 回答先给结论\n"
 
-	res, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+	res, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, agentagui.ToolWriteFile, map[string]any{
 		"path": path, "content": content, "overwrite": true,
 	})
 	if err != nil {
@@ -1546,11 +1546,11 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if res.Path != path || res.FileID != "" {
 		t.Fatalf("个人状态更新不应登记生成物：%+v", res)
 	}
-	read, err := runCatalogTool[agenttools.ReadFileResult](t, catalog, ctx, domain.ToolReadFile, map[string]any{"path": path})
+	read, err := runCatalogTool[agenttools.ReadFileResult](t, catalog, ctx, agentagui.ToolReadFile, map[string]any{"path": path})
 	if err != nil || read.Content != content || read.Path != path {
 		t.Fatalf("通用工具读取个人文件失败：%+v, %v", read, err)
 	}
-	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, agentagui.ToolEditFile, map[string]any{
 		"path":  path,
 		"edits": []map[string]any{{"old": "回答先给结论", "new": "回答先给结论，再补依据"}},
 	})
@@ -1560,17 +1560,17 @@ func TestGenericFileToolsReadWritePersonalFiles(t *testing.T) {
 	if edited.Replacements != 1 || edited.FileID != "" {
 		t.Fatalf("个人文件局部编辑结果不正确：%+v", edited)
 	}
-	read, err = runCatalogTool[agenttools.ReadFileResult](t, catalog, ctx, domain.ToolReadFile, map[string]any{"path": path})
+	read, err = runCatalogTool[agenttools.ReadFileResult](t, catalog, ctx, agentagui.ToolReadFile, map[string]any{"path": path})
 	if err != nil || read.Content != "- 回答先给结论，再补依据\n" {
 		t.Fatalf("个人文件局部编辑未生效：%+v, %v", read, err)
 	}
-	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, agentagui.ToolWriteFile, map[string]any{
 		"path": path, "content": "新内容",
 	}); err == nil {
 		t.Error("默认不应覆盖已有个人文件")
 	}
 	long := strings.Repeat("字", contextfiles.SoulLimit+1)
-	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, agentagui.ToolWriteFile, map[string]any{
 		"path": path, "content": long, "overwrite": true,
 	}); !errors.Is(err, contextfiles.ErrTooLong) {
 		t.Errorf("超限内容应报 ErrTooLong，实际 %v", err)
@@ -1595,14 +1595,14 @@ func TestEditFileExactReplacementRules(t *testing.T) {
 		{{"old": "Go", "new": "Go"}},
 		{{"old": "", "new": "Rust"}},
 	} {
-		if _, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+		if _, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, agentagui.ToolEditFile, map[string]any{
 			"path": path, "edits": edits,
 		}); !errors.Is(err, agenttools.ErrInvalidArgs) {
 			t.Errorf("精确替换规则应拒绝 %+v，实际 %v", edits, err)
 		}
 	}
 
-	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, agentagui.ToolEditFile, map[string]any{
 		"path":  path,
 		"edits": []map[string]any{{"old": "Go", "new": "Rust", "replace_all": true}},
 	})
@@ -1636,12 +1636,12 @@ func TestEditGeneratedFileUpdatesIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "notes", "a.md")
-	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, domain.ToolWriteFile, map[string]any{
+	if _, err := runCatalogTool[agenttools.WriteFileResult](t, catalog, ctx, agentagui.ToolWriteFile, map[string]any{
 		"path": path, "content": "alpha\nbeta\n",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, domain.ToolEditFile, map[string]any{
+	edited, err := runCatalogTool[agenttools.EditFileResult](t, catalog, ctx, agentagui.ToolEditFile, map[string]any{
 		"path":  path,
 		"edits": []map[string]any{{"old": "beta", "new": "gamma"}},
 	})
@@ -1784,7 +1784,7 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	if !ok {
 		t.Fatalf("首事件应为 RUN_STARTED，实际 %T", evs[0])
 	}
-	invocationID, _ := start.BaseEvent.Metadata[domain.InvocationIDMetadataKey].(string)
+	invocationID, _ := start.BaseEvent.Metadata[agentagui.InvocationIDMetadataKey].(string)
 	if invocationID == "" {
 		t.Fatal("RUN_STARTED 应携带 ADK invocation ID 元数据")
 	}
@@ -1813,7 +1813,7 @@ func TestStreamWriteOutsideSessionNeedsApproval(t *testing.T) {
 	if rstart.RunID() == start.RunID() {
 		t.Fatalf("恢复是新 run，runId 不应复用：%q", rstart.RunID())
 	}
-	rinvocationID, _ := rstart.BaseEvent.Metadata[domain.InvocationIDMetadataKey].(string)
+	rinvocationID, _ := rstart.BaseEvent.Metadata[agentagui.InvocationIDMetadataKey].(string)
 	if rinvocationID != invocationID {
 		t.Fatalf("恢复轮应复用 ADK invocationID：得到 %q，期望 %q", rinvocationID, invocationID)
 	}
@@ -2275,7 +2275,7 @@ func (m *artifactLoadModel) GenerateContent(_ context.Context, req *adkmodel.LLM
 			yield(&adkmodel.LLMResponse{
 				Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{
 					FunctionCall: &genai.FunctionCall{
-						ID: "call_load_artifact", Name: domain.ToolLoadArtifacts,
+						ID: "call_load_artifact", Name: agentagui.ToolLoadArtifacts,
 						Args: map[string]any{"artifact_names": []string{"notes.txt"}},
 					},
 				}}},

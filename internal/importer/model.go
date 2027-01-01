@@ -105,7 +105,7 @@ func NewModel(deps Deps) *Model {
 		tab := m.Tab.Get()
 		out := make([]service.ImportTask, 0)
 		for _, task := range m.Tasks.Get() {
-			if (tab == "active") == task.IsActive() {
+			if (tab == "active") == taskInActiveTab(task) {
 				out = append(out, task)
 			}
 		}
@@ -123,9 +123,20 @@ func NewModel(deps Deps) *Model {
 
 func tasksHaveActive(tasks []service.ImportTask) bool {
 	for _, t := range tasks {
-		if t.IsActive() {
+		if taskInActiveTab(t) {
 			return true
 		}
+	}
+	return false
+}
+
+// taskInActiveTab 报告任务是否归入「进行中」页签：排队、运行、暂停的任务
+// 仍在推进，失败与部分失败的任务保留在该页签便于重试，其余归入「已完成」。
+func taskInActiveTab(t service.ImportTask) bool {
+	switch t.Status {
+	case service.StoreTaskQueued, service.StoreTaskRunning, service.StoreTaskPaused,
+		service.StoreTaskPartial, service.StoreTaskFailed:
+		return true
 	}
 	return false
 }
@@ -390,7 +401,7 @@ func (m *Model) viewSource() {
 func (m *Model) tabCount(tab string) int {
 	n := 0
 	for _, t := range m.Tasks.Get() {
-		if (tab == "active") == t.IsActive() {
+		if (tab == "active") == taskInActiveTab(t) {
 			n++
 		}
 	}

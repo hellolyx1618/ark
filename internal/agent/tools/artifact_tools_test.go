@@ -10,6 +10,7 @@ import (
 	adkmodel "google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/store"
@@ -92,7 +93,7 @@ func TestListArtifactsTool(t *testing.T) {
 	for _, tl := range built {
 		names[tl.Name()] = true
 	}
-	if !names[domain.ToolListArtifacts] || !names[domain.ToolLoadArtifacts] {
+	if !names[agui.ToolListArtifacts] || !names[agui.ToolLoadArtifacts] {
 		t.Fatalf("Tools 应包含生成物工具，实际 %v", names)
 	}
 }
@@ -115,7 +116,7 @@ func TestLoadArtifactsProcessRequestAppendsContentWithoutInstructions(t *testing
 		Role: genai.RoleUser,
 		Parts: []*genai.Part{{
 			FunctionResponse: &genai.FunctionResponse{
-				ID: "call-load", Name: domain.ToolLoadArtifacts, Response: response,
+				ID: "call-load", Name: agui.ToolLoadArtifacts, Response: response,
 			},
 		}},
 	}}}
@@ -151,7 +152,7 @@ func TestLoadArtifactsProcessRequestImagePart(t *testing.T) {
 	req := &adkmodel.LLMRequest{Contents: []*genai.Content{{
 		Role: genai.RoleUser,
 		Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
-			ID: "call-load", Name: domain.ToolLoadArtifacts, Response: response,
+			ID: "call-load", Name: agui.ToolLoadArtifacts, Response: response,
 		}}},
 	}}}
 	if err := loadTool.ProcessRequest(ctx, req); err != nil {
@@ -189,7 +190,7 @@ func TestLoadArtifactsProcessRequestVersionSelection(t *testing.T) {
 	req := &adkmodel.LLMRequest{Contents: []*genai.Content{{
 		Role: genai.RoleUser,
 		Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
-			ID: "call-load", Name: domain.ToolLoadArtifacts, Response: response,
+			ID: "call-load", Name: agui.ToolLoadArtifacts, Response: response,
 		}}},
 	}}}
 	if err := loadTool.ProcessRequest(ctx, req); err != nil {
@@ -221,7 +222,7 @@ func TestLoadArtifactsListVersions(t *testing.T) {
 	req := &adkmodel.LLMRequest{Contents: []*genai.Content{{
 		Role: genai.RoleUser,
 		Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
-			ID: "call-load", Name: domain.ToolLoadArtifacts, Response: response,
+			ID: "call-load", Name: agui.ToolLoadArtifacts, Response: response,
 		}}},
 	}}}
 	if err := loadTool.ProcessRequest(ctx, req); err != nil {

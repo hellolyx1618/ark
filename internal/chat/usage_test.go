@@ -15,7 +15,6 @@ import (
 
 	"github.com/hellolyx1618/ark/internal/agent"
 	agentagui "github.com/hellolyx1618/ark/internal/agent/agui"
-	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/uitest"
 	usagepkg "github.com/hellolyx1618/ark/internal/usage"
 )
@@ -202,8 +201,8 @@ func TestApplyGUIEventUpdatesContextBreakdown(t *testing.T) {
 	fin := aguiev.NewRunFinishedEventWithOptions("s1", "r1", aguiev.WithSuccessOutcome(),
 		aguiev.WithUsage([]aguiev.TokenUsage{{InputTokens: aguiev.TokenCount(190_000), TotalTokens: aguiev.TokenCount(190_500)}}))
 	fin.BaseEvent.Metadata = types.Metadata{
-		domain.ContextUsedMetadataKey:      int64(190_000),
-		domain.ContextBreakdownMetadataKey: usagepkg.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500},
+		agentagui.ContextUsedMetadataKey:      int64(190_000),
+		agentagui.ContextBreakdownMetadataKey: usagepkg.ContextUsageBreakdown{System: 1700, Tools: 11800, Messages: 176500},
 	}
 	m.applyGUIEvent(s, turn, fin)
 	if bd := s.ContextBreakdown; bd == nil || bd.System != 1700 || bd.Tools != 11800 || bd.Messages != 176500 {

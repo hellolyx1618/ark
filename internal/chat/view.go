@@ -1,7 +1,7 @@
 package chat
 
 import (
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"slices"
 	"strconv"
 	"strings"
@@ -712,7 +712,7 @@ func approvalCard(m *Model, sess *Session, turn *Turn, act *ActivityState) {
 			if line := approvalConfirmLine(act); line != "" {
 				lineStyle := []s.Attr{s.Grow(1), s.MinWidth(0), s.FontSize(13), s.LineHeight(1.5),
 					s.BreakAll(true), s.TextColor(s.Palette.Text)}
-				if act.Action == domain.ToolRunCommand {
+				if act.Action == agui.ToolRunCommand {
 					lineStyle = append(lineStyle, s.Font("monospace"))
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -1134,13 +1134,13 @@ func toolDetailPanel(turn *Turn, act *ActivityState) {
 		return
 	}
 	switch act.Action {
-	case domain.ToolRunCommand:
+	case agui.ToolRunCommand:
 		ui.Show(func() bool { return rejectedApprovalForActivity(turn, act) == nil }, func() {
 			commandToolDetailPanel(turn, act)
 		}, func() {
 			genericToolDetailPanel(turn, act)
 		})
-	case domain.ToolListSkills:
+	case agui.ToolListSkills:
 		ui.Dynamic(func() {
 			if skills, ok := parseSkillsXML([]byte(toolResultText(act))); ok {
 				skillsDetailPanel(skills)
@@ -1260,7 +1260,7 @@ func rejectedApprovalDetailView(approval *ActivityState) {
 		if detail == "" {
 			return
 		}
-		if approval.Action == domain.ToolRunCommand {
+		if approval.Action == agui.ToolRunCommand {
 			if info, ok := parseCommandApprovalDetail(detail); ok {
 				commandApprovalDetailView(info, true)
 				return
@@ -1279,39 +1279,39 @@ func activityIcon(st ActivityStatus, action string) (*ui.SVG, string) {
 		return icons.Square(), "步骤中断图标"
 	}
 	switch action {
-	case domain.ToolQueryPhotosByContent:
+	case agui.ToolQueryPhotosByContent:
 		return icons.Images(), "照片检索图标"
-	case domain.ToolQueryPhotosByTime:
+	case agui.ToolQueryPhotosByTime:
 		return icons.CalendarSearch(), "按时间查照片图标"
-	case domain.ToolQueryPhotosByPeople:
+	case agui.ToolQueryPhotosByPeople:
 		return icons.UserSearch(), "按人物找照片图标"
-	case domain.ToolQueryPhotosByPlace:
+	case agui.ToolQueryPhotosByPlace:
 		return icons.MapPinSearch(), "按地点找照片图标"
-	case domain.ToolReadFile:
+	case agui.ToolReadFile:
 		return icons.FileText(), "读文件图标"
-	case domain.ToolEditFile:
+	case agui.ToolEditFile:
 		return icons.SquarePen(), "编辑文件图标"
-	case domain.ToolWriteFile:
+	case agui.ToolWriteFile:
 		return icons.FilePen(), "写文件图标"
-	case domain.ToolListDirectory:
+	case agui.ToolListDirectory:
 		return icons.FolderTree(), "目录图标"
-	case domain.ToolGlob:
+	case agui.ToolGlob:
 		return icons.FolderSearch(), "文件检索图标"
-	case domain.ToolGrep:
+	case agui.ToolGrep:
 		return icons.SearchCode(), "内容检索图标"
-	case domain.ToolGenerateImage:
+	case agui.ToolGenerateImage:
 		return icons.Image(), "生成图片图标"
-	case domain.ToolCreateImportTask:
+	case agui.ToolCreateImportTask:
 		return icons.FolderInput(), "创建导入任务图标"
-	case domain.ToolGetImportTask:
+	case agui.ToolGetImportTask:
 		return icons.ListChecks(), "查询导入任务图标"
-	case domain.ToolListImportTasks:
+	case agui.ToolListImportTasks:
 		return icons.ListTodo(), "导入任务列表图标"
-	case domain.ToolCancelImportTask:
+	case agui.ToolCancelImportTask:
 		return icons.CircleX(), "取消导入任务图标"
-	case domain.ToolRetryImportTask:
+	case agui.ToolRetryImportTask:
 		return icons.RotateCcw(), "重试导入任务图标"
-	case domain.ToolRunCommand, "bash", "shell":
+	case agui.ToolRunCommand, "bash", "shell":
 		return icons.Terminal(), "命令图标"
 	default:
 		return icons.Wrench(), "工具图标"

@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/adk/v2/session"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/domain"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
@@ -19,7 +20,7 @@ const persistRunErrorTimeout = 2 * time.Second
 //
 // 写库不能沿用调用方的 ctx：墙钟到期时 ctx 已经结束。这里从 WithoutCancel
 // 派生一个短超时的独立写入 context。
-func (r *Runner) persistRunFailure(ctx context.Context, sessionID, invocationID string, err error, details domain.RunErrorDetails) {
+func (r *Runner) persistRunFailure(ctx context.Context, sessionID, invocationID string, err error, details agui.RunErrorDetails) {
 	if err == nil {
 		return
 	}
@@ -30,10 +31,10 @@ func (r *Runner) persistRunFailure(ctx context.Context, sessionID, invocationID 
 // persistRunStopped 补写用户停止的会话事件。它只写 ErrorCode 标记，
 // 不写 ErrorMessage，避免 history 把它恢复成 TurnFailed。
 func (r *Runner) persistRunStopped(ctx context.Context, sessionID, invocationID string) {
-	r.persistRunEvent(ctx, sessionID, invocationID, "", RunStopCodeUserStopped, domain.RunErrorDetails{})
+	r.persistRunEvent(ctx, sessionID, invocationID, "", RunStopCodeUserStopped, agui.RunErrorDetails{})
 }
 
-func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, message, code string, details domain.RunErrorDetails) {
+func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, message, code string, details agui.RunErrorDetails) {
 	if r.sessions == nil || sessionID == "" || invocationID == "" || (message == "" && code == "") {
 		return
 	}
@@ -60,8 +61,8 @@ func (r *Runner) persistRunEvent(ctx context.Context, sessionID, invocationID, m
 	event.ErrorCode = code
 	if details.Limit > 0 || details.Used > 0 {
 		event.CustomMetadata = map[string]any{
-			domain.RunErrorLimitCustomMetadataKey: details.Limit,
-			domain.RunErrorUsedCustomMetadataKey:  details.Used,
+			agui.RunErrorLimitCustomMetadataKey: details.Limit,
+			agui.RunErrorUsedCustomMetadataKey:  details.Used,
 		}
 	}
 	event.TurnComplete = true

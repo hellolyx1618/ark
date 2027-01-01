@@ -15,7 +15,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/service"
 )
 
@@ -181,7 +181,7 @@ func (t *fileTools) searchEntryAllowed(name, fullPath string, isDir, includeHidd
 
 // ListDirectory 列出指定目录的直接子项，目录排在文件前，按名称排序。
 func (t *fileTools) ListDirectory(ctx agent.Context, args ListDirectoryArgs) (ListDirectoryResult, error) {
-	root, pending, err := t.resolveSearchPath(ctx, domain.ToolListDirectory, args.Path, "读取敏感路径", false)
+	root, pending, err := t.resolveSearchPath(ctx, agui.ToolListDirectory, args.Path, "读取敏感路径", false)
 	if err != nil {
 		return ListDirectoryResult{}, err
 	}
@@ -239,7 +239,7 @@ func (t *fileTools) GlobFiles(ctx agent.Context, args GlobFilesArgs) (GlobFilesR
 	if err != nil {
 		return GlobFilesResult{}, err
 	}
-	root, pending, err := t.resolveSearchPath(ctx, domain.ToolGlob, args.Path, "读取敏感路径并查找文件", false)
+	root, pending, err := t.resolveSearchPath(ctx, agui.ToolGlob, args.Path, "读取敏感路径并查找文件", false)
 	if err != nil {
 		return GlobFilesResult{}, err
 	}
@@ -299,7 +299,7 @@ func (t *fileTools) GrepFiles(ctx agent.Context, args GrepFilesArgs) (GrepFilesR
 			return GrepFilesResult{}, fmt.Errorf("%w：正则不合法：%v", ErrInvalidArgs, err)
 		}
 	}
-	root, pending, err := t.resolveSearchPath(ctx, domain.ToolGrep, args.Path, "读取敏感路径并检索内容", true)
+	root, pending, err := t.resolveSearchPath(ctx, agui.ToolGrep, args.Path, "读取敏感路径并检索内容", true)
 	if err != nil {
 		return GrepFilesResult{}, err
 	}

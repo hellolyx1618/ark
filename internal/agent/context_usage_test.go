@@ -7,7 +7,6 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/hellolyx1618/ark/internal/agent/agui"
-	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 func TestContextUsageTrackerCalibratesThreeParts(t *testing.T) {
@@ -35,7 +34,7 @@ func TestContextUsageTrackerCalibratesThreeParts(t *testing.T) {
 		t.Fatalf("三部分都应大于 0：%+v", bd)
 	}
 	parsed, ok := agui.ContextBreakdownFromCustomMetadata(map[string]any{
-		domain.ContextBreakdownCustomMetadataKey: map[string]any{
+		agui.ContextBreakdownCustomMetadataKey: map[string]any{
 			"system": bd.System, "tools": bd.Tools, "messages": bd.Messages,
 		},
 	})

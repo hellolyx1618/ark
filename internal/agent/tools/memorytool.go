@@ -12,7 +12,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/contextfiles"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 // MemoryArgs 是 memory 工具的入参。target 默认 memory；old_text 是定位条目的唯一原文片段。
@@ -106,11 +106,11 @@ func (t *memoryTools) Memory(ctx agent.Context, args MemoryArgs) (MemoryResult, 
 	}
 	diff := buildFileDiff(t.personal.Path(file), content, next)
 	note := memoryApprovalNote(action, file)
-	approved, pending, err := checkApproval(ctx, t.guard, domain.ToolMemory,
+	approved, pending, err := checkApproval(ctx, t.guard, agui.ToolMemory,
 		map[string]any{"action": action, "target": target, "old_text": args.OldText, "content": args.Content},
 		note+"\n\n"+approvalDiffText(content, next),
 		map[string]any{
-			"kind":   domain.ApprovalKindFileDiff,
+			"kind":   agui.ApprovalKindFileDiff,
 			"path":   t.personal.Path(file),
 			"file":   string(file),
 			"target": target,
@@ -230,7 +230,7 @@ func MemoryTools(deps MemoryDeps) Group {
 	t := &memoryTools{personal: deps.Personal, guard: deps.Approval}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolMemory,
+		Name:        agui.ToolMemory,
 		Description: "维护长期记忆和用户档案：每个条目是一条顶层 Markdown 列表项（可含缩进子项，以“- ”开头）。action：add 追加；replace 用 old_text 全文唯一匹配定位一条，再整条替换为 content；remove 定位后删除整条。add/replace 的 content 必须是完整单条顶层列表项。target 默认 memory（MEMORY.md），可选 user（USER.md）。文件有严格字符上限，超限会报错且不自动截断，满了先 replace/remove 整合。写入前展示 diff 并请求用户批准，批准前不会写入。",
 	}, t.Memory, writeMeta())
 	return b.group()

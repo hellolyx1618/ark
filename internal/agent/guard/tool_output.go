@@ -8,7 +8,7 @@ import (
 	adkagent "google.golang.org/adk/v2/agent"
 	adktool "google.golang.org/adk/v2/tool"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -46,7 +46,7 @@ func (*ToolOutputProvenance) Guard(_ adkagent.Context, t adktool.Tool, _, result
 	for k, v := range result {
 		out[k] = cleanOutputValue(v)
 	}
-	out[domain.ToolOutputProvenanceKey] = map[string]any{
+	out[agui.ToolOutputProvenanceKey] = map[string]any{
 		"source": "tool",
 		"tool":   t.Name(),
 		"trust":  "untrusted",

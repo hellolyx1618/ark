@@ -10,7 +10,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
+	"github.com/hellolyx1618/ark/internal/approval"
 	"github.com/hellolyx1618/ark/internal/utils"
 )
 
@@ -54,7 +55,7 @@ func runCommandArgsOf(act *ActivityState) (runCommandArgs, bool) {
 // runCommandDetailResult 从 run_command 的工具结果 JSON 中解出结构化结果。
 // 错误结果、未完成结果和解析失败都返回 false，调用方回退到通用展示。
 func runCommandDetailResult(act *ActivityState) (runCommandResult, bool) {
-	if act == nil || act.Action != domain.ToolRunCommand || act.Result == nil {
+	if act == nil || act.Action != agui.ToolRunCommand || act.Result == nil {
 		return runCommandResult{}, false
 	}
 	raw := strings.TrimSpace(act.Result.Get())
@@ -159,7 +160,7 @@ func parseCommandApprovalDetail(detail string) (commandApprovalInfo, bool) {
 // 和拒绝状态，第二行是独立展示的完整命令。待审批和已拒绝的工具详情共用。
 func commandApprovalDetailView(info commandApprovalInfo, rejected bool) {
 	// 命令目标全是绝对路径时 cwd 不影响执行结果，且授权范围已写明 cwd，不再重复展示。
-	showCwd := info.Cwd != "" && !domain.CommandCwdIsIrrelevant(info.Command)
+	showCwd := info.Cwd != "" && !approval.CommandCwdIsIrrelevant(info.Command)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 			if showCwd {

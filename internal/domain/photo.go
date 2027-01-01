@@ -1,4 +1,4 @@
-// Package domain 定义 Ark 的领域类型、契约和常量，不依赖存储、界面或模型调用实现。
+// Package domain 定义 Ark 的领域类型与工具数据类型常量，不依赖界面或模型调用实现。
 package domain
 
 import (

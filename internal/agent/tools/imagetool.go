@@ -18,7 +18,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/service"
 	"github.com/hellolyx1618/ark/internal/utils"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 type GenerateImageArgs struct {
@@ -86,7 +86,7 @@ func (t *imageTools) GenerateImage(ctx agent.Context, args GenerateImageArgs) (G
 				if trusted {
 					hint = fmt.Sprintf("在可信目录中生成敏感路径：%s", resolved.Path)
 				}
-				approved, pending, err := checkApproval(ctx, t.guard, domain.ToolGenerateImage,
+				approved, pending, err := checkApproval(ctx, t.guard, agui.ToolGenerateImage,
 					map[string]any{
 						"prompt":    prompt,
 						"path":      resolved.Path,
@@ -167,7 +167,7 @@ func ImageTools(deps ImageDeps) Group {
 	t := &imageTools{files: deps.Files, settings: deps.Settings, paths: deps.Paths, guard: deps.Approval}
 	b := newGroupBuilder(deps.Approval, deps.Policy)
 	b.addFunc(functiontool.Config{
-		Name:        domain.ToolGenerateImage,
+		Name:        agui.ToolGenerateImage,
 		Description: "根据文本提示生成图片。prompt 必填；path 可选且必须是绝对路径，省略时在当前会话目录生成唯一图片文件。默认不覆盖；目标在会话目录与可信根外时会先请求用户批准，批准前不会生成或写入。图片保存为真实文件并登记生成物索引。",
 	}, t.GenerateImage, writeMeta())
 	return b.group()

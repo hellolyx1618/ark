@@ -25,7 +25,7 @@ import (
 	"github.com/hellolyx1618/ark/internal/service"
 	arktool "github.com/hellolyx1618/ark/internal/tool"
 
-	"github.com/hellolyx1618/ark/internal/domain"
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 )
 
 func TestClassifyError(t *testing.T) {
@@ -141,7 +141,7 @@ type retryTestResult struct {
 func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 	calls := 0
 	tool, err := arktool.NewFunctionTool(
-		functiontool.Config{Name: domain.ToolReadFile, Description: "test"},
+		functiontool.Config{Name: agui.ToolReadFile, Description: "test"},
 		func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
 			calls++
 			if calls == 1 {
@@ -165,7 +165,7 @@ func TestManagedFuncRetriesRetryableReadOnlyErrorOnce(t *testing.T) {
 func TestManagedFuncDoesNotRetryWriteTool(t *testing.T) {
 	calls := 0
 	tool, err := arktool.NewFunctionTool(
-		functiontool.Config{Name: domain.ToolWriteFile, Description: "test"},
+		functiontool.Config{Name: agui.ToolWriteFile, Description: "test"},
 		func(_ adkagent.Context, _ retryTestArgs) (retryTestResult, error) {
 			calls++
 			return retryTestResult{}, service.ErrSidecarUnavailable
@@ -306,8 +306,8 @@ func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
 		names = append(names, tl.Name())
 	}
 	want := []string{
-		domain.ToolQueryPhotosByContent, domain.ToolQueryPhotosByTime,
-		domain.ToolQueryPhotosByPeople, domain.ToolQueryPhotosByPlace,
+		agui.ToolQueryPhotosByContent, agui.ToolQueryPhotosByTime,
+		agui.ToolQueryPhotosByPeople, agui.ToolQueryPhotosByPlace,
 	}
 	if !slices.Equal(names, want) {
 		t.Fatalf("只有照片服务时应只暴露照片工具：got %v, want %v", names, want)
@@ -315,7 +315,7 @@ func TestBuildToolsOnlyExposesAvailableCapabilities(t *testing.T) {
 
 	// 经 groupBuilder 构建的只读工具必须把 ReadOnly 元数据带在工具本身，
 	// 否则 OnToolError 会把它误当写工具。
-	meta := toolMetaByName(t, photoCatalog, domain.ToolQueryPhotosByContent)
+	meta := toolMetaByName(t, photoCatalog, agui.ToolQueryPhotosByContent)
 	if !meta.ReadOnly || meta.Retry.MaxAttempts != 2 || meta.Retry.Retryable == nil {
 		t.Fatalf("只读工具元数据没有正确登记：meta=%+v", meta)
 	}
@@ -360,7 +360,7 @@ func TestPhotoToolsExposesToolMeta(t *testing.T) {
 	catalog := mustCatalog(t, PhotoTools(PhotoDeps{
 		Photos: new(service.PhotoService), Approval: newTestGuard(t),
 	}))
-	if !toolMetaByName(t, catalog, domain.ToolQueryPhotosByContent).ReadOnly {
+	if !toolMetaByName(t, catalog, agui.ToolQueryPhotosByContent).ReadOnly {
 		t.Fatal("Catalog 应包含带元数据登记的照片工具")
 	}
 	if len(catalog.All()) != 4 {
@@ -419,19 +419,19 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if _, err := tools.RunCommand(pending, args); err != nil {
 			t.Fatal(err)
 		}
-		assertApprovalRequest(t, pending, domain.ToolRunCommand)
+		assertApprovalRequest(t, pending, agui.ToolRunCommand)
 		if _, err := tools.RunCommand(alwaysApproveContext("s1"), args); err != nil {
 			t.Fatal(err)
 		}
 
 		evalArgs := map[string]any{"command": "pwd", "cwd": outsideCanonical}
-		if got := guard.Evaluate("s2", domain.ToolRunCommand, evalArgs); got != approval.DecisionAllow {
+		if got := guard.Evaluate("s2", agui.ToolRunCommand, evalArgs); got != approval.DecisionAllow {
 			t.Fatalf("同命令同目录 Evaluate = %v，期望 allow", got)
 		}
-		if got := guard.Evaluate("s2", domain.ToolRunCommand, map[string]any{"command": "ls", "cwd": outsideCanonical}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", agui.ToolRunCommand, map[string]any{"command": "ls", "cwd": outsideCanonical}); got != approval.DecisionAsk {
 			t.Fatalf("不同命令 Evaluate = %v，期望 ask", got)
 		}
-		if got := guard.Evaluate("s2", domain.ToolRunCommand, map[string]any{"command": "pwd", "cwd": root}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", agui.ToolRunCommand, map[string]any{"command": "pwd", "cwd": root}); got != approval.DecisionAsk {
 			t.Fatalf("不同目录 Evaluate = %v，期望 ask", got)
 		}
 	})
@@ -449,18 +449,18 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if _, err := tools.Memory(pending, args); err != nil {
 			t.Fatal(err)
 		}
-		assertApprovalRequest(t, pending, domain.ToolMemory)
+		assertApprovalRequest(t, pending, agui.ToolMemory)
 		if _, err := tools.Memory(alwaysApproveContext("s1"), args); err != nil {
 			t.Fatal(err)
 		}
 
-		if got := guard.Evaluate("s2", domain.ToolMemory, map[string]any{"target": "memory", "action": "add"}); got != approval.DecisionAllow {
+		if got := guard.Evaluate("s2", agui.ToolMemory, map[string]any{"target": "memory", "action": "add"}); got != approval.DecisionAllow {
 			t.Fatalf("同 target/action Evaluate = %v，期望 allow", got)
 		}
-		if got := guard.Evaluate("s2", domain.ToolMemory, map[string]any{"target": "memory", "action": "replace"}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", agui.ToolMemory, map[string]any{"target": "memory", "action": "replace"}); got != approval.DecisionAsk {
 			t.Fatalf("不同 action Evaluate = %v，期望 ask", got)
 		}
-		if got := guard.Evaluate("s2", domain.ToolMemory, map[string]any{"target": "user", "action": "add"}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", agui.ToolMemory, map[string]any{"target": "user", "action": "add"}); got != approval.DecisionAsk {
 			t.Fatalf("不同 target Evaluate = %v，期望 ask", got)
 		}
 	})
@@ -479,15 +479,15 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if _, err := tools.WriteFile(pending, args); err != nil {
 			t.Fatal(err)
 		}
-		assertApprovalRequest(t, pending, domain.ToolWriteFile)
+		assertApprovalRequest(t, pending, agui.ToolWriteFile)
 		if _, err := tools.WriteFile(alwaysApproveContext("s1"), args); err != nil {
 			t.Fatal(err)
 		}
 
-		if got := guard.Evaluate("s2", domain.ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
+		if got := guard.Evaluate("s2", agui.ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
 			t.Fatalf("同人设文件 Evaluate = %v，期望 allow", got)
 		}
-		if got := guard.Evaluate("s2", domain.ToolWriteFile, map[string]any{"path": ps.Path(contextfiles.Identity), "overwrite": false}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", agui.ToolWriteFile, map[string]any{"path": ps.Path(contextfiles.Identity), "overwrite": false}); got != approval.DecisionAsk {
 			t.Fatalf("其他人设文件 Evaluate = %v，期望 ask", got)
 		}
 	})
@@ -514,15 +514,15 @@ func TestBuiltinApprovalsUseConstrainedScope(t *testing.T) {
 		if _, err := tools.WriteFile(pending, args); err != nil {
 			t.Fatal(err)
 		}
-		assertApprovalRequest(t, pending, domain.ToolWriteFile)
+		assertApprovalRequest(t, pending, agui.ToolWriteFile)
 		if _, err := tools.WriteFile(alwaysApproveContext("s1"), args); err != nil {
 			t.Fatal(err)
 		}
 
-		if got := guard.Evaluate("s2", domain.ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
+		if got := guard.Evaluate("s2", agui.ToolWriteFile, map[string]any{"path": path, "overwrite": false}); got != approval.DecisionAllow {
 			t.Fatalf("同路径 Evaluate = %v，期望 allow", got)
 		}
-		if got := guard.Evaluate("s2", domain.ToolWriteFile, map[string]any{"path": filepath.Join(canonical, "other.txt"), "overwrite": false}); got != approval.DecisionAsk {
+		if got := guard.Evaluate("s2", agui.ToolWriteFile, map[string]any{"path": filepath.Join(canonical, "other.txt"), "overwrite": false}); got != approval.DecisionAsk {
 			t.Fatalf("其他路径 Evaluate = %v，期望 ask", got)
 		}
 	})

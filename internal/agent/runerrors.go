@@ -8,8 +8,8 @@ import (
 
 	adkagent "google.golang.org/adk/v2/agent"
 
+	"github.com/hellolyx1618/ark/internal/agent/agui"
 	"github.com/hellolyx1618/ark/internal/agent/guard"
-	"github.com/hellolyx1618/ark/internal/domain"
 )
 
 // RUN_ERROR 里携带的稳定错误码。界面和日志用它区分预算失败，不解析错误文案。
@@ -97,7 +97,7 @@ func RunErrorMessage(err error) string {
 }
 
 // RunErrorMessageFor 在 RunErrorMessage 基础上带上策略上限，生成与界面一致的文案。
-func RunErrorMessageFor(err error, details domain.RunErrorDetails) string {
+func RunErrorMessageFor(err error, details agui.RunErrorDetails) string {
 	message := RunErrorMessage(err)
 	switch RunErrorCode(err) {
 	case RunErrorCodeModelCallBudget:
@@ -113,9 +113,9 @@ func RunErrorMessageFor(err error, details domain.RunErrorDetails) string {
 }
 
 // runErrorDetails 根据本轮策略快照与错误码提取展示用的上限与已用量。
-func runErrorDetails(err error, t *turn) domain.RunErrorDetails {
+func runErrorDetails(err error, t *turn) agui.RunErrorDetails {
 	if t == nil {
-		return domain.RunErrorDetails{}
+		return agui.RunErrorDetails{}
 	}
 	switch RunErrorCode(err) {
 	case RunErrorCodeModelCallBudget:
@@ -127,7 +127,7 @@ func runErrorDetails(err error, t *turn) domain.RunErrorDetails {
 	case RunErrorCodeToolErrorStreak:
 		return spentAll(t.policy.ToolBudget.MaxToolErrorStreak)
 	case RunErrorCodeTokenBudget:
-		return domain.RunErrorDetails{
+		return agui.RunErrorDetails{
 			Limit: t.policy.MaxTotalTokens,
 			Used:  int(t.tokenGuard.UsedTokens()),
 		}
@@ -136,15 +136,15 @@ func runErrorDetails(err error, t *turn) domain.RunErrorDetails {
 		if !t.started.IsZero() {
 			used = int(time.Since(t.started) / time.Second)
 		}
-		return domain.RunErrorDetails{Limit: int(t.policy.WallClock / time.Second), Used: used}
+		return agui.RunErrorDetails{Limit: int(t.policy.WallClock / time.Second), Used: used}
 	}
-	return domain.RunErrorDetails{}
+	return agui.RunErrorDetails{}
 }
 
 // spentAll 对应「次数超限」类错误：达到上限的调用本身已经完成。
-func spentAll(limit int) domain.RunErrorDetails {
+func spentAll(limit int) agui.RunErrorDetails {
 	if limit <= 0 {
-		return domain.RunErrorDetails{}
+		return agui.RunErrorDetails{}
 	}
-	return domain.RunErrorDetails{Limit: limit, Used: limit}
+	return agui.RunErrorDetails{Limit: limit, Used: limit}
 }
