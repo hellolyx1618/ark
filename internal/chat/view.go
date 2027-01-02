@@ -83,6 +83,7 @@ func View(m *Model) {
 						ui.Dynamic(func() { chatView(m, feed) })
 						turnRail(m, feed)
 					})
+					generatingStatus(m)
 					composerSlot(m, feed, false)
 				}, func() {
 					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
@@ -499,7 +500,6 @@ func assistantTurnView(m *Model, sess *Session, turn *Turn) {
 			processView(m, sess, turn)
 		})
 		bodyDivider(turn)
-		generatingNotice(turn)
 		finalView(m, turn)
 		errorView(m, sess, turn)
 		statusNotice(turn)
@@ -558,14 +558,28 @@ func bodyDivider(turn *Turn) {
 	})
 }
 
-// generatingNotice 在助手仍在运行、正文还没出现时显示分割线下面的状态行：
-// 「正在处理中，已用时 X …」。用时每秒刷新；正文开始后这一行让位给正文。
+// generatingStatus 把当前会话运行中轮次的处理状态行固定在消息区与输入框
+// 之间；它不随消息列表滚动，长流式输出时也始终贴在输入框上方，不会被覆盖。
+func generatingStatus(m *Model) {
+	ui.DynamicOn(func() *Session { return m.Current() }, func(sess *Session) {
+		if sess == nil {
+			return
+		}
+		ui.For(sess.Turns, func(t *Turn) string { return t.ID }, func(t *Turn) {
+			generatingNotice(t)
+		})
+	})
+}
+
+// generatingNotice 在助手仍在运行、正文还没出现时显示状态行：
+// 「正在处理中，已用时 X …」。用时每秒刷新；正文开始后这一行自动消失。
 func generatingNotice(turn *Turn) {
-	now := processClock(turn, nil)
 	ui.Show(func() bool {
 		return turn.Status.Get() == TurnRunning && strings.TrimSpace(turn.Final.Get()) == ""
 	}, func() {
-		ui.Row().Label("处理状态").Style(s.Gap(6), s.Align(s.Center), s.Padding(s.Pad(2, 4))).Children(func() {
+		now := processClock(turn, nil)
+		ui.Row().Label("处理状态").Style(s.Gap(6), s.Align(s.Center),
+			s.Padding(s.Pad(2, chatColumnGutter+4))).Children(func() {
 			ui.Spinner().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Accent)).
 				Label("正在处理")
 			ui.Text(func() string {

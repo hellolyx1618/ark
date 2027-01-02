@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -164,5 +165,48 @@ func TestTurnElapsedUpdatesWhileRunningAndStopsAtEnd(t *testing.T) {
 	turn.Ended = base.Add(18 * time.Second)
 	if got := formatElapsed(turnElapsed(turn, base.Add(100*time.Second))); got != "18 秒" {
 		t.Errorf("结束后的用时应停在 Ended，实际 %q", got)
+	}
+}
+
+func TestGeneratingStatusStaysAboveComposerDuringLongStreaming(t *testing.T) {
+	m := NewModel(Deps{Paths: testPaths(t)})
+	sess := m.Current()
+	turn := NewTurn("t1", "问题")
+	rt := newTurnRuntime(turn)
+	sess.Turns.Set([]*Turn{turn})
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageStartEvent("reason-1", "assistant"))
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageContentEvent("reason-1", strings.Repeat("很长的思考内容\n", 300)))
+
+	tt := ui.NewTesterWith(mountChat(m), 900, 700, ui.TesterOptions{})
+	defer tt.Close()
+	tt.Frame()
+
+	assertAboveComposer := func() {
+		t.Helper()
+		status, ok := tt.Find("处理状态")
+		if !ok {
+			t.Fatalf("长流式输出时仍应显示处理状态：%v", tt.Texts())
+		}
+		composer, ok := tt.Find("聊天输入框")
+		if !ok {
+			t.Fatal("找不到聊天输入框")
+		}
+		if status.Y+status.H > composer.Y {
+			t.Fatalf("处理状态被输入框遮挡：状态 %v，输入框 %v", status, composer)
+		}
+	}
+	assertAboveComposer()
+
+	// 继续有大量流式输出，列表继续变长，处理状态仍贴在输入框上方。
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageContentEvent("reason-1", strings.Repeat("继续输出\n", 300)))
+	tt.Frame()
+	assertAboveComposer()
+
+	// 正文开始输出后状态行让位给正文。
+	applyTurnEvent(turn, rt, aguiev.NewReasoningMessageEndEvent("reason-1"))
+	applyTurnEvent(turn, rt, aguiev.NewTextMessageContentEvent("msg-1", "正文开始"))
+	tt.Frame()
+	if _, ok := tt.Find("处理状态"); ok {
+		t.Fatalf("正文开始后不应再固定显示处理状态：%v", tt.Texts())
 	}
 }
